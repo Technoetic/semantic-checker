@@ -54,6 +54,7 @@ is exit 2.
 | `schemas` | list of strings | required | Source schemas. Every entity table must be in one of them. |
 | `output_schema` | string | `"sxc_out"` | Schema owned by the check role, where closures, cycle examples and `v_shape_<id>` views are created. Must differ from every source schema. |
 | `statement_timeout_ms` | integer | `60000` | `statement_timeout` for the stages' database transactions; at least 1000. A build waiting for another build of the same output schema counts against it. |
+| `data_fingerprint` | string | `"require"` | Since 0.67.0. What `report` does when source data changed after the checks, or could not be read to compare it: `"require"` does not pass, `"disclose"` passes with a NOT PROVEN line that names the changed entries, `"off"` does not read source data for this at all and says so. See "What a pass belongs to" below. |
 | `data_revision_sql_file` | string | `""` | Optional configuration-relative trusted SQL file returning exactly one nonempty text revision. Start/end probes and report freshness checks record only its hash. |
 | `runtime_evidence` | boolean | `False` | Opt into actual full-pipeline runtime binding at build/reason/cube/verify boundaries and report. Requires both PG roles, Node, Java, HermiT and the selected installed Cube adapter. Missing or changed evidence fails closed. |
 
@@ -63,12 +64,50 @@ referenced source data; a partial counter or a manually changed environment valu
 If Cube uses a different DSN, both endpoints must return the same revision. Changed/missing bindings
 invalidate evidence; probe failure cannot certify freshness. The contract does not share an MVCC
 snapshot between independent SQL/Cube sessions and depends on the owner's revision discipline.
-Without a probe, existing verdicts remain compatible and data freshness is explicitly `unbound` /
-`not_proven`. Engine and probe-file fingerprints also participate in evidence freshness.
+Without a probe, existing verdicts remain compatible and the data revision is explicitly `unbound` /
+`not_proven`; `report` still compares the content of the source data (next section). Engine and probe-file
+fingerprints also participate in evidence freshness.
 The engine fingerprint covers plugin Python/CLI sources, adapter source/lock inputs, Python version
 and direct Python package-version metadata. By itself it does not identify the actual PostgreSQL,
 Node.js or Java executable version, or establish an authenticated/tamper-proof evidence chain. Results produced
 before this fingerprint existed must be rerun; compatibility applies to new runs without a revision probe.
+
+### What a pass belongs to (`data_fingerprint`)
+
+Since 0.67.0 `build`, `reason`, `cube` and `verify` record what they worked on, as `origin` in their `result.json`:
+the database, the state of the source data, the generated tables and views, and the generated files. `report` reads the
+same again and does not count a stage for which something differs. All recorded values are counts, names from this
+file, names of generated files and SHA-256 digests.
+
+**Source data.** Every stage reads the table or view of each entity once before it starts and once after it ends, and
+`report` reads them once more. A digest covers the number of rows and the values of the columns that count:
+
+- the columns this file names, and every column whose name occurs in an `sql_violation` or in a gold SQL file;
+- all columns when such a text reads them without a name (`SELECT *`, `t.*`, `NATURAL JOIN`; not `count(*)`);
+- all columns of a table or view that only an `sql_violation` or a gold SQL file reads.
+
+The order of the rows does not matter. A new index, `VACUUM`, and a new or renamed column that nothing uses therefore
+change nothing.
+
+| Value | Source data changed, or could not be read |
+|---|---|
+| `"require"` | `report` does not pass: `stage:<name>` is `not_run` with `why=data_changed` or `why=data_unverified`, and `names` lists the entries |
+| `"disclose"` | `report` can pass; a NOT PROVEN line names the entries. For databases that never rest |
+| `"off"` | source data is not read for this; one NOT PROVEN line says so |
+
+The identity of the database, the generated tables and views and the generated files are compared whatever the value is.
+Editing the value makes earlier results stale, like every edit of this file.
+
+**Cost.** One pass over each of these tables per reading, nine readings in a complete run (two for each of the four
+stages, one for `report`). A reading of 900,000 rows took about one second on the development PC. Each statement is
+bound by `statement_timeout_ms`. When a reading takes longer, or the check role may not read a column that this file
+names, the stage keeps its own status and `report` says `data_unverified`: raise the limit, grant SELECT, or use
+`"disclose"`.
+
+**Not seen.** A change that was undone between two readings, tables that are read only inside a function, and another
+database behind `cube.dsn_env`. A view whose columns depend on `now()` or `random()` differs at every reading: use
+`"disclose"` for it. Without the DSN variable `report` judges the saved results alone and says so. The result files are
+not signed: a received result folder is no evidence, so run the stages yourself.
 
 ### Actual runtime binding (opt-in)
 

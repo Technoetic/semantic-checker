@@ -117,6 +117,10 @@ exit 3, so one run lists everything to fix.
   field of `Result`: `Result.to_dict` adds it only when a stage set it, and only verify does, so no other stage's
   result changes. It holds counts, check ids, gold ids, Cube member names, facet ids and small enums, never SQL text
   or row values.
+- Since 0.67.0 the results of build, reason, cube and verify also have a top-level `origin` object: the database, the
+  source data and the generated tables, views and files the stage worked on (section 8, "What a result belongs to").
+  It holds counts, names of configuration entries, names of generated objects and files, small enums and SHA-256
+  digests, never identifiers of the server, row values or relation names that only gold SQL holds.
 - `res.next_safe_action` is one sentence the agent can follow.
 - `started_at` and `finished_at` are local times with UTC offset at one-second resolution; `report` uses them
   to find stale results.
@@ -146,9 +150,10 @@ exit 3, so one run lists everything to fix.
   Catalog lookups such as `to_regclass` are not frozen by either level. No transaction stays open while Cube
   answers, and no snapshot is exported to another session: Cube's sessions, the stages, and the SQL reads
   before and after a Cube query share no snapshot, so a run relies on stable data or on the
-  `source.data_revision_sql_file` contract (section 8). `build` reads the source tables inside its write
-  transactions (it counts the shape views and copies the edges into temporary tables there) and relies on the
-  check role's privileges; it writes only to the output schema and to temporary tables. Each build transaction
+  `source.data_revision_sql_file` contract (section 8). Since 0.67.0 each data stage compares the source data at its
+  start and its end and says when it changed (section 8, "What a result belongs to"). `build` reads the source tables
+  inside its write transactions (it counts the shape views and copies the edges into temporary tables there) and
+  relies on the check role's privileges; it writes only to the output schema and to temporary tables. Each build transaction
   first takes `pg_advisory_xact_lock(hashtext('semantic-crosscheck build <output_schema>'))`, so two builds of
   one output schema wait for each other. `demo` writes with the loader role under its own advisory lock, in one
   transaction with a 10-minute statement timeout. `data-rules` runs every gate, rule, lookup and export statement of
@@ -448,7 +453,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | verify | `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>` | never pass | `not_run` (`excluded_by_only`, `excluded_by_gold`): the part or gold query a narrowed run left out |
 | verify | `gold_lineage:deployed_relations` | optional PG17 check of declared base relation kinds and direct view-to-relation edges against one catalog snapshot | `fail` for a mismatch, `not_run` for incomplete coverage without a known mismatch; details contain counts only |
 | verify | `gold_evidence:<element>` | opt-in (`verify.gold_observation = "require"`), full-scope runs only, one per measure, hierarchy and `ontology.class_column` (`<element>` is `measures.<m>`, `hierarchies.<h>` or `ontology.class_column`): no facet of the element is a gap (each is compared with rows holding values by an authored gold query, detected by an authored V4 kill, or accepted by `verify.accepted_gaps`); the detail counts `facets`, `with_evidence`, `accepted`, `gaps` and names `operators_not_selected` | `fail` with the reason of the first gap that is not `gold_not_run` or `not_in_model` (`no_values`, `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`); `not_run` when every gap is `gold_not_run` or `not_in_model` (reason: the first of them), or the element has no facet in the model (`not_in_model`) |
-| report | `stage:<name>` | the stage (`doctor`, `demo`, `build`, `reason`, `cube`, `verify`) ran, is current and passed | its own status; `not_run` with `reason` `missing` (a required stage without a result) or `stale` |
+| report | `stage:<name>` | the stage (`doctor`, `demo`, `build`, `reason`, `cube`, `verify`) ran, is current and passed | its own status; `not_run` with `reason` `missing` (a required stage without a result) or `stale` (`after`, `why`; since 0.67.0 also `names`, when the database, the source data or a generated table, view or file is not the one the stage worked on) |
 | report | `assumptions:permitted` | opt-in (`--permitted-assumptions`): every active closed-enum trust assumption derived from structured stage receipts belongs to the caller's allowlist | `fail` (`disallowed`, `active`, `permitted`); omitted when `--permitted-assumptions` is not passed |
 | report | `epistemic:wiring` | opt-in (`--epistemic-audit`): no unknown unwired stage directory under `--out` and no check ID in a verdict-included stage missing from `evidence.RULES` | `fail` (`unwired_unknown`, `unclassified_check_ids`, `complete`); omitted when `--epistemic-audit` is not passed |
 | report | `contracts:lock` | since 0.52.0, opt-in (`--spec-lock FILE`): current `--config` and gold SQL declarations match the pinned specification lock | `fail` on lock integrity failure or declaration drift; `not_run` (`config_required`) when no configuration is loaded; omitted when `--spec-lock` is not passed |
@@ -1172,8 +1177,9 @@ output-schema views, as in `v_shape_<id>`; rule constants appear as literals in 
 
 ## 8. Report
 
-`report` reads the results of `doctor`, `demo`, `build`, `reason`, `cube` and `verify` in the output directory and
-never touches the database.
+`report` reads the results of `doctor`, `demo`, `build`, `reason`, `cube` and `verify` in the output directory. It
+writes nothing to the database. Since 0.67.0 it reads it, in one read-only transaction, when a result records its
+origin and the variable named by `source.dsn_env` is set ("What a result belongs to" below).
 
 - **Required stages** are `build`, `cube` and `verify`, plus `reason` when the configuration has an `[ontology]`
   or any `[[shapes]]`, plus `semantic_preflight` when `[semantic_preflight]` is configured, and (since 0.26.0)
@@ -1199,14 +1205,16 @@ never touches the database.
   line (data rules run in the separate data-rules stage; report does not read `data_rules/result.json`, so data-rule
   findings do not change its verdict). Required stages, inputs and staleness rules are unchanged, and a configuration
   without `[data_rules]` gets byte-identical reports apart from the engine fingerprint.
-- Each stage's status is recomputed from its checks (fail-closed; a hand-edited `status` can only make it
-  worse). A stage whose own status is `not_run` (a run narrowed with `--only`, `--gold` or `--hierarchy`) is
-  `stage:<name>` `not_run`.
+- Each stage's status is recomputed from its checks (fail-closed; an edited `status` alone can only make it
+  worse). The result files themselves are not signed: whoever can write to the output directory can write a passing
+  result with matching fingerprints, so a result folder that somebody sends is no evidence. A stage whose own status is
+  `not_run` (a run narrowed with `--only`, `--gold` or `--hierarchy`) is `stage:<name>` `not_run`.
 - The overall status (and exit 0) is `pass` only when every required stage ran, is current and passed.
 - `report.json` holds `status`, `generated_at`, `config` (file name), `required`, `missing_required`, `stages`
   (per stage: `status`, `counted_as`, `required`, `stale`, `counts`, `failing`, `not_proven`,
   `next_safe_action`, `started_at`, `finished_at`), `not_run`, `stale`, `not_proven`, `trusted_sql` and
-  `next_safe_action`. An unreadable `result.json` becomes a synthetic `result_file` error for that stage.
+  `next_safe_action`, and since 0.67.0 `origin` when a stage recorded one (how it was compared, in counts). An
+  unreadable `result.json` becomes a synthetic `result_file` error for that stage.
   `report.md` renders the same: a status table, missing or stale stages, the checks that did not pass, every
   not-proven line, every stage's next action and the trusted code (`sql_violation` shapes and gold SQL files).
 - **Evidence** (since 0.23.0, only when a verify result is among the results): `report.json` gains `evidence` (its
@@ -1217,6 +1225,64 @@ never touches the database.
   files) in every result, taken before the stage runs. `report` marks build, reason and cube stale when the
   configuration changed since they ran, and verify when the configuration or a gold file changed
   (`reason=stale`, `why=inputs_changed`); a result without a fingerprint cannot be shown to be current.
+
+### What a result belongs to
+
+Since 0.67.0 (`origin.py`). A saved pass says that the checks held, not where and when. `origin.begin` and
+`origin.finish` run around build, reason, cube and verify, next to the data revision and runtime probes, and store the
+result's `origin`:
+
+| Key | Content |
+|---|---|
+| `database_sha256`, `database_form` | SHA-256 over the system identifier of the server (`pg_control_system()`), the oid of the database and the output schema (`control`). Where the check role may not execute that function, or the service does not offer it: over the name and the oid of the database and the output schema (`catalog`) |
+| `source` | `mode` (`source.data_fingerprint`), `status` (`stable`, `changed`, `unavailable`), `reason`, `relations` with `rows` and `sha256` per relation, `changed` (names of the entries whose data changed while the stage ran); `names`, `unreadable` and `unexplained` only when they say something |
+| `generated` | `rows` and `sha256` of every closure table (`closure:<h>`), `sha256` of the definition of every generated view (`view:shape:<id>`, `view:rule:<id>`, `view:rules_subjects`). build records them when it ends, reason and verify when they start; cube has no such key |
+| `files` | `sha256` of the files in `build/` (build) and of `cube/model.json` and everything below `cube/model/` (cube when it ends, verify when it starts, which is what Cube serves); reason has no such key |
+
+- **Digest of a relation.** SHA-256 over the relation's name, the names and types of the columns that count, the number
+  of rows and `sum(hashtextextended(ROW(columns)::text, 0))`, read with fixed session settings. The order of the rows
+  does not matter, repeated rows do. It is salted with the identifiers of the database, so a guess about a small table
+  cannot be confirmed from a result file.
+- **Relations.** `entities.<name>` is the table or view of an entity. `shapes.<n>` is a relation that only an
+  `sql_violation` reads. `gold.<n>` (verify only) is a relation that only gold SQL reads, or further columns of an
+  entity that only gold SQL names; the other stages do not depend on them. Numbered entries list the shapes or gold
+  queries in `names`. They come from `EXPLAIN (GENERIC_PLAN, VERBOSE, FORMAT JSON)`, which shows tables, and from the
+  names in the text, which show views. A view is read as a view, so a new definition that gives other rows is seen.
+- **Columns.** Of an entity: those the configuration names and those whose name occurs as a word in an `sql_violation`,
+  for verify also in gold SQL; every column when such a text reads columns it does not name (`*` other than `count(*)`
+  and multiplication, `NATURAL JOIN`, a whole row). Of the other relations: every readable column. Tables and columns
+  that only SQL texts name and the check role may not read are counted in a NOT PROVEN line.
+- **One reading** is one short connection with one `READ ONLY REPEATABLE READ` transaction under
+  `source.statement_timeout_ms`. A stage makes one before it opens its own connection and one after it closed it.
+- **A stage's status never changes** because of its origin. When the source data changed while it ran, it says so in a
+  NOT PROVEN line, and if it failed, its next step starts with that: the comparison may have seen two states.
+
+`report` reads the same values again. A stage whose inputs, Cube runtime, data revision and runtime evidence still match
+is judged by the first difference, in this order:
+
+| `after` | `why` | When |
+|---|---|---|
+| `database` | `database_unreachable` | the DSN variable is set, but no connection is possible |
+| `database` | `database_changed` | another `database_sha256` |
+| `generated files` | `generated_files_changed` | a file that the stage wrote or served differs, is missing or was added |
+| `generated tables` | `generated_tables_changed` | a closure table or generated view differs from the one the stage recorded (build, reason, verify) |
+| `source data` | `data_changed` | a digest differs, or the data changed while the stage ran |
+| any | `data_unverified` | a value could not be read then or now, or a passing result does not record it |
+
+Such a stage is stale (`reason=stale`, with `names`), and the stages after it follow as `stale_dependency`. With
+`source.data_fingerprint = "disclose"` the last two rows, as far as they are about source data, give NOT PROVEN lines
+instead; with `"off"` the source data is not read. The database, the generated tables, views and files are compared in
+every mode. When the DSN variable is not set, the database is not contacted: the files are compared, the stages are
+compared with the one that finished last, and a NOT PROVEN line says that later changes are not seen. Results of an
+earlier version have no `origin`; their engine fingerprint makes them stale. When no result has one, `report` says that
+nothing was compared with the database. `report --permitted-assumptions` knows two codes for this:
+`database_not_contacted` and `source_data_not_compared`.
+
+Not seen: a change that was undone between two readings, tables that are read only inside a function, and another
+database behind `cube.dsn_env`. A view with `now()` or `random()` in a column that counts differs at every reading. A
+grant or revoke of `pg_control_system()` between two stages looks like another database. A physical copy of the server
+(a standby, a restored base backup) has the identity of the original; its data and generated tables are compared all
+the same.
 
 ### Evidence kinds
 
@@ -1532,7 +1598,8 @@ Optional `source.data_revision_sql_file` supplies a trusted, read-only single-te
 The operator must advance a never-reused revision atomically with every relevant source change.
 Start/end probes bind build/reason/cube/verify evidence to the hashed revision; if Cube uses a different
 DSN, probes on both endpoints must agree. The report checks current bindings only when the probe is
-configured; otherwise revision checking remains database-free and explicitly lists data freshness as unbound.
+configured; otherwise it lists the data revision as unbound. The comparison of the content ("What a result belongs to")
+does not replace a revision: it sees the data at the start and the end of a stage, not in between.
 Missing or different bindings and changed engine/probe inputs invalidate evidence. A revision contract
 does not provide a shared MVCC snapshot, and cannot detect omitted or reused revisions. SQL probes
 and reference queries remain trusted code, not a security boundary. The engine digest covers plugin

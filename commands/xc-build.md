@@ -53,6 +53,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   for review), `.sxc/build/shapes.ttl` (SHACL shapes generated from the configuration) and, while a shape
   has `fk_ddl = "review_only"`, `.sxc/build/fk_review.sql` (foreign keys written for a person to review,
   never executed). `--out DIR` changes the directory; `--quiet` prints only the summary line.
+- Since v0.67.0 the result also records the database, the source data and the generated tables, views and files
+  (`origin`). `report` compares them with the current state, so a later change of the data or a hand edit of a
+  generated table, view or file is no pass: see [/xc-report](xc-report.md), "Failures".
 - Codex: replace `${CLAUDE_PLUGIN_ROOT}` as described in
   [references/codex.md](../skills/semantic-crosscheck/references/codex.md).
 

@@ -32,6 +32,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" cube --
   coarse category (`SXC_CUBE_ERROR`, `SXC_ERROR`; model compile errors keep their text); request logs and console output
   of the Cube packages are dropped because they contain values. Cube is stopped when the stage ends.
 - `--out DIR` changes the output directory; `--quiet` prints only the summary line.
+- Since v0.67.0 the result also records the database, the source data and a digest of every generated model file
+  (`origin`). `report` compares them with the current state, so an edited file in `cube/model/` is no pass: see
+  [/xc-report](xc-report.md), "Failures".
 - Codex: replace `${CLAUDE_PLUGIN_ROOT}` as described in
   [references/codex.md](../skills/semantic-crosscheck/references/codex.md).
 

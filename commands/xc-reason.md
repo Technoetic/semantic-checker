@@ -34,6 +34,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" reason 
   compares the shapes; report the OWL checks as not run, not as passed.
 - Database reads are read-only transactions. Results go to `.sxc/reason/result.json` next to the
   configuration (or under `--out DIR`); `--quiet` prints only the summary line.
+- Since v0.67.0 the result also records the database, the source data and the generated tables and views it read
+  (`origin`), and `report` compares them with the current state: see [/xc-report](xc-report.md), "Failures".
 - Codex: replace `${CLAUDE_PLUGIN_ROOT}` as described in
   [references/codex.md](../skills/semantic-crosscheck/references/codex.md).
 
