@@ -7,6 +7,7 @@ The class values: SQL counts what the rows say about them (owl.ClassCounts), so 
 one that HermiT cannot see still fails, and a value without a row is listed as not proven.
 The checks themselves: stage_reason.expected_checks and owl.missing_axioms read what a run must hold off the
 configuration, so a check or a rule the code drops is an error and never a shorter pass.
+The comparisons of OWL with SQL: the smallest difference on either side fails, also when both sides count the same.
 
 Unit tests need no database; those marked with HAVE_OWL need owlready2 and Java (SXC_JAVA or java on PATH), the stage
 runs on the demo rows SXC_TEST_ADMIN_DSN as well (pgfixture).
@@ -842,6 +843,54 @@ class MissingAxiomTest(unittest.TestCase):
         """Without the lookup HermiT finds the contradictory rows consistent."""
         with self.forgetful("raw"), mock.patch.object(owl, "missing_axioms", return_value=[]):
             self.assertTrue(owl.reason(self.cfg, self.graph, JAVA).consistent)
+
+
+# ---- the comparisons of OWL with SQL ------------------------------------------------------------------------------------
+class SetComparisonTest(unittest.TestCase):
+    """v5:closure and v5:defined with one pair or one member of difference; every other check of the run stays pass."""
+
+    MEMBERS = {"P", "A"}
+
+    def v5(self, closure=(), sql_pairs=(), members=(), sql_members=()):
+        """The V5 checks when OWL and SQL answer the same except for the pairs and the members of Composite given."""
+        cfg, res = demo_config(), Result("reason")
+        same = {d.name: set(self.MEMBERS) for d in cfg.ontology.defined}
+        r = owl.Reasoned(True, 5, 5, 0, 3, 7, closure=set(closure or CLOSURE), outside=dict.fromkeys(same, 0),
+                         members={**same, "Composite": set(members or self.MEMBERS)})
+        sql = {**same, "Composite": set(sql_members or self.MEMBERS)}
+        with mock.patch.object(stage_reason, "_closure_reason", return_value=""), \
+                mock.patch.object(owl, "read", return_value=(owl.Graph(NODES, EDGES, class_counts()), set(sql_pairs or CLOSURE), sql)), \
+                mock.patch.object(owl, "reason", return_value=r):
+            stage_reason._owl(None, cfg, {}, "java", res)
+        return {c.id: c for c in res.checks}
+
+    def assert_only(self, checks, check_id, owl_only, sql_only):
+        self.assertEqual({cid for cid, c in checks.items() if c.status != "pass"}, {check_id})
+        c = checks[check_id]
+        self.assertEqual((c.status, c.detail["owl_only"], c.detail["sql_only"]), ("fail", owl_only, sql_only))
+
+    def test_equal_sets_pass(self):
+        checks = self.v5()
+        self.assertEqual({c.status for c in checks.values()}, {"pass"})
+        self.assertEqual(len(checks), 6)
+
+    def test_one_closure_pair_of_difference_fails(self):
+        cid = "v5:closure:has_component"
+        turned = CLOSURE - {("P", "R")} | {("R", "P")}
+        self.assertEqual(len(turned), len(CLOSURE))
+        for name, sides, owl_only, sql_only in (
+                ("one pair turned around in OWL", {"closure": turned}, 1, 1), ("in SQL", {"sql_pairs": turned}, 1, 1),
+                ("one pair only in OWL", {"closure": CLOSURE | {("S", "R")}}, 1, 0), ("only in SQL", {"sql_pairs": CLOSURE | {("S", "R")}}, 0, 1)):
+            with self.subTest(name):
+                self.assert_only(self.v5(**sides), cid, owl_only, sql_only)
+
+    def test_one_class_member_of_difference_fails(self):
+        cid = "v5:defined:Composite"
+        for name, sides, owl_only, sql_only in (
+                ("one member only in OWL", {"members": {"P", "A", "C"}}, 1, 0), ("only in SQL", {"sql_members": {"P", "A", "C"}}, 0, 1),
+                ("another member, the same count", {"members": {"P", "C"}}, 1, 1)):
+            with self.subTest(name):
+                self.assert_only(self.v5(**sides), cid, owl_only, sql_only)
 
 
 # ---- the address of the ontology ---------------------------------------------------------------------------------------
