@@ -1,39 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="640" height="528" viewBox="0 0 640 528" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="436" viewBox="0 0 640 436" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
 <!-- md-viz bar dark -->
 <title>정상 데모 96건: 생성 계층 26건, 직접 작성 17건</title>
-<desc>정상 데모 96건: 생성 계층 26건, 직접 작성 17건. 근거 종류별 통과 검사 수 (전체 96건): authored·recomputed만 생성 계층 밖 독립 근거. V4 변이 14건의 검출 출처 (9개 연산자): gold 질의가 변화를 잡은 것은 authored뿐. 근거 종류별 통과 검사 수 (전체 96건), structural (환경·형식): 40건; 근거 종류별 통과 검사 수 (전체 96건), generated (생성 계층 간): 26건; 근거 종류별 통과 검사 수 (전체 96건), authored (gold SQL): 17건; 근거 종류별 통과 검사 수 (전체 96건), mutation (V4 변이): 12건; 근거 종류별 통과 검사 수 (전체 96건), recomputed (폐포 검산): 1건; V4 변이 14건의 검출 출처 (9개 연산자), authored 검출: 9건; V4 변이 14건의 검출 출처 (9개 연산자), generated_only: 3건; V4 변이 14건의 검출 출처 (9개 연산자), 동등 변이 (미구분): 2건</desc>
-<rect x="0.75" y="0.75" width="638.5" height="526.5" rx="12" fill="#0d1117"/>
-<text x="20" y="39.52" font-size="24" fill="#f0f6fc" font-weight="600">정상 데모 96건: 생성 계층 26건, 직접 작성 17건</text>
-<text x="20" y="79.6" font-size="20" fill="#f0f6fc" font-weight="600">근거 종류별 통과 검사 수 (전체 96건)</text>
-<text x="20" y="103.64" font-size="18" fill="#9198a1">authored·recomputed만 생성 계층 밖 독립 근거</text>
-<text x="252.54" y="135" font-size="20" fill="#f0f6fc" text-anchor="end">structural (환경·형식)</text>
-<path data-from="266.54" data-to="565.07" d="M266.54 118H561.07Q565.07 118 565.07 122V134Q565.07 138 561.07 138H266.54Z" fill="#767e89"/>
-<text x="573.07" y="135" font-size="20" fill="#f0f6fc" font-weight="600">40건</text>
-<text x="252.54" y="172" font-size="20" fill="#f0f6fc" text-anchor="end">generated (생성 계층 간)</text>
-<path data-from="266.54" data-to="460.59" d="M266.54 155H456.59Q460.59 155 460.59 159V171Q460.59 175 456.59 175H266.54Z" fill="#767e89"/>
-<text x="468.59" y="172" font-size="20" fill="#f0f6fc" font-weight="600">26건</text>
-<text x="252.54" y="209" font-size="20" fill="#f0f6fc" text-anchor="end">authored (gold SQL)</text>
-<path data-from="266.54" data-to="393.42" d="M266.54 192H389.42Q393.42 192 393.42 196V208Q393.42 212 389.42 212H266.54Z" fill="#4493f8"/>
-<text x="401.42" y="209" font-size="20" fill="#f0f6fc" font-weight="600">17건</text>
-<text x="252.54" y="246" font-size="20" fill="#f0f6fc" text-anchor="end">mutation (V4 변이)</text>
-<path data-from="266.54" data-to="356.1" d="M266.54 229H352.1Q356.1 229 356.1 233V245Q356.1 249 352.1 249H266.54Z" fill="#767e89"/>
-<text x="364.1" y="246" font-size="20" fill="#f0f6fc" font-weight="600">12건</text>
-<text x="252.54" y="283" font-size="20" fill="#f0f6fc" text-anchor="end">recomputed (폐포 검산)</text>
-<path data-from="266.54" data-to="274.01" d="M266.54 266H270.28Q274.01 266 274.01 269.73V282.27Q274.01 286 270.28 286H266.54Z" fill="#4493f8"/>
-<text x="282.01" y="283" font-size="20" fill="#f0f6fc" font-weight="600">1건</text>
-<line x1="266.54" y1="114" x2="266.54" y2="294" stroke="#767e89" stroke-width="1.5"/>
-<line x1="20" y1="305" x2="620" y2="305" stroke="#3d444d" stroke-width="1"/>
-<text x="20" y="338.6" font-size="20" fill="#f0f6fc" font-weight="600">V4 변이 14건의 검출 출처 (9개 연산자)</text>
-<text x="20" y="362.64" font-size="18" fill="#9198a1">gold 질의가 변화를 잡은 것은 authored뿐</text>
-<text x="252.54" y="394" font-size="20" fill="#f0f6fc" text-anchor="end">authored 검출</text>
-<path data-from="266.54" data-to="565.07" d="M266.54 377H561.07Q565.07 377 565.07 381V393Q565.07 397 561.07 397H266.54Z" fill="#4493f8"/>
-<text x="573.07" y="394" font-size="20" fill="#f0f6fc" font-weight="600">9건</text>
-<text x="252.54" y="431" font-size="20" fill="#f0f6fc" text-anchor="end">generated_only</text>
-<path data-from="266.54" data-to="366.05" d="M266.54 414H362.05Q366.05 414 366.05 418V430Q366.05 434 362.05 434H266.54Z" fill="#767e89"/>
-<text x="374.05" y="431" font-size="20" fill="#f0f6fc" font-weight="600">3건</text>
-<text x="252.54" y="468" font-size="20" fill="#f0f6fc" text-anchor="end">동등 변이 (미구분)</text>
-<path data-from="266.54" data-to="332.88" d="M266.54 451H328.88Q332.88 451 332.88 455V467Q332.88 471 328.88 471H266.54Z" fill="#767e89"/>
-<text x="340.88" y="468" font-size="20" fill="#f0f6fc" font-weight="600">2건</text>
-<line x1="266.54" y1="373" x2="266.54" y2="479" stroke="#767e89" stroke-width="1.5"/>
-<text x="20" y="507.64" font-size="18" fill="#9198a1">출처: demo/crosscheck.toml clean report EVIDENCE (CI 대조)</text>
+<desc>정상 데모 96건: 생성 계층 26건, 직접 작성 17건. 근거 종류별 통과 96건 (파랑: 독립 근거), structural (환경·형식): 40건; 근거 종류별 통과 96건 (파랑: 독립 근거), generated (생성 계층 간): 26건; 근거 종류별 통과 96건 (파랑: 독립 근거), authored (gold SQL): 17건; 근거 종류별 통과 96건 (파랑: 독립 근거), mutation (V4 변이): 12건; 근거 종류별 통과 96건 (파랑: 독립 근거), recomputed (폐포 검산): 1건; V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출), authored 검출: 9건; V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출), generated_only: 3건; V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출), 동등 변이 (미구분): 2건</desc>
+<rect x="0.75" y="0.75" width="638.5" height="434.5" rx="12" fill="#0d1117"/>
+<text x="20" y="35.6" font-size="20" fill="#f0f6fc" font-weight="600">근거 종류별 통과 96건 (파랑: 독립 근거)</text>
+<text x="252.54" y="67" font-size="20" fill="#f0f6fc" text-anchor="end">structural (환경·형식)</text>
+<path data-from="266.54" data-to="565.07" d="M266.54 50H561.07Q565.07 50 565.07 54V66Q565.07 70 561.07 70H266.54Z" fill="#767e89"/>
+<text x="573.07" y="67" font-size="20" fill="#f0f6fc" font-weight="600">40건</text>
+<text x="252.54" y="104" font-size="20" fill="#f0f6fc" text-anchor="end">generated (생성 계층 간)</text>
+<path data-from="266.54" data-to="460.59" d="M266.54 87H456.59Q460.59 87 460.59 91V103Q460.59 107 456.59 107H266.54Z" fill="#767e89"/>
+<text x="468.59" y="104" font-size="20" fill="#f0f6fc" font-weight="600">26건</text>
+<text x="252.54" y="141" font-size="20" fill="#f0f6fc" text-anchor="end">authored (gold SQL)</text>
+<path data-from="266.54" data-to="393.42" d="M266.54 124H389.42Q393.42 124 393.42 128V140Q393.42 144 389.42 144H266.54Z" fill="#4493f8"/>
+<text x="401.42" y="141" font-size="20" fill="#f0f6fc" font-weight="600">17건</text>
+<text x="252.54" y="178" font-size="20" fill="#f0f6fc" text-anchor="end">mutation (V4 변이)</text>
+<path data-from="266.54" data-to="356.1" d="M266.54 161H352.1Q356.1 161 356.1 165V177Q356.1 181 352.1 181H266.54Z" fill="#767e89"/>
+<text x="364.1" y="178" font-size="20" fill="#f0f6fc" font-weight="600">12건</text>
+<text x="252.54" y="215" font-size="20" fill="#f0f6fc" text-anchor="end">recomputed (폐포 검산)</text>
+<path data-from="266.54" data-to="274.01" d="M266.54 198H270.28Q274.01 198 274.01 201.73V214.27Q274.01 218 270.28 218H266.54Z" fill="#4493f8"/>
+<text x="282.01" y="215" font-size="20" fill="#f0f6fc" font-weight="600">1건</text>
+<line x1="266.54" y1="46" x2="266.54" y2="226" stroke="#767e89" stroke-width="1.5"/>
+<line x1="20" y1="237" x2="620" y2="237" stroke="#3d444d" stroke-width="1"/>
+<text x="20" y="270.6" font-size="20" fill="#f0f6fc" font-weight="600">V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출)</text>
+<text x="252.54" y="302" font-size="20" fill="#f0f6fc" text-anchor="end">authored 검출</text>
+<path data-from="266.54" data-to="565.07" d="M266.54 285H561.07Q565.07 285 565.07 289V301Q565.07 305 561.07 305H266.54Z" fill="#4493f8"/>
+<text x="573.07" y="302" font-size="20" fill="#f0f6fc" font-weight="600">9건</text>
+<text x="252.54" y="339" font-size="20" fill="#f0f6fc" text-anchor="end">generated_only</text>
+<path data-from="266.54" data-to="366.05" d="M266.54 322H362.05Q366.05 322 366.05 326V338Q366.05 342 362.05 342H266.54Z" fill="#767e89"/>
+<text x="374.05" y="339" font-size="20" fill="#f0f6fc" font-weight="600">3건</text>
+<text x="252.54" y="376" font-size="20" fill="#f0f6fc" text-anchor="end">동등 변이 (미구분)</text>
+<path data-from="266.54" data-to="332.88" d="M266.54 359H328.88Q332.88 359 332.88 363V375Q332.88 379 328.88 379H266.54Z" fill="#767e89"/>
+<text x="340.88" y="376" font-size="20" fill="#f0f6fc" font-weight="600">2건</text>
+<line x1="266.54" y1="281" x2="266.54" y2="387" stroke="#767e89" stroke-width="1.5"/>
+<text x="20" y="415.64" font-size="18" fill="#9198a1">출처: demo/crosscheck.toml clean report EVIDENCE (CI 대조)</text>
 </svg>

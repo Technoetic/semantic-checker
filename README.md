@@ -13,7 +13,7 @@ PostgreSQL 17 이상의 부모·자식 계층 데이터(예: BOM)에 대한 SQL 
 <!-- md-viz:start:hero -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/semantic-crosscheck-hero-dark.svg">
-  <img src="docs/images/semantic-crosscheck-hero.svg" width="640" alt="semantic-crosscheck가 dirty BOM 데모 4건의 오류와 변형을 4계층으로 교차 검증해 report로 판정하는 예시. sxc_demo dirty 입력 4건을 네 계층으로 교차 검증한 실제 결과. 없는 부품 2건과 순환 1건은 SQL과 SHACL 모두 위반 2건으로 일치하고 폐포를 거부하며 FAIL, 음수 재고 2건은 warning 2건을 보고하고 PASS, 원자재 하위 부품 1건은 OWL HermiT 일관성 실패로 FAIL과 V5 not_run, 위치 공백과 대소문자 변형 3건은 Cube와 gold SQL이 정규화 일치로 PASS하고 V4 변이를 검출한다. 최종 report는 FAIL exit 1이다">
+  <img src="docs/images/semantic-crosscheck-hero.svg" width="640" alt="semantic-crosscheck가 dirty BOM 데모 4건의 오류와 변형을 4계층으로 교차 검증해 report로 판정하는 예시. sxc_demo dirty 입력 4건을 네 계층으로 교차 검증한 실제 결과. 없는 부품 2건과 순환 1건은 SQL shape와 폐포 검사가 FAIL이고 pySHACL은 위반 2건으로 일치(PASS), 음수 재고 2건은 warning 2건을 보고하고 SQL·SHACL 모두 PASS, 원자재 하위 부품 1건은 OWL HermiT 일관성 실패로 FAIL과 V5 not_run, 위치 공백과 대소문자 변형 3건은 Cube와 gold SQL이 정규화 일치로 PASS하고 V4 변이를 검출한다. 최종 report는 FAIL exit 1이다">
 </picture>
 <!-- md-viz:end:hero -->
 
@@ -181,7 +181,7 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 <!-- md-viz:start:layers -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/crosscheck-layers-dark.svg">
-  <img src="docs/images/crosscheck-layers.svg" width="640" alt="설정 하나로 네 계층을 만들고 gold SQL과 교차 검증. crosscheck.toml, 원본 DB, gold SQL → 생성·대조하는 네 계층: PG 17+, SHACL, OWL, Cube → report">
+  <img src="docs/images/crosscheck-layers.svg" width="640" alt="설정 하나로 네 계층을 만들고 gold SQL과 교차 검증. 원본 DB, crosscheck.toml, gold SQL → 생성·대조하는 네 계층: PG 17+, SHACL, OWL, Cube → report">
 </picture>
 <!-- md-viz:end:layers -->
 
@@ -200,21 +200,21 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 <!-- md-viz:start:evidence -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/clean-demo-evidence-dark.svg">
-  <img src="docs/images/clean-demo-evidence.svg" width="640" alt="정상 데모 96건: 생성 계층 26건, 직접 작성 17건. 근거 종류별 통과 검사 수 (전체 96건): authored·recomputed만 생성 계층 밖 독립 근거. V4 변이 14건의 검출 출처 (9개 연산자): gold 질의가 변화를 잡은 것은 authored뿐. 근거 종류별 통과 검사 수 (전체 96건), structural (환경·형식): 40건; 근거 종류별 통과 검사 수 (전체 96건), generated (생성 계층 간): 26건; 근거 종류별 통과 검사 수 (전체 96건), authored (gold SQL): 17건; 근거 종류별 통과 검사 수 (전체 96건), mutation (V4 변이): 12건; 근거 종류별 통과 검사 수 (전체 96건), recomputed (폐포 검산): 1건; …">
+  <img src="docs/images/clean-demo-evidence.svg" width="640" alt="정상 데모 96건: 생성 계층 26건, 직접 작성 17건. 근거 종류별 통과 96건 (파랑: 독립 근거), structural (환경·형식): 40건; 근거 종류별 통과 96건 (파랑: 독립 근거), generated (생성 계층 간): 26건; 근거 종류별 통과 96건 (파랑: 독립 근거), authored (gold SQL): 17건; 근거 종류별 통과 96건 (파랑: 독립 근거), mutation (V4 변이): 12건; 근거 종류별 통과 96건 (파랑: 독립 근거), recomputed (폐포 검산): 1건; …">
 </picture>
 
 <details><summary>정상 데모 근거 수치 전체</summary>
 
 | 항목 | 정상 데모 96건: 생성 계층 26건, 직접 작성 17건 |
 |:--|--:|
-| 근거 종류별 통과 검사 수 (전체 96건), structural (환경·형식) | 40건 |
-| 근거 종류별 통과 검사 수 (전체 96건), generated (생성 계층 간) | 26건 |
-| 근거 종류별 통과 검사 수 (전체 96건), authored (gold SQL) | 17건 |
-| 근거 종류별 통과 검사 수 (전체 96건), mutation (V4 변이) | 12건 |
-| 근거 종류별 통과 검사 수 (전체 96건), recomputed (폐포 검산) | 1건 |
-| V4 변이 14건의 검출 출처 (9개 연산자), authored 검출 | 9건 |
-| V4 변이 14건의 검출 출처 (9개 연산자), generated\_only | 3건 |
-| V4 변이 14건의 검출 출처 (9개 연산자), 동등 변이 (미구분) | 2건 |
+| 근거 종류별 통과 96건 (파랑: 독립 근거), structural (환경·형식) | 40건 |
+| 근거 종류별 통과 96건 (파랑: 독립 근거), generated (생성 계층 간) | 26건 |
+| 근거 종류별 통과 96건 (파랑: 독립 근거), authored (gold SQL) | 17건 |
+| 근거 종류별 통과 96건 (파랑: 독립 근거), mutation (V4 변이) | 12건 |
+| 근거 종류별 통과 96건 (파랑: 독립 근거), recomputed (폐포 검산) | 1건 |
+| V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출), authored 검출 | 9건 |
+| V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출), generated\_only | 3건 |
+| V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출), 동등 변이 (미구분) | 2건 |
 
 </details>
 <!-- md-viz:end:evidence -->
@@ -470,18 +470,20 @@ python skills/semantic-crosscheck/scripts/sxc.py counterexample --mutation-opera
 ```mermaid
 sequenceDiagram
     participant CLI as CLI (sxc)
-    participant L as sxc_loader
     participant PG as PostgreSQL 17
-    participant C as sxc_check + Cube
-    CLI->>L: demo 적재 요청
-    L->>PG: sxc_demo 테이블 적재 (loader 전용)
-    CLI->>C: doctor 권한 확인
-    C->>PG: SELECT 전용 및 쓰기 불가 확인
-    CLI->>C: build 실행
-    C->>PG: sxc_demo 읽기, sxc_out에만 뷰·폐포 생성
-    CLI->>C: cube 및 verify 실행 (127.0.0.1)
-    C->>PG: default_transaction_read_only=on 조회
-    C-->>CLI: 검사 ID·건수·SQLSTATE만 반환 (행 값 미출력)
+    participant Cube as Cube (127.0.0.1)
+    participant Out as 결과 파일·콘솔
+    CLI->>PG: demo (sxc_loader) sxc_demo 적재
+    CLI->>PG: doctor (sxc_check) READ ONLY 권한·소유권 확인
+    CLI->>PG: build (sxc_check) 원본 읽기, sxc_out에만 뷰·폐포 생성
+    CLI->>PG: reason·cube·verify (sxc_check) READ ONLY 조회
+    PG-->>CLI: 조회 행·카탈로그 반환
+    CLI->>Cube: cube(/meta)·verify(/load) 요청 (127.0.0.1, JWT·프록시 미사용)
+    Cube->>PG: sxc_check 조회 (default_transaction_read_only=on)
+    PG-->>Cube: 조회 행 반환
+    Cube-->>CLI: /meta 메타·/load 조회 행 JSON 반환
+    Note over CLI: 출력 최소화 경계 (행 값은 결과·콘솔에 미기록)
+    CLI->>Out: result.json·report.md·콘솔 (검사 ID·건수·SQLSTATE만 출력)
 ```
 
 | 경계 | 적용 방식 |
@@ -564,7 +566,7 @@ Cube의 기본 오류 로그에는 오류 클래스·코드·대략적인 범주
 **PASS는 이 데이터에서 수행한 검사들이 불일치를 찾지 못했다는 뜻입니다.** 모든 업무 규칙의 정확성이나 일반적인 모델의 무결성을 보증하지 않습니다.
 
 <details>
-<summary>증명하지 못한 범위 13개 항목 상세 보기</summary>
+<summary>증명하지 못한 범위 14개 항목 상세 보기</summary>
 
 | 증명하지 못한 범위 | 이유 |
 |---|---|
