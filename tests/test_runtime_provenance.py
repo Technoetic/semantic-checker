@@ -9,6 +9,7 @@ import itertools
 import json
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -407,6 +408,14 @@ class RuntimeTests(unittest.TestCase):
                     with self.assertRaises(runtime.RuntimeEvidenceError) as raised:
                         runtime._capture_version(['safe-node', '--version'])
                     self.assertEqual(raised.exception.reason, 'version_probe_failed')
+
+    def test_config_md_names_the_shipped_limit(self):
+        # Two sentences in different sections name it, and both have to follow the constant.
+        self.need_runtime()
+        guide = Path(__file__).resolve().parents[1] / 'skills/semantic-crosscheck/references/config.md'
+        sentences = re.split(r'(?<=\.)\s+', guide.read_text(encoding='utf-8'))
+        named = [s for s in sentences if re.search(r'\bprobe\b.* \d+ seconds', s, re.S)]
+        self.assertEqual({re.search(r'(\d+) seconds', s)[1] for s in named}, {str(SHIPPED_LIMIT)}, named)
 
     def test_actual_inherited_pipe_grandchild_cannot_extend_probe_deadline(self):
         self.need_runtime()
