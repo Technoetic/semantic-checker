@@ -122,6 +122,7 @@ One table per entity. `<name>` is an identifier and becomes the entity's Cube na
 |---|---|---|---|
 | `table` | string | required | `"schema.table"`; the schema must be listed in `source.schemas`. |
 | `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. |
+| `allow_empty` | boolean | `False` | Since 0.67.0. By default `build` is `not_run` (`source:rows`, reason `empty_source`, exit 1) while the table holds no row, because every check over an empty table passes without comparing anything. `true` accepts an empty table and leaves a not_proven line in its place; it changes nothing while the table has rows. The measures over an accepted table hold no value either, so `verify` names them in `gold_values` until they are listed in `verify.accepted_gaps`. Any other type is exit 2. |
 
 ## `[hierarchies.<name>]`
 

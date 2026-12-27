@@ -342,6 +342,8 @@ class World:
             return [["xc_check"]]
         if sql.startswith("SELECT has_schema_privilege"):
             return [[True, True]]
+        if sql.startswith("SELECT EXISTS (SELECT 1 FROM "):
+            return [[True]]                                               # build's source:rows: every relation has rows
         if self.spec is not None and sql == dsql.orphan_statement(self.cfg).text:
             return [list(r) for r in self.orphans]
         if sql == stage_build.SOURCE_SQL:

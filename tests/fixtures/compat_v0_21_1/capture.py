@@ -1,9 +1,11 @@
 """Compatibility goldens of v0.21.1 for a configuration without [data_rules] (demo/crosscheck.toml).
 
 The goldens next to this file were written by this script on v0.21.1, before any data-rules code existed.
-Only the two report.md and two report.json snapshots were updated in v0.29.0 for the first-page metric table:
+The two report.md and two report.json snapshots were updated in v0.29.0 for the first-page metric table. In v0.67.0
+build asks the relation of every entity for a row (source:rows): statements.sql, result.json, console.txt, the report
+files and checks.txt gained that check, while build.sql, shapes.ttl, fk_review.sql and static/ stayed as they were.
 
-    python -X utf8 tests/fixtures/compat_v0_21_1/capture.py --write     # write the goldens (done once, in P0)
+    python -X utf8 tests/fixtures/compat_v0_21_1/capture.py --write     # write the goldens, static/stages.txt excepted
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py             # compare the current code with them
 
 The comparison allows one difference by design, as tests/test_data_rules_compat.py does: static/stages.txt may gain
@@ -88,6 +90,8 @@ class RecordingConnection:
             return [[1]]
         if text.startswith("SELECT has_schema_privilege"):
             return [[True, True]]
+        if text.startswith("SELECT EXISTS (SELECT 1 FROM "):
+            return [[True]]                                # source:rows: every relation has rows
         if text.startswith("SELECT pg_advisory_xact_lock"):
             return [[None]]
         view = re.fullmatch(r'SELECT count\(\*\) FROM "sxc_out"\."v_shape_([a-z0-9_]+)"', text)
@@ -208,8 +212,11 @@ def collect() -> dict:
 
 
 def write(files: dict, folder: Path = HERE) -> None:
+    """Write the goldens. The stage list stays the one of v0.21.1: expected_difference compares with it."""
     for rel, text in files.items():
         path = folder / rel
+        if rel == STAGES and path.is_file():
+            continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text.encode("utf-8"))
 
@@ -238,7 +245,7 @@ def main(argv: list[str]) -> int:
     files = collect()
     if argv[1:] == ["--write"]:
         write(files)
-        print(f"wrote {len(files)} goldens")
+        print(f"wrote {len(files) - 1} goldens ({STAGES} stays as it is)")
         return 0
     if argv[1:]:
         print("usage: capture.py [--write]")

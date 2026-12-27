@@ -116,6 +116,7 @@ class Entity:
     name: str
     table: str
     key: list
+    allow_empty: bool = False      # true: build accepts a relation without a row (source:rows) and says so
 
 
 @dataclass
@@ -585,15 +586,17 @@ def _parse(text: str, p: Path) -> Config:
     for name, e in raw.get("entities", {}).items():
         ref = f"entities.{name}"
         ident.check(name)
-        _known_keys(e, ("table", "key"), ref)
+        _known_keys(e, ("table", "key", "allow_empty"), ref)
         if not e.get("key"):
             _err(ref, "key is required")
+        if type(e.get("allow_empty", False)) is not bool:
+            _err(f"{ref}.allow_empty", "must be true or false")
         schema, _t = ident.split(e["table"])
         if schema not in src.schemas:
             _err(ref, f"table schema {schema!r} is not listed in source.schemas")
         for k in e["key"]:
             ident.check(k)
-        entities[name] = Entity(name, e["table"], list(e["key"]))
+        entities[name] = Entity(name, e["table"], list(e["key"]), e.get("allow_empty", False))
 
     try:
         cube = Cube(**raw.get("cube", {}))

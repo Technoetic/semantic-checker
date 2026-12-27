@@ -25,7 +25,7 @@ Required stages: build, reason, cube, verify. The overall status passes only whe
 |---|---|---:|---:|---:|---:|---:|---|
 | doctor | not run (optional) | | | | | | |
 | demo | not run (optional) | | | | | | |
-| build | fail | 4 | 2 | 0 | 0 | 2 | <time> |
+| build | fail | 5 | 2 | 0 | 0 | 2 | <time> |
 | reason | not run (required) | | | | | | |
 | cube | not run (required) | | | | | | |
 | verify | not run (required) | | | | | | |

@@ -5,11 +5,13 @@ existed: the SQL of every shape view, shapes.ttl, fk_review.sql, report.TRUSTED_
 the inputs_fingerprint keys, and two offline `build` + `report` runs of demo/crosscheck.toml through sxc.main with a
 recording stand-in for the database (every statement build sends, build.sql, result.json, the console summaries,
 report.md and report.json, and the check lists). The v0.29.0 report.md / report.json snapshots include the
-metric table. Every golden must stay byte-identical to its baseline; capture.py normalises only
+metric table; since v0.67.0 the statements, results, console lines and reports include build's source:rows check (one
+read-only transaction with one EXISTS per entity). Every golden must stay byte-identical to its baseline; capture.py
+normalises only
 run times, the engine fingerprint (new modules change it by design) and output paths. The command-line stage list
 may gain data-rules and the explicitly optional measure-oracle/plan-compare/ontop/robot/rdfunit diagnostics and nothing else, here and
-in capture.py's check mode. With [data_rules] and views = false, build still sends exactly the v0.21.1
-statements and writes the same build.sql; report adds its one data-rules line only when [data_rules] is configured;
+in capture.py's check mode. With [data_rules] and views = false, build still sends exactly the statements it sends
+without the table and writes the same build.sql; report adds its one data-rules line only when [data_rules] is configured;
 expect's fixture configuration drops [data_rules]. No database is needed.
 """
 
@@ -114,7 +116,7 @@ class CompatibilityGoldenTest(unittest.TestCase):
 
 
 class DataRulesConfiguredTest(unittest.TestCase):
-    """The demo configuration with a [data_rules] table: views = false must leave build as it was in v0.21.1."""
+    """The demo configuration with a [data_rules] table: views = false must leave build as it is without the table."""
 
     @classmethod
     def setUpClass(cls):
@@ -130,7 +132,7 @@ class DataRulesConfiguredTest(unittest.TestCase):
                                newline="\n")
         self.out = self.dir / "out"
 
-    def test_build_with_views_false_sends_the_v0_21_1_statements(self):
+    def test_build_with_views_false_sends_the_statements_of_the_goldens(self):
         conn = self.capture.RecordingConnection(self.capture.SCENARIOS["pass"])
         with mock.patch.object(db, "connect", return_value=conn):
             code, console = self.capture._cli(["build", "--config", str(self.config), "--out", str(self.out)])
