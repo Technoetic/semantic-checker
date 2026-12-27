@@ -1,7 +1,7 @@
 """The check catalogue of docs/design.md against the code and the other documents.
 
-Why: agents read check ids in results and look them up in design.md, the README, SKILL.md and the command
-documents. An id the code emits but the catalogue does not list leaves the agent guessing; an id a document names
+Why: agents read check ids in results and look them up in design.md, the README, SKILL.md and the pages of the
+stages. An id the code emits but the catalogue does not list leaves the agent guessing; an id a document names
 but the code never emits sends it after a check that does not exist. This module derives check-id templates from
 the package source (f-strings become patterns: f"shape:{shape.id}" is shape:*) and requires:
 
@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pgfixture
 import sxc
+from test_docs_cli import stage_pages
 
 ROOT = pgfixture.ROOT
 DESIGN = ROOT / "docs" / "design.md"
@@ -30,13 +31,14 @@ STAGE_NAMES = {"any", *sxc.STAGES}
 ID_SHAPE = re.compile(r"[a-z*][a-z0-9_*]*(?::[^\s:`'\"(){}]+)+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 PLACEHOLDER = re.compile(r"<[^<>]*>")
+OWL_TERMS = {"owl:imports", "owl:Class"}          # names of the OWL vocabulary, not checks of the prefix `owl`
 
 
 def user_documents() -> list[Path]:
     skill = ROOT / "skills" / "semantic-crosscheck"
     return [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CHANGELOG.md", DESIGN,
             *sorted((ROOT / "docs" / "reference").glob("*.md")), *sorted((ROOT / "docs" / "releases").glob("v*.md")), skill / "SKILL.md", *sorted((skill / "references").glob("*.md")),
-            *sorted((ROOT / "commands").glob("*.md"))]
+            *stage_pages()]
 
 
 @lru_cache(maxsize=None)
@@ -191,7 +193,7 @@ def documented_tokens(path: Path) -> list[str]:
     known = prefixes()
     found = []
     for token in BACKTICKED.findall(path.read_text(encoding="utf-8")):
-        if "//" in token or "=" in token:
+        if "//" in token or "=" in token or token in OWL_TERMS:
             continue
         if ID_SHAPE.fullmatch(PLACEHOLDER.sub("x", token)) and token.split(":", 1)[0] in known:
             found.append(token)

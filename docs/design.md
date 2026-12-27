@@ -2048,8 +2048,8 @@ ODCS lint and disclosure of information loss are separate checks.
 
 The revisit diagnostic keeps raw regressions separate from changes in
 `counted_as`. `--fail-on-coverage-loss` gates on required stages only. It needs
-comparable reports. A stale optional stage is an exclusion. See the
-[command](../commands/xc-self-audit.md) for handling legacy reports.
+comparable reports. A stale optional stage is an exclusion. See
+[`self-audit`](stages/self-audit.md) for handling legacy reports.
 
 When either side contains duplicate canonical keys, `key_cardinality` counts
 `gold_only`, `cube_only`, `one_to_one`, `one_to_many`, `many_to_one` and

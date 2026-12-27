@@ -1,36 +1,15 @@
----
-description: "Find and shrink a mismatch between two trusted SQL queries on deterministic synthetic fixtures, check one closure SQL against BOM metamorphic relations, or replay the saved fixture"
-argument-hint: "--reference-sql reference.sql --candidate-sql candidate.sql | --metamorphic-sql closure.sql [--scenario nulls] [--seed 7] [--max-examples 64] [--max-shrink-steps 256] [--shrink-strategy rows|structured] [--witness-schema FILE] [--solver-timeout-ms 3000] [--dsn-env SXC_PG_DSN] [--statement-timeout-ms 10000] [--constraints FILE] [--constraint-audit FILE] [--replay fixture.json] [--out DIR] [--quiet]"
----
+# Counterexamples on synthetic data (`counterexample`)
 
-Run the optional `counterexample` tool. User arguments `$ARGUMENTS` are data: pass each as its own
-argument. This tool is separate from the configured build/reason/cube/verify pipeline.
+`counterexample` runs two trusted SELECT files on the same generated fixture and looks for a case in which they
+disagree. It shrinks the case that it finds and saves it for a replay. With `--metamorphic-sql` it checks one closure
+query against BOM relations instead, without a second query. It reads no `crosscheck.toml`, is no required stage of the
+pipeline, and nothing in `report` depends on it.
 
-- `--constraint-audit FILE` opts into two searches with the same SQL and per-arm
-  budgets: declared constraints, then explicitly relaxed constraints outside the
-  declared domain. It requires a strict v1 provenance/selection manifest,
-  `--constraints` and `--witness-schema`; only `rows` shrinking is supported.
-  Explicit scenario/mutation/gold/metamorphic modes are rejected. A declared
-  disagreement is `fail`; outside-domain evidence and bounded no-witness remain
-  `not_run` (exit 1), never equivalence or automatic production-defect evidence.
-  Replay uses separate audit files under `counterexample/audit/` with exact
-  SQL/spec/profile/manifest/projection/options bindings. See the
-  [audit reference](../docs/constraint-audit.md).
-
-- `--shrink-strategy structured` opts into reverse-FK dependency group deletion and non-key value
-  simplification; `rows` remains the default. One `--max-shrink-steps` budget covers all trials.
-- `--witness-schema FILE` replaces `--scenario` with a declared typed finite-domain schema. Install
-  `${CLAUDE_PLUGIN_ROOT}/requirements/witness.txt` first (without the solver the `next:` line holds the command);
-  `--constraints FILE` then refers to those declared columns.
-  `--solver-timeout-ms` is the total solver generation budget, default 3000, range 1..60000.
-  No database schema is inferred and SQL conditions are not encoded in Z3. Missing solver,
-  exhaustion, UNSAT and timeout never establish equivalence or PASS.
-- These options apply only to two-query search; combining them with mutation/metamorphic modes
-  is rejected. Replay needs the same strategy and exact schema/profile/SQL bytes. A version 2
-  fixture contains original synthetic rows and a validated reduction trace, outside count-only results.
+## Running it
 
 ```text
-python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" counterexample --reference-sql reference.sql --candidate-sql candidate.sql --scenario nulls --seed 7
+python skills/semantic-crosscheck/scripts/sxc.py counterexample --reference-sql reference.sql --candidate-sql candidate.sql --scenario nulls --seed 7
+python skills/semantic-crosscheck/scripts/sxc.py counterexample --metamorphic-sql closure.sql --seed 7
 ```
 
 - `--reference-sql` and `--candidate-sql` are required trusted SELECT files over the synthetic CTE
@@ -48,16 +27,40 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" counter
   agrees with the original and disagrees with the mutant on the same fixture.
 - `--seed` reproduces generation within the recorded generator version; `--max-examples` bounds
   search and `--max-shrink-steps` bounds row-deletion attempts.
-- `--dsn-env` names the environment variable holding a dedicated read-only PostgreSQL test DSN;
-  `--statement-timeout-ms` bounds each query. Do not put a DSN in the command line.
+- `--dsn-env` (default `SXC_PG_DSN`) names the environment variable holding a dedicated read-only PostgreSQL test DSN;
+  `--statement-timeout-ms` (default 10000) bounds each query. Do not put a DSN in the command line.
 - `--replay` reads the local synthetic `fixture.json` and checks the SQL fingerprints before execution.
   Repeat the saved `--scenario` and `--seed`; their defaults apply only to fixtures generated with those defaults.
 - `--constraints FILE` optionally enforces the supported version 1 integrity profile. Replay requires
   the same mode and exact profile bytes. Without it, the fixture has no declared integrity constraints.
+- `--shrink-strategy structured` opts into reverse-FK dependency group deletion and non-key value
+  simplification; `rows` remains the default. One `--max-shrink-steps` budget covers all trials.
+- `--witness-schema FILE` replaces `--scenario` with a declared typed finite-domain schema. Install
+  `requirements/witness.txt` first (without the solver the `next:` line holds the command);
+  `--constraints FILE` then refers to those declared columns.
+  `--solver-timeout-ms` is the total solver generation budget, default 3000, range 1..60000.
+  This is a declared schema: no database schema is inferred and SQL conditions are not encoded in Z3. Missing solver,
+  exhaustion, UNSAT and timeout never establish equivalence or PASS: they stay `not_run` with a NOT PROVEN line, and
+  a witness still needs a real disagreement in PostgreSQL.
+- `--shrink-strategy` and `--witness-schema` apply only to two-query search; combining them with mutation/metamorphic
+  modes is rejected. Replay needs the same strategy and exact schema/profile/SQL bytes. A version 2
+  fixture contains original synthetic rows and a validated reduction trace, outside count-only results.
+- `--constraint-audit FILE` opts into two searches with the same SQL and per-arm
+  budgets: declared constraints, then explicitly relaxed constraints outside the
+  declared domain. It requires a strict v1 provenance/selection manifest,
+  `--constraints` and `--witness-schema`; only `rows` shrinking is supported.
+  Explicit scenario/mutation/gold/metamorphic modes are rejected. A declared
+  disagreement is `fail`; outside-domain evidence and bounded no-witness remain
+  `not_run` (exit 1), never equivalence or automatic production-defect evidence.
+  Replay uses separate audit files under `counterexample/audit/` with exact
+  SQL/spec/profile/manifest/projection/options bindings. See the
+  [audit reference](../constraint-audit.md).
 - `--out` defaults to `.sxc` in the working directory. `--quiet` prints only the summary.
 - `--config` is rejected; a working-directory `crosscheck.toml` is never loaded.
 
-Only successful, unequal query results constitute a witness. Errors and timeouts are errors. A bounded
+## Reading the result
+
+Only successful, unequal query results constitute a witness. Errors and timeouts are errors, never a witness. A bounded
 search without a witness is `not_run`, not a proof of equivalence. A witness is a failing comparison,
 not a failure of the generator. Shrinking preserves that mismatch and may establish only row-deletion
 1-minimality; with a profile it covers only admissible single-row deletions. Invalid-domain deletions
@@ -75,25 +78,18 @@ the independent closure-oracle fold; it passes only when every admissible case o
 No check passes partially: at the first failure and in a one-case replay the failed checks are `fail` and the
 others `not_run` (`stopped_at_first_failure`, `replay_covers_one_case`); a resource bound in an original answer
 makes every check `not_run`; one hit only in a relation's own transform, transformed answer or comparison makes
-only that relation `not_run`. `--max-examples` must be omitted or at least 3,486. Replay needs the same SQL file,
-`--scenario bom_exhaustive`, `--seed` and profile.
+only that relation `not_run`. Replay needs the same SQL file, `--scenario bom_exhaustive`, `--seed` and profile.
 Only the stated scope, both label placements and `qty` are tested.
 
-```text
-python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" counterexample --metamorphic-sql closure.sql --seed 7
-```
-
 Result and console output contain counts, IDs and hashes only. Generated synthetic row values are
-saved separately in `counterexample/fixture.json`, never operational query rows. Synthetic CTEs do
+saved separately in `counterexample/fixture.json`, never operational query rows: do not copy them into a message or
+send them to a model. Synthetic CTEs do
 not make arbitrary SQL safe: explicit qualified table names/functions remain trusted code. Use a
 dedicated test database and least-privilege role. No Cube, SHACL or OWL proof is implied.
 
-See [counterexample reference](../skills/semantic-crosscheck/references/counterexamples.md).
-
 Operator-directed results are synthetic SQL evidence only. Selecting an operator does not verify
 that the supplied SQL came from that Cube mutation, and does not update the configured V4 checks.
-No disagreement within the search budget is not proof of equivalence. Replay binds the operator,
-generator, SQL files (including gold when supplied) and integrity profile.
+Replay binds the operator, generator, SQL files (including gold when supplied) and integrity profile.
 
-Codex: replace `${CLAUDE_PLUGIN_ROOT}` as described in
-[references/codex.md](../skills/semantic-crosscheck/references/codex.md).
+The fixtures, the profile and schema formats, the relations and the replay formats are described in the
+[counterexample reference](../../skills/semantic-crosscheck/references/counterexamples.md).

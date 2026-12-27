@@ -7,18 +7,22 @@ and starts separate actual Cube runtimes for the original and mutant models.
 An independently authored source SQL query is the gold: closure gold enumerates
 paths recursively, whereas the normal closure compiler aggregates by level.
 
+## Running it
+
 ```console
 python skills/semantic-crosscheck/scripts/sxc.py cube-replay --mutation-operator closure_path_count_one --allow-scratch-schema --out out
 ```
 
-Set `SXC_CUBE_REPLAY_DSN` to the dedicated test connection before running.
-`--dsn-env NAME` selects another explicitly supplied test variable. There is no
-fallback to the operational configuration or its connection. The normal pinned
-Cube adapter must already be installed and Node.js available. `--seed` defaults
-to 7; `--statement-timeout-ms` defaults to 10000 and accepts 1000–120000.
+Set `SXC_CUBE_REPLAY_DSN` to the dedicated test connection before running, never to an operational source or loader
+connection. `--dsn-env NAME` selects another explicitly supplied test variable. There is no
+fallback to the operational configuration or its connection, and `--config` is rejected. The normal pinned
+Cube adapter must already be installed (`cube-install`) and Node.js available. `--mutation-operator` is required and
+selects one of the nine operators below. `--seed` defaults
+to 7; `--statement-timeout-ms` defaults to 10000 and accepts 1000–120000. `--out DIR` defaults to `.sxc` in the working
+directory, and `--quiet` prints only the summary line.
 
 The explicit `--allow-scratch-schema` flag permits two random private schemas
-in that test database. It does not check whether a caller-selected database is
+in that test database; without it the stage refuses to write. It does not check whether a caller-selected database is
 safe. The check never creates roles, resets databases, writes existing schemas,
 or executes caller SQL. During comparison, share locks freeze only its own tiny
 committed fixture tables while Cube reads them from separate sessions. It checks
@@ -31,6 +35,8 @@ set, a database that cannot be used and a missing Cube adapter or Node.js end
 the stage with exit code 3 (environment missing) before anything is created; the
 message names the variable, never its value. A Cube process that does not start
 is a `not_run` check (exit code 1), so that the result keeps the cleanup check.
+
+## What is compared
 
 All nine built-in operators have fixed distinguishing templates:
 

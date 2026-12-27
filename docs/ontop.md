@@ -5,6 +5,20 @@ Ontop(https://github.com/ontop/ontop, Apache-2.0)은 SPARQL 질의를 관계형
 SXC는 Ontop을 번들로 제공하지 않는다. 이 문서는 `sxc.py ontop` 진단 단계가
 Ontop을 어떻게 쓰는지, 무엇을 보장하고 무엇을 보장하지 않는지를 적는다.
 
+## 실행하기 (Running it)
+
+```text
+python skills/semantic-crosscheck/scripts/sxc.py ontop --config crosscheck.toml --properties ontop.properties
+```
+
+- `--properties FILE`: Ontop이 데이터베이스에 연결할 때 쓰는 JDBC 설정 파일이다. 아래 '필요한 것'을 따른다.
+- `--entity NAME`: 비교할 엔터티를 고른다. 여러 번 쓸 수 있고, 생략하면 단일 컬럼 키를 가진 엔터티를 모두 비교한다.
+- `--out DIR`: 출력 폴더다. 기본값은 설정 파일 옆의 `.sxc`이고, 결과는 `<out>/ontop/result.json`이다.
+- `--universe ID`: 설정의 `[universes.<id>]` 선택 하나로 실행한다.
+- `--quiet`: 요약 한 줄만 출력한다.
+
+Ontop이 오류로 끝나면 해당 엔터티는 `error`가 되고, 결과에는 종료 상태만 남는다.
+
 ## 무엇을 비교하는가
 
 각 엔터티마다 멤버십 질의를 던진다.

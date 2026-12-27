@@ -1,9 +1,18 @@
 # Report Meta-Audit (`report-audit`, v0.62.0)
 
-`sxc.py report-audit --config crosscheck.toml --out .sxc` re-derives the report view from trusted
+`report-audit` re-derives the report view from trusted
 stage results instead of trusting the produced summary. The view (`report.json`, `report.md`,
 `census/census.json`, `impact/blast_radius.json`) is untrusted data: symlinked, non-regular,
 duplicate-key or non-finite inputs are refused with exit 2 and no path is echoed.
+
+## Running it
+
+```text
+python skills/semantic-crosscheck/scripts/sxc.py report-audit --config crosscheck.toml --out .sxc
+```
+
+Run it after `report`, with the same `--config`, `--out` and `--universe`. It has no options of its own; `--quiet` prints
+only the summary line. Exit code 1 means that there is a finding.
 
 Four checks report closed finding enums with counts and at most 50 logical ids:
 
@@ -22,7 +31,7 @@ After a change of the database between the two runs the audit reports findings: 
 
 Findings: `drop_edge`, `add_edge`, `edge_flag`, `ext_drop`, `ext_add`, `ext_project`, `rename`,
 `flag_mismatch`, `kind_relabel`, `source_text`, `link_target`, `range`, `drop_stage`, `used_off`,
-`used_on`, `root`, `cone`, `dominator`, `count_mismatch`. Exit 1 when any finding exists.
+`used_on`, `root`, `cone`, `dominator`, `count_mismatch`.
 
 `python tools/report_mutation_check.py` builds a deterministic offline baseline, plants 19
 single-field mutations (one per family) and requires 19/19 detection with minimality.

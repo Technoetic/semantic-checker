@@ -1,6 +1,7 @@
 ---
-description: "Load the synthetic parts, BOM, orders and stock demo into a throw-away database with the loader role (clean or dirty variant)"
+description: "Load the synthetic demo data into a throw-away database"
 argument-hint: "[--config sxc-demo/crosscheck.toml] [--variant clean|dirty] [--seed N] [--scale N] [--out DIR] [--quiet]"
+disable-model-invocation: true
 ---
 
 Run the `demo` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not shell

@@ -144,7 +144,7 @@ def _active_docs(repo_root: Path) -> list[Path]:
         p = repo_root / rel
         if p.is_file():
             docs.append(p)
-    for folder in ("commands", "docs", "docs/reference", "skills/semantic-crosscheck/references"):
+    for folder in ("commands", "docs", "docs/reference", "docs/stages", "skills/semantic-crosscheck/references"):
         d = repo_root / folder
         if d.is_dir():
             docs.extend(sorted(p for p in d.glob("*.md") if p.is_file()))

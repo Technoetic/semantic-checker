@@ -1,7 +1,7 @@
 """Lists and formats that the documents restate, held against the code they come from.
 
 Why: the documents list what the code knows better: the stages that refuse --config, the stages that read SXC_DEBUG,
-the stages that have no command page, the allowed top-level tables, the stages whose check ids a page covers. Nothing
+the stages that have no command of their own, the allowed top-level tables, the stages whose check ids a page covers. Nothing
 failed when such a list fell behind the code, and an outside reading of v0.66.0 found several that had. Each test here
 derives the list from the code and compares it with the document in both directions, so a new stage or table fails the
 test until the documents name it. No database or network is needed.
@@ -14,7 +14,7 @@ import unittest
 import pgfixture
 import sxc
 import test_docs_catalogue as catalogue
-from test_docs_cli import stage_options
+from test_docs_cli import COMMAND_DOC, stage_options
 
 from semantic_crosscheck import canon, config
 
@@ -24,7 +24,7 @@ CLI = ROOT / "docs" / "reference" / "cli.md"
 README = ROOT / "README.md"
 CONFIG_MD = SKILL_DIR / "references" / "config.md"
 COMMON = {"--config", "--out", "--quiet", "--universe"}          # listed once for all stages
-COMMAND_OF = {"cube-install": "xc-install.md", "semantic-preflight": "xc-preflight.md"}
+DEV = ROOT / "commands" / "xc-dev.md"
 NAMES = re.compile(r"`([a-z][a-z0-9-]*)`")
 
 
@@ -57,12 +57,9 @@ class StageListsTest(unittest.TestCase):
                 row = line_with(path, "| `SXC_DEBUG` |")
                 self.assertEqual(set(NAMES.findall(row.split("|")[2])), expected)
 
-    def test_stages_without_a_command_page_are_named_in_the_readme(self):
-        pages = {p.name for p in (ROOT / "commands").glob("xc-*.md")}
-        without = {s for s in sxc.STAGES if COMMAND_OF.get(s, f"xc-{s}.md") not in pages}
-        line = line_with(README, "명령 없이 `sxc.py`로만 실행하는 단계는")
-        listed = set(NAMES.findall(line.split("명령 없이 `sxc.py`로만 실행하는 단계는", 1)[1].split("입니다", 1)[0]))
-        self.assertEqual(listed, without)
+    def test_stages_without_a_command_of_their_own_are_named_in_xc_dev(self):
+        listed = [NAMES.findall(line.split("|")[1])[0] for line in read(DEV).split("\n") if line.startswith("| [`")]
+        self.assertCountEqual(listed, set(sxc.STAGES) - set(COMMAND_DOC))
 
     def test_every_option_stands_with_its_stage(self):
         """An option belongs to the table rows of its stage (or, for reason, to the paragraph about explanations)."""

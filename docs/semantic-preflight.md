@@ -14,9 +14,9 @@ their agreement does not prove the SQL implements them. A plan period does not
 bind SQL parameters or verify SQL date filtering.** A matching pair of documents
 may share the same mistake.
 
-## Run the synthetic example
+## Running it
 
-From the repository root:
+The synthetic example, from the repository root:
 
 ```text
 python skills/semantic-crosscheck/scripts/sxc.py semantic-preflight --config examples/semantic-preflight/crosscheck.toml --contract examples/semantic-preflight/contract.json --plan examples/semantic-preflight/plan.json --out .sxc-semantic-preflight

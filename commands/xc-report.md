@@ -1,5 +1,5 @@
 ---
-description: "Summarise every stage result into report.md and report.json, with failed checks, missing or stale stages, not_proven items and the overall exit code"
+description: "Write the verdict over all stages, with failed checks, stale results and what is not proven"
 argument-hint: "[--config crosscheck.toml] [--out DIR] [--require-doctor] [--permitted-assumptions LIST] [--epistemic-audit] [--spec-lock FILE] [--quiet]"
 ---
 

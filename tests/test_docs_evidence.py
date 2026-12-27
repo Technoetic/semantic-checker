@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pgfixture
 import test_docs_catalogue as catalogue
+from test_docs_cli import stage_pages
 
 from semantic_crosscheck import config, evidence, shape_q, stage_reason
 
@@ -115,7 +116,7 @@ class OldSentencesTest(unittest.TestCase):
         v4_row = next(line for line in readme.split("\n") if line.startswith("| **V4"))
         self.assertNotIn("기준 질의가 잡아내는가", v4_row)
         self.assertNotIn("gold suite의 실패 항목이 변형 모델을 검출", readme)
-        for path in (README, SKILL, DESIGN, *sorted(REFERENCE.glob("*.md")), *sorted(COMMANDS.glob("*.md"))):
+        for path in (README, SKILL, DESIGN, *sorted(REFERENCE.glob("*.md")), *stage_pages()):
             with self.subTest(document=path.name):
                 self.assertNotIn("gold suite cannot see", flat(read(path)))
         self.assertNotIn("no gold query observes", read(PACKAGE / "stage_verify.py"))

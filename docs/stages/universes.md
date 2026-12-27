@@ -1,0 +1,27 @@
+# Alternative selections of the decisions (`universes`)
+
+A universe is one complete selection of the options in `[decisions.<id>]`: `[universes.<id>]` takes over the selection of
+`derived_from` and changes some of it (the ASTRA form). Stages that load a configuration accept `--universe ID`, apply the
+`overrides` of the selected options and record the selection in `inputs.universe`. `universes` checks the derivations and
+finds results that belong to an older selection. It is offline and does not count for `report`.
+
+## Running it
+
+```text
+python skills/semantic-crosscheck/scripts/sxc.py verify --config crosscheck.toml --universe strict --out runs/strict
+python skills/semantic-crosscheck/scripts/sxc.py universes --config crosscheck.toml --out-root runs
+```
+
+- `--out-root DIR` is required: the folder that holds one output directory for each universe, named like the universe.
+- `--config`, `--out` and `--quiet` work as in every stage.
+
+## Reading the result
+
+- `universes:derivation` is `not_run` (`no_universes`) without a `[universes]` table. An unknown parent, a cycle or a
+  decision without a selection is a configuration error (exit code 2).
+- `universes:stale` lists the universes whose results are current, stale (`universe_base_changed`: the selection changed
+  after the run) or missing. It does not fail for a stale universe: read `stale_universes` and the NOT PROVEN lines, and
+  run those universes again. Without the folder it is `not_run` (`out_root_missing`).
+
+The keys and the closed list of `overrides` paths are described in
+[references/config.md](../../skills/semantic-crosscheck/references/config.md) under `[universes.<id>]`.

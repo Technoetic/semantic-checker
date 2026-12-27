@@ -56,7 +56,7 @@ SKIPPED_DIRS = frozenset({"__pycache__", ".git", ".venv", "venv", "node_modules"
 SKIPPED_FILES = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
 SKIPPED_SUFFIXES = (".pyc", ".pyo", ".tmp", "~")
 BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".pdf", ".zip")
-DOC_PATH_RE = re.compile(r"docs/(?:reference/)?[^/\\:]+\.md")
+DOC_PATH_RE = re.compile(r"docs/(?:(?:reference|stages)/)?[^/\\:]+\.md")
 EXCLUDED_DOC_FOLDERS = frozenset({"releases", "images"})
 VERSION_RE = re.compile(r'^VERSION\s*=\s*"([^"]+)"', re.M)
 FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")

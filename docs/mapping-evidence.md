@@ -4,7 +4,21 @@ This optional offline diagnostic is informed by astronomical cross-catalogue
 matching and selection-function studies, not by importing astronomical data
 or algorithms. It checks explicit observations and authored expectations.
 It does not query a provider, perform ontology alignment, or establish that
-an assertion is true.
+an assertion is true. The default `report` verdict does not include this stage.
+
+## Running it
+
+```bash
+python skills/semantic-crosscheck/scripts/sxc.py mapping-evidence --spec evidence.json --out .sxc
+python skills/semantic-crosscheck/scripts/sxc.py mapping-evidence --spec examples/mapping-evidence/synthetic.json --out .sxc
+```
+
+`--spec FILE` names the input described below; the second line runs the bundled
+synthetic manifest. The output is `<out>/mapping_evidence/result.json` with
+counts and opaque IDs only; `--quiet` prints only the summary line. `--config` is
+rejected, and no database or external resolver is contacted.
+
+## Input
 
 ```json
 {
@@ -52,16 +66,7 @@ Supported relation IRIs are the five SKOS mapping predicates and OWL
 inverse is manufactured. SKOS-specific guards use exact predicate IRIs and preserve direction. A shared-only
 comparison is not a pass of independent-source agreement.
 
-Run from the repository root:
-
-```bash
-python skills/semantic-crosscheck/scripts/sxc.py mapping-evidence --spec evidence.json --out .sxc
-```
-
-The bundled synthetic manifest can be run with
-`--spec examples/mapping-evidence/synthetic.json` in place of the example path.
-
-Check IDs:
+## Check IDs
 
 - `mapping_evidence:schema`: total declared, attempted, evaluated and
   unresolved slots; success means valid manifest, not correct mapping.

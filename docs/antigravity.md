@@ -16,7 +16,7 @@ Release ZIP을 풀었거나 저장소를 복제했다면 로컬 `antigravity` �
 agy plugin install /path/to/semantic-crosscheck/antigravity
 ```
 
-설치 후 `agy plugin list --json`에서 `semantic-crosscheck` 항목의 버전이 `0.67.0`이고 스킬 37개(공용 스킬 `semantic-crosscheck` 1개 + 명령 스킬 `xc-*` 36개)가 로드됐는지 확인합니다.
+설치 후 `agy plugin list --json`에서 `semantic-crosscheck` 항목의 버전이 `0.67.0`이고 스킬 15개(공용 스킬 `semantic-crosscheck` 1개 + 명령 스킬 `xc-*` 14개)가 로드됐는지 확인합니다.
 
 저장소 루트 주소로는 설치하지 않습니다. `agy`는 저장소 루트를 Claude Code 플러그인으로 자동 변환해 설치하므로 `${CLAUDE_PLUGIN_ROOT}`·`$ARGUMENTS` 자리표시자와 24,000바이트를 넘는 스킬 본문 경고가 그대로 남을 수 있습니다.
 
@@ -25,7 +25,7 @@ agy plugin install /path/to/semantic-crosscheck/antigravity
 | 구성 | 내용 |
 |---|---|
 | `plugin.json` | Antigravity 네이티브 매니페스트(`https://antigravity.google/schemas/v1/plugin.json`), 이름 `semantic-crosscheck`, 버전 `0.67.0`, 제안 프롬프트 3개 |
-| 스킬 37개 | 공용 스킬 `semantic-crosscheck`와 36개 명령(`commands/xc-*.md`)을 일대일 변환한 `skills/xc-*/SKILL.md`(`disable-model-invocation: true`) |
+| 스킬 15개 | 공용 스킬 `semantic-crosscheck`와 14개 명령(`commands/xc-*.md`)을 일대일 변환한 `skills/xc-*/SKILL.md`(`disable-model-invocation: true`) |
 | 엔진·어댑터 | `skills/semantic-crosscheck/scripts/`의 Python 엔진 전체와 `skills/semantic-crosscheck/adapters/cube/`의 Cube 1.8.47 어댑터 파일 |
 | 실행 지원 파일 | `requirements/`(4개 고정 파일), `demo/`, `examples/`, `docs/setup-roles.sql`, 스킬·명령이 링크한 `docs/` 문서 사본 |
 

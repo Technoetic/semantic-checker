@@ -2,7 +2,10 @@
 
 `shacl-corpus` runs a fixed synthetic, nonrecursive corpus through actual pySHACL
 and Apache Jena SHACL. Each engine must match independently written expected
-constraint reports. Agreement between the engines alone is insufficient.
+constraint reports. Agreement between the engines alone is insufficient. The
+stage is outside the default report pipeline and never reads production data.
+
+## Running it
 
 ```console
 python skills/semantic-crosscheck/scripts/sxc.py shacl-corpus --jena-home /opt/apache-jena --timeout-ms 30000
@@ -11,8 +14,19 @@ python skills/semantic-crosscheck/scripts/sxc.py shacl-corpus --jena-home /opt/a
 Install the Python packages in `requirements/reason.txt`. Set `SXC_JENA_HOME` or
 pass `--jena-home` for an extracted Apache Jena distribution. Java is selected
 with `SXC_JAVA` or an absolute PATH entry. Choose a Java version supported by the
-selected Jena release; Apache Jena 6.3.0 requires Java 21 or later. This optional
+selected Jena release; Apache Jena 6.3.0 requires Java 21 or later. Download
+tools only from the official distribution and verify the checksum before use. This optional
 command needs no operational config, database, Cube or HermiT.
+
+- `--timeout-ms N` (default 30000) bounds each engine process.
+- `--w3c-suite [DIR]`, `--shacl12` and `--shacl12-suite [DIR]` each replace the fixed corpus
+  in one run; see below. They cannot be combined.
+- `--include-rudof` and `--include-eyeleng` add an external validator to `--shacl12`: `rudof` (`SXC_RUDOF` or PATH,
+  since 0.55.0) and `eyeleng` (`SXC_EYELENG` or PATH, since 0.63.0). Without the program its cases are `not_run`.
+- `--allow-unpinned-suite` runs a suite whose content differs from the pinned commit. Use it only when
+  somebody asks for another version of the suite: such a run cannot pass (`suite_not_pinned`).
+- `--out DIR` defaults to `.sxc` in the working directory; `--quiet` prints only the summary line.
+- `--config` is rejected, and a default operational configuration is never read.
 
 The stage returns `Result('shacl_corpus')`, with one `pyshacl:<case>` and one
 `jena:<case>` check for every case. The CLI writes `shacl_corpus/result.json`.
@@ -114,7 +128,8 @@ missing directory or core manifest, is exit 3. A manifest that is missing, is
 not valid Turtle, is not an `mf:Manifest`, has a malformed entry list or
 includes a file outside the core Turtle suite is exit 2: its entries could not
 be enumerated. A suite that needs more than 1024 files, or a file over 1 MiB, is
-exit 2 too, and so is `--allow-unpinned-suite` without `--w3c-suite`.
+exit 2 too, and so is `--allow-unpinned-suite` without `--w3c-suite` or
+`--shacl12-suite`.
 
 ### Manifests and checks
 

@@ -3,7 +3,7 @@
 Codex runs the same `sxc.py` stages as Claude Code. The command documents in the plugin's `commands/`
 directory are shared: Claude Code exposes them as `/xc-*` slash commands, and Codex reads them through
 this skill. Codex may also discover the command files itself; the skill entry point below is the
-default.
+default. The stages without a command document are described below `docs/`.
 
 ## Invocation
 
@@ -22,7 +22,8 @@ default.
   `<skill directory>/scripts/sxc.py`. The plugin root is `Path(skill_file).resolve().parents[2]`
   (from a file in `references/`, `parents[3]`).
 - `${CLAUDE_PLUGIN_ROOT}` in the command documents is a placeholder for that plugin root. Codex does
-  not set this variable; substitute the resolved path instead of requiring or exporting it.
+  not set this variable; substitute the resolved path instead of requiring or exporting it. The pages below `docs/`
+  write the paths of the plugin's own files from the plugin root: put the resolved path in front.
 - The Python requirements are installed from the plugin root by absolute path:
   `python -m pip install -r "<plugin root>/requirements/reason.txt"`. When a package is missing, `doctor`
   prints this command with the absolute paths filled in; run it as it is printed.
@@ -41,39 +42,53 @@ default.
 | `verify` | [xc-verify.md](../../../commands/xc-verify.md) | `sxc.py verify --config crosscheck.toml` |
 | `report` | [xc-report.md](../../../commands/xc-report.md) | `sxc.py report --config crosscheck.toml` |
 | `install` or `cube-install` | [xc-install.md](../../../commands/xc-install.md) | `sxc.py cube-install` |
-| `counterexample` | [xc-counterexample.md](../../../commands/xc-counterexample.md) | `sxc.py counterexample --reference-sql reference.sql --candidate-sql candidate.sql` |
-| `cube-replay` | [xc-cube-replay.md](../../../commands/xc-cube-replay.md) | `sxc.py cube-replay --mutation-operator measure_agg_to_max --allow-scratch-schema` |
-| `tlp` | [xc-tlp.md](../../../commands/xc-tlp.md) | `sxc.py tlp --spec spec.json` |
-| `boundary-schema` (since v0.19.0) | [xc-boundary-schema.md](../../../commands/xc-boundary-schema.md) | `sxc.py boundary-schema --spec spec.json` |
-| `shacl-corpus` | [xc-shacl-corpus.md](../../../commands/xc-shacl-corpus.md) | `sxc.py shacl-corpus --jena-home /opt/apache-jena --timeout-ms 30000` |
 | `expect` | [xc-expect.md](../../../commands/xc-expect.md) | `sxc.py expect --config crosscheck.toml --allow-fixture-database` |
 | `data-rules` | [xc-data-rules.md](../../../commands/xc-data-rules.md) | `sxc.py data-rules --config crosscheck.toml` |
-| `shacl-repair` | [xc-shacl-repair.md](../../../commands/xc-shacl-repair.md) | `sxc.py shacl-repair --spec "<plugin root>/examples/shacl-repair/valid.json"` |
-| `grain` | [xc-grain.md](../../../commands/xc-grain.md) | `sxc.py grain --config crosscheck.toml --spec contract.json` |
 | `measure-oracle` | [xc-measure-oracle.md](../../../commands/xc-measure-oracle.md) | `sxc.py measure-oracle --config crosscheck.toml --spec oracle.json` |
-| `plan-compare` | [xc-plan-compare.md](../../../commands/xc-plan-compare.md) | `sxc.py plan-compare --spec plan.json --dsn-env SXC_TEST_ADMIN_DSN --statement-timeout-ms 1000` |
-| `okf` (since v0.15.0) | [xc-okf.md](../../../commands/xc-okf.md) | `sxc.py okf --config crosscheck.toml --export contract-bundle --select q01_explosion` |
-| `semantic-preflight` | [xc-preflight.md](../../../commands/xc-preflight.md) | `sxc.py semantic-preflight --config crosscheck.toml --contract contract.json --plan plan.json` |
-| `sql-structure` | [xc-sql-structure.md](../../../commands/xc-sql-structure.md) | `sxc.py sql-structure --sql query.sql --expect expect.json` |
-| `knowledge-evolution` (since v0.15.0) | [xc-knowledge-evolution.md](../../../commands/xc-knowledge-evolution.md) | `sxc.py knowledge-evolution --out .sxc-evolution --quiet` |
-| `ontop` (since v0.48.0) | [xc-ontop.md](../../../commands/xc-ontop.md) | `sxc.py ontop --config crosscheck.toml --properties ontop.properties` |
-| `robot` (since v0.50.0) | [xc-robot.md](../../../commands/xc-robot.md) | `sxc.py robot --config crosscheck.toml --other-config crosscheck-alt.toml` |
-| `rdfunit` (since v0.50.0) | [xc-rdfunit.md](../../../commands/xc-rdfunit.md) | `sxc.py rdfunit --config crosscheck.toml` |
-| `contracts` (since v0.52.0) | [xc-contracts.md](../../../commands/xc-contracts.md) | `sxc.py contracts --config crosscheck.toml --snapshot contracts.lock.json` |
-| `self-audit` (since v0.52.0) | [xc-self-audit.md](../../../commands/xc-self-audit.md) | `sxc.py self-audit --falsify` or `sxc.py self-audit --revisit-before before.json --revisit-after after.json --fail-on-coverage-loss` |
-| `morph-kgc` (since v0.56.0) | [xc-morph-kgc.md](../../../commands/xc-morph-kgc.md) | `sxc.py morph-kgc --out .sxc --quiet` (optional `--rdf-isomorphic`) |
-| `pgvector-defaults` (since v0.59.0, extended v0.60.0) | [xc-pgvector-defaults.md](../../../commands/xc-pgvector-defaults.md) | `sxc.py pgvector-defaults --show fixture.json --out .sxc --quiet` (optional `--sql FILE`, `--recall FILE`, `--min-mean-recall FLOAT`, `--min-tail-recall FLOAT`, `--fail-on-warning`) |
-| `odcs` (since v0.56.0) | [xc-odcs.md](../../../commands/xc-odcs.md) | `sxc.py odcs --config crosscheck.toml --export datacontract.yaml` (optional `--require-full-coverage`) |
-| `decisions`, `claims`, `universes` (since v0.61.0) | [xc-verify.md](../../../commands/xc-verify.md) | `sxc.py decisions --config crosscheck.toml --decisions-md decisions.md`, `sxc.py claims --config crosscheck.toml --write-lock claims.lock`, `sxc.py universes --config crosscheck.toml --out-root universes` |
-| `census`, `impact` (since v0.61.0) | [xc-verify.md](../../../commands/xc-verify.md) | `sxc.py census --config crosscheck.toml --root .`, `sxc.py impact --config old.toml --config-new crosscheck.toml` |
-| `error-report`, `guardrail`, `constant-sensitivity` (since v0.61.0) | [error-report.md](../../../docs/error-report.md), [guardrail.md](../../../docs/guardrail.md) | `sxc.py error-report --spec errors.json`, `sxc.py guardrail commit --config crosscheck.toml --receipt commit.json`, `sxc.py constant-sensitivity --config crosscheck.toml --cases 4` |
-| `report-audit` (since v0.62.0) | [xc-report.md](../../../commands/xc-report.md) | `sxc.py report-audit --config crosscheck.toml --out .sxc` |
-| `challenge`, `signature`, `pairs` (since v0.62.0) | [xc-verify.md](../../../commands/xc-verify.md) | `sxc.py challenge verify --config crosscheck.toml --out .sxc`, `sxc.py signature --config crosscheck.toml --catalog catalog.json --out .sxc`, `sxc.py pairs --config crosscheck.toml --out .sxc` |
-| `ossie` (since v0.63.0) | [xc-ossie.md](../../../commands/xc-ossie.md) | `sxc.py ossie --config crosscheck.toml --export ossie.yaml` (optional `--require-full-coverage`) |
-| `oracle-ledger` (since v0.64.0) | [xc-oracle-ledger.md](../../../commands/xc-oracle-ledger.md) | `sxc.py oracle-ledger --ledger ledger.json` (rejects `--config`); `sxc.py doctor --maturity` reports stage maturity labels |
-| `shacl12-profile`, `sssom` (since v0.65.0, experimental) | [xc-shacl12-profile.md](../../../commands/xc-shacl12-profile.md), [xc-sssom.md](../../../commands/xc-sssom.md) | `sxc.py shacl12-profile --declaration declaration.json`, `sxc.py sssom --mappings mappings.tsv [--export normalized.tsv]` (both reject `--config`) |
-| `mapping-evidence` (since v0.66.0, experimental) | [xc-mapping-evidence.md](../../../commands/xc-mapping-evidence.md) | `sxc.py mapping-evidence --spec evidence.json` (rejects `--config`) |
-| `check-model` (since v0.68.0) | [xc-check-model.md](../../../commands/xc-check-model.md) | `sxc.py check-model --model model --structure-only`; `sxc.py check-model --config cube-check.toml` |
+| `contracts` | [xc-contracts.md](../../../commands/xc-contracts.md) | `sxc.py contracts --config crosscheck.toml --snapshot contracts.lock.json` |
+| `check-model` | [xc-check-model.md](../../../commands/xc-check-model.md) | `sxc.py check-model --model model --structure-only`; `sxc.py check-model --config cube-check.toml` |
+
+The other stages have no command document of their own. [xc-dev.md](../../../commands/xc-dev.md) lists what each of them
+is for and holds the rules for all of them; the page of the stage holds its options and limits.
+
+| Stage | Page | Example |
+|---|---|---|
+| `boundary-schema` | [boundary-schema.md](../../../docs/boundary-schema.md) | `sxc.py boundary-schema --spec spec.json` |
+| `census` | [census.md](../../../docs/stages/census.md) | `sxc.py census --config crosscheck.toml --root .` |
+| `challenge` | [challenge-contract.md](../../../docs/challenge-contract.md) | `sxc.py challenge verify --config crosscheck.toml --out .sxc` |
+| `claims` | [claims.md](../../../docs/stages/claims.md) | `sxc.py claims --config crosscheck.toml --write-lock claims.lock` |
+| `constant-sensitivity` | [constant-sensitivity.md](../../../docs/stages/constant-sensitivity.md) | `sxc.py constant-sensitivity --config crosscheck.toml --cases 4` |
+| `counterexample` | [counterexample.md](../../../docs/stages/counterexample.md) | `sxc.py counterexample --reference-sql reference.sql --candidate-sql candidate.sql` |
+| `cube-replay` | [cube-replay.md](../../../docs/cube-replay.md) | `sxc.py cube-replay --mutation-operator measure_agg_to_max --allow-scratch-schema` |
+| `decisions` | [decisions.md](../../../docs/stages/decisions.md) | `sxc.py decisions --config crosscheck.toml --decisions-md decisions.md` |
+| `error-report` | [error-report.md](../../../docs/error-report.md) | `sxc.py error-report --spec errors.json` |
+| `grain` | [grain.md](../../../docs/grain.md) | `sxc.py grain --config crosscheck.toml --spec contract.json` |
+| `guardrail` | [guardrail.md](../../../docs/guardrail.md) | `sxc.py guardrail commit --config crosscheck.toml --receipt commit.json` |
+| `impact` | [impact.md](../../../docs/stages/impact.md) | `sxc.py impact --config old.toml --config-new crosscheck.toml` |
+| `knowledge-evolution` | [knowledge-evolution.md](../../../docs/knowledge-evolution.md) | `sxc.py knowledge-evolution --out .sxc-evolution --quiet` |
+| `mapping-evidence` | [mapping-evidence.md](../../../docs/mapping-evidence.md) | `sxc.py mapping-evidence --spec evidence.json` (rejects `--config`) |
+| `morph-kgc` | [morph-kgc.md](../../../docs/stages/morph-kgc.md) | `sxc.py morph-kgc --out .sxc --quiet` (optional `--rdf-isomorphic`) |
+| `odcs` | [odcs.md](../../../docs/stages/odcs.md) | `sxc.py odcs --config crosscheck.toml --export datacontract.yaml` (optional `--require-full-coverage`) |
+| `okf` | [okf.md](../../../docs/okf.md) | `sxc.py okf --config crosscheck.toml --export contract-bundle --select q01_explosion` |
+| `ontop` | [ontop.md](../../../docs/ontop.md) | `sxc.py ontop --config crosscheck.toml --properties ontop.properties` |
+| `oracle-ledger` | [oracle-ledger.md](../../../docs/stages/oracle-ledger.md) | `sxc.py oracle-ledger --ledger ledger.json` (rejects `--config`); `sxc.py doctor --maturity` reports stage maturity labels |
+| `ossie` | [ossie.md](../../../docs/stages/ossie.md) | `sxc.py ossie --config crosscheck.toml --export ossie.yaml` (optional `--require-full-coverage`) |
+| `pairs` | [pair-source-binding.md](../../../docs/pair-source-binding.md) | `sxc.py pairs --config crosscheck.toml --out .sxc` |
+| `pgvector-defaults` | [pgvector-defaults.md](../../../docs/pgvector-defaults.md) | `sxc.py pgvector-defaults --show fixture.json --out .sxc --quiet` (optional `--sql FILE`, `--recall FILE`, `--min-mean-recall FLOAT`, `--min-tail-recall FLOAT`, `--fail-on-warning`) |
+| `plan-compare` | [plan-compare.md](../../../docs/plan-compare.md) | `sxc.py plan-compare --spec plan.json --dsn-env SXC_TEST_ADMIN_DSN --statement-timeout-ms 1000` |
+| `rdfunit` | [rdfunit.md](../../../docs/rdfunit.md) | `sxc.py rdfunit --config crosscheck.toml` |
+| `report-audit` | [report-meta-audit.md](../../../docs/report-meta-audit.md) | `sxc.py report-audit --config crosscheck.toml --out .sxc` |
+| `robot` | [robot.md](../../../docs/robot.md) | `sxc.py robot --config crosscheck.toml --other-config crosscheck-alt.toml` |
+| `self-audit` | [self-audit.md](../../../docs/stages/self-audit.md) | `sxc.py self-audit --falsify` or `sxc.py self-audit --revisit-before before.json --revisit-after after.json --fail-on-coverage-loss` |
+| `semantic-preflight` | [semantic-preflight.md](../../../docs/semantic-preflight.md) | `sxc.py semantic-preflight --config crosscheck.toml --contract contract.json --plan plan.json` |
+| `shacl-corpus` | [shacl-corpus.md](../../../docs/shacl-corpus.md) | `sxc.py shacl-corpus --jena-home /opt/apache-jena --timeout-ms 30000` |
+| `shacl-repair` | [shacl-repair.md](../../../docs/shacl-repair.md) | `sxc.py shacl-repair --spec "<plugin root>/examples/shacl-repair/valid.json"` |
+| `shacl12-profile` | [shacl12-profile.md](../../../docs/stages/shacl12-profile.md) | `sxc.py shacl12-profile --declaration declaration.json` |
+| `signature` | [challenge-contract.md](../../../docs/challenge-contract.md) | `sxc.py signature --config crosscheck.toml --catalog catalog.json --out .sxc` |
+| `sql-structure` | [sql-structure.md](../../../docs/sql-structure.md) | `sxc.py sql-structure --sql query.sql --expect expect.json` |
+| `sssom` | [sssom.md](../../../docs/stages/sssom.md) | `sxc.py sssom --mappings mappings.tsv [--export normalized.tsv]` |
+| `tlp` | [tlp.md](../../../docs/tlp.md) | `sxc.py tlp --spec spec.json` |
+| `universes` | [universes.md](../../../docs/stages/universes.md) | `sxc.py universes --config crosscheck.toml --out-root universes` |
 
 `measure-oracle` independently computes one bounded global SUM/COUNT from raw
 rows and compares an explicitly authored Cube query. It requires `--spec`, a

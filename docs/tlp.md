@@ -8,6 +8,8 @@ A pass applies to the tested partition identity. It does not prove that the
 query implements a business rule, establish SQL equivalence, or promote V1-V5
 operational coverage.
 
+## Running it
+
 ```console
 python skills/semantic-crosscheck/scripts/sxc.py tlp --spec examples/tlp/sum-null.json --out /tmp/sxc-tlp
 ```
@@ -16,7 +18,20 @@ Set `SXC_TLP_DSN` to a dedicated synthetic PostgreSQL 17+ connection. The DSN is
 read from the environment only. `--dsn-env NAME` selects another environment
 variable. Defaults are `--seed 7`, `--max-examples 64`, and
 `--statement-timeout-ms 10000`. Bounds are 1..1000 examples and 1..120000 ms.
-The stage runs without an operational configuration.
+`--out DIR` defaults to `.sxc` in the working directory, and `--quiet` prints only the summary line.
+The stage runs without an operational configuration and rejects `--config`.
+
+`--oracle` selects the comparison. Check IDs and the replay identity name it; a replay of one oracle cannot be used
+for another.
+
+| `--oracle` | What is compared | Check IDs |
+|---|---|---|
+| `tlp` (default) | the rows and the aggregate over the partitions `p`, `NOT p` and `p IS NULL` | `tlp:engine`, `tlp:consistency`, `tlp:execution` |
+| `norec` (since 0.10.0) | two ways of counting the rows for which the predicate is TRUE; `count(*)` only | `norec:engine`, `norec:consistency`, `norec:execution` |
+| `eet` (since 0.52.0) | the predicate and an equivalent expression, checked in three-valued logic, over the same materialized relation | `eet:engine`, `eet:consistency`, `eet:execution` |
+| `valscope` (since 0.55.0) | rewrites that keep numbers and NULL, and predicates lifted to value indicators | `valscope:engine`, `valscope:consistency`, `valscope:execution` |
+
+`--replay FILE` and `--shrink` (both below) work with every oracle. [Trust gates](trust-gates.md) describes `eet`.
 
 ## Optional NoREC oracle (since 0.10.0)
 

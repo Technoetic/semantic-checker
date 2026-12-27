@@ -1,5 +1,5 @@
 ---
-description: "Run the gold queries and Cube on a dedicated fixture database and compare both with the literal expected rows of [[gold.expect]]"
+description: "Compare the gold SQL and Cube with expected rows that a person wrote, on a dedicated fixture database"
 argument-hint: "--config crosscheck.toml --allow-fixture-database [--dsn-env SXC_EXPECT_DSN] [--out DIR] [--quiet]"
 ---
 

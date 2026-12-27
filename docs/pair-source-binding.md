@@ -10,7 +10,14 @@ engine, revision query). Paired stages `reason`, `cube` and `verify` compare the
 recorded `source_id` before starting and exit 2 on a difference (`pair_source_missing`,
 `source_id mismatch` with pair name and truncated hashes only).
 
-`sxc.py pairs --config FILE --out DIR` checks on disk without running a stage:
+## Running it
+
+```text
+python skills/semantic-crosscheck/scripts/sxc.py pairs --config crosscheck.toml --out .sxc
+```
+
+`pairs` checks what is on disk, without running a stage. It has no options of its own; `--quiet` and `--universe` work as
+in every stage.
 
 - `pair:source_binding`: every present pair (`build->reason`, `build->cube`, `cube->verify`,
   `gold->verify`, `challenge->verify`) has the same `source_id`.

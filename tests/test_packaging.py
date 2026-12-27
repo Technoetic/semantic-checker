@@ -22,7 +22,8 @@ from pathlib import Path
 import pgfixture
 
 import sxc
-from semantic_crosscheck import VERSION, config, cube_run, stops
+from test_docs_cli import PAGES, stage_pages
+from semantic_crosscheck import VERSION, config, cube_run
 from semantic_crosscheck.result import EXIT_CONFIG, StageError
 
 ROOT = pgfixture.ROOT
@@ -36,6 +37,12 @@ WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
 ADAPTER = SKILL_DIR / "adapters" / "cube"
 THIRD_PARTY = ROOT / "THIRD_PARTY.md"
 SCRIPT_REF = "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py"
+RETIRED = {"xc-boundary-schema", "xc-counterexample", "xc-cube-replay", "xc-grain", "xc-knowledge-evolution",   # commands
+           "xc-mapping-evidence", "xc-morph-kgc", "xc-odcs", "xc-okf", "xc-ontop", "xc-oracle-ledger", "xc-ossie",   # until
+           "xc-pgvector-defaults", "xc-plan-compare", "xc-preflight", "xc-rdfunit", "xc-robot", "xc-self-audit",   # v0.67.0:
+           "xc-shacl-corpus", "xc-shacl-repair", "xc-shacl12-profile", "xc-sql-structure", "xc-sssom", "xc-tlp"}   # now xc-dev
+STARTED_BY_A_PERSON = {"xc-install", "xc-demo", "xc-dev"}
+MAX_DESCRIPTION = 120        # characters; every session loads the descriptions of all commands
 MANIFESTS = (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json",
              ".agents/plugins/marketplace.json")
 
@@ -83,10 +90,9 @@ def load_json(rel: str) -> dict:
 def docs() -> list[Path]:
     """Every Markdown document shipped with the plugin."""
     return [ROOT / "README.md", ROOT / "SECURITY.md", THIRD_PARTY, ROOT / "CHANGELOG.md", SKILL,
-            ROOT / "docs" / "design.md", ROOT / "docs" / "okf.md", ROOT / "docs" / "knowledge-sources.md",
-            ROOT / "docs" / "knowledge-evolution.md", *sorted((ROOT / "docs" / "reference").glob("*.md")),
-            *sorted((ROOT / "docs" / "releases").glob("*.md")),
-            *sorted(REFERENCES.glob("*.md")), *sorted(COMMANDS.glob("*.md"))]
+            ROOT / "docs" / "design.md", ROOT / "docs" / "knowledge-sources.md",
+            *sorted((ROOT / "docs" / "reference").glob("*.md")), *sorted((ROOT / "docs" / "releases").glob("*.md")),
+            *sorted(REFERENCES.glob("*.md")), *stage_pages()]
 
 
 def command_files() -> list[Path]:
@@ -120,9 +126,9 @@ def scalar(raw: str) -> str:
 
 
 def code_lines(text: str) -> list[str]:
-    """Stripped lines inside fenced code blocks."""
+    """Stripped lines inside fenced code blocks; a line that a backslash continues counts as one."""
     lines, inside = [], False
-    for line in text.split("\n"):
+    for line in text.replace("\\\n", " ").split("\n"):
         if line.lstrip().startswith("```"):
             inside = not inside
         elif inside:
@@ -131,10 +137,14 @@ def code_lines(text: str) -> list[str]:
 
 
 def sxc_invocations(path: Path) -> list[tuple[str, list[str]]]:
+    return invocations(read(path))
+
+
+def invocations(text: str) -> list[tuple[str, list[str]]]:
     """(script token, arguments) of every `python ... sxc.py ...` line in a fenced code block. A synopsis
     (`sxc.py <stage> [options]`) and `sxc.py --version` are not stage command lines and are left out."""
     out = []
-    for line in code_lines(read(path)):
+    for line in code_lines(text):
         if not (line.startswith("python ") and "sxc.py" in line):
             continue
         tokens = shlex.split(line, comments=True)
@@ -270,8 +280,8 @@ class ManifestTest(unittest.TestCase):
         descriptions a user reads in a plugin list or a command list must not contain the words PROOF_PROMISE
         refuses (prove, guarantee, and proof or proven unless negated), and the long description starts with what
         the tool is, not with the notes of one release. The pattern is not every word that can overstate a check:
-        "certify" passes. The data-rules help text in sxc.py uses that word for comparing the lookup views with
-        the agreed rows, and the descriptions that use it for the same comparison follow the help text."""
+        "certify" passes, because the data-rules help text uses that word for comparing the lookup views with the
+        agreed rows."""
         claude = load_json(".claude-plugin/plugin.json")
         market = load_json(".claude-plugin/marketplace.json")
         codex = load_json(".codex-plugin/plugin.json")
@@ -302,22 +312,29 @@ class CommandDocumentTest(unittest.TestCase):
         for path in command_files():
             with self.subTest(command=path.name):
                 fm = frontmatter(path)
-                self.assertTrue(scalar(fm.get("description", "")).strip())
+                description = scalar(fm.get("description", ""))
+                self.assertTrue(description.strip())
+                self.assertLessEqual(len(description), MAX_DESCRIPTION)
                 if "argument-hint" in fm:
                     scalar(fm["argument-hint"])
 
+    def test_only_a_person_starts_the_commands_that_install_load_a_demo_or_need_a_developer(self):
+        """The switch keeps their descriptions out of every session, and an assistant does not start them by itself."""
+        for path in command_files():
+            with self.subTest(command=path.name):
+                switch = frontmatter(path).get("disable-model-invocation")
+                self.assertEqual(switch, "true" if path.stem in STARTED_BY_A_PERSON else None)
+
     def test_commands_name_only_real_stages_and_the_other_stages_have_their_page_in_docs(self):
-        seen = set()
         for path in command_files():
             with self.subTest(command=path.name):
                 stages = set(STAGE_MENTION.findall(read(path)))
                 self.assertTrue(stages, "no sxc.py stage named")
                 self.assertLessEqual(stages, set(sxc.STAGES))
-                seen |= stages
-        for stage in sorted(set(sxc.STAGES) - seen):
+        for stage, page in PAGES.items():
             with self.subTest(stage=stage):
-                self.assertEqual(stops.document(stage), f"docs/{stage}.md", "neither a command nor a page describes it")
-                self.assertIn(stage, STAGE_MENTION.findall(read(ROOT / "docs" / f"{stage}.md")))
+                self.assertNotEqual(page.name, "cli.md", "neither a command nor a page describes it")
+                self.assertIn(stage, STAGE_MENTION.findall(read(page)))
 
     def test_command_lines_use_the_plugin_root_and_parse(self):
         for path in command_files():
@@ -384,10 +401,20 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(sorted(listed), sorted(path.stem for path in command_files()))
 
     def test_slash_commands_exist(self):
+        """The changelog and the release notes may name the commands of their time; every other document may not."""
         for path in docs():
+            old = RETIRED if path.name == "CHANGELOG.md" or path.parent.name == "releases" else set()
             for name in SLASH_COMMAND.findall(read(path)):
                 with self.subTest(doc=path.name, command=name):
-                    self.assertTrue((COMMANDS / f"{name}.md").is_file())
+                    self.assertTrue((COMMANDS / f"{name}.md").is_file() or name in old)
+
+    def test_a_retired_command_is_gone_and_its_stage_runs_from_xc_dev(self):
+        text = read(COMMANDS / "xc-dev.md")
+        for name in sorted(RETIRED):
+            stage = {"xc-preflight": "semantic-preflight"}.get(name, name.removeprefix("xc-"))
+            with self.subTest(command=name):
+                self.assertFalse((COMMANDS / f"{name}.md").exists())
+                self.assertIn(f"| [`{stage}`](../{PAGES[stage].relative_to(ROOT).as_posix()}) |", text)
 
     def test_relative_links_resolve(self):
         for path in docs():
