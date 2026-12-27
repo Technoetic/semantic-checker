@@ -16,7 +16,7 @@
 | build | `shape:<id>` | 위반 없음; warning 규칙은 건수를 보고하고 통과 |
 | build | `closure:<h>`, `closure_apply:<h>` | 순환 정책·최대 깊이 충족, 적용한 폐포가 재계산과 일치 |
 | build | `rule_view:<id>`, `rule_subjects:view` | 0.22.0부터, `[data_rules]`의 `views = true`일 때만: 현재 규칙 파일로 규칙별 조회 뷰 `v_rule_<id>`와 문제 키 뷰 `v_rules_subjects`를 생성. 뷰의 행이 맞는지는 data-rules가 확인 |
-| reason | `shacl:<id>` | pySHACL의 위반 대상과 SQL 위반 키 일치 |
+| reason | `shacl:<id>` | pySHACL의 위반 대상과 SQL 위반 키 일치. 0.67.0부터 설정이 요구하는 검사가 결과에서 빠지면 그 ID가 `error`(`expected_check_missing`)로 추가됨(아래 OWL 검사와 `scope:shacl`·`scope:owl`도 같음) |
 | reason | `shacl:meta:generated` | 0.10.0부터: 생성한 규칙을 shacl-shacl 구문 규칙의 부분집합으로 사전 검사 |
 | reason | `shacl:pair:<id>` | 0.11.0부터, `verify.shacl_pairs = true`일 때만: `t.<a> <op> t.<b>` 꼴 `sql_violation`을 SHACL 속성 쌍으로 바꾼 pySHACL 위반 대상과 SQL 위반 키 일치 |
 | reason | `shacl:gold:<id>` | 0.48.0부터, `reason --shacl-gold`일 때만: 추론 없는 pySHACL 실행과 OWL-RL 추론을 켠 gold 실행의 위반 대상 일치. 불일치는 추론 의존성을 뜻하며 `shacl:<id>` 판정은 바꾸지 않음 |
@@ -39,7 +39,7 @@
 | pgvector_defaults | `pgvector:hnsw_iterative_scan`, `pgvector:ivfflat_probes`, `pgvector:distance_filter`, `pgvector:tail_recall`, `pgvector:boundary_invariants` | 0.59.0부터(0.60.0 확장): 캡처 fixture로 pgvector 1.0.0 기본값 변화 감지 + SQL 거리 필터(연산자·함수형·비물질화 CTE) 스캔 + 선택 `--recall` 꼬리 recall@k·벡터 경계 불변식 감사. 경고는 `--fail-on-warning`일 때 fail, 절단·중복 ID·차원 불일치·비유한 벡터는 무조건 fail |
 | self-audit | `self_audit:falsify`, `self_audit:ast_no_assert`, `self_audit:optimize_guard`, `self_audit:sql_anti_cheat`, `self_audit:seam_assembly`, `self_audit:shacl_preflight`, `self_audit:revisit_diff`, `self_audit:control_balance`, `self_audit:representation_provenance`, `self_audit:query_provenance` | 0.52.0부터(0.55.0·0.57.0·0.60.0 확장): 오프라인 음의 대조군 변조 거부, 런타임 패키지 bare `assert` 0건, 선택적 `python -O` 거부, 어휘 SQL 금지·제한 토큰 검사, 단계 간 심볼 경계 연속성, SHACL 정적 사전 점검, 세대별 재방문 diff, 공변량 대조군 균형·표현 출처·질의 프로비넌스 계약 감사 |
 | tlp | `eet:consistency`, `eet:engine`, `eet:execution` | 0.52.0부터, `--oracle eet`: 3값 논리(TRUE/FALSE/UNKNOWN) 보존 식 등가 변환의 행 다중집합·정확 집계 일치 |
-| reason | `owl:consistency`, `v5:closure:<h>`, `v5:defined:<name>` | OWL 일관성, OWL의 폐포·정의 클래스가 SQL과 일치. 0.67.0부터 HermiT이 온톨로지 파일을 읽었다는 추론 결과가 없으면 `owl:consistency`가 `error`(`ontology_not_read`)이고, 모순되는 항목 수(`no_children_with_children`, `items_with_two_classes`)를 SQL로도 세어 한쪽만 모순을 찾으면 `fail`(`sql_disagrees`) |
+| reason | `owl:consistency`, `v5:closure:<h>`, `v5:defined:<name>` | OWL 일관성, OWL의 폐포·정의 클래스가 SQL과 일치. 0.67.0부터 HermiT이 온톨로지 파일을 읽었다는 추론 결과가 없으면 `owl:consistency`가 `error`(`ontology_not_read`)이고, 모순되는 항목 수(`no_children_with_children`, `items_with_two_classes`)를 SQL로도 세어 한쪽만 모순을 찾으면 `fail`(`sql_disagrees`), 온톨로지에 `ontology.no_children` 규칙이 빠졌으면 `error`(`expected_check_missing`) |
 | reason | `v5:witness:<name>` | 선택한 합성 예제에서 HermiT·SQL이 독립 기대 결과와 일치; 실제 데이터의 공허성은 별도 유지 |
 | cube | `cube:model`, `cube:meta`, `cube:gold_members:<gold>` | 모델 생성, 공개 멤버 목록 정확(Cube 버전·SQL 플래너 기록), gold 질의 멤버 존재·공개 |
 | verify | `v1:<gold>`, `v2:<gold>:<stratum>` | Cube 타입에 맞춘 기준 SQL·Cube 행 일치. 양쪽 모두 0행인 비교도 통과하며 `evidence`의 0행 목록에 남음. 0.23.0부터 `verify.gold_observation = "require"`에서는 모든 비교가 0행인 gold 질의의 통과한 `v1:<gold>`가 `not_run`(`no_rows_compared`) |

@@ -5,6 +5,8 @@ answer must hold two inferences only a reasoner that read the file can give (owl
 run in temporary folders whose names used to make HermiT end normally without reading anything.
 The class values: SQL counts what the rows say about them (owl.ClassCounts), so a contradiction is counted and explained,
 one that HermiT cannot see still fails, and a value without a row is listed as not proven.
+The checks themselves: stage_reason.expected_checks and owl.missing_axioms read what a run must hold off the
+configuration, so a check or a rule the code drops is an error and never a shorter pass.
 
 Unit tests need no database; those marked with HAVE_OWL need owlready2 and Java (SXC_JAVA or java on PATH), the stage
 runs on the demo rows SXC_TEST_ADMIN_DSN as well (pgfixture).
@@ -28,7 +30,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, db, owl, owl_witness, stage_build, stage_reason
+from semantic_crosscheck import config, db, owl, owl_witness, shacl_check, shapes, stage_build, stage_reason
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
 
 try:
@@ -268,13 +270,20 @@ class NotReadStageTest(unittest.TestCase):
         self.assertIn("doctor --require reason", step)
         self.assertNotIn("temporary folder", step)
 
-    def test_synthetic_witnesses_carry_the_same_reason(self):
-        cfg, res = demo_config(), Result("reason")
-        with mock.patch.object(owl_witness.db, "read_only", side_effect=lambda *a, **kw: mock.MagicMock()), \
-                mock.patch.object(owl_witness.owl, "reason", side_effect=owl.OntologyNotRead()):
-            owl_witness.run(mock.MagicMock(run=lambda *a, **kw: []), cfg, "java", res)
-        self.assertEqual({(c.status, c.detail["reason"]) for c in res.checks}, {("error", "ontology_not_read")})
-        self.assertIn("temporary folder", stage_reason.next_action(cfg, res))
+    def test_synthetic_witnesses_carry_the_same_detail(self):
+        cfg = demo_config()
+        for error, words in ((owl.OntologyNotRead(), "temporary folder"),
+                             (owl.ReasonerError("FileNotFoundError"), "doctor --require reason"),
+                             (owl.AxiomMissing("ontology.no_children[0]"), "ontology.no_children[0]: left out of the generated ontology")):
+            with self.subTest(error=type(error).__name__):
+                res = Result("reason")
+                with mock.patch.object(owl_witness.db, "read_only", side_effect=lambda *a, **kw: mock.MagicMock()), \
+                        mock.patch.object(owl_witness.owl, "reason", side_effect=error):
+                    owl_witness.run(mock.MagicMock(run=lambda *a, **kw: []), cfg, "java", res)
+                self.assertEqual(len(res.checks), len(cfg.ontology.defined))
+                for c in res.checks:
+                    self.assertEqual((c.status, {**c.detail, **error.detail()}), ("error", c.detail))
+                self.assertIn(words, stage_reason.next_action(cfg, res))
 
 
 @unittest.skipUnless(HAVE_OWL, "needs owlready2 and Java (SXC_JAVA or java on PATH)")
@@ -615,6 +624,18 @@ class DemoRowsStageTest(unittest.TestCase):
                           "no_children_in_hierarchy": len(self.leaves), "node_rows": len(self.classes)})
         self.assertFalse([n for n in result["not_proven"] if n.startswith("owl:consistency")])
 
+    def test_the_engines_make_exactly_the_expected_checks(self):
+        path, out = self.configured(), self.folder / "out"
+        cfg = config.load(path)
+        stage_build.run(cfg, types.SimpleNamespace(hierarchy=""), out).write(out)
+        for options, only in ((["--synthetic-witnesses"], ["shacl", "owl"]), (["--only", "shacl"], ["shacl"])):
+            with self.subTest(options=options):
+                cli("reason", "--config", path, "--out", str(out), *options)
+                result = json.loads((out / "reason" / "result.json").read_text(encoding="utf-8"))
+                want = stage_reason.expected_checks(cfg, only, witnesses="--synthetic-witnesses" in options)
+                self.assertEqual({c["id"]: c["config_ref"] for c in result["checks"]}, want)
+                self.assertEqual({c["status"] for c in result["checks"] if not c["id"].startswith("scope:")}, {"pass"})
+
     def test_swapped_parent_and_child_name_the_hierarchy_entry(self):
         c, result, console = self.reason(self.configured(('parent = "parent_id"\nchild = "child_id"',
                                                           'parent = "child_id"\nchild = "parent_id"')))
@@ -654,6 +675,173 @@ class DemoRowsStageTest(unittest.TestCase):
                 conn.run(sql, **params)
         finally:
             conn.close()
+
+
+# ---- checks and rules a run must hold ---------------------------------------------------------------------------------
+class ExpectedChecksTest(unittest.TestCase):
+    """stage_reason.run() as a whole on synthetic answers of the database, pySHACL and HermiT, with one part of the
+    code made to forget something."""
+
+    DEMO = ["shacl:meta:generated", "shacl:child_exists", "shacl:qty_positive", "shacl:stock_nonnegative", "owl:consistency",
+            "v5:closure:has_component", "v5:defined:Composite", "v5:defined:UsedAsPart", "v5:defined:ContainsRaw",
+            "v5:defined:ProductUsedAsPart"]
+
+    def setUp(self):
+        self.cfg = demo_config()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+        build = Result("build")
+        for s in self.cfg.shapes:
+            build.add(f"shape:{s.id}", "pass")
+        build.add(f"closure:{self.cfg.ontology.hierarchy}", "pass")
+        build.write(self.out)
+        (self.out / "build" / "shapes.ttl").write_text(shapes.shapes_ttl(self.cfg)[0], encoding="utf-8")
+
+    def reason(self, only=("shacl", "owl"), cfg=None, **options):
+        cfg = cfg or self.cfg
+        keys = {s.id: {"sql_keys": {("k",)}, "shacl_keys": {("k",)}, "rows": 1, "group": "main", "group_rows": 1} for s in cfg.shapes}
+        members = {d.name: {"P"} for d in cfg.ontology.defined}
+        answer = owl.Reasoned(True, 5, 5, 0, 3, 7, closure=set(CLOSURE), members=members, outside=dict.fromkeys(members, 0))
+        with mock.patch.object(stage_reason, "components", return_value="java"), \
+                mock.patch.object(shacl_check, "validate_generated_shapes", return_value=(True, 0)), \
+                mock.patch.object(stage_reason, "check_owl_sources"), \
+                mock.patch.object(stage_reason.db, "connect", return_value=types.SimpleNamespace(close=lambda: None)), \
+                mock.patch.object(shacl_check, "run", return_value=keys), \
+                mock.patch.object(owl, "closure_table_exists", return_value=True), \
+                mock.patch.object(owl, "read", return_value=(owl.Graph(NODES, EDGES, class_counts()), set(CLOSURE), dict(members))), \
+                mock.patch.object(owl, "reason", return_value=answer):
+            return stage_reason.run(cfg, types.SimpleNamespace(only=list(only), **options), self.out)
+
+    def missing(self, res) -> dict:
+        return {c.id: c.config_ref for c in res.checks if c.detail.get("reason") == "expected_check_missing"}
+
+    def test_a_complete_run_holds_exactly_the_expected_checks(self):
+        res = self.reason()
+        self.assertEqual([c.id for c in res.checks], self.DEMO)
+        self.assertEqual((res.status, self.missing(res)), ("pass", {}))
+        self.assertEqual(sorted(stage_reason.expected_checks(self.cfg, ["shacl", "owl"])), sorted(self.DEMO))
+
+    def test_the_expectation_follows_the_configuration_and_the_options(self):
+        cfg = copy.deepcopy(self.cfg)
+        self.assertEqual(sorted(stage_reason.expected_checks(cfg, ["owl"])), sorted([*self.DEMO[4:], "scope:shacl"]))
+        self.assertEqual(sorted(stage_reason.expected_checks(cfg, ["shacl"])), sorted([*self.DEMO[:4], "scope:owl"]))
+        self.assertEqual(len(stage_reason.expected_checks(cfg, ["shacl", "owl"], witnesses=True)), len(self.DEMO) + 4)
+        for only, want in ((["owl"], [*self.DEMO[4:], "scope:shacl"]), (["shacl"], [*self.DEMO[:4], "scope:owl"])):
+            res = self.reason(only)
+            self.assertEqual(([c.id for c in res.checks], res.status), (want, "not_run"))
+        cfg.shapes = [s for s in cfg.shapes if s.sql_violation]
+        cfg.ontology = config.Ontology()
+        self.assertEqual(stage_reason.expected_checks(cfg, ["shacl", "owl"]), {}, "nothing to compare, nothing to expect")
+
+    def test_a_group_of_checks_the_code_drops_is_an_error(self):
+        plan, v5 = shacl_check.plan, stage_reason._v5_ids
+        for name, fault, want in (
+                ("one shape", mock.patch.object(shacl_check, "plan", side_effect=lambda cfg: (plan(cfg)[0][:2], plan(cfg)[1])),
+                 {"shacl:stock_nonnegative": "shapes[2] stock_nonnegative"}),
+                ("every shape", mock.patch.object(shacl_check, "plan", return_value=([], {})),
+                 {"shacl:meta:generated": "shapes", "shacl:child_exists": "shapes[0] child_exists",
+                  "shacl:qty_positive": "shapes[1] qty_positive", "shacl:stock_nonnegative": "shapes[2] stock_nonnegative"}),
+                ("the defined classes", mock.patch.object(stage_reason, "_v5_ids", side_effect=lambda cfg: v5(cfg)[:1]),
+                 {f"v5:defined:{d.name}": f"ontology.defined[{j}]" for j, d in enumerate(self.cfg.ontology.defined)}),
+                ("the whole OWL part", mock.patch.object(stage_reason, "_owl"),
+                 {"owl:consistency": "ontology", "v5:closure:has_component": "hierarchies.has_component",
+                  **{f"v5:defined:{d.name}": f"ontology.defined[{j}]" for j, d in enumerate(self.cfg.ontology.defined)}})):
+            with self.subTest(name), fault:
+                res = self.reason()
+                self.assertEqual((res.status, self.missing(res)), ("error", want))
+                self.assertEqual({c.status for c in res.checks if c.id in want}, {"error"})
+                first = next(iter(want))
+                self.assertTrue(res.next_safe_action.startswith(f"{want[first]}: the run left out the check {first}. That is a "
+                                                                "defect in semantic-crosscheck, not in your data"), res.next_safe_action)
+
+    def test_a_dropped_scope_line_is_an_error(self):
+        """Without it a narrowed run would pass."""
+        add = Result.add
+
+        def forgetful(res, cid, status, *args, **detail):
+            if not (cid.startswith("scope:") and status == "not_run"):
+                add(res, cid, status, *args, **detail)
+        with mock.patch.object(Result, "add", autospec=True, side_effect=forgetful):
+            res = self.reason(["owl"])
+        self.assertEqual((res.status, self.missing(res)), ("error", {"scope:shacl": ""}))
+        self.assertTrue(res.next_safe_action.startswith("--only: the run left out the check scope:shacl. "), res.next_safe_action)
+
+    def test_dropped_witness_checks_are_an_error(self):
+        with mock.patch.object(owl_witness, "run"):
+            res = self.reason(synthetic_witnesses=True)
+        self.assertEqual(self.missing(res), {f"v5:witness:{d.name}": f"ontology.defined[{j}]" for j, d in enumerate(self.cfg.ontology.defined)})
+
+
+@unittest.skipUnless(owlready2, "owlready2 is not installed")
+class MissingAxiomTest(unittest.TestCase):
+    """An ontology without a no_children rule is consistent with every row, so it must never reach HermiT."""
+
+    def setUp(self):
+        self.cfg = demo_config()
+        self.graph = owl.Graph(NODES, EDGES + CONTRADICTION)
+
+    def forgetful(self, *lost):
+        """owl.build without the no_children axioms of the values in lost."""
+        real = owl.build
+
+        def build(cfg, graph, **kwargs):
+            other = copy.deepcopy(cfg)
+            other.ontology.no_children = [v for v in cfg.ontology.no_children if v not in lost]
+            return real(other, graph, **kwargs)
+        return mock.patch.object(owl, "build", side_effect=build)
+
+    def test_the_generated_ontology_lacks_nothing(self):
+        for iri in ("https://example.org/sxc-demo#", "", "http://example.org/x/"):
+            for no_children in (["raw"], ["raw", "component", "product"], []):
+                with self.subTest(iri=iri, no_children=no_children):
+                    self.cfg.ontology.iri, self.cfg.ontology.no_children = iri, no_children
+                    model = owl.build(self.cfg, self.graph)
+                    self.addCleanup(model.world.close)
+                    before = triples(model.world)
+                    self.assertEqual(owl.missing_axioms(self.cfg, model.world), [])
+                    self.assertEqual(triples(model.world), before, "looking does not add to the ontology")
+
+    def test_a_lost_rule_stops_the_run_before_hermit(self):
+        self.cfg.ontology.no_children = ["raw", "product", "component"]
+        for lost, refs in ((("raw",), "ontology.no_children[0]"), (("product", "component"), "ontology.no_children[1], ontology.no_children[2]")):
+            with self.subTest(lost=lost), self.forgetful(*lost), mock.patch.object(owl, "hermit") as hermit:
+                with self.assertRaises(owl.AxiomMissing) as e:
+                    owl.reason(self.cfg, self.graph, "java")
+                hermit.assert_not_called()
+                self.assertEqual(e.exception.detail(), {"reason": "expected_check_missing", "missing": refs})
+
+    def test_another_property_or_class_does_not_count(self):
+        """The rule must be about the class and the edge property the configuration names."""
+        for change in ("hierarchy", "class"):
+            with self.subTest(change):
+                other = copy.deepcopy(self.cfg)
+                if change == "hierarchy":
+                    other.ontology.hierarchy = "other"
+                    other.hierarchies["other"] = copy.deepcopy(other.hierarchies["has_component"])
+                    other.hierarchies["other"].name = "other"
+                else:
+                    other.ontology.classes["raw"] = "Purchased"
+                model = owl.build(self.cfg, self.graph)
+                self.addCleanup(model.world.close)
+                self.assertEqual(owl.missing_axioms(other, model.world), ["ontology.no_children[0]"])
+
+    def test_the_stage_reports_an_error_that_names_the_rule(self):
+        res = Result("reason")
+        with self.forgetful("raw"), mock.patch.object(stage_reason, "_closure_reason", return_value=""), \
+                mock.patch.object(owl, "read", return_value=(self.graph, set(CLOSURE), {})):
+            stage_reason._owl(None, self.cfg, {}, "java", res)
+        c = get_check(res, "owl:consistency")
+        self.assertEqual((c.status, c.detail), ("error", {"reason": "expected_check_missing", "missing": "ontology.no_children[0]"}))
+        step = stage_reason.next_action(self.cfg, res)
+        self.assertTrue(step.startswith("ontology.no_children[0]: left out of the generated ontology. That is a defect in "
+                                        "semantic-crosscheck, not in your data"), step)
+
+    @unittest.skipUnless(HAVE_OWL, "needs owlready2 and Java (SXC_JAVA or java on PATH)")
+    def test_why_it_matters(self):
+        """Without the lookup HermiT finds the contradictory rows consistent."""
+        with self.forgetful("raw"), mock.patch.object(owl, "missing_axioms", return_value=[]):
+            self.assertTrue(owl.reason(self.cfg, self.graph, JAVA).consistent)
 
 
 # ---- the address of the ontology ---------------------------------------------------------------------------------------

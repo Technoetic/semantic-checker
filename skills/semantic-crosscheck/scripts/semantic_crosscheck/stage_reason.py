@@ -50,6 +50,9 @@ which, per shape, per hierarchy and per defined class.
                       only a not_proven line
   scope:<part>        not_run (reason excluded_by_only) for the part --only leaves out, so a narrowed run never passes
 An inconsistent ontology entails every statement, so the V5 checks are then not_run and listed in not_proven.
+Every run is held against expected_checks(), which reads the check ids off the configuration alone: one that is missing
+at the end becomes an error with reason expected_check_missing, and so does owl:consistency when the ontology lacks an
+ontology.no_children rule. A defect that drops a check or a rule can therefore not end in a pass.
 
 Prerequisites: build/result.json and build/shapes.ttl of a build of the same configuration (a shapes.ttl that differs
 from what the configuration generates is exit 2: rerun build). A missing component is exit 3 naming it, unless --only
@@ -164,8 +167,34 @@ def run(cfg, args, out: Path) -> Result:
     for part in PARTS:
         if part not in only:
             res.add(f"scope:{part}", "not_run", "", reason="excluded_by_only")
+    made = {c.id for c in res.checks}
+    for cid, ref in expected_checks(cfg, only, getattr(args, "synthetic_witnesses", False)).items():
+        if cid not in made:
+            res.add(cid, "error", ref, reason="expected_check_missing")
     res.next_safe_action = next_action(cfg, res)
     return res
+
+
+def expected_checks(cfg, only, witnesses: bool = False) -> dict[str, str]:
+    """{check id: configuration entry} of the checks this run must have made, whatever their status.
+
+    Read off the configuration and the options only. None of the code that plans, generates or adds checks takes part,
+    so a group of checks that code drops is missed here. The optional comparisons (shacl:pair, shacl:gold and the other
+    oracles) are not covered: what they compare is decided by their own code or by an installed program."""
+    want = {}
+    if "shacl" in only:
+        for i, s in enumerate(cfg.shapes):
+            if not s.sql_violation:                       # a predicate written in SQL has no SHACL form
+                want[META_ID] = "shapes"
+                want[f"shacl:{s.id}"] = f"shapes[{i}] {s.id}"
+    o = cfg.ontology
+    if "owl" in only and o.hierarchy:
+        want["owl:consistency"] = "ontology"
+        want[f"v5:closure:{o.hierarchy}"] = f"hierarchies.{o.hierarchy}"
+        for kind in ("defined", "witness") if witnesses else ("defined",):
+            want.update({f"v5:{kind}:{d.name}": f"ontology.defined[{j}]" for j, d in enumerate(o.defined)})
+    want.update({f"scope:{part}": "" for part in PARTS if part not in only})
+    return want
 
 
 def _generated_shapes_preflight(ttl: str, res: Result) -> bool:
@@ -565,7 +594,7 @@ def _owl(conn, cfg, build: dict, java: str, res: Result, args=None) -> None:
     try:
         r = owl.reason(cfg, graph, java)
     except owl.ReasonerError as e:
-        res.add("owl:consistency", "error", "ontology", reason=e.reason, **({"exception": str(e)} if str(e) else {}))
+        res.add("owl:consistency", "error", "ontology", **e.detail())
         _v5_not_run(cfg, res, "owl_not_run")
         res.not_proven.append("v5: HermiT gave no answer, so the V5 comparisons were not run")
         return
@@ -922,6 +951,11 @@ def _error_action(c) -> str:
         hint = ("raise source.statement_timeout_ms" if code == "57014"
                 else f"fix [{c.config_ref}] in crosscheck.toml or the check role's privileges")
         return f"{c.id} hit a database error (SQLSTATE {code}): {hint}, then rerun reason"
+    if c.detail.get("reason") == "expected_check_missing":
+        lost = (f"{c.detail['missing']}: left out of the generated ontology" if c.detail.get("missing")
+                else f"{c.config_ref or '--only'}: the run left out the check {c.id}")
+        return (f"{lost}. That is a defect in semantic-crosscheck, not in your data: reinstall the plugin and rerun reason, "
+                "and report it if it stays")
     if c.detail.get("reason") == "reasoner_error":
         return ("HermiT did not run: check Java with `sxc.py doctor --require reason` (SXC_JAVA or java on PATH, Java 11 "
                 "or later), then rerun reason")
@@ -969,14 +1003,14 @@ def _have(n: int) -> str:
 
 def next_action(cfg, res: Result) -> str:
     """One sentence for the agent: the first error, else every disagreement to look at, else what blocks a check."""
+    errors = [c for c in res.checks if c.status == "error"]
+    if errors:
+        return _error_action(errors[0])
     checks = [c for c in res.checks if not c.id.startswith("scope:")]
     narrowed = len(checks) < len(res.checks)
     if not checks:
         return ("nothing was compared (see not_proven): add [[shapes]] with a SHACL form or an [ontology] section, or "
                 "raise the verify limits, then rerun reason" + (" without --only" if narrowed else ""))
-    errors = [c for c in checks if c.status == "error"]
-    if errors:
-        return _error_action(errors[0])
     failed = [c for c in checks if c.status == "fail"]
     clauses = []
     if any(c.id == META_ID for c in failed):

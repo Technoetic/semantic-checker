@@ -61,13 +61,24 @@ class TooManyIndividuals(Exception):
 
 class ReasonerError(Exception):
     """HermiT gave no answer (Java missing or failing). The message is the exception type only: Java's output is not
-    kept. reason is the code the check carries."""
+    kept. reason is the code the check carries, detail() all it says."""
     reason = "reasoner_error"
+
+    def detail(self) -> dict:
+        return {"reason": self.reason, **({"exception": str(self)} if str(self) else {})}
 
 
 class OntologyNotRead(ReasonerError):
     """HermiT ended normally but without the inferences of _Canary: it did not read the file with the ontology."""
     reason = "ontology_not_read"
+
+
+class AxiomMissing(ReasonerError):
+    """The generated ontology lacks a rule of the configuration, so HermiT was not asked. The message names the entries."""
+    reason = "expected_check_missing"
+
+    def detail(self) -> dict:
+        return {"reason": self.reason, "missing": str(self)}
 
 
 @dataclass(frozen=True)
@@ -462,6 +473,19 @@ def build(cfg, graph: Graph, *, active_axioms: set[str] | None = None, _axiom_or
     return _Model(world, closure, defined, keys, node_iris)
 
 
+def missing_axioms(cfg, world) -> list[str]:
+    """The ontology.no_children entries whose axiom the ontology in world lacks. It is looked up under the names the
+    configuration gives, whatever build() did: a rule that never reaches HermiT is a rule every row satisfies."""
+    from owlready2 import Not, Thing
+    o = cfg.ontology
+    base = o.iri or naming.DEFAULT_IRI
+    edge = world[base + naming.owl_edge_property(o.hierarchy)]
+
+    def holds(cls) -> bool:
+        return cls is not None and edge is not None and Not(edge.some(Thing)) in cls.is_a
+    return [f"ontology.no_children[{j}]" for j, value in enumerate(o.no_children) if not holds(world[base + o.classes[value]])]
+
+
 HERMIT_TIMEOUT_S = 60
 
 
@@ -578,9 +602,13 @@ def _members(model: _Model, cls) -> tuple[set, int]:
 
 def reason(cfg, graph: Graph, java: str) -> Reasoned:
     """Build the ontology, run HermiT and read its answers (closure pairs and defined-class members when consistent).
-    Raises ReasonerError when HermiT gives no answer (OntologyNotRead when it did not read the ontology)."""
+    Raises ReasonerError when HermiT gives no answer (OntologyNotRead when it did not read the ontology, AxiomMissing
+    when the ontology would not hold every ontology.no_children rule)."""
     model = build(cfg, graph)
     try:
+        missing = missing_axioms(cfg, model.world)
+        if missing:
+            raise AxiomMissing(", ".join(missing))
         consistent, ms = hermit(model.world, java)
         r = Reasoned(consistent, len(model.keys), len(model.node_iris), len(model.keys) - len(model.node_iris),
                      len(graph.edges), ms)
