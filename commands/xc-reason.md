@@ -136,8 +136,9 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
   finds a contradiction, report it as a defect with the counts.
 - `owl:consistency` is `error`: `reasoner_error` means that Java is missing or failed (check it with
   `sxc.py doctor --require reason`). `ontology_not_read` (since v0.67.0) means that HermiT ended normally but had
-  not read the file with the ontology, most likely because of the path of the temporary folder: set `TMPDIR` to a
-  folder whose path has only plain letters, digits, `-` and `_`, then rerun. The V5 checks are `not_run`.
+  not read the file with the ontology, most likely because of the path of the temporary folder: set `TMPDIR` to an
+  existing folder whose path has only plain letters, digits, `-` and `_`, then rerun (a folder that does not exist is
+  ignored without a message). The V5 checks are `not_run`.
 - A check is `error` with `expected_check_missing` (since v0.67.0): the configuration asks for this check, or for the
   `ontology.no_children` rule named in the detail, but the run left it out. That is a defect in semantic-crosscheck, not
   in your data: reinstall the plugin and rerun, and report it if it stays.

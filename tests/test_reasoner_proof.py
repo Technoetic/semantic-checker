@@ -262,7 +262,7 @@ class NotReadStageTest(unittest.TestCase):
         self.assertEqual({x.status for x in res.checks if x.id.startswith("v5:")}, {"not_run"})
         self.assertEqual(res.status, "error")
         self.assertTrue(step.startswith("owl:consistency: "), step)
-        self.assertIn("TMPDIR", step)
+        self.assertIn("TMPDIR to an existing folder", step)       # Python ignores one that does not exist
         self.assertIn("temporary folder", step)
         self.assertLess(step.index("temporary folder"), step.index("Java"), "never Java alone")
 
