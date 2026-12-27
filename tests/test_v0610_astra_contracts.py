@@ -1,6 +1,7 @@
 """v0.61.0 tests: ASTRA opt-in contracts (decisions/excluded, claims quote+artifact, universes delta).
 
-Pure Python, zero database/network/tool, never skipped.
+Pure Python, zero database/network/tool. Only the part with a symbolic link is skipped where links cannot be
+created.
 """
 
 from __future__ import annotations
@@ -237,14 +238,15 @@ evidence = [{ id = "e1", url = "https://example.org/paper", quote = { exact = "t
             root = _copy_demo(tmp)
             target = root / "paper.txt"
             target.write_text("hello", encoding="utf-8")
-            (root / "link.txt").symlink_to(target)
             (root / "big.txt").write_text("x" * (astra_spec.CLAIMS_SOURCE_LIMIT + 1), encoding="utf-8")
             cases = [
-                ("link.txt", "link.txt", hashlib.sha256(b"hello").hexdigest(), "source_linked"),
                 ("big.txt", "big.txt", hashlib.sha256(b"x").hexdigest(), "source_over_limit"),
                 ("paper.txt", "paper.txt", hashlib.sha256(b"different").hexdigest(), "source_hash_mismatch"),
+                ("link.txt", "link.txt", hashlib.sha256(b"hello").hexdigest(), "source_linked"),
             ]
             for label, file_name, pin, reason in cases:
+                if label == "link.txt":  # last: where links cannot be created, only this case is skipped
+                    pgfixture.symlink(target, root / "link.txt")
                 cfg_path = root / "crosscheck.toml"
                 cfg_path.write_text((DEMO / "crosscheck.toml").read_text(encoding="utf-8") + f'''
 [claims]

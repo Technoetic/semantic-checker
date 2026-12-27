@@ -448,7 +448,7 @@ class OKFTests(unittest.TestCase):
         self.source.unlink()
         target = outside / 'definition.md'
         target.write_bytes(b'PRIVATE_OUTSIDE')
-        os.symlink(target, self.source)
+        pgfixture.symlink(target, self.source)
         self.assertNotEqual(self.cli('--export', self.bundle, '--select', 'q01_explosion'), 0)
         self.assertEqual(target.read_bytes(), b'PRIVATE_OUTSIDE')
 

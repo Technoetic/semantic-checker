@@ -7,6 +7,7 @@ two test roles (needed where the server requires password authentication, such a
 
 import os
 import sys
+import unittest
 import urllib.parse
 from pathlib import Path
 
@@ -20,6 +21,17 @@ from semantic_crosscheck import db, demo  # noqa: E402
 ADMIN_ENV = "SXC_TEST_ADMIN_DSN"
 PASSWORD_ENV = "SXC_TEST_ROLE_PASSWORD"
 DEMO_CONFIG = ROOT / "demo" / "crosscheck.toml"
+
+
+def symlink(target, link, target_is_directory: bool = False) -> None:
+    """Create a symbolic link, or skip the test where this account may not create one."""
+    try:
+        os.symlink(target, link, target_is_directory=target_is_directory)
+    except (FileExistsError, FileNotFoundError, NotADirectoryError):
+        raise                                  # a mistake in the test, not a missing right
+    except (OSError, NotImplementedError):
+        raise unittest.SkipTest("symbolic links cannot be created here; on Windows, Developer Mode or an "
+                                "elevated shell allows them") from None
 
 
 def available() -> bool:

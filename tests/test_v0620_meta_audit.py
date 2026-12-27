@@ -1,6 +1,7 @@
 """v0.62.0 tests: openai-bsd Meta-Audit (report-audit T1-T4) and the 19-fold mutation harness.
 
-Pure Python, zero database/network/tool, never skipped.
+Pure Python, zero database/network/tool. Only the part with a symbolic link is skipped where links cannot be
+created.
 """
 
 from __future__ import annotations
@@ -71,16 +72,6 @@ class MetaAuditTest(unittest.TestCase):
             cfg_path, out = report_audit.build_baseline(Path(tmp))
             report_path = out / "report.json"
             original = report_path.read_text(encoding="utf-8")
-            target = Path(tmp) / "real.json"
-            target.write_text(original, encoding="utf-8")
-            report_path.unlink()
-            report_path.symlink_to(target)
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                code = sxc.main(["report-audit", "--config", str(cfg_path), "--out", str(out), "--quiet"])
-            self.assertEqual(code, EXIT_CONFIG)
-            doc = json.loads((out / "report_audit" / "result.json").read_text(encoding="utf-8"))
-            self.assertNotIn(str(tmp), json.dumps(doc))
-            report_path.unlink()
             report_path.write_text('{"status": "pass", "status": "fail"}', encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 code = sxc.main(["report-audit", "--config", str(cfg_path), "--out", str(out), "--quiet"])
@@ -89,6 +80,16 @@ class MetaAuditTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 code = sxc.main(["report-audit", "--config", str(cfg_path), "--out", str(out), "--quiet"])
             self.assertEqual(code, EXIT_CONFIG)
+            # Last: where links cannot be created, only this part is skipped.
+            target = Path(tmp) / "real.json"
+            target.write_text(original, encoding="utf-8")
+            report_path.unlink()
+            pgfixture.symlink(target, report_path)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = sxc.main(["report-audit", "--config", str(cfg_path), "--out", str(out), "--quiet"])
+            self.assertEqual(code, EXIT_CONFIG)
+            doc = json.loads((out / "report_audit" / "result.json").read_text(encoding="utf-8"))
+            self.assertNotIn(str(tmp), json.dumps(doc))
 
     def test_default_report_outputs_unchanged_and_no_audit_section(self):
         with tempfile.TemporaryDirectory() as tmp:

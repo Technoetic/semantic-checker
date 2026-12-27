@@ -133,7 +133,7 @@ class BoundaryCliTest(unittest.TestCase):
         self.assertFalse(self.out.exists())
         self.spec = original
         parent = self.root / 'output-parent'
-        parent.symlink_to(self.root, target_is_directory=True)
+        pgfixture.symlink(self.root, parent, target_is_directory=True)
         self.out = parent / 'out'
         self.assertEqual(self.invoke()[0], 2)
         self.assertFalse((self.root / 'out').exists())
