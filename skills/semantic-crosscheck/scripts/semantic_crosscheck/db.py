@@ -225,11 +225,15 @@ def ssl_context(sslmode: str, rootcert: str, env_name: str):
 
 
 def _parse(dsn: str, env_name: str) -> dict:
-    """pg8000.native.Connection keyword arguments for the DSN held by env_name."""
-    p = parse_dsn(dsn, env_name)
+    """pg8000.native.Connection keyword arguments for the DSN held by env_name, without a time limit: connect() adds the
+    one of the DSN, the runtime probe its own (runtime_provenance.PROBE_TIMEOUT_S)."""
+    return _arguments(parse_dsn(dsn, env_name), env_name)
+
+
+def _arguments(p: dict, env_name: str) -> dict:
+    """The same from the parts that parse_dsn() returned."""
     kwargs = {"user": p["user"], "password": p["password"], "host": p["host"], "port": p["port"],
-              "database": p["database"], "ssl_context": ssl_context(p["sslmode"], p["sslrootcert"], env_name),
-              "timeout": p["connect_timeout"]}
+              "database": p["database"], "ssl_context": ssl_context(p["sslmode"], p["sslrootcert"], env_name)}
     if p["application_name"]:
         kwargs["application_name"] = p["application_name"]
     if p["options"]:
@@ -280,9 +284,10 @@ def _failure(e: Exception, password: str | None) -> tuple[str, Exception]:
 
 def _limit_reads(conn, seconds: float) -> None:
     """How long a read waits for the server. pg8000 leaves the time limit of the connection attempt on its socket, which
-    would end every statement after 30 seconds, whatever its statement_timeout is."""
+    would end every statement after 30 seconds, whatever its statement_timeout is. A connection that connect() did not
+    open keeps its limit: the runtime probe has a short deadline of its own."""
     sock = getattr(conn, "_usock", None)
-    if isinstance(sock, socket.socket):
+    if getattr(conn, "opened_by_connect", False) and isinstance(sock, socket.socket):
         with suppress(OSError):                            # closed already
             sock.settimeout(seconds)
 
@@ -294,7 +299,8 @@ def connect(env_name: str, require_pg17: bool = True):
     dsn = os.environ.get(env_name)
     if not dsn:
         raise StageError(f"environment variable {env_name} is not set (PostgreSQL DSN)", EXIT_ENV)
-    kwargs = _parse(dsn, env_name)
+    p = parse_dsn(dsn, env_name)
+    kwargs = {**_arguments(p, env_name), "timeout": p["connect_timeout"]}
     try:
         import pg8000.native
     except ImportError as e:
@@ -304,6 +310,7 @@ def connect(env_name: str, require_pg17: bool = True):
     except Exception as e:  # noqa: BLE001 - surface connection problems as environment errors without the DSN
         why, cause = _failure(e, kwargs["password"])
         raise StageError(f"cannot connect to {redact(dsn)} ({env_name}): {why}", EXIT_ENV) from cause
+    conn.opened_by_connect = True
     _limit_reads(conn, CONNECT_TIMEOUT_S)
     if "application_name" not in kwargs:
         conn.run(f"SET application_name = '{APPLICATION_NAME}'")

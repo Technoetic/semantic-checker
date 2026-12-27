@@ -20,8 +20,8 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import (closure, config, cube_gen, cube_run, data_rules_sql, db, doctor, evidence, marks, shapes,
-                                 stage_build, write_access)
+from semantic_crosscheck import (closure, config, cube_gen, cube_run, data_rules_sql, db, doctor, evidence, marks,
+                                 runtime_provenance, shapes, stage_build, write_access)
 from semantic_crosscheck.marks import Existing
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 
@@ -348,6 +348,14 @@ class DsnParameterTest(DsnCase):
         for value in (SECRET, "5s", "1.5"):
             with self.subTest(bad=value):
                 self.assertIn("connect_timeout must be a whole number of seconds", str(self.refused(f"connect_timeout={value}")))
+
+    def test_the_runtime_probe_keeps_its_own_deadline(self):
+        """It takes the arguments of the DSN and adds its time limit itself."""
+        os.environ[self.ENV] = f"postgresql://u:{SECRET}@h/db?connect_timeout=60&options=-c%20work_mem%3D8MB"
+        with mock.patch("pg8000.native.Connection", RecordingConnection):
+            conn = runtime_provenance._connect(self.ENV)
+        self.assertEqual((conn.kwargs["timeout"], conn.kwargs["startup_params"]),
+                         (runtime_provenance.PROBE_TIMEOUT_S, {"options": "-c work_mem=8MB"}))
 
     def test_a_honoured_parameter_may_stand_there_once(self):
         for name in db.HONOURED:

@@ -19,7 +19,8 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import closure, config, cube_gen, cube_run, db, marks, shapes, stage_build, write_access
+from semantic_crosscheck import (closure, config, cube_gen, cube_run, db, marks, runtime_provenance, shapes, stage_build,
+                                 write_access)
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS, StageError
 
 PREFIX = "sxc_t_v0670"
@@ -1016,6 +1017,15 @@ class ConnectionTest(ProtectCase):
                     with transaction(conn, 20000):
                         self.assertEqual(conn.run("SELECT count(*) FROM pg_sleep(2)"), [[1]])
                     self.assertEqual(conn._usock.gettimeout(), 1)
+
+    def test_the_runtime_probe_keeps_its_own_deadline(self):
+        """It opens its connection itself, with a short limit for every read, also inside read_only()."""
+        conn = runtime_provenance._connect("SXC_PG_DSN")
+        self.addCleanup(conn.close)
+        limits = [conn._usock.gettimeout()]
+        with db.read_only(conn, 1000):
+            limits.append(conn._usock.gettimeout())
+        self.assertEqual([*limits, conn._usock.gettimeout()], [runtime_provenance.PROBE_TIMEOUT_S] * 3)
 
     def test_a_server_that_falls_silent_does_not_hold_the_tool(self):
         with mock.patch.object(db, "CONNECT_TIMEOUT_S", 1):
