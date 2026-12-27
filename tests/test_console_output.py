@@ -118,7 +118,7 @@ class ConsoleCase(unittest.TestCase):
         if os.name == "nt":
             subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(real)], check=True, capture_output=True)
         else:
-            link.symlink_to(real, target_is_directory=True)
+            pgfixture.symlink(real, link, target_is_directory=True)
         self.addCleanup(lambda: os.rmdir(link) if os.name == "nt" else link.unlink())
         return link
 

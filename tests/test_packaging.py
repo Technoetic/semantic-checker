@@ -22,7 +22,7 @@ from pathlib import Path
 import pgfixture
 
 import sxc
-from semantic_crosscheck import VERSION, config, cube_run
+from semantic_crosscheck import VERSION, config, cube_run, stops
 from semantic_crosscheck.result import EXIT_CONFIG, StageError
 
 ROOT = pgfixture.ROOT
@@ -306,7 +306,7 @@ class CommandDocumentTest(unittest.TestCase):
                 if "argument-hint" in fm:
                     scalar(fm["argument-hint"])
 
-    def test_commands_name_only_real_stages_and_cover_all_of_them(self):
+    def test_commands_name_only_real_stages_and_the_other_stages_have_their_page_in_docs(self):
         seen = set()
         for path in command_files():
             with self.subTest(command=path.name):
@@ -314,7 +314,10 @@ class CommandDocumentTest(unittest.TestCase):
                 self.assertTrue(stages, "no sxc.py stage named")
                 self.assertLessEqual(stages, set(sxc.STAGES))
                 seen |= stages
-        self.assertEqual(seen, set(sxc.STAGES))
+        for stage in sorted(set(sxc.STAGES) - seen):
+            with self.subTest(stage=stage):
+                self.assertEqual(stops.document(stage), f"docs/{stage}.md", "neither a command nor a page describes it")
+                self.assertIn(stage, STAGE_MENTION.findall(read(ROOT / "docs" / f"{stage}.md")))
 
     def test_command_lines_use_the_plugin_root_and_parse(self):
         for path in command_files():

@@ -23,7 +23,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, evidence, ident, report, stage_build
+from semantic_crosscheck import config, console, evidence, ident, report, stage_build
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS, Result, StageError
 from test_report_evidence import ORDER, STAGE_CHECKS, recorded, write_stage
 
@@ -85,7 +85,8 @@ class SourceRowsTest(unittest.TestCase):
         self.assertEqual((check.status, check.config_ref, check.detail),
                          ("not_run", "entities.stock", {"reason": "empty_source", "empty": "entities.stock", "entities": 4}))
         self.assertEqual(res.status, "not_run")
-        self.assertIn("reason=empty_source empty=entities.stock", sxc._brief(check.detail), "the console names the entity")
+        self.assertIn("reason=empty_source empty=entities.stock", console.brief(check.detail, sxc.BRIEF),
+                      "the console names the entity")
 
     def test_two_empty_relations_are_both_named(self):
         check, _res = rows_check(Relations(empty=["sxc_demo.stock", "sxc_demo.part"]), demo())
@@ -162,6 +163,7 @@ class BuildOrderTest(unittest.TestCase):
                 mock.patch.object(stage_build, "check_sources", lambda *a: calls.append("sources")), \
                 mock.patch.object(stage_build, "source_rows", lambda c, g, res: (
                     calls.append("rows"), res.add("source:rows", "pass", "", entities=4))), \
+                mock.patch.object(stage_build.node_keys, "add_checks", lambda c, g, res: calls.append("keys")), \
                 mock.patch.object(stage_build, "ensure_output_schema", lambda *a: calls.append("schema") or []), \
                 mock.patch.object(stage_build, "build_shapes", lambda c, g, res, ex: calls.append("shapes")), \
                 mock.patch.object(stage_build, "build_closure", lambda c, g, h, res, ex: calls.append("closure")):
@@ -170,14 +172,14 @@ class BuildOrderTest(unittest.TestCase):
 
     def test_the_check_comes_before_the_output_schema_is_touched(self):
         _res, calls = self.build(demo())
-        self.assertEqual(calls, ["sources", "rows", "schema", "shapes", "closure"])
+        self.assertEqual(calls, ["sources", "rows", "keys", "schema", "shapes", "closure"])
 
     def test_a_build_with_nothing_to_build_stays_not_run(self):
         """One passing check would turn a configuration without shapes and hierarchies into a passing build."""
         cfg = demo()
         cfg.shapes, cfg.hierarchies = [], {}
         res, calls = self.build(cfg)
-        self.assertNotIn("rows", calls)
+        self.assertEqual({"rows", "keys"} & set(calls), set())
         self.assertEqual((res.checks, res.status), ([], "not_run"))
         self.assertIn("no [[shapes]] or [hierarchies] entries to build", res.next_safe_action)
 

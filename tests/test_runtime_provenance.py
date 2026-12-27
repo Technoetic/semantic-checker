@@ -70,6 +70,17 @@ class RuntimeTests(unittest.TestCase):
                     config.load(self.path)
                 self.assertIn('source.runtime_evidence', str(raised.exception))
 
+    def test_the_probe_connects_with_its_own_deadline_whatever_the_dsn_says(self):
+        self.need_runtime()
+        import pg8000.native
+        for query in ('', '?connect_timeout=600', '?connect_timeout=0&application_name=nightly'):
+            with self.subTest(query=query), mock.patch.object(pg8000.native, 'Connection') as connection, \
+                    mock.patch.dict(os.environ, {'SXC_PG_DSN': 'postgresql://sxc_check@127.0.0.1:5432/plant' + query}):
+                runtime._connect('SXC_PG_DSN')
+                given = connection.call_args.kwargs
+                self.assertEqual((given['timeout'], given['user'], given['database'], given.get('application_name')),
+                                 (runtime.PROBE_TIMEOUT_S, 'sxc_check', 'plant', 'nightly' if 'nightly' in query else None))
+
     def test_disabled_has_no_runtime_pg_subprocess_or_install_probes(self):
         self.need_runtime()
         with mock.patch.object(runtime, '_postgres', side_effect=AssertionError('PG probe')), \

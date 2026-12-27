@@ -19,7 +19,7 @@ import sxc
 import test_mutate
 import test_verify
 import test_verify_evidence as unit
-from semantic_crosscheck import config, cube_gen, shape_q, stage_verify
+from semantic_crosscheck import config, console, cube_gen, shape_q, stage_verify
 from semantic_crosscheck.result import EXIT_FAIL
 
 NODE_PAIRS = {"v3:pair:m_firm_open.value+m_on_hand.value": "measures.firm_open, measures.on_hand",
@@ -64,7 +64,7 @@ class LostTestsTest(ExpectedRun):
         first = next(iter(NODE_PAIRS))
         self.assertEqual(res.next_safe_action, NEXT.format(ref=NODE_PAIRS[first], cid=first))
         self.assertIn("reason=expected_check_missing",
-                      sxc._brief(next(c for c in res.checks if c.id == first).detail))
+                      console.brief(next(c for c in res.checks if c.id == first).detail, sxc.BRIEF))
 
     def test_a_missing_join_of_the_closure_cannot_drop_its_pair_test(self):
         def no_measure_join(cubes):
