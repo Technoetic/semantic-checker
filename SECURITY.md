@@ -160,7 +160,8 @@ maintainer can still create a tag or a release by hand; no setting of the reposi
   from the tag of your clone. Its result says `byte-identical`, or `same contents,
   different compression` when your Python uses another zlib (Python 3.14 for
   Windows does); any other difference fails and names the file. Checksums alone
-  do not establish authorship. README's Codex command pins `--ref v0.67.0`.
+  do not establish authorship. The Codex command in
+  `docs/install.md` pins `--ref v0.67.0`.
 - GitHub signs a record of every published release.
   `gh release verify v0.67.0 --repo Technoetic/semantic-crosscheck` checks that
   signature and lists the three files with their SHA-256;

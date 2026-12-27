@@ -288,13 +288,13 @@ def check_security_claims_parity(repo_root: Path) -> dict[str, Any]:
 
 
 def check_release_commands(repo_root: Path) -> dict[str, Any]:
-    """Both GitHub commands stand in the two documents, and no command names the tag of another version."""
+    """Both GitHub commands stand in the three documents, and no command names the tag of another version."""
     module = repo_root / "skills" / "semantic-crosscheck" / "scripts" / "semantic_crosscheck" / "__init__.py"
     match = _VERSION_RE.search(module.read_text(encoding="utf-8"))
     tag = f"v{match[1]}" if match else ""
     missing: list[str] = []
     stale: list[str] = []
-    for rel in ("SECURITY.md", "docs/paired-release.md", "README.md"):
+    for rel in ("SECURITY.md", "docs/evidence.md", "docs/paired-release.md", "README.md"):
         path = repo_root / rel
         text = " ".join(path.read_text(encoding="utf-8").split()) if path.is_file() else ""
         found = _RELEASE_TAG_RE.findall(text)

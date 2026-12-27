@@ -23,7 +23,11 @@ from semantic_crosscheck.result import EXIT_CONFIG, StageError
 
 ROOT = pgfixture.ROOT
 README = ROOT / "README.md"
-CLI_REFERENCE = ROOT / "docs" / "reference" / "cli.md"   # the README's stage section, a document of its own since v0.27.0
+CLI_REFERENCE = ROOT / "docs" / "reference" / "cli.md"
+# Sections of the README until v0.67.0, documents of their own since then.
+PAGES = [ROOT / "docs" / f"{name}.md" for name in ("install", "quick-start", "concepts", "data-versions", "limits",
+                                                   "troubleshooting", "security-model", "evidence")]
+INSTALL, LIMITS = PAGES[0], PAGES[4]
 COMMANDS = ROOT / "commands"
 WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
 SKILL_DIR = ROOT / "skills" / "semantic-crosscheck"
@@ -47,7 +51,7 @@ def read(path: Path) -> str:
 
 
 def documents() -> list[Path]:
-    return [README, ROOT / "SECURITY.md", ROOT / "THIRD_PARTY.md", ROOT / "CHANGELOG.md", ROOT / "docs" / "design.md",
+    return [README, *PAGES, ROOT / "SECURITY.md", ROOT / "THIRD_PARTY.md", ROOT / "CHANGELOG.md", ROOT / "docs" / "design.md",
             *sorted((ROOT / "docs" / "reference").glob("*.md")), *sorted((ROOT / "docs" / "releases").glob("v*.md")), SKILL_DIR / "SKILL.md", *sorted((SKILL_DIR / "references").glob("*.md")),
             *sorted(COMMANDS.glob("*.md"))]
 
@@ -131,13 +135,12 @@ class OptionsTest(unittest.TestCase):
                 self.assertTrue(hinted)
                 self.assertLessEqual(hinted, stage_options(stage))
 
-    def test_readme_documents_the_common_options_and_the_reference_every_stage(self):
-        text = read(README)
+    def test_the_reference_documents_the_common_options_and_every_stage(self):
+        self.assertIn("](docs/reference/cli.md)", read(README))
+        reference = read(CLI_REFERENCE)
         for option in ("--config", "--out", "--quiet", "--version"):
             with self.subTest(option=option):
-                self.assertIn(option, text)
-        self.assertIn("](docs/reference/cli.md)", text)
-        reference = read(CLI_REFERENCE)
+                self.assertIn(option, reference)
         for stage in stage_parsers():
             with self.subTest(stage=stage):
                 self.assertIn(f"| `{stage}` |", reference)
@@ -184,7 +187,7 @@ class VersionTest(unittest.TestCase):
         for doc, version in found:
             with self.subTest(document=doc):
                 self.assertIn(version, allowed)
-        for path in (README, COMMANDS / "xc-install.md", ROOT / "THIRD_PARTY.md"):
+        for path in (INSTALL, COMMANDS / "xc-install.md", ROOT / "THIRD_PARTY.md"):
             text = read(path)
             for version in allowed:
                 with self.subTest(document=path.name, glibc=version):
@@ -206,13 +209,13 @@ class VersionTest(unittest.TestCase):
         self.assertIn(config.CUBE_VERSION, read(note))
         cap = f"{shape_q.PAIR_KEY_CAP:,}"
         limit = f"{cube_client.DEFAULT_LIMIT:,}"
-        for path in (README, ROOT / "docs" / "design.md", COMMANDS / "xc-verify.md"):
+        for path in (LIMITS, ROOT / "docs" / "design.md", COMMANDS / "xc-verify.md"):
             with self.subTest(document=path.name):
                 self.assertIn(cap, read(path))
         for doc, n in self.mentions(r"(?<![\w/,])(\d[\d,]*) keys"):
             with self.subTest(document=doc, number=n):
                 self.assertIn(n.replace(",", ""), (str(shape_q.PAIR_KEY_CAP),))
-        self.assertIn(limit, read(README))
+        self.assertIn(limit, read(LIMITS))
         self.assertIn(limit, read(SKILL_DIR / "references" / "pitfalls.md"))
 
 
@@ -260,7 +263,7 @@ class ConfigLimitTest(unittest.TestCase):
 class EnvironmentTest(unittest.TestCase):
     def test_environment_variables_are_documented_and_used(self):
         source = "\n".join(read(p) for p in (SKILL_DIR / "scripts").rglob("*.py"))
-        for path in (README, CONFIG_MD):
+        for path in (INSTALL, CONFIG_MD):
             table = [line for line in read(path).split("\n") if line.startswith("| `")]
             for name in ENV_VARS:
                 with self.subTest(document=path.name, variable=name):

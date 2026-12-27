@@ -1,15 +1,16 @@
-"""The README quick start, verbatim: its commands, its expected output and the CI run that mirrors it.
+"""The quick start of docs/quick-start.md, verbatim: its commands, its expected output and the CI run that mirrors it.
 
 Why: the quick start is the first thing a new user runs, and they copy it line by line. Unit tests check that its
 steps run the stages in the documented order (demo, doctor, build, reason, cube, verify, report), that the expected
 summary lines follow the same order, that the table of planted defects names the checks demo.py reports for them,
-and that the CI workflow runs the same command lines with the exit codes the README promises.
+and that the CI workflow runs the same command lines with the exit codes the page promises. The page was a section of
+README.md until v0.67.0.
 
 The integration test (SXC_TEST_ADMIN_DSN, Java, the reason packages, Node.js and a Cube adapter installed from this
 checkout) runs those command lines in a copy of the demo directory, with roles created by docs/setup-roles.sql in
 database sxc_f_docs_quick: every summary line, NOT PROVEN line and report EVIDENCE line of the clean run must be the
-one the README shows (on any difference the test first prints the whole console output of the clean run between
-"==== SXC README BLOCK" lines, ready to copy into the README), the dirty run must exit as the README says with the
+one the page shows (on any difference the test first prints the whole console output of the clean run between
+"==== SXC README BLOCK" lines, ready to copy into the page), the dirty run must exit as the page says with the
 documented checks failing, and every check id in every result must be in the catalogue of docs/design.md. What verify
 and report record about the evidence of both runs must satisfy what test_evidence_pg checks for any run (V4
 attribution through evidence.v4_violations, the mutant split, facets, zero-row lists, report's counts and EVIDENCE
@@ -37,7 +38,7 @@ from test_docs_setup_roles import Psql
 from semantic_crosscheck import config, console, cube_run, demo, owl, procutil, provenance, runtime_provenance
 
 ROOT = pgfixture.ROOT
-README = ROOT / "README.md"
+QUICK_START = ROOT / "docs" / "quick-start.md"
 WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
 SCRIPT = "skills/semantic-crosscheck/scripts/sxc.py"
 ORDER = ["demo", "doctor", "build", "reason", "cube", "verify", "report"]
@@ -50,7 +51,7 @@ def read(path: Path) -> str:
 
 
 def quick_start() -> str:
-    return read(README).split("## 🚀 빠른 시작", 1)[1].split("\n## ", 1)[0]
+    return read(QUICK_START)
 
 
 def code_blocks(text: str) -> list[list[str]]:
@@ -92,7 +93,7 @@ def dirty_run() -> list[list[str]]:
 
 
 def expected_output() -> dict[str, dict]:
-    """{stage: {"summary": text before '  ->', "not_proven": [lines], "evidence": [lines]}} from the README's
+    """{stage: {"summary": text before '  ->', "not_proven": [lines], "evidence": [lines]}} from the page's
     expected-output block (EVIDENCE lines are the ones report prints after its NOT PROVEN lines)."""
     block = next(b for b in code_blocks(quick_start()) if any(line.startswith("[sxc ") for line in b))
     out, stage = {}, None
@@ -109,7 +110,7 @@ def expected_output() -> dict[str, dict]:
 
 
 def console_output(stage: str, output: str) -> dict:
-    """The parts of one stage's console output that expected_output() reads from the README, in the same shape."""
+    """The parts of one stage's console output that expected_output() reads from the page, in the same shape."""
     lines = output.split("\n")
     summary = next((line for line in lines if line.startswith(f"[sxc {stage}] ")), "")
     return {"summary": summary.split("  ->", 1)[0],
@@ -118,13 +119,13 @@ def console_output(stage: str, output: str) -> dict:
 
 
 def promised_exit_codes() -> dict[str, int]:
-    """{stage: exit code} from the README sentence about the dirty variant."""
+    """{stage: exit code} from the sentence of the page about the dirty variant."""
     sentence = re.search(r"`demo`는 0[^.]*\.", quick_start()).group(0)
     return {stage: int(code) for stage, code in re.findall(r"`(\w+)`(?:은|는) (\d)", sentence)}
 
 
 def defect_table() -> dict[str, str]:
-    """{check id: outcome} of the README's planted-defect table (rows that name a check)."""
+    """{check id: outcome} of the page's planted-defect table (rows that name a check)."""
     rows = {}
     for line in quick_start().split("\n"):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
@@ -188,13 +189,13 @@ class QuickStartDocumentTest(unittest.TestCase):
         dirty = runs[len(clean):]
         self.assertTrue(dirty and dirty[0][1][0] == "demo" and "dirty" in dirty[0][1])
         promised = promised_exit_codes()
-        readme_dirty = dirty_run()
+        documented_dirty = dirty_run()
         position = -1
         for code, argv in dirty:
             with self.subTest(argv=" ".join(argv)):
-                self.assertIn(argv, readme_dirty)
-                self.assertGreater(readme_dirty.index(argv), position)
-                position = readme_dirty.index(argv)
+                self.assertIn(argv, documented_dirty)
+                self.assertGreater(documented_dirty.index(argv), position)
+                position = documented_dirty.index(argv)
                 self.assertEqual(code, promised[argv[0]])
         self.assertIn("report", [argv[0] for _code, argv in dirty])
 
@@ -215,7 +216,7 @@ def _prerequisites() -> str:
 
 @unittest.skipIf(_prerequisites(), _prerequisites() or "ready")
 class QuickStartRunTest(unittest.TestCase):
-    """Integration: the README commands, verbatim, in a copy of the demo directory."""
+    """Integration: the commands of the page, verbatim, in a copy of the demo directory."""
 
     @classmethod
     def setUpClass(cls):
@@ -278,8 +279,8 @@ class QuickStartRunTest(unittest.TestCase):
                 with self.subTest(stage=stage, check=check["id"]):
                     self.assertTrue(catalogue.matches(check["id"]), "a result holds a check id design.md does not list")
 
-    def readme_block(self, outputs: dict[str, tuple[int, str]]) -> str:
-        """The whole console output of every clean stage, as the README block writes it: the work directory as `...`,
+    def page_block(self, outputs: dict[str, tuple[int, str]]) -> str:
+        """The whole console output of every clean stage, as the block of the page writes it: the work directory as `...`,
         the checkout as <plugin>, this interpreter as <python>, without the progress lines of V4 on stderr. Results hold
         ids and counts only; anything shaped like a demo row id is masked all the same."""
         lines = []
@@ -303,7 +304,7 @@ class QuickStartRunTest(unittest.TestCase):
         console = [line[len(prefix):].rstrip("\r") for line in report_output.split("\n") if line.startswith(prefix)]
         return self.results().get("verify", {}), report_json.get("evidence") or {}, console
 
-    def test_readme_quick_start(self):
+    def test_the_quick_start_runs_as_the_page_says(self):
         expected = expected_output()
         out = self.work / "demo" / ".sxc"
         measured: dict[str, dict] = {}
@@ -312,7 +313,7 @@ class QuickStartRunTest(unittest.TestCase):
             got = {stage: console_output(stage, output) for stage, (_rc, output) in outputs.items()}
             if any(rc != 0 or got[stage] != expected.get(stage) for stage, (rc, _output) in outputs.items()):
                 print(f"\n==== SXC README BLOCK {self.id()} (console output of the clean run, ids and counts only) "
-                      f"====\n{self.readme_block(outputs)}\n==== END SXC README BLOCK {self.id()} ====", flush=True)
+                      f"====\n{self.page_block(outputs)}\n==== END SXC README BLOCK {self.id()} ====", flush=True)
             for stage, (rc, output) in outputs.items():
                 with self.subTest(stage=stage):
                     self.assertEqual(rc, 0, output[-2000:])

@@ -21,7 +21,7 @@ from semantic_crosscheck import canon, config
 ROOT = pgfixture.ROOT
 SKILL_DIR = ROOT / "skills" / "semantic-crosscheck"
 CLI = ROOT / "docs" / "reference" / "cli.md"
-README = ROOT / "README.md"
+INSTALL = ROOT / "docs" / "install.md"
 CONFIG_MD = SKILL_DIR / "references" / "config.md"
 COMMON = {"--config", "--out", "--quiet", "--universe"}          # listed once for all stages
 COMMAND_OF = {"cube-install": "xc-install.md", "semantic-preflight": "xc-preflight.md"}
@@ -52,15 +52,15 @@ class StageListsTest(unittest.TestCase):
 
     def test_stages_that_print_a_traceback(self):
         expected = set(sxc.STAGES) - set(sxc.DIAGNOSTIC_STAGES) - {"sql-structure"}
-        for path in (README, CONFIG_MD):
+        for path in (INSTALL, CONFIG_MD):
             with self.subTest(document=path.name):
                 row = line_with(path, "| `SXC_DEBUG` |")
                 self.assertEqual(set(NAMES.findall(row.split("|")[2])), expected)
 
-    def test_stages_without_a_command_page_are_named_in_the_readme(self):
+    def test_stages_without_a_command_page_are_named(self):
         pages = {p.name for p in (ROOT / "commands").glob("xc-*.md")}
         without = {s for s in sxc.STAGES if COMMAND_OF.get(s, f"xc-{s}.md") not in pages}
-        line = line_with(README, "명령 없이 `sxc.py`로만 실행하는 단계는")
+        line = line_with(INSTALL, "명령 없이 `sxc.py`로만 실행하는 단계는")
         listed = set(NAMES.findall(line.split("명령 없이 `sxc.py`로만 실행하는 단계는", 1)[1].split("입니다", 1)[0]))
         self.assertEqual(listed, without)
 

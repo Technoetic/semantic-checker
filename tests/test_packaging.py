@@ -27,6 +27,7 @@ from semantic_crosscheck.result import EXIT_CONFIG, StageError
 
 ROOT = pgfixture.ROOT
 NAME = "semantic-crosscheck"
+INSTALL = ROOT / "docs" / "install.md"
 REPO_URL = "https://github.com/Technoetic/semantic-crosscheck"
 SKILL_DIR = ROOT / "skills" / NAME
 SKILL = SKILL_DIR / "SKILL.md"
@@ -82,9 +83,10 @@ def load_json(rel: str) -> dict:
 
 def docs() -> list[Path]:
     """Every Markdown document shipped with the plugin."""
-    return [ROOT / "README.md", ROOT / "SECURITY.md", THIRD_PARTY, ROOT / "CHANGELOG.md", SKILL,
-            ROOT / "docs" / "design.md", ROOT / "docs" / "okf.md", ROOT / "docs" / "knowledge-sources.md",
-            ROOT / "docs" / "knowledge-evolution.md", *sorted((ROOT / "docs" / "reference").glob("*.md")),
+    pages = ("install", "quick-start", "concepts", "data-versions", "limits", "troubleshooting", "security-model", "evidence",
+             "check-model", "design", "okf", "knowledge-sources", "knowledge-evolution")
+    return [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md", THIRD_PARTY, ROOT / "CHANGELOG.md", SKILL,
+            *(ROOT / "docs" / f"{page}.md" for page in pages), *sorted((ROOT / "docs" / "reference").glob("*.md")),
             *sorted((ROOT / "docs" / "releases").glob("*.md")),
             *sorted(REFERENCES.glob("*.md")), *sorted(COMMANDS.glob("*.md"))]
 
@@ -266,7 +268,7 @@ class ManifestTest(unittest.TestCase):
         self.assertTrue((ROOT / codex["skills"] / NAME / "SKILL.md").is_file())
 
     def test_descriptions_do_not_promise_proof(self):
-        """A pass means that the checks found no disagreement on this data (README, limits section). The
+        """A pass means that the checks found no disagreement on this data (docs/limits.md). The
         descriptions a user reads in a plugin list or a command list must not contain the words PROOF_PROMISE
         refuses (prove, guarantee, and proof or proven unless negated), and the long description starts with what
         the tool is, not with the notes of one release. The pattern is not every word that can overstate a check:
@@ -377,9 +379,9 @@ class DocumentTest(unittest.TestCase):
                     parse_cli(argv)
         self.assertEqual(set(STAGE_MENTION.findall(read(REFERENCES / "codex.md"))), set(sxc.STAGES))
 
-    def test_readme_lists_every_command(self):
-        """The list of added commands in the Claude Code install section names every file in commands/ once."""
-        section = read(ROOT / "README.md").split('<a id="claude-code"></a>', 1)[1].split('<a id="codex"></a>', 1)[0]
+    def test_the_install_page_lists_every_command(self):
+        """The list of added commands in the Claude Code section names every file in commands/ once."""
+        section = read(INSTALL).split('<a id="claude-code"></a>', 1)[1].split('<a id="codex"></a>', 1)[0]
         listed = [name for line in section.split("\n") if line.startswith("- ") for name in SLASH_COMMAND.findall(line)]
         self.assertEqual(sorted(listed), sorted(path.stem for path in command_files()))
 
@@ -398,11 +400,11 @@ class DocumentTest(unittest.TestCase):
                     self.assertTrue((path.parent / target.split("#", 1)[0]).exists())
 
     def test_release_version_appears_where_users_copy_it(self):
-        readme = read(ROOT / "README.md")
-        refs = {line.strip() for line in readme.split("\n")
+        install = read(INSTALL)
+        refs = {line.strip() for line in install.split("\n")
                 if line.startswith("codex plugin marketplace add Technoetic/")}
         self.assertEqual(refs, {f"codex plugin marketplace add Technoetic/{NAME} --ref v{VERSION}"})
-        self.assertIn(f"git clone --branch v{VERSION} --depth 1 {REPO_URL}.git", readme)
+        self.assertIn(f"git clone --branch v{VERSION} --depth 1 {REPO_URL}.git", install)
         self.assertRegex(read(ROOT / "CHANGELOG.md"), rf"(?m)^## \[{re.escape(VERSION)}\] - \d{{4}}-\d{{2}}-\d{{2}}$")
         self.assertTrue((ROOT / "docs" / "releases" / f"v{VERSION}.md").is_file())
         major, minor, _patch = VERSION.split(".")

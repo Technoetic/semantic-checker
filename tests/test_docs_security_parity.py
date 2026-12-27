@@ -169,7 +169,7 @@ class DocSecurityParityAndAuditReportTest(unittest.TestCase):
         self.assertTrue(report["release_commands"]["ok"], report["release_commands"])
         self.assertGreaterEqual(report["workflow_rights"]["jobs"], 6)
 
-    def test_release_commands_need_both_documents_and_the_current_tag(self) -> None:
+    def test_release_commands_need_three_documents_and_the_current_tag(self) -> None:
         module = "skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py"
         both = "`gh release verify v1.2.3 --repo o/r` and `gh release\n  verify-asset v1.2.3 <file> --repo o/r`\n"
         for label, files, missing, stale in (
@@ -183,9 +183,13 @@ class DocSecurityParityAndAuditReportTest(unittest.TestCase):
              [], ["SECURITY.md: verify_release_bundle.py --tag v1.2.2"]),
             ("old tag in the README", {"README.md": "`gh release download v1.0.0`"}, [],
              ["README.md: gh release download v1.0.0"]),
+            ("old tag in the page about the evidence", {"docs/evidence.md": both.replace("v1.2.3", "v1.2.2")},
+             ["docs/evidence.md: gh release verify v1.2.3", "docs/evidence.md: gh release verify-asset v1.2.3"],
+             ["docs/evidence.md: gh release verify v1.2.2", "docs/evidence.md: gh release verify-asset v1.2.2"]),
         ):
             with tempfile.TemporaryDirectory() as tmp, self.subTest(label):
-                for rel, text in {module: 'VERSION = "1.2.3"\n', "SECURITY.md": both, "docs/paired-release.md": both, **files}.items():
+                for rel, text in {module: 'VERSION = "1.2.3"\n', "SECURITY.md": both, "docs/evidence.md": both,
+                                  "docs/paired-release.md": both, **files}.items():
                     (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
                     (Path(tmp) / rel).write_text(text, encoding="utf-8")
                 res = doc_parity.check_release_commands(Path(tmp))

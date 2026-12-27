@@ -1,4 +1,5 @@
-"""The README against the facts it restates outside the quick-start commands.
+"""The README and the pages that took its sections over, against the facts they restate outside the quick-start
+commands.
 
 Why: a reader takes these places as facts about this checkout. A navigation link that lands on another section, a
 count in the prose that differs from the block above it, an example of a failing run that the code no longer
@@ -6,13 +7,13 @@ prints, or a release archive command for another version all read as documentati
 describing something else. Two of these had happened at v0.22.0: two navigation links landed on other sections, and
 the count of NOT PROVEN lines in the prose differed from the block above it. The example of a failing run and the
 release archive command did not exist then and are pinned from the start. The dated record under the archive
-command is about one published release, so it must not change with the version. The tests compare README.md with
-its own anchors and expected-output block, with the compatibility goldens of tests/fixtures/compat_v0_21_1 (which
+command is about one published release, so it must not change with the version. The tests compare the documents with
+their own anchors and expected-output block, with the compatibility goldens of tests/fixtures/compat_v0_21_1 (which
 tests/test_data_rules_compat.py holds against the current code), with semantic_crosscheck.VERSION and with the
 release dates in CHANGELOG.md. Since v0.27.0 the reference sections (stages and options, reading results, check ids,
-optional diagnostics) are documents of their own in docs/reference/, and the README keeps a short stub under each
-old anchor; the tests hold the stubs, the links between the README and those documents, and the column of the
-requirements table that gives each minimum version's upstream end of support. No database or network is needed.
+optional diagnostics) are documents of their own in docs/reference/; since v0.68.0 the other long sections are pages in
+docs/. README.md keeps every old anchor. The tests hold those anchors, the links between the documents, and the column
+of the requirements table that gives each minimum version's upstream end of support. No database or network is needed.
 """
 
 import json
@@ -32,8 +33,11 @@ CHANGELOG = ROOT / "CHANGELOG.md"
 GOLDEN = ROOT / "tests" / "fixtures" / "compat_v0_21_1"
 REFERENCE = ROOT / "docs" / "reference"
 RESULTS = REFERENCE / "results.md"
+# The pages that took over sections of README.md in v0.68.0.
+PAGES = [ROOT / "docs" / f"{name}.md" for name in ("install", "quick-start", "concepts", "data-versions", "limits",
+                                                   "troubleshooting", "security-model", "evidence")]
+INSTALL, EVIDENCE = PAGES[0], PAGES[-1]
 ANCHOR = re.compile(r'<a id="([a-z0-9-]+)"></a>')
-IN_PAGE_LINK = re.compile(r"\]\(#([^)\s]+)\)")
 # The dated record of the archive comparison: the day of the check and the release whose asset was compared.
 RECORD = re.compile(r"확인 기록\((\d{4}-\d{2}-\d{2}), v(\d+\.\d+\.\d+) 자산\)")
 NOTE = "NOT PROVEN  "
@@ -43,25 +47,93 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def anchors_of(path: Path) -> set[str]:
+    """The targets a link can name in this document: explicit anchors and the ones GitHub gives its headings."""
+    text = read(path)
+    prose = re.sub(r"(?ms)^```.*?^```$", "", text)
+    slugs = {re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+             for heading in re.findall(r"^#{1,6} (.+)$", prose, re.M)}
+    return set(ANCHOR.findall(text)) | slugs
+
+
+def section_behind(text: str, anchor: str) -> tuple[str, str]:
+    """(heading line, text) of the section that an anchor opens; anchors may stand on several lines above one heading."""
+    rest = text.split(f'<a id="{anchor}"></a>\n', 1)[1].split("\n")
+    while ANCHOR.fullmatch(rest[0]):
+        rest.pop(0)
+    level = len(rest[0]) - len(rest[0].lstrip("#"))
+    end = next((i for i, line in enumerate(rest[1:], 1) if re.match(r"#{1,%d} " % max(level, 1), line)), len(rest))
+    return rest[0], "\n".join(rest[1:end])
+
+
 class AnchorTest(unittest.TestCase):
-    def test_anchors_sit_above_their_headings_and_links_reach_them(self):
-        lines = read(README).split("\n")
-        anchors = {}
-        for i, line in enumerate(lines):
-            m = ANCHOR.fullmatch(line)
-            if m:
-                self.assertNotIn(m.group(1), anchors, "an anchor id is defined twice")
-                anchors[m.group(1)] = i
-        self.assertGreaterEqual(len(anchors), 20)
-        for name, i in anchors.items():
-            with self.subTest(anchor=name):
-                # a heading, or the collapsed block the anchor opens (the environment variable table)
-                self.assertRegex(lines[i + 1], r"^(?:#{2,3} \S|<details>$)")
-        self.assertRegex(lines[anchors["reading-results"] + 1], r"^## .*결과 읽기$")
-        self.assertRegex(lines[anchors["limitations-and-not-proven"] + 1], r"^## .*검증 한계와 not_proven$")
-        for target in sorted(set(IN_PAGE_LINK.findall(read(README)))):
-            with self.subTest(link=target):
-                self.assertIn(target, anchors)
+    """Links from outside to a section that README.md had until v0.67.0 still lead to its text. The anchor stays in
+    README.md, and the section below it links to the page that holds the text now. Anchors of moved sections stand
+    together above one heading."""
+
+    # The anchors of README.md at v0.67.0 -> where the text stands now; None: still a section of README.md.
+    OLD = {
+        "quick-start-with-the-demo": "docs/quick-start.md", "overview": "docs/concepts.md#overview",
+        "why-cross-layer-verification": "docs/concepts.md#why-cross-layer-verification", "layers": "docs/concepts.md#layers",
+        "verification": "docs/concepts.md#verification", "requirements": "docs/install.md#requirements",
+        "install": "docs/install.md", "claude-code": "docs/install.md#claude-code", "codex": "docs/install.md#codex",
+        "update": "docs/install.md#update", "antigravity": "docs/install.md#antigravity",
+        "plugin-setup": "docs/install.md#plugin-setup", "environment-variables": "docs/install.md#environment-variables",
+        "stages": "docs/reference/cli.md", "counterexamples-and-freshness": "docs/data-versions.md",
+        "reading-results": "docs/reference/results.md", "evidence-kinds": "docs/reference/results.md#evidence-kinds",
+        "reading-a-failure": "docs/reference/results.md#reading-a-failure", "check-catalogue": "docs/reference/check-ids.md",
+        "security-model": "docs/security-model.md", "troubleshooting": "docs/troubleshooting.md",
+        "standalone-checks": "docs/reference/cli.md", "limitations-and-not-proven": "docs/limits.md",
+        "development": "docs/evidence.md", "uninstall": "docs/install.md#uninstall", "license": None, "recent-changes": None,
+        "optional-diagnostic-contracts": "docs/reference/cli.md#optional-diagnostic-contracts",
+        "offline-business-definition-preflight": "docs/reference/cli.md#offline-business-definition-preflight",
+    }
+
+    def test_every_old_anchor_of_the_readme_leads_to_its_text(self):
+        text = read(README)
+        for anchor, target in self.OLD.items():
+            with self.subTest(anchor=anchor):
+                self.assertEqual(text.count(f'<a id="{anchor}"></a>'), 1)
+                heading, body = section_behind(text, anchor)
+                self.assertRegex(heading, r"^#{2,3} \S")
+                if target is None:
+                    continue
+                self.assertIn(f"]({target})", body)
+                page, _, fragment = target.partition("#")
+                self.assertTrue((ROOT / page).is_file())
+                if fragment:
+                    self.assertIn(fragment, ANCHOR.findall(read(ROOT / page)))
+
+    def test_anchors_sit_above_their_headings(self):
+        for path in (README, *PAGES):
+            lines = read(path).split("\n")
+            anchors = [m.group(1) for m in map(ANCHOR.fullmatch, lines) if m]
+            with self.subTest(document=path.name):
+                self.assertEqual(sorted(anchors), sorted(set(anchors)), "an anchor id is defined twice")
+                self.assertEqual(anchors, ANCHOR.findall(read(path)), "an anchor stands on a line of its own")
+            for i, line in enumerate(lines):
+                if ANCHOR.fullmatch(line):
+                    below = next(item for item in lines[i + 1:] if not ANCHOR.fullmatch(item))
+                    with self.subTest(document=path.name, anchor=line):
+                        self.assertRegex(below, r"^#{2,3} \S")
+
+    def test_links_with_an_anchor_reach_it(self):
+        """In README.md, in the pages that took its sections over and in docs/reference/, and in every document of this
+        repository that links to an anchor of README.md."""
+        documents = [README, *PAGES, *sorted(REFERENCE.glob("*.md"))]
+        for path in documents:
+            for target in sorted(set(re.findall(r"\]\(([^)\s:]*#[^)\s]+)\)", read(path)))):
+                name, fragment = target.split("#", 1)
+                with self.subTest(document=path.name, link=target):
+                    self.assertIn(fragment, anchors_of((path.parent / name).resolve() if name else path))
+        others = [*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("commands/*.md"), *ROOT.glob("skills/**/*.md")]
+        for path in others:
+            for target, fragment in re.findall(r"\]\(([^)\s]*)#([^)\s]+)\)", read(path)):
+                local = (path.parent / target).resolve() == README if "://" not in target else (
+                    re.fullmatch(r"https://github\.com/Technoetic/semantic-crosscheck(?:/blob/[^/]+/README\.md)?", target))
+                if local:
+                    with self.subTest(document=path.name, readme_anchor=fragment):
+                        self.assertIn(fragment, ANCHOR.findall(read(README)))
 
 
 class QuickStartProseTest(unittest.TestCase):
@@ -108,50 +180,18 @@ class FailureExampleTest(unittest.TestCase):
 
 
 class ReferenceSplitTest(unittest.TestCase):
-    """v0.27.0 moved the reference sections of the README into docs/reference/. Each explicit anchor of the moved
-    sections, and the anchor of the preflight heading, keeps a short stub that links on, so a link to README#<anchor>
-    from outside still lands, and every link between the README and the reference documents lands on an anchor that
-    exists."""
+    """v0.27.0 moved the reference sections of the README into docs/reference/. README.md names every one of these
+    documents, and each of them has a title, and its anchors stand above headings."""
 
-    STUBS = {"stages": "docs/reference/cli.md", "reading-results": "docs/reference/results.md",
-             "evidence-kinds": "docs/reference/results.md#evidence-kinds",
-             "reading-a-failure": "docs/reference/results.md#reading-a-failure",
-             "check-catalogue": "docs/reference/check-ids.md",
-             "optional-diagnostic-contracts": "docs/reference/cli.md#optional-diagnostic-contracts",
-             "offline-business-definition-preflight": "docs/reference/cli.md#offline-business-definition-preflight"}
-
-    def test_each_moved_section_leaves_a_stub_that_links_on(self):
-        text = read(README)
-        for anchor, target in self.STUBS.items():
-            with self.subTest(anchor=anchor):
-                body = text.split(f'<a id="{anchor}"></a>\n', 1)[1].split("\n", 1)[1]
-                stub = re.split(r'\n(?:#{1,3} |<a id=")', body, maxsplit=1)[0]
-                self.assertIn(f"]({target})", stub)
-                self.assertLess(len(stub.strip().split("\n")), 6, "the stub holds the section again")
-
-    def test_links_between_the_readme_and_the_reference_land_on_anchors(self):
-        readme = read(README)
-        readme_anchors = set(ANCHOR.findall(readme))
+    def test_the_readme_links_the_reference_documents(self):
         docs = {path.name: path for path in sorted(REFERENCE.glob("*.md"))}
         self.assertEqual(sorted(docs), ["check-ids.md", "cli.md", "results.md"])
-        anchors = {name: set(ANCHOR.findall(read(path))) for name, path in docs.items()}
-        links = re.findall(r"\]\(docs/reference/([a-z-]+\.md)(?:#([a-z0-9-]+))?\)", readme)
+        links = re.findall(r"\]\(docs/reference/([a-z-]+\.md)(?:#[a-z0-9-]+)?\)", read(README))
         self.assertGreaterEqual(len(links), 6)
-        for name, anchor in links:
-            with self.subTest(link=f"{name}#{anchor}"):
-                self.assertIn(name, docs)
-                if anchor:
-                    self.assertIn(anchor, anchors[name])
+        self.assertEqual(set(links), set(docs))
         for name, path in docs.items():
-            text = read(path)
-            self.assertTrue(text.startswith("# "), f"{name} has no title")
-            for anchor in re.findall(r"\]\(\.\./\.\./README\.md#([a-z0-9-]+)\)", text):
-                with self.subTest(document=name, readme_anchor=anchor):
-                    self.assertIn(anchor, readme_anchors)
-            for anchor in IN_PAGE_LINK.findall(text):
-                with self.subTest(document=name, anchor=anchor):
-                    self.assertIn(anchor, anchors[name])
-            lines = text.split("\n")
+            lines = read(path).split("\n")
+            self.assertTrue(lines[0].startswith("# "), f"{name} has no title")
             for i, line in enumerate(lines):
                 if ANCHOR.fullmatch(line):
                     with self.subTest(document=name, anchor_line=line):
@@ -169,7 +209,7 @@ class SupportWindowTest(unittest.TestCase):
             "Node.js + npm": ("2027-04-30", "https://github.com/nodejs/Release")}
 
     def test_requirements_table_gives_each_minimum_its_upstream_end_of_support(self):
-        section = read(README).split('<a id="requirements"></a>\n', 1)[1].split('\n<a id="', 1)[0]
+        section = read(INSTALL).split('<a id="requirements"></a>\n', 1)[1].split('\n<a id="', 1)[0]
         table = [line for line in section.split("\n") if line.startswith("|")]
         self.assertEqual(table[0], "| 구성 요소 | 필요한 단계 | 요구 버전 | 최소 버전의 상류 지원 종료 |")
         for line in table[1:]:
@@ -189,7 +229,7 @@ class ReleaseArchiveTest(unittest.TestCase):
     def test_archive_command_names_this_version(self):
         commands = [
             line
-            for block in quickstart.code_blocks(read(README))
+            for block in quickstart.code_blocks(read(EVIDENCE))
             for line in block
             if "tools/build_release_zip.py" in line
         ]
@@ -205,7 +245,7 @@ class ReleaseArchiveTest(unittest.TestCase):
         """The record under the command says on which day the command's result was compared with a published asset,
         and of which release. It is history: a version bump changes the command, not the record. A record rewritten
         for a version without a dated changelog entry, or for a release dated after the day of the check, fails."""
-        records = RECORD.findall(read(README))
+        records = RECORD.findall(read(EVIDENCE))
         self.assertTrue(records, "no dated record of the archive comparison")
         changelog = read(CHANGELOG)
         for checked, release in records:

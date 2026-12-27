@@ -18,6 +18,7 @@ from semantic_crosscheck import VERSION
 
 ROOT = pgfixture.ROOT
 README = ROOT / "README.md"
+INSTALL = ROOT / "docs" / "install.md"
 CHANGELOG = ROOT / "CHANGELOG.md"
 NOTES = ROOT / "docs" / "releases" / f"v{VERSION}.md"
 NAME = "semantic-crosscheck"
@@ -80,7 +81,7 @@ class InstallCommandTest(unittest.TestCase):
         codex = manifest(".agents/plugins/marketplace.json")["name"]
         plugin = manifest(".claude-plugin/plugin.json")["name"]
         self.assertEqual(plugin, manifest(".codex-plugin/plugin.json")["name"])
-        text = read(README)
+        text = read(INSTALL)
         for line in (f"/plugin marketplace add Technoetic/{NAME}", f"/plugin install {plugin}@{claude}",
                      f"/plugin uninstall {plugin}@{claude}", f"/plugin marketplace remove {claude}",
                      f"codex plugin marketplace add Technoetic/{NAME} --ref v{VERSION}", f"codex plugin add {plugin}@{codex}",
@@ -89,19 +90,16 @@ class InstallCommandTest(unittest.TestCase):
                 self.assertIn(line, text)
 
     def test_python_requirements_are_installed_by_absolute_path_from_the_plugin(self):
-        text = read(README)
+        text = read(INSTALL)
         self.assertIn('python -m pip install -r "<plugin root>/requirements/reason.txt"', text)
-        self.assertIn("## 🧹 제거", text)
-        self.assertIn("## 🧰 문제 해결", text)
+        self.assertIn("\n## 제거\n", text)
+        self.assertTrue(read(ROOT / "docs" / "troubleshooting.md").startswith("# 문제 해결\n"))
 
-    def test_korean_summary_closes_the_readme(self):
-        text = read(README)
-        headings = re.findall(r"^## (.+)$", text, re.M)
-        self.assertEqual(headings[-1], "한국어 요약")
-        summary = text.split("## 한국어 요약", 1)[1]
-        for fact in ("Python 3.11", "PostgreSQL 17", "Java 11", "Node.js 22", "glibc 2.34", f"v{VERSION}"):
+    def test_the_requirements_name_every_minimum(self):
+        section = read(INSTALL).split('<a id="requirements"></a>', 1)[1].split('\n<a id="', 1)[0]
+        for fact in ("Python 3.11", "PostgreSQL 17", "Java 11", "Node.js 22", "glibc 2.34"):
             with self.subTest(fact=fact):
-                self.assertIn(fact, summary)
+                self.assertIn(fact, section)
 
     def test_security_contact_and_maintainer_checklist(self):
         text = read(ROOT / "SECURITY.md")

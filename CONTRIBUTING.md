@@ -27,6 +27,35 @@ that it still catches what it should.
   limits of the tests. Tests that need a symbolic link are skipped where the account may not create one, which is
   usual on Windows without Developer Mode.
 
+## Folders
+
+```text
+semantic-crosscheck/
+├── .agents/          marketplace entry for Codex
+├── .claude-plugin/   manifests for Claude Code
+├── .codex-plugin/    manifest for Codex
+├── .githooks/        pre-commit and pre-push
+├── .github/          workflows and Dependabot
+├── antigravity/      package for Antigravity CLI (agy), built from the other folders
+├── commands/         slash commands for Claude Code, one page each
+├── demo/             configuration and gold SQL of the synthetic BOM demo
+├── docs/             guides, design contract, reference (cli, results, check-ids), release notes
+├── examples/         counterexamples, expected rows, data rules, check-model, optional diagnostics
+├── requirements/     pinned Python dependencies and their lock files
+├── skills/           shared skill, Python engine (sxc.py), adapters for Cube and shacl-engine
+├── tests/            unit tests, document tests, integration tests with PostgreSQL 17
+├── tools/            release ZIP, Antigravity package, document checks, leak scan
+├── .gitattributes
+├── .gitignore
+├── .sqruff
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── LICENSE
+├── README.md
+├── SECURITY.md
+└── THIRD_PARTY.md
+```
+
 ## Rules for changes
 
 - Results and console output carry counts and ids only: never row values, secrets or local paths. The one path on the
@@ -34,8 +63,8 @@ that it still catches what it should.
 - Fail closed: a check that could not run is `not_run`, never `pass`; anything a run cannot prove goes to
   `not_proven`.
 - Every fix of a false pass comes with a test that fails without the fix.
-- Keep `docs/design.md`, `README.md`, `SKILL.md`, `commands/` and `references/` in step with the code;
-  `tests/test_packaging.py` and the docs tests check part of that.
+- Keep `docs/design.md`, `README.md`, the pages in `docs/`, `SKILL.md`, `commands/` and `references/` in step with
+  the code; `tests/test_packaging.py` and the docs tests check part of that.
 - Use synthetic data only (the demo vocabulary: part, bom_line, sales_order, stock).
 - Helpers of `tests/pgfixture.py` keep tests independent of the machine and of other runs: take a time limit from
   `pgfixture.limit(seconds)`, create a symbolic link with `pgfixture.symlink(target, link)`, and write databases and
@@ -67,9 +96,10 @@ after the build command. Whether GitHub opens such a pull request has to be seen
 
 - Enable the hooks: `git config core.hooksPath .githooks`. pre-commit scans staged files and pre-push scans
   the history with `tools/leak_scan.py` (secrets, e-mail addresses outside `tools/leak-allow.txt`, and an
-  optional private deny-list named by `SXC_DENYLIST`).
-- Commit with an address listed in `tools/leak-allow.txt` or a GitHub noreply address; CI scans the full
-  history.
+  optional private deny-list named by `SXC_DENYLIST`). Keep the deny-list outside the repository. Set
+  `SXC_DENYLIST=none` when you have none on purpose.
+- Commit with an address listed in `tools/leak-allow.txt` or a GitHub noreply address. CI scans the working tree and
+  the full history of its clone with the general patterns and the public allowlist.
 
 ## Releases
 

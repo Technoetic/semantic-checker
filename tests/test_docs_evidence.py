@@ -25,6 +25,7 @@ from semantic_crosscheck import config, evidence, shape_q, stage_reason
 
 ROOT = pgfixture.ROOT
 README = ROOT / "README.md"
+CONCEPTS = ROOT / "docs" / "concepts.md"   # the README's table of V1 to V5, on a page of its own since v0.68.0
 REFERENCE = ROOT / "docs" / "reference"
 RESULTS = REFERENCE / "results.md"   # the README's "reading results" section, a document of its own since v0.27.0
 SKILL = ROOT / "skills" / "semantic-crosscheck" / "SKILL.md"
@@ -111,23 +112,23 @@ def source_templates(*modules: str) -> set[str]:
 
 class OldSentencesTest(unittest.TestCase):
     def test_a_v4_pass_is_not_described_as_a_gold_detection(self):
-        readme = read(README)
-        v4_row = next(line for line in readme.split("\n") if line.startswith("| **V4"))
+        text = read(CONCEPTS)
+        v4_row = next(line for line in text.split("\n") if line.startswith("| **V4"))
         self.assertNotIn("기준 질의가 잡아내는가", v4_row)
-        self.assertNotIn("gold suite의 실패 항목이 변형 모델을 검출", readme)
-        for path in (README, SKILL, DESIGN, *sorted(REFERENCE.glob("*.md")), *sorted(COMMANDS.glob("*.md"))):
+        self.assertNotIn("gold suite의 실패 항목이 변형 모델을 검출", text)
+        for path in (README, CONCEPTS, SKILL, DESIGN, *sorted(REFERENCE.glob("*.md")), *sorted(COMMANDS.glob("*.md"))):
             with self.subTest(document=path.name):
                 self.assertNotIn("gold suite cannot see", flat(read(path)))
         self.assertNotIn("no gold query observes", read(PACKAGE / "stage_verify.py"))
 
     def test_the_documents_say_what_a_pass_means(self):
-        for path in (README, SKILL, DESIGN, REFERENCE / "check-ids.md", COMMANDS / "xc-verify.md",
+        for path in (CONCEPTS, SKILL, DESIGN, REFERENCE / "check-ids.md", COMMANDS / "xc-verify.md",
                      COMMANDS / "xc-report.md"):
             with self.subTest(document=path.name):
                 self.assertIn(NEW_SENTENCE, read(path))
         self.assertIn("Only `detection = authored` means that a gold item did", flat(read(SKILL)))
         self.assertIn("gold 질의가 변화를 검출한 것은 `detection = authored`일 때뿐",
-                      next(line for line in read(README).split("\n") if line.startswith("| **V4")))
+                      next(line for line in read(CONCEPTS).split("\n") if line.startswith("| **V4")))
         self.assertIn('<a id="evidence-kinds"></a>\n## 근거의 종류 읽기', read(RESULTS))
         self.assertIn("](docs/reference/results.md#evidence-kinds)", read(README))
 
