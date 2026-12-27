@@ -84,7 +84,8 @@ Without `cases`, a file with exactly one parameter that is the whole value of on
 values that this dimension has in the model. The output says so, because a value that the model lost is then never asked.
 
 A month may be written in the gold SQL as a date, as `2026-01`, `202601` or `2026/01`, a quarter as `2026-Q1`, a week as
-`2026-W05`, a year as `2026`. Text is compared exactly: `"A "` is not `"A"`. Numbers are compared as decimals without
+`2026-W05`, a year as `2026`. A date that is no period start needs its granularity (`cube.time_dimension.day`): without one,
+Cube returns a moment on the clock of `timezone`. Text is compared exactly: `"A "` is not `"A"`. Numbers are compared as decimals without
 tolerance. When the gold SQL computes with floating-point numbers, set `decimals`.
 
 ## What is checked

@@ -45,7 +45,8 @@ def _gold_step(name: str, status: str, detail: dict) -> str:
             return "the result reached max_rows; raise max_rows under [model] or choose smaller cases"
         if detail.get("side") == "gold":
             return f"run {name}.sql by itself with the values of this case"
-        return "Cube could not answer; look first at the members that model:members names"
+        return ("Cube could not answer; look first at the members that model:members names, then rerun with SXC_CUBE_DEBUG=1 "
+                "and read check-model/server.log (it can then hold row values)")
     if detail.get("joins_without_rows"):
         return f"correct the condition of the join {names(detail['joins_without_rows'])}, which connects no rows at all"
     members = detail.get("members")

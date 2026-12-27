@@ -251,13 +251,13 @@ class Values(unittest.TestCase):
             self.assertNotEqual(start(value, "month"), start("2026-01", "month"))
         self.assertIsNone(start(None, "month"))
 
-    def tally(self, body, *cases):
+    def tally(self, body, *cases, tz=UTC):
         entry = resolved(body)
         members, total = mc.Members(FACTS), compare.Tally(entry)
         for gold, cube in cases:
             fields = [target.key for target in entry.map.values()]
             total.add({}, *compare.canonical_case(entry, members, [dict(zip(entry.map, row)) for row in gold],
-                                                  [dict(zip(fields, row)) for row in cube], self.UTC))
+                                                  [dict(zip(fields, row)) for row in cube], tz))
         return total, compare.describe(total, members, lambda member: "cubes/x.yml:1", [])
 
     def test_equal_values_in_other_forms(self):
@@ -270,6 +270,15 @@ class Values(unittest.TestCase):
         total, lines = self.tally(MAP, ([("a ", 1), ("01", 1)], [("a", "1"), ("1", "1")]))
         self.assertEqual((total.failed, total.rows, total.only_gold, total.only_cube), (1, 0, 2, 2))
         self.assertIn("another form of the value", " ".join(lines))
+
+    def test_a_moment_is_compared_in_the_time_zone_of_the_query(self):
+        body = "[gold.a]\nmap = { at = 'stock.counted_on', on_hand = 'stock.on_hand' }\n"
+        seoul = dt.timezone(dt.timedelta(hours=9))
+        gold = [(dt.datetime(2025, 12, 31, 15, tzinfo=self.UTC), 7)]
+        for tz, cube, failed in ((seoul, "2026-01-01T00:00:00.000", 0), (seoul, "2025-12-31T15:00:00.000", 1),
+                                 (self.UTC, "2025-12-31T15:00:00.000", 0)):
+            with self.subTest(tz=tz, cube=cube):
+                self.assertEqual(self.tally(body, (gold, [(cube, 7)]), tz=tz)[0].failed, failed)
 
     def test_repeated_keys_never_pass(self):
         total, lines = self.tally(MAP, ([("a", 1), ("a", 1)], [("a", "1")]))

@@ -268,13 +268,19 @@ def _label_start(text: str, granularity: str) -> _dt.date | None:
     return _dt.date(year, {"quarter": 3 * part - 2}.get(granularity, part), 1)
 
 
+def _local(value, tz: _dt.tzinfo):
+    """A moment as the clock of the query's time zone shows it; everything else as it is."""
+    if isinstance(value, _dt.datetime) and value.tzinfo is not None:
+        return value.astimezone(tz).replace(tzinfo=None)
+    return value
+
+
 def period_start(value, granularity: str, tz: _dt.tzinfo) -> str | None:
     """The start of the period a key value names, in the time zone of the query. A value that names none keeps a form
     that equals no period, so it is reported and never matched by chance."""
     if value is None:
         return None
-    if isinstance(value, _dt.datetime) and value.tzinfo is not None:
-        value = value.astimezone(tz).replace(tzinfo=None)
+    value = _local(value, tz)
     if isinstance(value, _dt.date):
         return canon.canon(value, "time")
     text = str(value).strip()
@@ -290,9 +296,14 @@ def period_start(value, granularity: str, tz: _dt.tzinfo) -> str | None:
     return form if isinstance(form, str) and "T" in form else f"no {granularity}: {text}"
 
 
+LOCAL_TIME = "local time"      # Cube returns a time dimension in the time zone of the query, but a time measure in UTC
+
+
 def _kind(column: str, entry: GoldFile, members: Members, gold: list[dict]) -> str | None:
-    """How the values of a column are read (canon.KINDS); None compares untyped."""
+    """How the values of a column are read (canon.KINDS or LOCAL_TIME); None compares untyped."""
     member = members.by_name[entry.map[column].member]
+    if member["kind"] == "dimension" and member["type"] == "time":
+        return LOCAL_TIME
     values = [row[column] for row in gold if row[column] is not None]
     if any(isinstance(value, _dt.date) for value in values):
         return "time"
@@ -309,9 +320,13 @@ def canonical_rows(rows: list[dict], names: dict, kinds: dict, entry: GoldFile, 
             raise MissingMember("a row lacks a mapped column")
         out = {}
         for column, field in names.items():
-            granularity = entry.map[column].granularity
-            value = (period_start(row[field], granularity, tz) if granularity
-                     else canon.canon(row[field], kinds[column]))
+            value = row[field]
+            if entry.map[column].granularity:
+                value = period_start(value, entry.map[column].granularity, tz)
+            elif kinds[column] == LOCAL_TIME:
+                value = canon.canon(_local(value, tz), "time")
+            else:
+                value = canon.canon(value, kinds[column])
             out[column] = "0" if value is None and entry.null_is_zero and column in entry.measures else value
         result.append(out)
     return result
@@ -534,7 +549,7 @@ def describe(tally: Tally, members: Members, place, joins: list[str]) -> list[st
     if tally.only_gold or tally.only_cube:
         if not tally.rows and tally.gold_rows and tally.cube_rows and not (tally.repeated_gold or tally.repeated_cube):
             lines.append(f"looks like: the key holds another form of the value ({keys}: spaces, upper and lower case, "
-                         "leading zeros, a date format); no key is in both results")
+                         "leading zeros, a date without its granularity such as .day); no key is in both results")
         elif tally.zero_only == tally.only_gold + tally.only_cube:
             lines.append("looks like: only rows of zeros (set ignore_zero_rows = true when a missing row means 0)")
         elif _by_period(entry) and not any(tally.differing.values()) and all(
