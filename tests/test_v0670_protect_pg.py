@@ -273,10 +273,24 @@ class MarkedObjectTest(ProtectCase):
         self.assertIn(CLOSURE, lines[0])
         self.assertIn("sxc_out.v_shape_stock_nonnegative", lines[0])
         self.assertNotIn("v_shape_child_exists", lines[0])
+        self.assertIn("the entry in crosscheck.toml has changed, or another configuration writes to sxc_out as well", lines[0])
         self.assertTrue(check_of(result, "closure_apply:has_component")["detail"]["other_definition_replaced"])
         code, console, _result = self.build(cfg=edited)
         self.assertEqual(code, EXIT_PASS, console)
         self.assertNotIn("replaced", console)                # the new definition is the known one now
+
+    def test_two_configurations_that_share_an_output_schema_are_told(self):
+        """The later build takes the closure of the other configuration away; it says so and counts the rows."""
+        self.as_owner("CREATE TABLE sxc_demo.bom_small AS SELECT * FROM sxc_demo.bom_line ORDER BY 1, 2, 3 LIMIT 300",
+                      f'GRANT SELECT ON sxc_demo.bom_small TO "{self.fx.check}"')
+        self.addCleanup(self.admin, "DROP TABLE IF EXISTS sxc_demo.bom_small CASCADE")
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        code, console, result = self.build(cfg=self.config_file(('table = "sxc_demo.bom_line"', 'table = "sxc_demo.bom_small"')))
+        self.assertEqual(code, EXIT_PASS, console)
+        gone = check_of(result, "closure_apply:has_component")["detail"]["merge"]["delete"]
+        self.assertGreater(gone, 80000)
+        self.assertIn(f"NOTE  {CLOSURE}: {gone} rows deleted", console)
+        self.assertRegex(console, rf"NOTE  .*{CLOSURE}.*: replaced, .* another configuration writes to sxc_out as well")
 
     def test_a_new_depth_limit_is_not_another_closure(self):
         self.assertEqual(self.build()[0], EXIT_PASS)

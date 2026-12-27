@@ -9,7 +9,7 @@ lists everything that needs fixing.
                                               connection opens; server_version_num >= 170000
   privileges:temporary                        the check role may create temporary tables in the database (build's
                                               closure works in temporary tables)
-With a configuration it also proves the security model of the check role (design section 3):
+With a configuration it also checks the privileges of the check role (design section 3):
   privileges:select:<entity>      USAGE on the schema and SELECT on the source table
   privileges:no_write:<entity>    no way for the check role to change the source table or its schema was found: no INSERT
                                   or UPDATE (on any column), DELETE, TRUNCATE or TRIGGER on the table; not the owner of

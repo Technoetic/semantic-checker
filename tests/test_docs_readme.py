@@ -74,10 +74,11 @@ class QuickStartProseTest(unittest.TestCase):
         prose = quickstart.quick_start()
         self.assertEqual(re.findall(r"`NOT PROVEN` (\d+)줄", prose), [str(len(notes))])
         self.assertEqual(re.findall(r"안내가 나옵니다\((\d+)줄\)", prose), [str(revision), str(runtime)])
-        rest = re.search(r"나머지 (\d+)줄은 reason의 (\d+)줄과 verify의 (\d+)줄", prose)
+        rest = re.search(r"나머지 (\d+)줄은 ([^.]*)입니다", prose)
         self.assertIsNotNone(rest)
-        self.assertEqual([int(n) for n in rest.groups()], [sum(other.values()), other["reason"], other["verify"]])
-        self.assertEqual(sum(other.values()), other["reason"] + other["verify"])
+        self.assertEqual(int(rest.group(1)), sum(other.values()))
+        self.assertEqual({stage: int(n) for stage, n in re.findall(r"(\w+)의 (\d+)줄", rest.group(2))},
+                         {stage: n for stage, n in other.items() if n}, "every stage with other lines, and its number")
 
 
 class FailureExampleTest(unittest.TestCase):
