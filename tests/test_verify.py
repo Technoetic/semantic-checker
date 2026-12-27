@@ -367,8 +367,12 @@ class VerifyStageTest(unittest.TestCase):
         for c in checks.values():
             self.assertEqual(c.status, "pass", c.detail)
             self.assertRegex(c.detail["killed_by"], r"^v[123]:\S+$")
+        left_out = [op for op in evidence.MUTATION_OPERATORS if op not in cfg.verify.mutation_operators]
+        self.assertEqual(res.not_proven.count(evidence.operators_note(left_out)), 1, "the operators left out are named")
         # A mutant that only a V3 item killed passes with a not_proven line (N5): never read as a gold detection.
         for line in res.not_proven:
+            if line == evidence.operators_note(left_out):
+                continue
             c = checks.get(line.split(": ", 1)[0])
             self.assertIsNotNone(c, line)
             self.assertEqual(c.detail.get("detection"), "generated_only", line)

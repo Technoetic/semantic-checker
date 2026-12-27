@@ -49,7 +49,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out 
 | `universes` | ASTRA `[universes]` 파생 선택 해석과 stale 유니버스 검사 | `--out-root DIR` | `universes/result.json` |
 | `census` | SpannerCG 스캔 경계: 제외 버킷·이름 충돌·참조 범위(진단) | `--root DIR`, `--include-fixtures` | `census/result.json`, `census/census.json` |
 | `impact` | 두 설정 파일의 blast-radius 영향 범위 역추적 | `--config-new FILE` | `impact/result.json`, `impact/blast_radius.json` |
-| `error-report` | FlashProve 수치 오차 보고: `L∞` 최악 오차 대 자기 기준선(self-drift) | `--spec FILE`; `--config` 불가 | `error_report/result.json` |
+| `error-report` | FlashProve 수치 오차 보고: `L∞` 최악 오차 대 자기 기준선(self-drift) | `--spec FILE`(쌍마다 고유한 `key`가 필요, [예시](../../examples/error-report/errors.json)); `--config` 불가 | `error_report/result.json` |
 | `guardrail` | FlashProve 가드레일 사전 커밋·실행 영수증 | `commit`·`receipt`(`--receipt FILE`, `--commit FILE`, `--only LIST`, `--gold ID`, `--operators LIST`, `--challenge FILE`) | `guardrail/result.json`, `guardrail/receipt.json` |
 | `constant-sensitivity` | PFE altered-constant 변조 사례 계획과 gold SQL 민감도 분류 | `--cases N` | `constant_sensitivity/result.json`, `constant_sensitivity/plan.json` |
 | `report-audit` | openai-bsd Meta-Audit: report.md/report.json을 신뢰한 단계 결과에서 독립 재유도해 T1~T4로 대조(변조 19계열 finding) | 별도 옵션 없음 | `report_audit/result.json` |
@@ -126,8 +126,8 @@ The first two are standalone diagnostics outside the default report pipeline. Th
 | `universes` | Since v0.61.0, ASTRA `[universes]` derivation and stale check (`--out-root DIR`); stages also accept `--universe ID` |
 | `census` | Since v0.61.0, SpannerCG-style scan boundary (`--root DIR`, `--include-fixtures`); `[census] exclude` adds patterns |
 | `impact` | Since v0.61.0, blast-radius report (`--config-new FILE`); `report --blast-radius OLD_TOML` embeds the same block |
-| `error-report` | Since v0.61.0, FlashProve numeric error report (`--spec FILE`); no database connection |
-| `guardrail` | Since v0.61.0, FlashProve guardrail `commit`/`receipt`; `report --guardrail-check FILE` verifies the three-way match |
+| `error-report` | Since v0.61.0, FlashProve numeric error report (`--spec FILE`); no database connection. Input format: [xc-verify](../../commands/xc-verify.md) |
+| `guardrail` | Since v0.61.0, FlashProve guardrail `commit`/`receipt`; `report --guardrail-check FILE` verifies the three-way match. Since v0.67.0, a receipt passes only for the committed run (configuration, gold SQL, plugin version and scope); see [xc-verify](../../commands/xc-verify.md) |
 | `constant-sensitivity` | Since v0.61.0, PFE altered-constant plan (`--cases N`); no database connection |
 | `report-audit` | Since v0.62.0, openai-bsd Meta-Audit (`--config`, `--out`): independent re-derivation of `report.json`/`report.md` (T1-T4, 19 finding enums); exit 1 on findings, exit 2 on refused view inputs |
 | `challenge` | Since v0.62.0, openai-bsd untrusted export contract (`build`/`verify`/`manifest`, `--catalog FILE`); `verify --challenge FILE`, `report --challenge-check FILE`, `guardrail commit --challenge FILE` |

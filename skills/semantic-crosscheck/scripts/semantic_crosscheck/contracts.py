@@ -228,7 +228,10 @@ def _collect_source_and_verify_policies(cfg: Any, out: dict[str, str]) -> None:
 def _collect_entity_declarations(cfg: Any, out: dict[str, str]) -> None:
     for name in sorted(cfg.entities):
         ent = cfg.entities[name]
-        out[f"entity:{name}"] = _sha256_json({"table": ent.table, "key": list(ent.key)})
+        declared = {"table": ent.table, "key": list(ent.key)}
+        if ent.allow_empty:                 # only when set, so a lock written before the setting existed stays valid
+            declared["allow_empty"] = True
+        out[f"entity:{name}"] = _sha256_json(declared)
 
 
 def _collect_hierarchy_declarations(cfg: Any, out: dict[str, str]) -> None:

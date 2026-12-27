@@ -3,10 +3,10 @@
 The goldens next to this file were written by this script on v0.21.1, before any data-rules code existed.
 The two report.md and two report.json snapshots were updated in v0.29.0 for the first-page metric table; the files
 under build_pass/ and build_fail/ in v0.67.0, when build began to mark its tables and views (marks.py), to write its
-temporary tables as pg_temp.<name>, to look for objects it did not make before it changes anything, and to say at the
-end how many source tables its views hold in place:
+temporary tables as pg_temp.<name>, to look for objects it did not make before it changes anything, to ask the relation
+of every entity for a row (source:rows), and to say at the end how many source tables its views hold in place:
 
-    python -X utf8 tests/fixtures/compat_v0_21_1/capture.py --write     # write the goldens
+    python -X utf8 tests/fixtures/compat_v0_21_1/capture.py --write     # write the goldens, static/stages.txt excepted
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py             # compare the current code with them
 
 The comparison allows one difference by design, as tests/test_data_rules_compat.py does: static/stages.txt may gain
@@ -100,6 +100,8 @@ class RecordingConnection:
             return [[1]]
         if text.startswith("SELECT has_schema_privilege"):
             return [[True, True]]
+        if text.startswith("SELECT EXISTS (SELECT 1 FROM "):
+            return [[True]]                                # source:rows: every relation has rows
         if text.startswith("SELECT pg_advisory_xact_lock"):
             return [[None]]
         view = re.fullmatch(r'SELECT count\(\*\) FROM "sxc_out"\."v_shape_([a-z0-9_]+)"', text)
@@ -225,8 +227,11 @@ def collect() -> dict:
 
 
 def write(files: dict, folder: Path = HERE) -> None:
+    """Write the goldens. The stage list stays the one of v0.21.1: expected_difference compares with it."""
     for rel, text in files.items():
         path = folder / rel
+        if rel == STAGES and path.is_file():
+            continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text.encode("utf-8"))
 

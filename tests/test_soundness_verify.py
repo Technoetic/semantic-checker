@@ -453,7 +453,7 @@ by = "code"
 date_column = "at"
 
 [verify]
-mutation_operators = []
+mutation_operators = ["closure_end_swap"]   # needs a hierarchy, so V4 has no mutant here
 
 [[gold]]
 id = "g_codes"

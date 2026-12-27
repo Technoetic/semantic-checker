@@ -12,6 +12,9 @@ code: pass each one as its own argument and never splice them into a shell strin
   the gold queries use.
 - While fixing one gold query, narrow the run with `--gold` and `--only`. A narrowed run is never a
   result: finish with a full run before reporting.
+- For a check of the data that runs often, a second configuration file with a shorter `verify.mutation_operators` list
+  gives a run that can pass and names what it leaves out: see
+  [frequent checks](../skills/semantic-crosscheck/references/config.md#frequent-checks-with-a-shorter-operator-list).
 
 ## Command
 
@@ -87,6 +90,10 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   accepted_gaps` names known gaps. See the
   [configuration reference](../skills/semantic-crosscheck/references/config.md) and
   [design, "Evidence kinds"](../docs/design.md#evidence-kinds).
+- Since 0.67.0 a full-scope run adds one check, `gold_values`: every measure the gold queries compare held a value in
+  at least one comparison. Without it an emptied table, or a measure filter that selects no row, passed everything:
+  Cube answers NULL, the gold SQL coalesces to 0 and `zero_if_null` calls the two equal. A 0 that Cube returns is a
+  value. A run narrowed by `--only` or `--gold` does not get the check.
 - `--only` and `--gold` leave a `not_run` check for every part (`scope:v1` ... `scope:v4`) and every gold
   query (`scope:gold:<id>`) they skip, so a narrowed run exits 1.
 - Since v0.62.0, `--challenge FILE` checks the challenge spec sha256 against `[challenge] sha256` before
@@ -100,7 +107,7 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   `crosscheck.toml`) let CI or operators tighten enforcement without trusting project config defaults.
   When either flag is passed, `verify/result.json` records `evidence.caller_overrides`. See
   [gold lineage](../docs/gold-lineage.md).
-- `verify.mutation_operators` is checked before anything runs: an unknown operator is exit 2, also with
+- `verify.mutation_operators` is checked before anything runs: an unknown operator or an empty list is exit 2, also with
   `--only v1`.
 - Gold SQL runs with bound parameters in a read-only transaction; it is trusted code from the
   configuration and is labelled as such in reports. Results go to `.sxc/verify/result.json`, the Cube log
@@ -124,12 +131,12 @@ Unsupported equality semantics and exceeded resource bounds are explicitly not r
 disclosed as having no nonempty coverage.
 
 Exit code 0: every check passed (`v1:<gold>`, `v2:<gold>:<stratum>`, `v3:total:<member>`,
-`v3:additive:<member>:<member>`, `v3:pair:<member>+<member>`, `v4:<operator>:<target>`) and none was left
-out. A pass means only what these checks prove on this data. Always show the NOT PROVEN lines (empty
+`v3:additive:<member>:<member>`, `v3:pair:<member>+<member>`, `v4:<operator>:<target>`, `gold_values`) and none
+was left out. A pass means only what these checks prove on this data. Always show the NOT PROVEN lines (empty
 strata, equivalent mutants, sampled or chunked pair tests, pair tests that compared no key, join paths additivity
 does not apply to, kills by checks
-between generated layers only, facets without authored evidence, gold queries that compared no row, gold SQL with
-generated text) next to the verdict. A full verify that passes still says nothing about which mutants a gold query
+between generated layers only, facets without authored evidence, gold queries that compared no row, measures
+accepted although they held no value, gold SQL with generated text) next to the verdict. A full verify that passes still says nothing about which mutants a gold query
 detected: read `detection` in the V4 details, or the `  EVIDENCE  ` lines of [/xc-report](xc-report.md).
 
 ## Failures
@@ -186,6 +193,13 @@ stages on a quiet copy of the database before you change the configuration or th
   items left out (a gated closure, a gold query that could not be planned, or `--gold`); those items
   might have killed it. Make every gold query and closure run, then rerun the full verify.
 - `v4:suite` `not_run`: no suite item passes on the unmutated model; fix the V1 to V3 failures first.
+- `gold_values` is `not_run` with `reason=no_values_compared`: the measures under `empty` held no value in any gold
+  comparison, so nothing shows that they are right, although every other check passes. Check the measure's `filter`
+  and the rows of its table first (a misspelled status or location code selects nothing), or add a parameter set
+  that reaches rows. When the state is known, for example no consigned stock today, list `measures.<m>` in
+  `verify.accepted_gaps`; the check then passes and leaves a NOT PROVEN line. With `reason=no_rows_compared` every
+  comparison of the run had zero rows on both sides: check the data, the parameters and the strata of the gold queries
+  under `empty_gold`.
 - Only with `verify.gold_observation = "require"`: `v4:<operator>:<target>` fails with `reason=generated_only` (or
   `unattributed`) when only a check between generated layers (or an item of no known kind) killed the mutant;
   `killed_by` still names that item. Add the gold query, stratum or parameter set the `next:` line describes, or,
@@ -194,7 +208,11 @@ stages on a quiet copy of the database before you change the configuration or th
   `gold_evidence:<element>` fails with the reason of the first facet without authored evidence (`no_values`,
   `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`) or is `not_run` (`gold_not_run`,
   `not_in_model`); `v1:<gold>` is `not_run` (`no_rows_compared`) when every comparison of that gold query had zero
-  rows on both sides. A NOT PROVEN line names the operators `verify.mutation_operators` leaves out.
+  rows on both sides.
+- A NOT PROVEN line starts with `verify.mutation_operators leaves out`: the configuration selects fewer than the nine
+  operators, so this result does not say whether the suite would notice changes of the other kinds. Show the line with
+  the verdict; the complete list belongs in the configuration that decides about a model
+  ([a shorter list for frequent checks](../skills/semantic-crosscheck/references/config.md#frequent-checks-with-a-shorter-operator-list)).
 - `error` on V1 to V3: the detail names the error type, SQLSTATE or HTTP status (a V2 stratum check counts
   the errors of its bindings by type under `errors` and by SQLSTATE under `sqlstates`, so for them its
   `next:` line names no Cube or SQLSTATE cause); for V1 and V3, and for a V2 check whose gold query could
@@ -214,4 +232,59 @@ unexecuted reasons for each selected mutant instance. See [coverage](../docs/mut
 
 Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded).
 
-Since v0.61.0, the optional offline diagnostics `sxc.py decisions`, `sxc.py claims`, `sxc.py universes`, `sxc.py census`, `sxc.py impact`, `sxc.py error-report`, `sxc.py guardrail` and `sxc.py constant-sensitivity` are also available (see docs/reference/cli.md).
+## A receipt for an announced run (`guardrail`)
+
+Since v0.61.0, `guardrail` records that the checks ran as announced. Write the commitment before the run and the receipt
+after it:
+
+```text
+python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" guardrail commit --config crosscheck.toml --receipt commit.json
+python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" guardrail receipt --config crosscheck.toml --commit commit.json
+python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" report --config crosscheck.toml --guardrail-check .sxc/guardrail/receipt.json
+```
+
+- Run build, reason, cube and verify between the first and the second line, with the same `--config` and `--out`.
+- `--receipt` names the commitment file in `commit` and the receipt file in `receipt` (default:
+  `guardrail/receipt.json` in the output directory). A file of another kind is never overwritten.
+- For a narrowed verify run, commit the same `--only` and `--gold`. `--operators` can only name the operators that
+  `verify.mutation_operators` selects. `--challenge FILE` adds the SHA-256 of a challenge file to the commitment.
+- Since v0.67.0 a receipt passes only for the committed run. It fails (exit 1) and names what differs when the
+  configuration, the gold SQL or the plugin changed after the commitment (`commitment_mismatch`), when no check passed
+  or failed (`no_check_executed`) or a required stage has none (`stage_not_executed`), when a stage ran with other
+  inputs (`stage_inputs_differ`), and when verify or reason ran another scope (`scope_differs`).
+- A passing receipt says that the checks were executed. It does not say that they passed, that they are effective, or
+  when the commitment was written: keep the commitment in version control before the run.
+
+## A numeric error report (`error-report`)
+
+Since v0.61.0, `error-report` compares pairs of numbers from a file, offline and without a configuration: the worst
+difference between `expected` and `actual` against the differences that repeating the same calculation shows anyway.
+
+```text
+python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" error-report --spec "${CLAUDE_PLUGIN_ROOT}/examples/error-report/errors.json"
+```
+
+The [example file](../examples/error-report/errors.json):
+
+```json
+{
+  "version": 1,
+  "pairs": [
+    {"key": "on_hand/PLANT-1", "expected": 120.0, "actual": 120.0},
+    {"key": "on_hand/PLANT-2", "expected": 75.5, "actual": 75.5002},
+    {"key": "open_orders/PLANT-1", "expected": 42.0, "actual": 41.9999}
+  ],
+  "self_drift": [0.0, 0.0001, 0.0003]
+}
+```
+
+- Every pair needs `key`, a text that no other pair has (here the measure and its group), and the finite numbers
+  `expected` and `actual`.
+- `self_drift` is optional: the differences between repeated runs of the same calculation, each 0 or more. Without it
+  the verdict is `undetermined_no_baseline` and the stage does not pass.
+- `within_self_drift` passes. `exceeds_self_drift` fails: the 99.5th percentile of the differences is larger than the
+  one of `self_drift`. Since v0.67.0 the numbers are compared exactly as the file writes them, not rounded.
+- An input that breaks a rule ends in `error` with `invalid_input`. Since v0.67.0 the line names the place, such as
+  `[pairs[1].key]` for the second pair, and the rule; no value of the file is printed.
+
+Since v0.61.0, the optional offline diagnostics `sxc.py decisions`, `sxc.py claims`, `sxc.py universes`, `sxc.py census`, `sxc.py impact` and `sxc.py constant-sensitivity` are also available (see docs/reference/cli.md).

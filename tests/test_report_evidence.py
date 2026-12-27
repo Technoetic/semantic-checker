@@ -325,8 +325,26 @@ class SectionAndLinesTest(ReportOutputs):
         self.assertTrue(console[0].startswith("  EVIDENCE  checks by kind (pass of all): authored 3/3 (1+0 compared "
                                               "no row), recomputed 1/1, generated 5/5,"))
 
+    def test_operators_left_out_are_not_proven(self):
+        """A pass with a shorter verify.mutation_operators says less, so report names the rest next to the verdict."""
+        line = ("verify.mutation_operators leaves out closure_depth_shift, dated_shift_one_day; V4 judges only the "
+                "selected operators, so changes of those kinds are not proven to be detected")
+        for left_out in ([], ["closure_depth_shift", "dated_shift_one_day"]):
+            with self.subTest(left_out=left_out):
+                mutation = dict(recorded()["mutation"], operators_selected=9 - len(left_out),
+                                operators_not_selected=left_out)
+                write_pipeline(self.tmp, recorded(mutation=mutation))
+                code, console = run_report(self.tmp)
+                self.assertEqual(code, 0, "a shorter list still passes")
+                self.assertEqual(console.count(f"  NOT PROVEN  {line}\n"), 1 if left_out else 0)
+                js = json.loads((self.tmp / "report.json").read_text(encoding="utf-8"))
+                self.assertEqual(js["not_proven"].count(line), 1 if left_out else 0)
+                md = (self.tmp / "report.md").read_text(encoding="utf-8")
+                self.assertEqual(md.count(line), 1 if left_out else 0)
+
     def test_no_operator_selected(self):
-        """verify.mutation_operators = []: the mutant line says 0 of 9 and names every operator."""
+        """A result of 0.66.0 with verify.mutation_operators = []: the mutant line says 0 of 9 and names every
+        operator."""
         mutation = dict(split(), operators_selected=0, operators_not_selected=list(evidence.MUTATION_OPERATORS))
         checks = [c for c in VERIFY_CHECKS if not c[0].startswith("v4:")]
         write_pipeline(self.tmp, recorded(mutation=mutation), verify_checks=checks)

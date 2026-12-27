@@ -136,6 +136,7 @@ class Entity:
     name: str
     table: str
     key: list
+    allow_empty: bool = False      # true: build accepts a relation without a row (source:rows) and says so
 
 
 @dataclass
@@ -250,7 +251,7 @@ class Cube:
 class Verify:
     sweep_k: int = 40              # parameter values per gold query, spread over its strata
     seed: int = 7                  # deterministic sampling
-    mutation_operators: object = "default"   # "default" or a list of operator names
+    mutation_operators: object = "default"   # "default" or a list of at least one operator name
     mutant_bindings: int = 3       # bindings per stratum replayed against each mutant
     mutant_max_items: int = 10000  # logical suite items per mutant, including pair chunks and NULL groups
     mutant_observation: str = "first"  # "all": observe later items without changing the first non-pass verdict
@@ -611,15 +612,17 @@ def _parse(text: str, p: Path) -> Config:
     for name, e in raw.get("entities", {}).items():
         ref = f"entities.{name}"
         ident.check(name)
-        _known_keys(e, ("table", "key"), ref)
+        _known_keys(e, ("table", "key", "allow_empty"), ref)
         if not e.get("key"):
             _err(ref, "key is required")
+        if type(e.get("allow_empty", False)) is not bool:
+            _err(f"{ref}.allow_empty", "must be true or false")
         schema, _t = ident.split(e["table"])
         if schema not in src.schemas:
             _err(ref, f"table schema {schema!r} is not listed in source.schemas")
         for k in e["key"]:
             ident.check(k)
-        entities[name] = Entity(name, e["table"], list(e["key"]))
+        entities[name] = Entity(name, e["table"], list(e["key"]), e.get("allow_empty", False))
 
     try:
         cube = Cube(**raw.get("cube", {}))
@@ -674,6 +677,8 @@ def _parse(text: str, p: Path) -> Config:
     ops = verify.mutation_operators
     if ops != "default" and not (isinstance(ops, list) and all(isinstance(op, str) for op in ops)):
         _err("verify.mutation_operators", 'use "default" or a list of operator names')
+    if not ops:
+        _err("verify.mutation_operators", evidence.NO_OPERATORS)
 
     cfg = Config(p.resolve(), 1, src, entities, {}, [], {}, Ontology(), cube, [], verify)
     if "semantic_preflight" in raw:

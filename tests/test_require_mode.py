@@ -35,7 +35,7 @@ N5B = ("{cid}: killed only by {item}, a check between generated layers; gold ite
        "might have detected it; not judged")
 N5B_UNATTRIBUTED = ("{cid}: killed only by {item}, which no evidence rule classifies; gold items were left out "
                     "({excluded}), which might have detected it; not judged")
-N7 = ("verify.mutation_operators leaves out {ops}; require mode judges only the selected operators, so changes of "
+N7 = ("verify.mutation_operators leaves out {ops}; V4 judges only the selected operators, so changes of "
       "those kinds are not proven to be detected")
 KILL_ACTION = ("{cid}: only {item}, a check between generated layers, detected the mutant; no replayed gold item did "
                "({readers}); {remedy}, or list {cid} in verify.accepted_gaps, then rerun verify (do not drop the "
@@ -362,8 +362,11 @@ class GoldEvidenceTest(RequireRun):
         self.cfg.verify.mutation_operators = ["measure_agg_to_max", "dated_shift_one_day"]
         shutil.rmtree(self.out)
         res = self.verify()
-        self.assertNotIn(line, res.not_proven, "no N7 in disclose mode")
+        self.assertEqual(res.not_proven.count(line), 1, "disclose mode names them too, since 0.67.0")
         self.assertEqual(self.evidence_checks(res), [])
+        self.cfg.verify.mutation_operators = list(mutate.OPERATORS)
+        shutil.rmtree(self.out)
+        self.assertEqual(self.lines(self.verify(), "verify.mutation_operators"), [], "a list of all operators")
 
     def test_privacy(self):
         self.rows["q01_explosion"] = lambda p: [{"part_id": "SECRET-ROW-VALUE", "part_class": "SECRET-ROW-VALUE",
@@ -424,14 +427,17 @@ class RequireV1Test(RequireRun):
 # ---- disclose mode: unchanged --------------------------------------------------------------------------
 # SHA-256 of each scenario's outputs (result.json without its two timestamps, verify/mutation-coverage.json and the
 # console summary), captured with the engine before require mode existed (commit aa9b286, no gold_observation key).
-# They may change only when disclose-mode output changes on purpose.
+# They may change only when disclose-mode output changes on purpose. v0.67.0 did so for the full-scope scenarios: they
+# gained the gold_values check (full_zero_rows is not_run by it: q05_firm_window compared no row of firm_open_dated),
+# and full_operators, with one selected operator, the line that names the others.
+# The narrowed scenario and the two judge scenarios are the captures of aa9b286.
 UNCHANGED = {
-    "full_kills": "89491142786a78ebb0758a03a5b1e7542617c5af733b03bdabcfe2bc16ff80a0",
-    "full_zero_rows": "1d2b814b0dd4fcb68eb7b114299dc828565ecb914b771580889c8322ef23c307",
-    "full_operators": "86c632ec7b4aed145dda4d713e2b1d8a37633a0251160c0173c70f21de069515",
+    "full_kills": "761c34d5c73e08c7934f60c5b4e32c55e7326f2b58f0ea9c46667cab6193fecb",
+    "full_zero_rows": "b48891b3f8cc9cb7e1b8fe720a558e3d6e6fdda9590fe0f22bc1baf923f07e37",
+    "full_operators": "95cc423b0594cab0165eed3e1db549bb3359231895aa34116ea156b7f8d6673f",
     "full_narrowed_gold": "e405e4374eaebf3e12e6668cbe461abfb2f03182753b72e6185a9d0521b69038",
-    "full_gated": "595e2104aeea718bbed5d35cb16a925e3f86a12795cf6a6c47c51907c8d1e1b8",
-    "full_generated_text": "ff78575a08d6fc911de961a583adfbfbbb9a0df261a4860fd7b0a7707248ac0b",
+    "full_gated": "ee8f85b596e223cda87fe68722661bbddce0db935a08aae38d2e5a794453e235",
+    "full_generated_text": "07b506a10ec31449993c91f5c355ca6ee9a3dfb5b2acff58fe810102592652c7",
     "mutants_real": "3c96beecfd437e2278963f0086665156091d71d3c72a501c65149c0c9ffc0824",
     "mutants_excluded": "52cf59fd2b396b3d9d90f5aa99599bd622028aac2291a045ab823656a15beade",
 }

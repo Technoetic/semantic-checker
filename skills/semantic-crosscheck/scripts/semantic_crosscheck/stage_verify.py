@@ -69,6 +69,12 @@ every element with a gap or an accepted gap gets one not_proven line. Its mutati
 and puts every selected mutant in one bucket (killed with an authored detection, killed by generated checks only,
 unattributed, accepted, survived, not judged, equivalent, not applicable).
 
+Full-scope runs also get one check of their own in both modes, gold_values: not_run (no_values_compared) names the
+measures that held no value in any gold comparison. An emptied table or a filter that selects no row makes Cube answer
+NULL, the gold SQL coalesces to 0 and zero_if_null calls the two equal, so without it every check passed over nothing.
+A 0 that Cube returns is a value (filled_rows of compare.py); verify.accepted_gaps accepts a measure with a not_proven
+line, and a run whose every comparison had zero rows is not_run as well (no_rows_compared).
+
 verify.gold_observation = "require" (opt-in; the default "disclose" changes no status) turns these disclosures into
 statuses, and only ever a pass into a fail or not_run: a V4 kill that only a generated item (or an item of no known
 kind) made fails with reason generated_only or unattributed, or is not_run (suite_incomplete) when suite items were left
@@ -76,8 +82,8 @@ out, unless verify.accepted_gaps lists the check; killed_by still names the firs
 full-scope runs every measure, hierarchy and ontology.class_column gets a check gold_evidence:<element>: pass when none
 of its facets is a gap, not_run when every gap is gold_not_run or not_in_model, else fail with the reason of its first
 other gap. A passing v1:<gold> of a gold query whose every comparison had zero rows is not_run (no_rows_compared); an
-error or a fail stays. Operators verify.mutation_operators leaves out are named in a not_proven line and in the detail
-of every gold_evidence check.
+error or a fail stays. Operators verify.mutation_operators leaves out are named in a not_proven line (both modes, and
+again by report) and in the detail of every gold_evidence check; an empty list is a configuration error.
 
 Results hold counts, check ids and positions in the deterministic binding order, never parameter values or rows.
 """
@@ -101,6 +107,7 @@ MAX_LISTED = 10                    # ids named in one evidence line; the rest ar
 EVIDENCE_SCHEMA = 1
 _SUMS = ("missing_in_cube", "extra_in_cube", "duplicate_keys_gold", "duplicate_keys_cube", "declared_null_as_zero")
 NOT_RUN_REASONS = ("gold_not_run", "not_in_model")   # facet gaps that leave a gold_evidence:<element> check not_run
+GOLD_VALUES = "gold_values"
 _SPACE = re.compile(r"\s+")
 # Any rule view v_rule_<id>: verify does not read the data-rules file, so the match is reported as one fixed item and
 # never as the text it matched (that text may be the content of a literal). ASCII: [a-z] must not match U+017F.
@@ -295,8 +302,9 @@ def _by_stratum(bindings: list) -> dict[str, list]:
 
 
 def _detail(r: dict) -> dict:
-    """A comparison as a check detail: without its verdict and its value_rows (kept for the evidence object)."""
-    return {k: v for k, v in r.items() if k not in ("pass", "value_rows")}
+    """A comparison as a check detail: without its verdict, its value_rows (kept for the evidence object) and its
+    filled_rows (kept for gold_values)."""
+    return {k: v for k, v in r.items() if k not in ("pass", "value_rows", "filled_rows")}
 
 
 def mutation_suite(items: list) -> Callable:
@@ -326,6 +334,7 @@ class _Sweep:
         self.sqlstates: dict[str, int] = {}
         self.failed_indexes: list[int] = []
         self.value_rows: dict[str, int] = {}   # per gold column, summed for the evidence object (not in detail())
+        self.filled_rows: dict[str, int] = {}  # per gold column, summed for gold_values (not in detail())
 
     def add(self, j: int, r: dict):
         self.bindings += 1
@@ -339,6 +348,8 @@ class _Sweep:
             self.mismatched[col] = self.mismatched.get(col, 0) + n
         for col, n in r.get("value_rows", {}).items():
             self.value_rows[col] = self.value_rows.get(col, 0) + n
+        for col, n in r.get("filled_rows", {}).items():
+            self.filled_rows[col] = self.filled_rows.get(col, 0) + n
         if r["pass"]:
             return
         self.failed += 1
@@ -400,7 +411,7 @@ class _Verify:
                 cfg, snapshot,
                 check_deployed=self.force_deployed or bool(cfg.verify.gold_lineage.get("check_deployed")),
             )
-        self.counts: dict[str, dict] = {}                # gold id -> comparisons per part and value_rows per member
+        self.counts: dict[str, dict] = {}                # gold id -> comparisons per part, value/filled_rows per member
         self.pair_audits = {g.id: PairAudit(g) for g in cfg.gold if g.pair_domain is not None}
         self.facet_rows: list[dict] | None = None
         self.ledger: list[dict] = []                     # V4 coverage rows (verify/mutation-coverage.json "mutants")
@@ -435,19 +446,23 @@ class _Verify:
                 self.gold_kinds[g.id] = "generated"
             elif state == gold_lineage.UNKNOWN and not found:
                 self.gold_kinds[g.id] = "unclassified"
-        self.counts[g.id] = {"v1": [0, 0], "v2": [0, 0], "value_rows": dict.fromkeys(sorted(set(g.map.values())), 0)}
+        members = sorted(set(g.map.values()))
+        self.counts[g.id] = {"v1": [0, 0], "v2": [0, 0], "value_rows": dict.fromkeys(members, 0),
+                             "filled_rows": dict.fromkeys(members, 0)}
 
-    def _count(self, g, part: str, comparisons: int, nonempty: int, value_rows: dict):
-        """Comparisons that ran without error, those with a row on either side, and value_rows per compared member."""
+    def _count(self, g, part: str, comparisons: int, nonempty: int, value_rows: dict, filled_rows: dict):
+        """Comparisons that ran without error, those with a row on either side, and value_rows and filled_rows per
+        compared member."""
         c = self.counts.get(g.id)
         if c is None:
             return
         c[part][0] += comparisons
         c[part][1] += nonempty
-        for col, n in value_rows.items():
-            member = g.map.get(col)
-            if member is not None:
-                c["value_rows"][member] = c["value_rows"].get(member, 0) + n
+        for key, rows in (("value_rows", value_rows), ("filled_rows", filled_rows)):
+            for col, n in rows.items():
+                member = g.map.get(col)
+                if member is not None:
+                    c[key][member] = c[key].get(member, 0) + n
 
     def plan_gold(self, conn, i: int, g) -> dict:
         self.note_gold(g)
@@ -547,6 +562,7 @@ class _Verify:
         self.gold_evidence()
         if "v4" in self.only:
             self.v4(conn)
+        self.gold_values()
         self.operators_line()
         self.facets()
 
@@ -611,7 +627,7 @@ class _Verify:
         self.baseline[cid] = compare.status(r)
         self.res.add(cid, compare.status(r), ref, stratum=first[0], **_detail(r))
         if "error" not in r:
-            self._count(g, "v1", 1, 0 if r.get("empty") else 1, r.get("value_rows", {}))
+            self._count(g, "v1", 1, 0 if r.get("empty") else 1, r.get("value_rows", {}), r.get("filled_rows", {}))
 
     def v2(self, conn, client, plan: dict):
         g, ref = plan["gold"], plan["ref"]
@@ -636,7 +652,7 @@ class _Verify:
                 agg.add(j, r)
             self.res.add(cid, agg.status(), ref, **agg.detail())
             ran = agg.bindings - agg.errored
-            self._count(g, "v2", ran, ran - agg.empty, agg.value_rows)
+            self._count(g, "v2", ran, ran - agg.empty, agg.value_rows, agg.filled_rows)
 
     def v3(self, conn, client, t: dict, gate: tuple | None):
         cid = f"v3:{t['id']}"
@@ -930,13 +946,64 @@ class _Verify:
             if c.id == cid and c.status == "pass":
                 self.res.checks[i] = Check(cid, "not_run", {**c.detail, "reason": "no_rows_compared"}, c.config_ref)
 
+    def gold_values(self):
+        """Full-scope runs, both modes: gold_values, whether the gold comparisons that ran held a value of every measure
+        they compare. not_run (no_values_compared) names the measures without one: Cube answered NULL for every key and
+        zero_if_null made that equal to the 0 of the gold SQL, or no comparison had a row. A 0 that Cube returns is a
+        value (filled_rows); for a count measure it is not, since it counted nothing (value_rows). When every measure
+        had a value or there is none, but no comparison had a row, the check is not_run too (no_rows_compared) and names
+        the gold queries. What verify.accepted_gaps lists passes with a not_proven line. The kind of the gold query and
+        a mutant kill do not matter here, and a measure no gold query of the run compared is not judged: its facet line
+        (N4) or the check of its gold query says so. Without a gold query that ran there is no check."""
+        ran = [(i, g) for i, g in self.golds if self._ran(g.id)[0]]
+        if not self.full or not ran:
+            return
+        accepted = set(self.cfg.verify.accepted_gaps)
+        compared, empty, listed, ref, why = 0, [], [], "", {}
+        for m in self.cfg.measures.values():
+            element, member = f"measures.{m.name}", f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}"
+            seen = self._seen(ran, member, "value_rows" if m.agg == "count" else "filled_rows")
+            if seen is None:
+                continue
+            compared += 1
+            if not seen:
+                (listed if accepted & {element, member} else empty).append(element)
+        detail = {"measures": compared, "gold_queries": len(ran)}
+        if listed:
+            detail["accepted_empty"] = ", ".join(listed)
+            self.res.not_proven.append(f"{GOLD_VALUES}: {_cut(listed)} held no value in any gold comparison; accepted "
+                                       "by verify.accepted_gaps, so this is not proven")
+        if empty:
+            ref, why = empty[0], {"reason": "no_values_compared", "empty": ", ".join(empty)}
+        elif not any(self._ran(g.id)[1] for _i, g in ran):
+            facets = evidence.facets(self.cfg, self.model)
+            left = [(i, g) for i, g in ran if not self._accepts(g, facets, accepted)]
+            names = ", ".join(g.id for _i, g in left or ran)
+            if left:
+                ref, why = f"gold[{left[0][0]}] {left[0][1].id}", {"reason": "no_rows_compared", "empty_gold": names}
+            else:
+                detail["accepted_empty_gold"] = names
+                self.res.not_proven.append(f"{GOLD_VALUES}: every gold comparison had zero rows on both sides "
+                                           f"({names}); accepted by verify.accepted_gaps, so nothing they compare is "
+                                           "proven")
+        self.res.add(GOLD_VALUES, "not_run" if why else "pass", ref, **why, **detail)
+
+    def _seen(self, ran: list, member: str, key: str) -> int | None:
+        """The counted rows of a member over the gold queries that ran and compare it; None when none does."""
+        counts = [self.counts[g.id][key][member] for _i, g in ran if member in self.counts[g.id][key]]
+        return sum(counts) if counts else None
+
+    @staticmethod
+    def _accepts(g, facets: list, accepted: set) -> bool:
+        """Whether verify.accepted_gaps lists every facet (or its element) that a gold query compares."""
+        mine = [f for f in facets if f.compared(set(g.map.values()))]
+        return bool(mine) and all(accepted & {f.id, f.element} for f in mine)
+
     def operators_line(self):
-        """require mode: one not_proven line naming the operators verify.mutation_operators leaves out (N7)."""
+        """Both modes: one not_proven line naming the operators verify.mutation_operators leaves out (N7)."""
         left_out = [op for op in mutate.OPERATORS if op not in mutate.selected(self.cfg)]
-        if self.mode == "require" and left_out:
-            self.res.not_proven.append(f"verify.mutation_operators leaves out {_cut(left_out)}; require mode judges "
-                                       "only the selected operators, so changes of those kinds are not proven to be "
-                                       "detected")
+        if left_out:
+            self.res.not_proven.append(evidence.operators_note(left_out))
 
     def _detections(self) -> dict[str, list[str]]:
         """facet -> the V4 checks on it whose mutant an authored gold item detected."""
@@ -1146,6 +1213,8 @@ def _not_run_action(c: Check) -> str:
         return (f"{c.id}: killed only by {_killer(c.detail)}, while gold items were left out "
                 f"({', '.join(c.detail.get('excluded', []))}): make every gold query and closure run (full verify, "
                 "passing builds), then rerun verify")
+    if c.id == GOLD_VALUES:
+        return _values_action(c)
     if why == "no_rows_compared":
         return (f"{c.id}: every comparison of this gold query had zero rows on both sides; check its parameters, "
                 "strata and the data, then rerun verify")
@@ -1177,6 +1246,19 @@ def _not_run_action(c: Check) -> str:
                 "declared DDL, and USAGE/SELECT privileges on declared verify.gold_lineage relations, then rerun verify")
     return (f"{c.id} did not run ({why}): make its prerequisite pass (for a closure: build until closure:<h> passes, "
             "then cube), then rerun verify")
+
+
+def _values_action(c: Check) -> str:
+    """gold_values that is not_run: the measures without a value, or the gold queries of a run that compared no row."""
+    if c.detail["reason"] == "no_rows_compared":
+        golds = _cut(c.detail["empty_gold"].split(", "))
+        return (f"every gold comparison had zero rows on both sides ({golds}), so nothing was compared: check the data "
+                "and the parameters and strata of these gold queries, then rerun verify")
+    names = c.detail["empty"].split(", ")
+    its, it = ("its", "it") if len(names) == 1 else ("their", "them")
+    return (f"{_cut(names)} held no value in any gold comparison (NULL, nothing counted, or no row at all): check "
+            f"{its} filter and load rows it selects, add a parameter set that reaches some, or list {it} in "
+            "verify.accepted_gaps; then rerun verify")
 
 
 def _kill_action(c: Check) -> str:

@@ -16,6 +16,7 @@
 | doctor | `reason:*`, `cube:*` | 필요한 구성 요소 준비; 선택 요소 누락은 not_proven으로 보고 |
 | doctor | `maturity:*` | 0.64.0부터 `--maturity` 옵션: 단계 성숙도 레지스트리(stable/beta/experimental) 단계 목록 보고 |
 | demo | `demo:rows:<table>`, `demo:copy_on_error` | 적재 건수가 생성 기준과 일치, 잘못된 행만 COPY에서 제외 |
+| build | `source:rows` | 0.67.0부터: 모든 엔터티의 테이블(또는 뷰)에 행이 하나 이상 있음(`EXISTS`로 물으며 건수는 세지 않음). 비어 있으면 `not_run`(`empty_source`)이고 엔터티 이름을 보여 줌. `[entities.<name>]`에 `allow_empty = true`를 적으면 통과하고 NOT PROVEN 줄이 남음 |
 | build | `shape:<id>` | 위반 없음; warning 규칙은 건수를 보고하고 통과 |
 | build | `closure:<h>`, `closure_apply:<h>` | 순환 정책·최대 깊이 충족, 적용한 폐포가 재계산과 일치 |
 | build | `build:clean` | 0.67.0부터, `--clean`일 때만 나오며 통과하지 않음: build의 표식이 있는 뷰·표를 지웠으면 `not_run`(`cleaned`), 하나라도 지우지 못해 모두 되돌렸으면 `error`(`dependent_objects`, `not_owner`, `database_error`) |
@@ -56,6 +57,7 @@
 | verify | `gold_lineage:deployed_relations` | `verify.gold_lineage.check_deployed = true`일 때 PG17 카탈로그의 직접 원천 관계를 선언과 대조한다. 서로 다르면 `fail`, 불일치가 발견되지 않았지만 확인할 수 없는 객체가 남으면 `not_run`이다. [설정과 판정 범위](../gold-lineage.md) |
 | verify | `v3w:pair_witness:<member>+<member>` | 0.11.0부터, `verify.existence_witness = true`일 때만: 표본·조각 지표 쌍에서 단독 응답에 빠진 키가 설정의 필터로도 사실 행이 없고 결합 값이 비어 있음(NULL). 단독 응답에 있는 키는 확인하지 않음. 쌍 검사 자체의 판정은 증인이 실패해도 바뀌지 않음 |
 | verify | `v4:<operator>:<target>` | 다시 실행한 suite 항목(gold 항목 또는 V3 항목) 하나가 변형 모델에서 실패(`killed_by`). gold 질의가 검출했다는 뜻은 `detection = authored`일 때뿐이며, `generated_only`는 생성 계층끼리의 검사만 실패했다는 뜻. 0.23.0부터 `verify.gold_observation = "require"`에서는 `generated_only`·`unattributed`가 실패(`verify.accepted_gaps`에 없을 때) |
+| verify | `gold_values` | 0.67.0부터, 전체 범위 실행에서 gold 질의가 하나라도 실행되었을 때, 두 모드 모두: gold 질의가 비교하는 지표마다 어느 비교에서든 값이 있었음. Cube가 돌려준 0은 값이지만, `zero_if_null`이 0으로 바꾼 NULL은 값이 아니며 `count` 지표의 0도 값이 아님. 값이 하나도 없던 지표가 있으면 `not_run`(`no_values_compared`)이고 `empty`에 지표 이름이 나옴. 실행된 비교가 모두 0행이면 `not_run`(`no_rows_compared`)이고 `empty_gold`에 gold 질의가 나옴. `verify.accepted_gaps`에 적은 지표는 `not_proven` 줄을 남기고 통과 |
 | verify | `gold_evidence:<element>` | 0.23.0부터, `verify.gold_observation = "require"`이고 전체 범위 실행일 때만: 지표·계층·`ontology.class_column`마다 모든 facet이 사람이 쓴 gold 질의와 값이 있는 행으로 비교되었거나, 사람이 쓴 항목의 변이 검출이 있거나, `verify.accepted_gaps`에 있음 |
 | measure-oracle | `measure_oracle` | 명시한 한 테이블의 원시 행으로 독립 계산한 SUM/COUNT와 Cube 지표 일치. 빈 범위와 서로 다른 스냅샷의 한계는 별도 공개하며, 기본 report 판정에는 포함하지 않음 |
 | plan-compare | `plan_compare.consistency`, `plan_compare.cleanup` | 서로 다른 실제 스캔 계획에서 같은 합성 질의의 전체 타입 행 다중집합 비교; 정리 실패는 오류. 전역 동등성·정답 보장이 아닌 선택 진단 |
@@ -72,12 +74,12 @@
 | universes | `universes:derivation`, `universes:stale` | 0.61.0부터: ASTRA `[universes]` `derived_from` 상속·순환·배제 옵션·누락 결정 검증, `--out-root` 결과의 `selection_sha256`/`delta_sha256` 불일치 시 `universe_base_changed` stale |
 | census | `census:scan`, `census:name_collision`, `census:reference_scope`, `census:output` | 0.61.0부터: SpannerCG 스캔 경계 — 픽스처·생성물 기본 제외 버킷, 작성 이름과 픽스처 이름 충돌(fail), 픽스처 전용 관계 참조 공시. 경로 문자열은 기록하지 않음 |
 | impact | `impact:config`, `impact:output` | 0.61.0부터: `--config` 대 `--config-new` 변경 엔트리 → 영향 단계·검사 ID 접두·gold ID (`report --blast-radius`도 동일) |
-| error-report | `error_report:worst_case`, `error_report:self_drift`, `error_report:verdict` | 0.61.0부터: FlashProve `L∞` 최악 오차·분위수와 자기 기준선(self-drift) 이중 보고; 기준선 초과 시 fail, 기준선 없으면 `undetermined_no_baseline` |
+| error-report | `error_report:worst_case`, `error_report:self_drift`, `error_report:verdict` | 0.61.0부터: FlashProve `L∞` 최악 오차·분위수와 자기 기준선(self-drift) 이중 보고; 기준선 초과 시 fail, 기준선 없으면 `undetermined_no_baseline`. 0.67.0부터 거부한 입력은 파일 안의 위치(`pairs[1].key` 등)와 어긴 규칙을 알려 주고 값은 출력하지 않으며, 숫자는 반올림하지 않고 파일에 적힌 그대로 비교 |
 | oracle-ledger | `oracle_ledger:schema`, `oracle_ledger:verdict`, `oracle_ledger:engine_failures` | 0.64.0부터: 오라클 실행 기록(strict v1 JSON) 감사. 최종 상태는 선언이 아니라 마지막 시도에서 유도되며 품질 게이트 실패는 `accepted`를 `findings`로 강등, `engine_failure`는 findings·거부와 분리해 별도 검사로 실패. `doctor --maturity`는 `maturity:stable`/`maturity:beta`/`maturity:experimental` 단계 성숙도 레지스트리를 보고 |
 | shacl12-profile | `shacl12_profile:schema`, `shacl12_profile:imports`, `shacl12_profile:shapes`, `shacl12_profile:inference_provenance`, `shacl12_profile:node_expression_coverage` | 0.65.0부터(실험): SHACL 1.2 Profiling/Inference Rules 선언(strict v1 JSON) 감사. 미선언 profile import·import 순환·정의 없는 사용 shape·이중 정의 shape·`sh:sourceRule` 없이 triple을 만든 규칙은 finding, node expression 커버리지는 오라클 원장 상태 어휘로 기록. Working Draft 규율이며 SHACL 1.2 적합성 주장이 아님 |
 | sssom | `sssom:schema`, `sssom:justification`, `sssom:duplicates`, `sssom:assertions`, `sssom:export` | 0.65.0부터(실험), 0.66.0에서 지원하는 메타데이터·버전·부정 관계를 보존. 선언된 네임스페이스의 긍정 강한 술어 및 근거 레코드 중복 감사, 상충 관계는 보존하여 공시. 감사 실패 시 새 내보내기 없음. 정확성·전체 표준 적합성 증명 아님 |
 | mapping-evidence | `mapping_evidence:schema`, `mapping_evidence:coverage:NNNN`, `mapping_evidence:agreement:NNNN`, `mapping_evidence:skos_direction` | 0.66.0부터(실험): 선언된 평가 대상과 출처별 일치를 분리하고 공유 근거·모호·미실행을 공시. 명시된 기준 불일치 또는 관측 불일치·SKOS 동일 방향 충돌은 fail; 미완료 또는 독립적으로 선언된 출처 대조 부족은 not_run |
-| guardrail | `guardrail:commit`, `guardrail:receipt` | 0.61.0부터: FlashProve Proof of Safeguards — 사전 커밋 해시와 실행 검사 ID·결과 건수·입력 지문 결속. 영수증은 실행을 증명할 뿐 효과를 증명하지 않음 |
+| guardrail | `guardrail:commit`, `guardrail:receipt` | 0.61.0부터: FlashProve Proof of Safeguards. 실행 전에 설정·gold SQL·플러그인 버전·규칙의 해시와 실행 범위를 적어 두고(`commit`), 실행 뒤에 결과가 그 실행의 것인지 확인(`receipt`). 0.67.0부터 실행된 검사가 없음(`no_check_executed`), 필수 단계 빠짐(`stage_not_executed`), 다른 설정·gold SQL·버전의 결과(`stage_inputs_differ`), 다른 실행 범위(`scope_differs`)는 모두 fail. 통과한 기록은 검사가 실행되었다는 것만 보이고, 검사가 통과했다는 것, 규칙의 효과, `commit`을 언제 적었는지는 증명하지 않음 |
 | constant-sensitivity | `constant_sensitivity:plan`, `constant_sensitivity:output` | 0.61.0부터: PFE altered-constant 변조 사례 계획(닫힌 5종)과 상수 다이제스트만 기록 |
 | constant-sensitivity | `alter:<kind>:<target>` | 0.61.0부터: `hardcoded_constant`(gold SQL이 대상 열 비교에 원래 상수를 하드코딩 → fail), `sensitive`(pass), `inert_expectation`(하드코딩 질의의 `[[gold.expect]]` 공시) |
 | reason | `reason:subset:jena:<group>` | 0.61.0부터, `reason --jena --subset-acceptance`: 빠른 엔진(pySHACL) 수락 집합 ⊆ 참조 오라클(Jena) 수락 집합. 참조만 수락하는 차이는 공시하며 실패가 아님 |

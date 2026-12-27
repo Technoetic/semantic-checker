@@ -2,6 +2,14 @@
  "stage": "build",
  "checks": [
   {
+   "id": "source:rows",
+   "status": "pass",
+   "detail": {
+    "entities": 4
+   },
+   "config_ref": ""
+  },
+  {
    "id": "shape:child_exists",
    "status": "pass",
    "detail": {

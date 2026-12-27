@@ -90,6 +90,8 @@ gold SQL에 생성한 텍스트가 그대로 있으면(출력 스키마 이름, 
 
 facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 수 있는 한 부분입니다(예: `m_<m>.value`, `m_<m>.ts`, `<h>_closure.qty`, 노드 cube와 지표의 조인 `<node>+m_<m>`; 모델의 어느 엔터티 cube에도 분류 열이 없으면 `*.<class_column>` 하나가 `not_in_model` 빈틈으로 남음). 행을 비교했어도 gold 쪽 값이 모두 NULL·0·빈 문자열이면 비교한 것으로 세지 않습니다. 값이 있는 행을 비교했다는 것도 틀린 값을 잡아낸다는 뜻은 아니며, 변화를 보았다는 근거는 사람이 쓴 항목의 변이 검출뿐입니다. facet은 범위를 좁히지 않은 verify 실행에서만 판정하고, 좁힌 실행에서는 `not judged (narrowed verify run)`으로 나옵니다.
 
+**값이 하나도 없던 지표.** 0.67.0부터 범위를 좁히지 않은 verify 실행은 두 모드 모두 `gold_values` 검사 하나를 더합니다. gold 질의가 비교하는 지표인데 어느 비교에서도 값이 없었으면 `not_run`(`no_values_compared`)이고, `empty`에 그 지표의 이름이 나옵니다. 표가 비었거나 필터가 고르는 행이 없으면 Cube는 NULL을 돌려줍니다. gold SQL은 `coalesce(..., 0)`으로 0을 쓰고 `zero_if_null`은 둘을 같다고 보므로, 나머지 검사는 아무것도 비교하지 않은 채 모두 통과합니다. 행이 있는데 합이 0이면 Cube가 0을 돌려주며, 이것은 값으로 셉니다. 이미 아는 상태라면 `verify.accepted_gaps`에 `measures.<m>`을 적습니다. 그러면 검사는 통과하고 `not_proven` 줄이 남습니다.
+
 **두 가지 모드.** `[verify] gold_observation`의 기본값 `"disclose"`는 알리기만 하고 상태를 바꾸지 않습니다. 예외가 하나 있습니다. gold SQL에 생성한 텍스트가 있으면 그 gold 항목은 V4 suite에서 사람이 쓴 항목 뒤로 가므로, 그런 설정에서는 `killed_by`와 V4 상태가 어느 쪽으로든(`error`·`not_run`이 `pass`로, `pass`가 `error`·`not_run`으로) 달라질 수 있습니다. 선택 값 `"require"`는 알리던 내용을 상태로 바꾸며, 통과를 실패나 `not_run`으로만 바꿉니다. 생성 계층끼리의 검사만 검출한 변이는 `fail`(`generated_only`, `unattributed`)이고 suite 항목이 빠졌으면 `not_run`(`suite_incomplete`), 전체 범위 실행에서는 지표·계층·`ontology.class_column`마다 `gold_evidence:<element>` 검사가 생기며, 모든 비교가 0행인 gold 질의의 통과한 `v1:<gold>`는 `not_run`(`no_rows_compared`)입니다. `error`는 바꾸지 않습니다. `verify.accepted_gaps`에 이미 아는 빈틈(요소, facet, `v4:<operator>:<target>`)을 적으면 그 항목은 실패하지 않고 `accepted by verify.accepted_gaps` 줄로 남습니다. 두 키는 [설정 레퍼런스](../../skills/semantic-crosscheck/references/config.md)에 있습니다.
 
 <a id="reading-a-failure"></a>
@@ -98,7 +100,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 아래는 `build`의 검사 두 개가 실패했을 때의 콘솔 출력입니다. 테스트의 기준 출력 파일 [`build_fail/console.txt`](../../tests/fixtures/compat_v0_21_1/build_fail/console.txt)에서 그대로 옮겼습니다. 파일 첫 줄의 `exit 1`은 종료 코드 기록이라 뺐고, `<out>`은 출력 디렉터리 자리입니다. 이 출력은 데모 설정으로 `build`를 실행하되, 실제 DB 대신 고정된 합성 건수를 돌려주는 테스트용 연결을 써서 얻은 것입니다. 단위 테스트(`tests/test_data_rules_compat.py`)가 현재 코드의 출력과 바이트 단위로 같은지 확인합니다. 실제 DB에서 dirty 데모를 실행하면 심어 둔 결함이 더 많아 실패하는 검사가 더 많습니다.
 
 ```text
-[sxc build] FAIL  checks: 4 pass, 2 fail, 0 error, 0 not_run  -> <out>/build/result.json
+[sxc build] FAIL  checks: 5 pass, 2 fail, 0 error, 0 not_run  -> <out>/build/result.json
   FAIL    shape:child_exists  [shapes[0] child_exists]  violations=2 severity=violation kind=class view=sxc_out.v_shape_child_exists
   FAIL    shape:open_le_total  [shapes[3] open_le_total]  violations=3 severity=violation kind=sql view=sxc_out.v_shape_open_le_total trusted_sql=True
   NOT PROVEN  runtime evidence is unbound: actual PostgreSQL, Node, Java, HermiT and selected Cube installation were not bound; local engine/package metadata alone does not establish the executing runtime
@@ -109,7 +111,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 
 | 출력에서 볼 곳 | 읽는 법 |
 |---|---|
-| 첫 줄의 `4 pass, 2 fail, 0 error, 0 not_run` | 단계 판정과 검사 수입니다. 실패한 검사가 있어 단계가 FAIL이고 종료 코드는 1입니다. 통과한 검사 4개는 화면에 나오지 않으며(경고 등급이라 위반 1건을 보고하고 통과한 `shape:stock_nonnegative` 포함) 전체 목록은 `result.json`에 있습니다. |
+| 첫 줄의 `5 pass, 2 fail, 0 error, 0 not_run` | 단계 판정과 검사 수입니다. 실패한 검사가 있어 단계가 FAIL이고 종료 코드는 1입니다. 통과한 검사 5개는 화면에 나오지 않으며(경고 등급이라 위반 1건을 보고하고 통과한 `shape:stock_nonnegative` 포함) 전체 목록은 `result.json`에 있습니다. |
 | `shape:child_exists` | 실패한 검사의 ID입니다. |
 | `[shapes[0] child_exists]` | `config_ref`, 곧 점검할 설정 위치입니다. `crosscheck.toml`의 `[[shapes]]` 항목을 0부터 세어 0번(첫 번째)이고 `id`가 `child_exists`입니다. |
 | `violations=2`, `view=sxc_out.v_shape_child_exists` | 규칙을 어긴 행이 2건입니다. 행 값은 출력하지 않습니다. 어긴 행은 출력 스키마의 이 뷰에 있으므로 DB에서 조회합니다. |
@@ -122,7 +124,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 
 ```text
 [sxc report] FAIL  checks: 0 pass, 1 fail, 0 error, 3 not_run  -> <out>/report/result.json
-  FAIL    stage:build  [shapes[0] child_exists]  pass=4 fail=2 error=0 not_run=0 not_proven=2 required=True
+  FAIL    stage:build  [shapes[0] child_exists]  pass=5 fail=2 error=0 not_run=0 not_proven=2 required=True
   NOT_RUN stage:reason  reason=missing required=True
   NOT_RUN stage:cube  reason=missing required=True
   NOT_RUN stage:verify  reason=missing required=True

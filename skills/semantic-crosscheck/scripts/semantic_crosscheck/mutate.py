@@ -65,7 +65,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import cube_gen, cube_run, db, ident, naming
+from . import cube_gen, cube_run, db, evidence, ident, naming
 from .result import EXIT_CONFIG, StageError, check_status, reset_append_log
 
 OPERATORS = (
@@ -366,6 +366,8 @@ def selected(cfg) -> tuple[str, ...]:
     ref = "crosscheck.toml [verify.mutation_operators]"
     if not isinstance(sel, list) or not all(isinstance(s, str) for s in sel):
         raise StageError(f'{ref}: use "default" or a list of operator names', EXIT_CONFIG)
+    if not sel:
+        raise StageError(f"{ref}: {evidence.NO_OPERATORS}", EXIT_CONFIG)
     unknown = sorted(set(sel) - set(OPERATORS))
     if unknown:
         raise StageError(f"{ref}: unknown operator(s) {unknown} (one of {list(OPERATORS)})", EXIT_CONFIG)

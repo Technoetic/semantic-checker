@@ -265,9 +265,7 @@ class OperatorTest(unittest.TestCase):
         self.cfg.verify.mutation_operators = ["closure_end_swap", "closure_depth_shift"]
         self.assertEqual([mu.operator for mu in mutate.operators(self.cfg, self.model)],
                          ["closure_depth_shift", "closure_end_swap"])
-        self.cfg.verify.mutation_operators = []
-        self.assertEqual(mutate.operators(self.cfg, self.model), [])
-        for bad in (["closure_depth_shift", "no_such_operator"], "all", [3]):
+        for bad in (["closure_depth_shift", "no_such_operator"], "all", [3], []):
             self.cfg.verify.mutation_operators = bad
             with self.assertRaises(StageError) as e:
                 mutate.operators(self.cfg, self.model)

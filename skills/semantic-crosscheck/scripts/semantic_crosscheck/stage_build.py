@@ -3,8 +3,11 @@
 Order of work:
   1. Everything derived from the configuration alone (every view's SQL, shapes.ttl, fk_review.sql) first, so a
      bad entry fails with exit 2 before the database is touched.
-  2. Every source table and column the shapes and hierarchies name must exist (a typo is exit 2) and be readable
-     by the check role (exit 3), checked in the catalogs before anything is built.
+  2. Every source table and column the shapes, hierarchies and entities name must exist (a typo is exit 2) and be
+     readable by the check role (exit 3), checked in the catalogs before anything is built. The relation of every entity
+     must hold a row as well (source:rows): an empty one is not_run (reason empty_source), because no shape, closure or
+     gold comparison over it compares anything; entities.<name>.allow_empty = true accepts it with a not_proven line.
+     The rest is built either way. A build with no shape, hierarchy or rule view does not ask, so it stays not_run.
   3. Every name this run is going to use in the output schema is looked up at once: a table or view without the mark
      that build leaves on its own objects (marks.py) stops the stage with exit 2, before anything is changed, and the
      message lists the statement that removes each of them. Every transaction below asks again under its lock.
@@ -38,7 +41,7 @@ violating keys stay in the views and example cycles in naming.cycles_table.
 
 from pathlib import Path
 
-from . import closure, config, db, ident, marks, naming, shapes
+from . import closure, config, db, evidence, ident, marks, naming, shapes
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 
 BUILD_SQL_HEADER = """\
@@ -50,6 +53,8 @@ BUILD_SQL_HEADER = """\
 LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(:key))"
 EXCLUDED = "excluded_by_option"
 CLEANED = "cleaned"
+SOURCE_ROWS = "source:rows"
+EMPTY_SOURCE = "empty_source"
 CONCURRENT_SQLSTATES = ("23505", "40001", "40P01", "42P06", "42P07")   # unique, serialization, deadlock, duplicates
 DEPENDENT_OBJECTS, NOT_OWNER = "2BP01", "42501"
 # exact-name catalog lookup: to_regclass() raises instead of answering when the role lacks USAGE on the schema
@@ -70,7 +75,8 @@ def selected_hierarchies(cfg, name: str) -> list:
 
 
 def source_columns(cfg, hierarchies) -> list[tuple[str, str, list[str]]]:
-    """(config_ref, table, columns) for every source table the shapes and the given hierarchies read."""
+    """(config_ref, table, columns) for every source table the shapes and the given hierarchies read, then for every
+    entity with its key (source:rows asks each of them for a row)."""
     needed = []
     for shape in cfg.shapes:
         target = cfg.entities[shape.target]
@@ -80,7 +86,7 @@ def source_columns(cfg, hierarchies) -> list[tuple[str, str, list[str]]]:
             needed.append((ref, cfg.entities[shape.class_].table, cfg.entities[shape.class_].key[:1]))
     for h in hierarchies:
         needed.append((f"hierarchies.{h.name}", cfg.entities[h.edge].table, [h.parent, h.child, h.quantity]))
-    return needed
+    return needed + [(f"entities.{e.name}", e.table, e.key) for e in cfg.entities.values()]
 
 
 def check_sources(conn, cfg, hierarchies) -> None:
@@ -142,6 +148,48 @@ def note_dependencies(cfg, res: Result, views: int, sources: int) -> None:
         note(res, f"{cfg.source.output_schema}: {views} view(s) now depend on {sources} source table(s), so PostgreSQL "
                   "refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on what they read. Run `sxc.py build "
                   "--clean=views` before such a change; the next build creates the views again")
+
+
+def source_rows(conn, cfg, res: Result) -> None:
+    """source:rows: whether the relation of every entity holds a row (EXISTS stops at the first one, so nothing is
+    counted). A relation without a row is not_run unless its entity has allow_empty = true, which leaves a not_proven
+    line instead. A database error (a timeout in a view) is an `error` check, as for the shapes."""
+    entities = list(cfg.entities.values())
+    empty, accepted, ref = [], [], ""
+    try:
+        with db.read_only(conn, cfg.source.statement_timeout_ms):
+            for e in entities:
+                ref = f"entities.{e.name}"
+                if not db.scalar(conn, f"SELECT EXISTS (SELECT 1 FROM {ident.qualified(e.table)})"):
+                    (accepted if e.allow_empty else empty).append(ref)
+    except Exception as problem:
+        code = shapes.sqlstate(problem)
+        if not code:
+            raise
+        res.add(SOURCE_ROWS, "error", ref, sqlstate=code, entities=len(entities))
+        return
+    detail = {"reason": EMPTY_SOURCE, "empty": ", ".join(empty)} if empty else {}
+    detail["entities"] = len(entities)
+    if accepted:
+        detail["accepted_empty"] = ", ".join(accepted)
+        have, their = ("has", "its") if len(accepted) == 1 else ("have", "their")
+        res.not_proven.append(f"{SOURCE_ROWS}: {evidence._cut(accepted)} {have} no rows, which allow_empty = true accepts; "
+                              f"nothing about {their} data is proven")
+    res.add(SOURCE_ROWS, "not_run" if empty else "pass", empty[0] if empty else "", **detail)
+
+
+def _empty_action(cfg, res: Result) -> str:
+    """What to do about the relations source:rows found empty, or ""."""
+    c = next((c for c in res.checks if c.id == SOURCE_ROWS and c.detail.get("reason") == EMPTY_SOURCE), None)
+    if c is None:
+        return ""
+    refs = c.detail["empty"].split(", ")
+    tables = evidence._cut([cfg.entities[ref.split(".", 1)[1]].table for ref in refs])
+    if len(refs) == 1:
+        return (f"[{refs[0]}] has no rows: load rows into {tables}, or set allow_empty = true in [{refs[0]}] if the table "
+                "is meant to be empty")
+    return (f"{evidence._cut([f'[{ref}]' for ref in refs])} have no rows: load rows into {tables}, or set allow_empty = "
+            "true in the entries whose table is meant to be empty")
 
 
 def _role_sql(name: str) -> str:
@@ -435,7 +483,8 @@ def _next_action(cfg, res: Result) -> str:
     if errors:
         c = errors[0]
         return f"{c.id} hit a database error (SQLSTATE {c.detail.get('sqlstate', '')}): {error_hint(cfg, c)}, then rerun build"
-    clauses = []
+    empty = _empty_action(cfg, res)
+    clauses = [empty] if empty else []
     for c in res.checks:
         kind, _, name = c.id.partition(":")
         if c.status != "fail" or kind not in ("closure", "closure_apply"):
@@ -600,6 +649,8 @@ def run(cfg, args, out: Path) -> Result:
     try:
         check_sources(conn, cfg, hierarchies)
         plan = prepare_rule_views(conn, cfg, rules) if rules is not None else None
+        if cfg.shapes or cfg.hierarchies or rules is not None:
+            source_rows(conn, cfg, res)      # not for a build with nothing to build: one pass would make it a pass
         marks.check(conn, cfg, planned_objects(cfg, hierarchies, rules, plan))    # exit 2 before anything is changed
         executed += ensure_output_schema(conn, cfg)
         build_shapes(conn, cfg, res, executed)

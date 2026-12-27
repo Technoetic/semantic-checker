@@ -89,7 +89,7 @@ Exit codes:
 |---|---|---|
 | 0 | the stage status is `pass` | every check passed |
 | 1 | a check failed, errored or did not run | a `fail`, `error` or `not_run` check; a run narrowed by `--only`, `--gold`, `--hierarchy` or `--rule`; `build --clean`; `report` with a missing or stale required stage; Ctrl-C; an unexpected exception |
-| 2 | configuration or usage error | a malformed `crosscheck.toml` entry, an explicit `--config` that does not exist, no `./crosscheck.toml` for a stage that needs one, an unknown `--require`, `--only`, `--gold`, `--rule` or `verify.mutation_operators` value, `data-rules` without a `[data_rules]` table, an invalid data rule file or a data rule whose constants or example values do not suit the column types, `--scale` below 1, a missing prerequisite result (`run sxc.py <stage> first`), `build/shapes.ttl` older than the shapes in the configuration, a configured table or column that does not exist, demo tables with other columns than the demo defines, a `--native-file` that does not exist, a `--home` directory that is neither empty nor an adapter install, `expect` with cases but without `--allow-fixture-database`, with a `--dsn-env` that is not a variable name, or with a fixture DSN that equals, or names the same host, port and database as, an operational DSN variable set in this environment (another name for the same server is not detected) |
+| 2 | configuration or usage error | a malformed `crosscheck.toml` entry, an explicit `--config` that does not exist, no `./crosscheck.toml` for a stage that needs one, an unknown `--require`, `--only`, `--gold`, `--rule` or `verify.mutation_operators` value, an empty `verify.mutation_operators` list, `data-rules` without a `[data_rules]` table, an invalid data rule file or a data rule whose constants or example values do not suit the column types, `--scale` below 1, a missing prerequisite result (`run sxc.py <stage> first`), `build/shapes.ttl` older than the shapes in the configuration, a configured table or column that does not exist, demo tables with other columns than the demo defines, a `--native-file` that does not exist, a `--home` directory that is neither empty nor an adapter install, `expect` with cases but without `--allow-fixture-database`, with a `--dsn-env` that is not a variable name, or with a fixture DSN that equals, or names the same host, port and database as, an operational DSN variable set in this environment (another name for the same server is not detected) |
 | 3 | environment missing | a DSN variable that is not set or holds a malformed DSN, an unsupported `sslmode` or DSN parameter, an unreadable `sslrootcert`, a failed connection, PostgreSQL older than 17, pg8000 or the reason packages missing, Java missing (`reason`), Node.js missing or older than 22, the Cube adapter missing, incomplete or stale, Cube not starting, the check role unable to read a source table or to create in the output schema (`build`), an unsupported platform or a glibc too old (`cube-install`), Python older than 3.11 |
 
 `doctor` reports a missing DSN, a failed connection and an old server as failing checks (exit 1) instead of
@@ -399,7 +399,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | counterexample | `counterexample:metamorphic:oracle` | `--metamorphic-sql --scenario bom_exhaustive` only: every admissible case of the whole bounded enumeration (1,743 structures under 2 label placements) agrees exactly with the independent closure-oracle fold (qty only) | `fail` at the first disagreeing case (replay fixture saved); `not_run` when a case was not compared (`enumeration_incomplete`, e.g. `size_bound`), the run stopped at another check's failure, in a replay (`replay_covers_one_case`) or with no admissible case |
 | counterexample | `counterexample:metamorphic:shape` | error check only | `error` when the SQL answer is not closure-shaped (`reason`: missing or duplicate columns, duplicate pair, NULL, non-text id, non-exact qty) |
 | cube-replay | `cube_replay:comparison` | actual original Cube answers equal independent gold SQL, and actual named-mutant answers differ on the same frozen synthetic fixture | `fail` when either comparison condition is false; `not_run` for an unsupported operator; errors do not count as mutation detections |
-| cube-replay | `cube_replay:runtime` | error or unavailable-runtime check only | `not_run` for missing dependencies or connection failure; `error` for runtime execution failure |
+| cube-replay | `cube_replay:runtime` | error or unavailable-runtime check only | `not_run` when Cube does not start or the database stops answering during the run; `error` for runtime execution failure. Since 0.67.0 a DSN variable that is not set, a database that cannot be used and a missing Cube adapter or Node.js end the stage before anything is created: exit 3 and a `stage` check that names what is missing, as in the other stages (exit 1 and `cube_replay:runtime` before) |
 | cube-replay | `cube_replay:cleanup` | only this invocation's recorded schemas were removed | `error` for schema ownership changes, schema cleanup or connection cleanup failure |
 | cube-replay | `cube_replay:artifact` | error check only | `error` when the bound successful replay fixture could not be written |
 | cube-replay | `cube_replay:inputs` | error check only | `error` when replay file bytes change during execution; no successful fixture is retained |
@@ -438,6 +438,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | demo | `demo:rows:<table>` | the table holds exactly the generated rows (for `sales_order`: the valid orders) | `fail` |
 | demo | `demo:copy_on_error` | `COPY ... ON_ERROR ignore` skipped exactly the malformed rows (0 clean, 2 dirty) | `fail` |
 | demo | `demo:load` | never passes | `error`: the load was rolled back (SQLSTATE) |
+| build | `source:rows` | since v0.67.0: the relation of every entity holds at least one row, as the check role sees it (`EXISTS`, never a count; detail `entities`); a relation without a row whose entity has `allow_empty = true` passes, is named under `accepted_empty` and listed in `not_proven`. Runs before the output schema is touched and only when there is a shape, a hierarchy or a rule view to build | `not_run` (`empty_source`; the detail `empty` names the entities, the rest is still built); `error` (SQLSTATE) |
 | build | `shape:<id>` | no violations (a `warning` shape passes and reports its count) | `fail`; `error` (SQLSTATE; the view is dropped, the other views still build) |
 | build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth` | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
@@ -513,6 +514,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | verify | `v4:<operator>:<target>` | the mutant was killed: a replayed suite item failed against it (`killed_by`). The item can be a gold item or a V3 item; `detection` says which kind (`authored` only when a gold item a person wrote failed). With `verify.gold_observation = "require"` only an `authored` kill passes, or a kill `verify.accepted_gaps` lists | `fail` (it survived; in require mode also a kill whose `detection` is `generated_only` or `unattributed`, with that `reason` and `killed_by` kept); `error` (`suite_error`, `startup`, `cube`, `write`, `model_mismatch`, `witness`); `not_run` (`closure_not_passed`, `suite_incomplete`: a survivor of a suite with items left out, and in require mode also such a kill). Equivalent and not applicable mutants get no check, only a `not_proven` line |
 | verify | `v4:suite` | never passes | `not_run` (`no_passing_suite_item`): no suite item passes on the unmutated model |
 | verify | `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>` | never pass | `not_run` (`excluded_by_only`, `excluded_by_gold`): the part or gold query a narrowed run left out |
+| verify | `gold_values` | since 0.67.0, in both modes, one check on a full-scope run in which a gold query ran: every measure those gold queries compare had a value in at least one comparison, and at least one comparison had a row. A value is a Cube value that is not NULL, read before `zero_if_null` makes it 0, or a gold value other than NULL and 0; for a `count` measure 0 is no value, because nothing was counted. The detail counts `measures` and `gold_queries`; what `verify.accepted_gaps` lists is named in `accepted_empty` or `accepted_empty_gold` and in `not_proven` | `not_run`: `no_values_compared` names the measures (`empty`); `no_rows_compared` names the gold queries (`empty_gold`) when every comparison of the run had zero rows on both sides. Never `fail`: nothing was found wrong, nothing was compared. A measure that no gold query compares, or whose gold queries did not run, is not judged here (N4, or the check of that gold query, names it) |
 | verify | `gold_lineage:deployed_relations` | optional PG17 check of declared base relation kinds and direct view-to-relation edges against one catalog snapshot | `fail` for a mismatch, `not_run` for incomplete coverage without a known mismatch; details contain counts only |
 | verify | `gold_evidence:<element>` | opt-in (`verify.gold_observation = "require"`), full-scope runs only, one per measure, hierarchy and `ontology.class_column` (`<element>` is `measures.<m>`, `hierarchies.<h>` or `ontology.class_column`): no facet of the element is a gap (each is compared with rows holding values by an authored gold query, detected by an authored V4 kill, or accepted by `verify.accepted_gaps`); the detail counts `facets`, `with_evidence`, `accepted`, `gaps` and names `operators_not_selected` | `fail` with the reason of the first gap that is not `gold_not_run` or `not_in_model` (`no_values`, `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`); `not_run` when every gap is `gold_not_run` or `not_in_model` (reason: the first of them), or the element has no facet in the model (`not_in_model`) |
 | report | `stage:<name>` | the stage (`doctor`, `demo`, `build`, `reason`, `cube`, `verify`) ran, is current and passed | its own status; `not_run` with `reason` `missing` (a required stage without a result) or `stale` (`after`, `why`; since 0.67.0 also `names`, when the database, the source data or a generated table, view or file is not the one the stage worked on) |
@@ -527,8 +529,8 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | universes | `universes:derivation`, `universes:stale` | since v0.61.0, ASTRA `[universes.<id>]`: `derived_from` inheritance covers every decision without cycles and only non-excluded options; under `--out-root`, checks whose recorded `selection_sha256`/`delta_sha256` changed are `NOT_RUN:stale` (`universe_base_changed`) | `fail`/exit 2 on cycles, unknown universes, excluded options or missing decisions; `not_run` (`no_universes`, `out_root_missing`) |
 | census | `census:scan`, `census:name_collision`, `census:reference_scope`, `census:output` | since v0.61.0, SpannerCG-style repository census: closed exclusion buckets (fixtures and generated outputs excluded by default, `--include-fixtures` opt-in), no collision between authored and fixture/generated names, gold SQL fixture-only references disclosed | `fail` on a name collision; `error` when `census.json` cannot be written; results and census.json hold logical labels, sizes, SHA-256 and bucket counts only, never paths |
 | impact | `impact:config`, `impact:output` | since v0.61.0, blast-radius diff of `--config` against `--config-new`: changed closed path addresses mapped to stages, check id prefixes and gold ids | `error` when `blast_radius.json` cannot be written; no configuration value text is recorded |
-| error-report | `error_report:worst_case`, `error_report:self_drift`, `error_report:verdict` | since v0.61.0, FlashProve numeric error report: L-inf worst-case error (`max_abs_error`, `p50`/`p95`/`p99`/`p99_5`) beside a self-drift baseline; `within_self_drift` or `exceeds_self_drift` | `fail` when worst-case `p99_5` exceeds the self-drift `p99_5`; `not_run` (`undetermined_no_baseline`); `error` (`invalid_input`) on malformed, duplicate-key or non-finite input |
-| guardrail | `guardrail:commit`, `guardrail:receipt` | since v0.61.0, FlashProve Proof of Safeguards: pre-commit config/engine/rules/safeguard-spec/scope hashes, then bind executed check ids, outcome counts and stage inputs to that commitment | `fail` on a changed rule/config/engine/safeguard hash or commitment mismatch; a receipt proves execution, not safeguard effectiveness |
+| error-report | `error_report:worst_case`, `error_report:self_drift`, `error_report:verdict` | since v0.61.0, FlashProve numeric error report: L-inf worst-case error (`max_abs_error`, `p50`/`p95`/`p99`/`p99_5`) beside a self-drift baseline; `within_self_drift` or `exceeds_self_drift`. Since 0.67.0 the numbers are compared exactly as the file writes them; only the reported figures are rounded | `fail` when worst-case `p99_5` exceeds the self-drift `p99_5`; `not_run` (`undetermined_no_baseline`); `error` (`invalid_input`) on malformed, duplicate-key or non-finite input. Since 0.67.0 `config_ref` holds the place in the file (`pairs[1].key`, `self_drift[0]`, `line 3, column 7`) and `problem` the rule it breaks, never a value |
+| guardrail | `guardrail:commit`, `guardrail:receipt` | since v0.61.0, FlashProve Proof of Safeguards: `commit` writes down the hashes of the configuration, gold SQL, engine, rules and safeguard rules and the scope of the run that follows; `receipt` binds executed check ids, outcome counts and stage inputs to that commitment. Since 0.67.0 it passes only for the committed run: the current files match the commitment, every required stage has a check that passed or failed, every recorded stage ran with the committed configuration, gold SQL and engine, and `verify` and `reason` ran the committed scope | `fail` with the reason: `commitment_mismatch`, `no_check_executed`, `stage_not_executed`, `stage_inputs_differ`, `scope_differs`, `commit_format_invalid`, `file_of_another_kind` or `receipt_unwritable`; `commit` is an `error` for a scope that no run of the configuration can have (`scope_unknown`, `operators_not_configured`). A receipt proves execution, not that a check passed, not safeguard effectiveness and not when the commitment was written; the console says so for a passing receipt only |
 | constant-sensitivity | `constant_sensitivity:plan`, `constant_sensitivity:output` | since v0.61.0, PFE altered-constant case plan: deterministic straddling cases per configuration constant (closed kinds `shape_bound_shift`, `filter_scale`, `date_window_shift`, `ratio_scale`, `inequality_flip`) | `not_run` (`no_mutable_constants`); `error` when `plan.json` cannot be written; constant values are hashed only |
 | constant-sensitivity | `alter:<kind>:<target>` | since v0.61.0: `<kind>` is `hardcoded_constant` (`fail` when gold SQL hardcodes the original constant literal in a comparison with the target column), `sensitive` (`pass`), or `inert_expectation` (pass, disclosed when a `[[gold.expect]]` on a hardcoded query cannot react to the altered constant) | `fail` on `hardcoded_constant`; never changes default V4 mutation operators |
 | reason | `reason:subset:jena:<group>` | since v0.61.0, opt-in `reason --subset-acceptance` with `--jena`: pySHACL's accepted set is a subset of Jena's accepted set over the same value group | `fail` when Jena flags a violation pySHACL accepted (`fast_accepts_not_in_reference > 0`); reference-only acceptance is disclosed in `not_proven`, not a failure |
@@ -723,6 +725,14 @@ no value of a measure was seen. A V1 check with `empty = true`, and a V2 check w
 (`zero_row_checks`, or `empty_stratum_zero_row_checks` for a stratum named `empty`). A gold query whose every
 comparison that ran had zero rows on both sides gets the not_proven line `gold:<g>: every comparison that ran (<n>)
 had zero rows on both sides; ...` (section 8, "Evidence kinds"), whatever its statuses.
+
+Since 0.67.0 it counts `filled_rows` as well: per mapped gold column, the rows of either side, matched or not, that
+hold a value. On the Cube side that is any value but NULL, read before `zero_if_null` makes a NULL 0; on the gold side
+a value in the sense of `value_rows`. A 0 that Cube returns is a value (the measure had rows and they add up to 0), a
+NULL is not (the measure selected no row), and a 0 of the gold SQL alone is not, because it may be a coalesced NULL.
+The counts stay out of the check details and of the `evidence` object; the check `gold_values` (section 6) reads them.
+Until 0.66.0 an emptied stock table, or a measure filter that selected no row, passed every check and left only
+not_proven lines.
 
 **Malformed Cube answers.** `CubeClient.load` accepts an answer only in Cube's load envelope, a JSON object whose
 `data` is a list of row objects, and raises `CubeResponseError` for any other HTTP 2xx answer without an `error`
@@ -978,11 +988,11 @@ puts every selected mutant in exactly one bucket, the first that applies: `not_j
 check `fail`), `accepted` (a `generated_only` or `unattributed` kill `verify.accepted_gaps` lists),
 `killed_authored`, `killed_generated_only`, `unattributed` (also a pass without a `killed_by` key); a mutant without a
 check is `equivalent` or `not_applicable` from its coverage row. It also records `operators_selected` (of the 9) and
-`operators_not_selected`; `verify.mutation_operators = []` therefore shows "0 of 9 operators selected", never a
-clean split.
+`operators_not_selected`, so a shorter `verify.mutation_operators` is visible in the split and in the not_proven line
+N7. Since 0.67.0 an empty list is exit 2: it left V4 out of every run, and such a run passed.
 
 **Require mode** (`verify.gold_observation = "require"`, opt-in; the default `"disclose"` changes no status apart from
-the suite order above). In the V4 loop, after the attribution, a `pass` check whose detection is `generated_only` or
+the suite order above, and `gold_values` belongs to both modes). In the V4 loop, after the attribution, a `pass` check whose detection is `generated_only` or
 `unattributed` and whose id `verify.accepted_gaps` does not list becomes `fail` with `reason` set to the detection, or,
 when suite items were left out (the `suite_incomplete` condition), `not_run` with `reason=suite_incomplete` and
 `excluded`, the line N5b and its own next action (the survivor next action is not used: the mutant was killed).
@@ -990,8 +1000,10 @@ when suite items were left out (the `suite_incomplete` condition), `not_run` wit
 `killed_by`: read `detection`. The run's `summary` moves the mutant from `killed` to `survived` (fail) or `not_run`
 (not_run), and its coverage row gets that `outcome` and `reason` (and `excluded`); the mutant split keeps a rewritten
 fail in its detection bucket and a rewritten not_run in `not_judged`. An `error` is never rewritten, and no rewrite
-makes a status less severe. Require mode also writes N7 when `verify.mutation_operators` leaves operators out (also
-on narrowed runs; the line is about the configuration).
+makes a status less severe.
+
+Both modes write N7 when `verify.mutation_operators` leaves operators out (until 0.66.0 only require mode did; also on
+narrowed runs, because the line is about the configuration), and report repeats it next to its verdict.
 
 | Operator | Facet it changes (`facet`) |
 |---|---|
@@ -1416,14 +1428,14 @@ more id segments.
 |---|---|---|---|---|
 | 1 | any | `stage`, `data_revision:stable`, `data_revision:current`, `runtime_evidence:stable`, `runtime_evidence:current` | structural | the stage run and its data and runtime revisions: one side |
 | 2 | doctor, demo, cube, semantic-preflight, report | every id | structural | the environment, the demo load, the served model, an offline preflight, report bookkeeping: one side |
-| 3 | build | `shape:<id>`, `closure:<h>`, `rule_view:<id>`, `rule_subjects:view`, `build:clean` | structural | a rule on the source data, or the build's own outcome: one side |
+| 3 | build | `source:rows`, `shape:<id>`, `closure:<h>`, `rule_view:<id>`, `rule_subjects:view`, `build:clean` | structural | a rule on the source data, or the build's own outcome: one side |
 | 4 | build | `closure_apply:<h>` | generated | the closure table against a recomputation by the same builder in the same transaction |
 | 5 | reason | `shacl:meta:generated`, `owl:consistency`, `owl:explanation`, `scope:shacl`, `scope:owl`, `v5:witness:<name>`, `oops:<code>`, `oops:scan` | structural | the generated shapes' syntax, the ontology's consistency, parts left out, synthetic graphs the engine wrote, and an external pitfall scan's judgement on the generated ontology: one side, not this data |
 | 6 | reason | `shacl:pair:<id>`, `shacl:<id>`, `shacl:gold:<id>`, `shacl:astrea:<id>`, `shacl:jena:<group>`, `owl:elk`, `owl:owlrl`, `v5:defined:<name>`, `v5:closure:<h>` | generated | both sides come from one shape entry or one ontology definition; the OWL closure is built by the ontology generator and compared with the generated closure table (a second engine is not an independent side) |
 | 7 | verify | `v1:<gold>`, `v2:<gold>:<stratum>` | authored (generated when the gold SQL contains generated text, unclassified without a recorded gold kind) | one side is the rows of a gold SQL file a person wrote; authored says who wrote it, not that it is right |
 | 8 | verify | `v3:closure_oracle:<h>` | recomputed | the raw edges recomputed in Python by code that imports no generator module |
 | 9 | verify | `v3:*`, `v3w:*` | generated | Cube against SQL built from the configuration by generator code (the measure filter, the closure table), or Cube against Cube |
-| 10 | verify | `v4:suite`, `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>`, `gold_evidence:<element>`, `gold_lineage:deployed_relations` | structural | scope, suite coverage, element evidence and deployed relation structure |
+| 10 | verify | `v4:suite`, `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>`, `gold_values`, `gold_evidence:<element>`, `gold_lineage:deployed_relations` | structural | scope, suite coverage, whether a value was compared, element evidence and deployed relation structure |
 | 11 | verify | `v4:<operator>:<target>` | mutation | a broken copy of the generated model served to the suite; pass means a suite item failed against it |
 | 12 | reason | `reason:subset:jena:<group>` | generated | the fast engine's accepted set checked as a subset of the reference oracle's accepted set over one generated shape and data graph (a second engine is not an independent side) |
 | 13 | decisions, claims, universes, census, impact, error-report, guardrail, constant-sensitivity, report-audit, challenge, signature, pairs | every id | structural | an optional offline diagnostic contract over local declarations, files or receipts: one side |
@@ -1526,6 +1538,11 @@ full-scope runs (every part of `--only` and every configured gold query planned;
 scope). A narrowed run records `facets` null and `facets_reason` "narrowed", writes no facet line and never shows
 "0 of 0".
 
+In disclose mode a facet gap changes no status, with one exception that is a check of its own: `gold_values` (section
+6) is `not_run` when the gold comparisons held no value at all of a measure they compare. It does not follow the facet
+status: every kind of gold query counts, a 0 that Cube returns is a value although the facet reason is then
+`no_values`, and a facet that is `detected` through a mutant kill is still named when its measure had no value.
+
 #### The verify evidence object
 
 `verify/result.json` gains the top-level key `evidence` (only verify writes it): `schema_version` 1, `rule_version`
@@ -1548,6 +1565,7 @@ Lists hold ids only; lists in lines are cut at 10 ids with `, and <n> more`.
 | mutant split buckets | `killed_authored`, `killed_generated_only`, `unattributed`, `accepted`, `survived`, `not_judged`, `equivalent`, `not_applicable` |
 | V4 `reason` (require mode) | `generated_only`, `unattributed`, `suite_incomplete` |
 | `v1:<gold>` `reason` (require mode) | `no_rows_compared` |
+| `gold_values` `reason` | `no_values_compared`, `no_rows_compared` |
 | report.json `mutation_reason` | `not_recorded`, `not_included`, `v4_not_run` (empty when the split is shown) |
 | report.json `facets_reason` | `not_recorded`, `not_included`, `narrowed` (empty when facets are shown) |
 
@@ -1555,7 +1573,7 @@ Lists hold ids only; lists in lines are cut at 10 ids with `, and <n> more`.
 
 verify writes these lines (exact texts; `{...}` is filled in, lists are cut at 10). Order: the gold lines (per gold
 query: N1, R, N2, N3) after the V3 lines and before V4's; N5, N5a, N5b and N6 right after V4's own lines and before
-the sampled-pair line; then N7; the facet lines N4 and N4a last, before the unbound-evidence lines.
+the sampled-pair line; then G1 or G2 and N7; the facet lines N4 and N4a last, before the unbound-evidence lines.
 
 | Line | When | Text |
 |---|---|---|
@@ -1569,7 +1587,9 @@ the sampled-pair line; then N7; the facet lines N4 and N4a last, before the unbo
 | N5a | both modes: a `generated_only` or `unattributed` kill listed in `verify.accepted_gaps` | `{cid}: killed only by {item}, a check between generated layers or of no known kind; accepted by verify.accepted_gaps, so this is not proven` |
 | N5b | require mode: such a kill, not listed, with suite items left out (`not_run`, `suite_incomplete`) | `{cid}: killed only by {killer}; gold items were left out ({excluded}), which might have detected it; not judged` |
 | N6 | disclose mode: an `unattributed` kill not listed | `{cid}: killed by {item}, which no evidence rule classifies; no replayed gold item is shown to have detected this change to {config_ref}` |
-| N7 | require mode: `verify.mutation_operators` leaves operators out (also on narrowed runs) | `verify.mutation_operators leaves out {ops}; require mode judges only the selected operators, so changes of those kinds are not proven to be detected` |
+| N7 | both modes: `verify.mutation_operators` leaves operators out (also on narrowed runs); report writes the same line when it shows the mutant split | `verify.mutation_operators leaves out {ops}; V4 judges only the selected operators, so changes of those kinds are not proven to be detected` |
+| G1 | both modes, full scope: measures without a value in any gold comparison that `verify.accepted_gaps` lists | `gold_values: {refs} held no value in any gold comparison; accepted by verify.accepted_gaps, so this is not proven` |
+| G2 | both modes, full scope: every gold comparison had zero rows on both sides, and `verify.accepted_gaps` lists every facet those gold queries compare | `gold_values: every gold comparison had zero rows on both sides ({golds}); accepted by verify.accepted_gaps, so nothing they compare is proven` |
 
 `{readers}` is `gold queries that compare {facet}: {ids}` or `no authored gold query compares {facet}` (`{facet}` is
 "the changed element" for an operator without a facet). `{killer}` is `{item}, a check between generated layers` for a
@@ -1583,7 +1603,7 @@ the operator (`{m}` is `measures.<m>`):
 | `dated_shift_one_day` | `add a parameter set whose date range starts or ends on a date with rows of {m}` |
 | any other | `add a gold query, stratum or parameter set that would detect it` |
 
-Next actions (`next_safe_action`) for the checks require mode adds or rewrites, and the survivor text both modes use:
+Next actions (`next_safe_action`) for the checks require mode adds or rewrites, and the texts both modes use:
 
 | Check | Text |
 |---|---|
@@ -1593,6 +1613,8 @@ Next actions (`next_safe_action`) for the checks require mode adds or rewrites, 
 | `gold_evidence:<element>` `fail` (`no_values`) | `{cid}: no authored evidence for {facets}: compared rows held no value of them (NULL, 0 or empty); add a binding or parameter set whose rows hold values, then rerun verify` |
 | `gold_evidence:<element>` `not_run` | `{cid}: the gold queries that compare {facets} did not run, or the model lacks their cube; fix their errors or gates (rerun build and cube for a missing closure cube), then rerun verify` |
 | `v1:<gold>` `not_run` (`no_rows_compared`) | `{cid}: every comparison of this gold query had zero rows on both sides; check its parameters, strata and the data, then rerun verify` |
+| `gold_values` `not_run` (`no_values_compared`, both modes; `{its}` and `{it}` read "their" and "them" for several measures) | `{refs} held no value in any gold comparison (NULL, nothing counted, or no row at all): check {its} filter and load rows it selects, add a parameter set that reaches some, or list {it} in verify.accepted_gaps; then rerun verify` |
+| `gold_values` `not_run` (`no_rows_compared`, both modes) | `every gold comparison had zero rows on both sides ({golds}), so nothing was compared: check the data and the parameters and strata of these gold queries, then rerun verify` |
 | `v4:<operator>:<target>` `fail`, survived (both modes) | `{cid} survived: no replayed suite item detects this kind of error in {config_ref}; add a gold query, a mapped column or a stratum that would, then rerun verify (do not drop the operator)` |
 
 #### Configuration
@@ -1602,7 +1624,8 @@ accepted_gaps`: a list of strings, default `[]`; each is an element (`measures.<
 `ontology.class_column` when it is set), a facet id of the table above (class facets are accepted for every
 configured entity, since configuration validation has no model; the facet `*.<class_column>` is accepted through the
 element `ontology.class_column`), or a V4 check id `v4:<operator>:<target>` of an
-operator on a target it applies to; anything else is exit 2 naming the entry's position. Both keys live in
+operator on a target it applies to; anything else is exit 2 naming the entry's position. A measure listed as
+`measures.<m>` or `m_<m>.value` is accepted by `gold_values` too, which then passes with the line G1. Both keys live in
 `crosscheck.toml`, so changing them changes the configuration hash and makes earlier results stale. In require mode,
 on full-scope runs, every measure, hierarchy and `ontology.class_column` (when set) gets one `gold_evidence:<element>`
 check after every other check (section 6): `pass` when no facet is a gap; `not_run` when every gap is `gold_not_run` or
@@ -1616,7 +1639,8 @@ order. Its detail holds `reason` (not on a pass), `facets`, `with_evidence` (com
 
 With a verify result among the results it reads, report adds the `evidence` key to `report.json`, the
 `## Evidence` section to `report.md` (before `## Not proven`) and `  EVIDENCE  ` console lines (after the NOT PROVEN
-lines, before `next:`, not with `--quiet`); `report/result.json` gains no key and no report verdict changes. The
+lines, before `next:`, not with `--quiet`); `report/result.json` gains no key and no report verdict changes. When the
+shown mutant split leaves operators out, report also adds the line N7 to its own not_proven lines. The
 fields and the exact texts are in [report evidence](contract-report.md#evidence-kinds-in-the-report). Kinds come from
 this registry; the only recorded kind report reads is `gold[].kind`, lowered as above. Every check of an included stage
 (a stage that counts towards the verdict and is not stale) counts once.
@@ -1751,6 +1775,8 @@ or the checks it exercises without being reported). See `commands/xc-demo.md` fo
   `tests/test_verify_evidence.py` (gold accounting, facets and their reasons, zero rows, the suite order, the V4
   attribution guard `v4_pass_is_not_gold_detection`, a trace of a generated-only kill, the mutant split),
   `tests/test_require_mode.py` (every require-mode rewrite, and disclose outputs pinned by digest),
+  `tests/test_gold_values.py` (since 0.67.0: a measure without a value in any gold comparison, a 0 that is a value,
+  acceptance, narrowed runs),
   `tests/test_config.py` (the two keys), `tests/test_report_evidence.py` (report section, lines and keys, the
   compatibility goldens without them) and `tests/test_docs_evidence.py` (the line texts, codes and tables of these
   documents against the code).
@@ -2001,8 +2027,10 @@ locks and reports byte-identically to v0.60.0 (compat goldens unchanged).
   `error_report:worst_case`); `epistemic_audit` maps non-exact passes to `needs_confirmation`
   (`close_variant_pass`) and surfaces `approximation`, `numeric_error_basis` (with `error_exceeds_self_drift`).
   `guardrail commit|receipt` plus `report --guardrail-check FILE` verify commit <-> receipt <-> results
-  (`guardrail:receipt`); `reason --subset-acceptance` checks fast-engine acceptance as a subset of the reference
-  oracle (`reason:subset:jena:<group>`).
+  (`guardrail:receipt`). Until 0.66.0 a receipt also passed without a single result, for another scope and over
+  results of another configuration; since 0.67.0 it passes for the committed run only (section 6), and `report`
+  judges the results by the same rules again. `reason --subset-acceptance` checks fast-engine acceptance as a subset
+  of the reference oracle (`reason:subset:jena:<group>`).
 - **SpannerCG**: `census --root DIR` scans with closed exclusion buckets (fixtures/generated excluded by default,
   `--include-fixtures`), reports name collisions and fixture-only references; `impact --config-new NEW.toml` and
   `report --blast-radius OLD.toml` produce the blast-radius block (`impact:config`, `## Blast radius`). `[census]

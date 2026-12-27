@@ -152,4 +152,7 @@ Since v0.61.0: opt-in `--failure-attribution` is available (see docs/reference/c
 
 Since v0.61.0: opt-in `--blast-radius` is available (see docs/reference/cli.md).
 
-Since v0.61.0: opt-in `--guardrail-check` is available (see docs/reference/cli.md).
+Since v0.61.0: opt-in `--guardrail-check FILE` compares a receipt of `guardrail receipt` with its commitment, the current
+files and the results in `--out` (`guardrail:receipt`). Since v0.67.0 it judges the results by the rules of the receipt
+again, so missing, stale or narrowed results fail it: see
+[a receipt for an announced run](xc-verify.md#a-receipt-for-an-announced-run-guardrail).

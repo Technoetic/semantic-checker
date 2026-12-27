@@ -38,8 +38,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   1 with one check, `build:clean` `not_run` (`cleaned`), so the report cannot pass before the next build. It
   cannot be combined with `--hierarchy`.
 - Everything derived from the configuration alone is generated first, so a bad entry fails with exit
-  code 2 before the database is touched. Then every table and column the shapes and hierarchies name
-  must exist (exit 2) and be readable by the check role (exit 3).
+  code 2 before the database is touched. Then every table and column the shapes, hierarchies and entities name
+  must exist (exit 2) and be readable by the check role (exit 3), and every entity's table must hold a row
+  (`source:rows`).
 - The stage connects with the check role and writes only to `source.output_schema` and to temporary
   tables: one `v_shape_<id>` view per shape, one `<h>_closure` table per hierarchy (applied with
   `MERGE`) and `<h>_cycles` with example cycle paths when cycles exist. It reads the source tables inside
@@ -80,6 +81,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
 
 Exit code 0 with:
 
+- `source:rows`: the table or view of every entity holds at least one row (the detail counts the entities). An empty
+  one whose entry has `allow_empty = true` passes with a NOT PROVEN line.
 - `shape:<id>`: no violations. A shape with `severity = "warning"` passes and reports its count.
 - `closure:<h>`: the hierarchy is acyclic (or `on_cycle = "report"`) and fits within `max_depth`. The
   detail has edge, pair, path and depth counts.
@@ -95,6 +98,11 @@ Exit code 0 with:
 Fix `crosscheck.toml` or the source data, never `build.sql`, `shapes.ttl` or the generated tables and
 views: they are rewritten on every run.
 
+- `source:rows` is `not_run` with `reason = empty_source`: `empty` names the entities whose table holds no row for the
+  check role. No rule can be broken by a table without rows and every total over it is empty, so the later passes would
+  prove nothing about it. Load the data (or look for a row-level security policy that hides the rows from the check
+  role), then rerun build. When the table is meant to be empty, set `allow_empty = true` in its `[entities.<name>]`
+  entry; the state then stays listed as not proven. Ask the user which of the two it is.
 - `shape:<id>` fails: the data breaks the rule; the detail has the violation count and the view that
   lists the violating keys (`v_shape_<id>` in the output schema). Results hold counts only. Decide with
   the user whether the data or the rule is wrong, and look at the violating rows in the database, not in

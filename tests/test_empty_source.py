@@ -1,0 +1,316 @@
+"""build: a source relation without a row is not a pass (source:rows, entities.<name>.allow_empty).
+
+Why: with an empty stock table every stage of the demo passed with exit 0. No shape can be violated by a table without
+rows, the closure of no edge is empty, and the gold comparisons of the measures over it compare NULL with 0. A script
+that reads only the exit code saw nothing. build now asks every entity's relation for one row (EXISTS, never a count)
+and is not_run when one has none, naming the entity. entities.<name>.allow_empty = true accepts an empty relation and
+leaves a not_proven line; it never changes anything for a relation that has rows.
+
+The unit tests run the check and the next action with a stand-in connection; the integration tests (skipped unless
+SXC_TEST_ADMIN_DSN names a superuser connection) empty a table of a throw-away demo database.
+"""
+
+import copy
+import io
+import json
+import os
+import tempfile
+import types
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import pgfixture
+import sxc
+from semantic_crosscheck import config, evidence, ident, report, stage_build
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS, Result, StageError
+from test_report_evidence import ORDER, STAGE_CHECKS, recorded, write_stage
+
+COLUMNS = {"sxc_demo.part": ["part_id", "part_class"], "sxc_demo.bom_line": ["parent_id", "child_id", "line_no", "qty_per"],
+           "sxc_demo.sales_order": ["order_id", "part_id", "status", "qty_open", "qty_total", "due_date"],
+           "sxc_demo.stock": ["part_id", "location_id", "qty"]}
+NEXT = ("[{entity}] has no rows: load rows into {table}, or set allow_empty = true in [{entity}] if the table is meant "
+        "to be empty; then rerun build")
+
+
+class Relations:
+    """pg8000 stand-in: the catalog answer of every relation in `tables`, and EXISTS answered from `empty`."""
+
+    def __init__(self, tables=COLUMNS, empty=(), unreadable=(), error=None):
+        self.tables, self.empty, self.unreadable, self.error = tables, set(empty), set(unreadable), error
+        self.statements: list[str] = []
+        self.columns = None
+
+    def run(self, sql, **params):
+        self.statements.append(sql)
+        if sql == stage_build.SOURCE_SQL:
+            name = f"{params['s']}.{params['t']}"
+            self.columns = [{"name": n} for n in ("found", "usage", "readable", "columns")]
+            return [[name in self.tables, True, name not in self.unreadable, self.tables.get(name, [])]]
+        if "EXISTS" in sql:
+            table = next(t for t in self.tables if ident.qualified(t) in sql)
+            if self.error and self.error[0] == table:
+                raise Exception({"C": self.error[1], "M": "a message that must not be shown"})
+            self.columns = [{"name": "exists"}]
+            return [[table not in self.empty]]
+        return []
+
+
+def demo(*allow_empty: str) -> config.Config:
+    cfg = config.load(pgfixture.DEMO_CONFIG)
+    for name in allow_empty:
+        cfg.entities[name].allow_empty = True
+    return cfg
+
+
+def rows_check(conn, cfg) -> tuple:
+    res = Result("build")
+    stage_build.source_rows(conn, cfg, res)
+    (check,) = res.checks
+    return check, res
+
+
+class SourceRowsTest(unittest.TestCase):
+    def test_relations_with_rows_pass_with_the_number_of_entities(self):
+        conn = Relations()
+        check, res = rows_check(conn, demo())
+        self.assertEqual((check.id, check.status, check.detail, res.not_proven), ("source:rows", "pass", {"entities": 4}, []))
+        self.assertEqual(conn.statements[2:-1], [f"SELECT EXISTS (SELECT 1 FROM {ident.qualified(e.table)})"
+                                                 for e in demo().entities.values()], "one EXISTS per entity, never a count")
+        self.assertEqual((conn.statements[0], conn.statements[-1]), ("BEGIN TRANSACTION READ ONLY", "ROLLBACK"))
+
+    def test_an_empty_relation_is_not_run_and_named(self):
+        check, res = rows_check(Relations(empty=["sxc_demo.stock"]), demo())
+        self.assertEqual((check.status, check.config_ref, check.detail),
+                         ("not_run", "entities.stock", {"reason": "empty_source", "empty": "entities.stock", "entities": 4}))
+        self.assertEqual(res.status, "not_run")
+        self.assertIn("reason=empty_source empty=entities.stock", sxc._brief(check.detail), "the console names the entity")
+
+    def test_two_empty_relations_are_both_named(self):
+        check, _res = rows_check(Relations(empty=["sxc_demo.stock", "sxc_demo.part"]), demo())
+        self.assertEqual((check.config_ref, check.detail["empty"]), ("entities.part", "entities.part, entities.stock"))
+
+    def test_allow_empty_accepts_the_state_and_leaves_a_line(self):
+        check, res = rows_check(Relations(empty=["sxc_demo.stock"]), demo("stock"))
+        self.assertEqual((check.status, check.detail), ("pass", {"entities": 4, "accepted_empty": "entities.stock"}))
+        self.assertEqual(res.not_proven, ["source:rows: entities.stock has no rows, which allow_empty = true accepts; "
+                                          "nothing about its data is proven"])
+
+    def test_allow_empty_says_nothing_while_the_relation_has_rows(self):
+        check, res = rows_check(Relations(), demo("stock"))
+        self.assertEqual((check.status, check.detail, res.not_proven), ("pass", {"entities": 4}, []))
+
+    def test_only_the_accepted_relation_is_accepted(self):
+        check, res = rows_check(Relations(empty=["sxc_demo.stock", "sxc_demo.sales_order"]), demo("stock"))
+        self.assertEqual((check.status, check.detail["empty"], check.detail["accepted_empty"]),
+                         ("not_run", "entities.sales_order", "entities.stock"))
+        self.assertEqual(len(res.not_proven), 1, "the accepted one stays disclosed")
+
+    def test_a_database_error_is_an_error_with_its_sqlstate(self):
+        check, res = rows_check(Relations(error=("sxc_demo.stock", "57014")), demo())
+        self.assertEqual((check.status, check.config_ref, check.detail),
+                         ("error", "entities.stock", {"sqlstate": "57014", "entities": 4}))
+        self.assertNotIn("a message that must not be shown", json.dumps(res.to_dict()))
+        self.assertIn("source.statement_timeout_ms", stage_build.next_action(demo(), res))
+
+    def test_a_missing_or_unreadable_relation_stops_the_build(self):
+        """sales_order without the shape that reads it: only its entity names the table, and the catalog check that runs
+        before anything is built asks for it as well."""
+        cfg = demo()
+        cfg.shapes = [s for s in cfg.shapes if s.target != "sales_order"]
+        without = {t: c for t, c in COLUMNS.items() if t != "sxc_demo.sales_order"}
+        keyless = {**COLUMNS, "sxc_demo.sales_order": ["part_id"]}
+        for conn, code, text in (
+                (Relations(tables=without), EXIT_CONFIG, "[entities.sales_order]: table sxc_demo.sales_order does not exist"),
+                (Relations(tables=keyless), EXIT_CONFIG, "[entities.sales_order]: column order_id not found"),
+                (Relations(unreadable=["sxc_demo.sales_order"]), EXIT_ENV, "used by [entities.sales_order]")):
+            with self.subTest(text=text), self.assertRaises(StageError) as caught:
+                stage_build.check_sources(conn, cfg, list(cfg.hierarchies.values()))
+            self.assertEqual(caught.exception.exit_code, code)
+            self.assertIn(text, str(caught.exception))
+
+    def test_the_catalog_is_asked_once_per_relation_and_a_shape_is_named_first(self):
+        conn, cfg = Relations(), demo()
+        stage_build.check_sources(conn, cfg, list(cfg.hierarchies.values()))
+        self.assertEqual(conn.statements, [stage_build.SOURCE_SQL] * len(cfg.entities))
+        without = {t: c for t, c in COLUMNS.items() if t != "sxc_demo.stock"}
+        with self.assertRaises(StageError) as caught:
+            stage_build.check_sources(Relations(tables=without), cfg, list(cfg.hierarchies.values()))
+        self.assertIn("[shapes[2] stock_nonnegative]: table sxc_demo.stock does not exist", str(caught.exception))
+
+    def test_next_action_names_the_entry_and_both_ways_out(self):
+        _check, res = rows_check(Relations(empty=["sxc_demo.stock"]), demo())
+        self.assertEqual(stage_build.next_action(demo(), res),
+                         NEXT.format(entity="entities.stock", table="sxc_demo.stock"))
+        _check, res = rows_check(Relations(empty=["sxc_demo.stock", "sxc_demo.part"]), demo())
+        self.assertEqual(stage_build.next_action(demo(), res),
+                         "[entities.part], [entities.stock] have no rows: load rows into sxc_demo.part, sxc_demo.stock, or "
+                         "set allow_empty = true in the entries whose table is meant to be empty; then rerun build")
+
+    def test_the_check_has_an_evidence_rule(self):
+        self.assertEqual(evidence.check_kind("build", "source:rows", {}), "structural")
+
+
+class BuildOrderTest(unittest.TestCase):
+    """run() with the database calls replaced: when the check runs, and when it does not."""
+
+    def build(self, cfg, conn=None):
+        calls = []
+        with tempfile.TemporaryDirectory(prefix="sxc_t_empty_") as tmp, \
+                mock.patch.object(stage_build.db, "connect", return_value=conn or mock.MagicMock()), \
+                mock.patch.object(stage_build, "check_sources", lambda *a: calls.append("sources")), \
+                mock.patch.object(stage_build, "source_rows", lambda c, g, res: (
+                    calls.append("rows"), res.add("source:rows", "pass", "", entities=4))), \
+                mock.patch.object(stage_build, "ensure_output_schema", lambda *a: calls.append("schema") or []), \
+                mock.patch.object(stage_build, "build_shapes", lambda c, g, res, ex: calls.append("shapes")), \
+                mock.patch.object(stage_build, "build_closure", lambda c, g, h, res, ex: calls.append("closure")):
+            res = stage_build.run(cfg, types.SimpleNamespace(hierarchy=""), Path(tmp))
+        return res, calls
+
+    def test_the_check_comes_before_the_output_schema_is_touched(self):
+        _res, calls = self.build(demo())
+        self.assertEqual(calls, ["sources", "rows", "schema", "shapes", "closure"])
+
+    def test_a_build_with_nothing_to_build_stays_not_run(self):
+        """One passing check would turn a configuration without shapes and hierarchies into a passing build."""
+        cfg = demo()
+        cfg.shapes, cfg.hierarchies = [], {}
+        res, calls = self.build(cfg)
+        self.assertNotIn("rows", calls)
+        self.assertEqual((res.checks, res.status), ([], "not_run"))
+        self.assertIn("no [[shapes]] or [hierarchies] entries to build", res.next_safe_action)
+
+
+class ReportTest(unittest.TestCase):
+    def test_an_empty_source_makes_the_report_not_run(self):
+        for status, overall in (("pass", "pass"), ("not_run", "not_run")):
+            with self.subTest(source_rows=status), tempfile.TemporaryDirectory(prefix="sxc_t_empty_") as tmp:
+                out = Path(tmp)
+                for minute, stage in enumerate(ORDER):
+                    checks = list(STAGE_CHECKS[stage])
+                    if stage == "build":
+                        checks.insert(0, ("source:rows", status, "entities.stock", {"reason": "empty_source",
+                                                                                  "empty": "entities.stock"}))
+                    write_stage(out, stage, checks, minute, recorded() if stage == "verify" else None)
+                res = report.run(config.load(pgfixture.DEMO_CONFIG), types.SimpleNamespace(), out)
+                self.assertEqual(res.status, overall)
+                if status == "not_run":
+                    self.assertEqual(res.exit_code(), EXIT_FAIL)
+                    self.assertIn("reason=empty_source empty=entities.stock", (out / "report.md").read_text(encoding="utf-8"))
+
+
+class AllowEmptySettingTest(unittest.TestCase):
+    TABLE = 'table = "sxc_demo.stock"\n'
+
+    def load(self, line: str) -> config.Config:
+        text = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
+        self.assertEqual(text.count(self.TABLE), 1)
+        return config.loads(text.replace(self.TABLE, self.TABLE + line + "\n").encode("utf-8"), pgfixture.DEMO_CONFIG)
+
+    def test_default_and_both_values(self):
+        self.assertEqual({e.allow_empty for e in config.load(pgfixture.DEMO_CONFIG).entities.values()}, {False})
+        for text, value in (("allow_empty = true", True), ("allow_empty = false", False)):
+            cfg = self.load(text)
+            self.assertIs(cfg.entities["stock"].allow_empty, value)
+            self.assertIs(cfg.entities["part"].allow_empty, False)
+
+    def test_anything_but_a_boolean_is_refused_with_its_place(self):
+        for value in ('"true"', "1", "0", "[]", '"SECRET-ENTRY"'):
+            with self.subTest(value=value), self.assertRaises(StageError) as caught:
+                self.load(f"allow_empty = {value}")
+            self.assertEqual(caught.exception.exit_code, EXIT_CONFIG)
+            self.assertIn("[entities.stock.allow_empty]", str(caught.exception))
+            self.assertIn("true or false", str(caught.exception))
+            self.assertNotIn("SECRET-ENTRY", str(caught.exception))
+
+
+@unittest.skipUnless(pgfixture.available(), "SXC_TEST_ADMIN_DSN is not set")
+class EmptyTablePgTest(unittest.TestCase):
+    NAME = "sxc_t_empty_source"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = pgfixture.PgFixture(cls.NAME, "clean")
+        cls.addClassCleanup(cls.fx.teardown)
+        cls.fx.setup()
+        admin = pgfixture._admin(cls.NAME)
+        try:
+            admin.run("TRUNCATE sxc_demo.stock")
+            admin.run("CREATE VIEW sxc_demo.no_stock AS SELECT * FROM sxc_demo.stock")
+            admin.run(f'GRANT SELECT ON sxc_demo.no_stock TO "{cls.fx.check}"')
+        finally:
+            admin.close()
+        tmp = tempfile.TemporaryDirectory(prefix="sxc_t_empty_")
+        cls.addClassCleanup(tmp.cleanup)
+        cls.tmp = Path(tmp.name)
+        (cls.tmp / "gold").mkdir()
+        for sql in (pgfixture.DEMO_CONFIG.parent / "gold").iterdir():
+            (cls.tmp / "gold" / sql.name).write_bytes(sql.read_bytes())
+
+    def setUp(self):
+        os.environ["SXC_PG_DSN"] = pgfixture.dsn_for(self.fx.check, self.fx.name)
+
+    def build(self, table_line: str = 'table = "sxc_demo.stock"\n'):
+        text = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8").replace('table = "sxc_demo.stock"\n', table_line)
+        path = self.tmp / "crosscheck.toml"
+        path.write_text(text, encoding="utf-8", newline="\n")
+        out = Path(tempfile.mkdtemp(dir=self.tmp))
+        console = io.StringIO()
+        with redirect_stdout(console):
+            code = sxc.main(["build", "--config", str(path), "--out", str(out)])
+        checks = {c["id"]: c for c in json.loads((out / "build" / "result.json").read_text(encoding="utf-8"))["checks"]}
+        return code, console.getvalue(), checks
+
+    def test_an_empty_table_ends_with_exit_1_and_names_the_entity(self):
+        code, console, checks = self.build()
+        self.assertEqual(code, EXIT_FAIL, console)
+        self.assertEqual(checks["source:rows"]["status"], "not_run")
+        self.assertIn("NOT_RUN source:rows  [entities.stock]  reason=empty_source empty=entities.stock entities=4", console)
+        self.assertIn(NEXT.format(entity="entities.stock", table="sxc_demo.stock"), console)
+        self.assertEqual({c["status"] for cid, c in checks.items() if cid != "source:rows"}, {"pass"},
+                         "the shapes and the closure are still built")
+
+    def test_an_accepted_empty_table_passes_with_a_line(self):
+        code, console, checks = self.build('table = "sxc_demo.stock"\nallow_empty = true\n')
+        self.assertEqual(code, EXIT_PASS, console)
+        self.assertEqual(checks["source:rows"]["detail"], {"entities": 4, "accepted_empty": "entities.stock"})
+        self.assertIn("NOT PROVEN  source:rows: entities.stock has no rows", console)
+
+    def test_a_view_without_rows_counts_as_empty(self):
+        code, console, checks = self.build('table = "sxc_demo.no_stock"\n')
+        self.assertEqual((code, checks["source:rows"]["detail"]["empty"]), (EXIT_FAIL, "entities.stock"), console)
+        code, _console, checks = self.build('table = "sxc_demo.part"\n'.replace("sxc_demo.part", "sxc_demo.no_stock")
+                                            + "allow_empty = true\n")
+        self.assertEqual((code, checks["source:rows"]["status"]), (EXIT_PASS, "pass"))
+
+
+class DigestTest(unittest.TestCase):
+    """allow_empty takes part in what other stages lock or compare, and only when it is set; the challenge contract,
+    which refuses check ids it does not know, knows the new one."""
+
+    def test_the_challenge_statement_knows_the_check(self):
+        from semantic_crosscheck import challenge_contract
+        build = {"checks": [{"id": "source:rows", "status": "pass"}, {"id": "closure:has_component", "status": "pass"},
+                            *({"id": f"shape:{s.id}", "status": "pass"} for s in demo().shapes)]}
+        expected = challenge_contract.expected_statement(demo())
+        expected["required"] = {"build": expected["required"]["build"]}
+        got = challenge_contract.statement_check(demo(), {}, {"expected": expected}, Path("."), results_override={"build": build})
+        self.assertEqual((got["status"], got["unknown_ids"], got["missing_ids"]), ("pass", [], []))
+
+    def test_the_contract_lock_notices_it(self):
+        from semantic_crosscheck import contracts
+        before, same = contracts.build_lock(demo()), contracts.build_lock(demo())
+        self.assertEqual(before["lock_sha256"], same["lock_sha256"])
+        self.assertNotEqual(before["lock_sha256"], contracts.build_lock(demo("stock"))["lock_sha256"])
+
+    def test_impact_names_the_check(self):
+        from semantic_crosscheck import spanner_cg
+        old, new = demo(), copy.deepcopy(demo("stock"))
+        changed = spanner_cg.impact_report(old, new)
+        text = json.dumps(changed)
+        self.assertIn("source:rows", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

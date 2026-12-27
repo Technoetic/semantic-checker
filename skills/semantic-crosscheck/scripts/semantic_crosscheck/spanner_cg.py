@@ -301,7 +301,7 @@ def config_entries(cfg) -> dict:
 
     for name in sorted(cfg.entities):
         e = cfg.entities[name]
-        put(f"entities.{name}", {"table": e.table, "key": list(e.key)})
+        put(f"entities.{name}", {"table": e.table, "key": list(e.key), **({"allow_empty": True} if e.allow_empty else {})})
     for name in sorted(cfg.hierarchies):
         h = cfg.hierarchies[name]
         for f in ("edge", "node", "parent", "child", "quantity", "max_depth", "on_cycle", "decision"):
@@ -368,6 +368,8 @@ def impact_report(old_cfg, new_cfg) -> dict:
         if head in ("entities", "hierarchies"):
             stages.add("build")
             prefixes.add("closure:")
+            if head == "entities":
+                concrete.add("source:rows")
             if head == "hierarchies" and len(parts) >= 2 and parts[1] in new_cfg.hierarchies:
                 h = parts[1]
                 concrete.add(f"closure:{h}")

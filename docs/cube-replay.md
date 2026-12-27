@@ -26,7 +26,11 @@ physical input, configuration, connection and engine fingerprints around runtime
 comparisons. Cleanup checks each successfully created schema's OID, drops known
 owned relations, and removes those schemas without `CASCADE`. Existing schema
 name collisions are errors and do not authorize cleanup of the colliding schema.
-A connection or cleanup failure cannot pass.
+A connection or cleanup failure cannot pass. Since 0.67.0 a variable that is not
+set, a database that cannot be used and a missing Cube adapter or Node.js end
+the stage with exit code 3 (environment missing) before anything is created; the
+message names the variable, never its value. A Cube process that does not start
+is a `not_run` check (exit code 1), so that the result keeps the cleanup check.
 
 All nine built-in operators have fixed distinguishing templates:
 
