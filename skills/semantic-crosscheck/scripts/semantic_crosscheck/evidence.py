@@ -61,7 +61,8 @@ RULES = (
     Rule(("doctor", "demo", "cube", "semantic-preflight", "report"), None,
          "structural", "the environment, the demo load, the served model, an offline preflight, report bookkeeping: "
                        "one side"),
-    Rule(("build",), (("shape", "<id>"), ("closure", "<h>"), ("rule_view", "<id>"), ("rule_subjects", "view")),
+    Rule(("build",), (("shape", "<id>"), ("closure", "<h>"), ("rule_view", "<id>"), ("rule_subjects", "view"),
+                      ("build", "clean")),
          "structural", "a rule on the source data, or the build's own outcome: one side"),
     Rule(("build",), (("closure_apply", "<h>"),),
          "generated", "the closure table against a recomputation by the same builder in the same transaction"),

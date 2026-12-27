@@ -417,13 +417,17 @@ class Config:
 
 
 def _filter_values(ref: str, flt: dict, normalized: bool):
+    key = "filter_normalized" if normalized else "filter"
     for col, vals in flt.items():
         ident.check(col)
         if not isinstance(vals, list) or not vals:
             _err(ref, f"filter {col!r} needs a non-empty list of values")
-        for v in vals:
+        for i, v in enumerate(vals, 1):
             if isinstance(v, bool) or not isinstance(v, (str, int)):
                 _err(ref, f"filter {col!r}: values must be strings or integers")
+            if any(c in str(v) for c in ident.CUBE_SPECIAL):
+                _err(ref, f"{key} {col!r}: value {i} holds a backslash, {{ or }}, and Cube reads these as an escape or a "
+                          "template. Filter on another column, for example one that a view over the table adds")
             if normalized and (not isinstance(v, str) or v != v.strip().upper()):
                 _err(ref, f"filter_normalized {col!r}: values must be upper-case and trimmed ({v!r})")
 

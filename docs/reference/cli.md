@@ -24,7 +24,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out 
 |---|---|---|---|
 | `doctor` | Python·pg8000·DSN·PostgreSQL·검사 역할 권한·선택 구성 요소 확인 | `--require core,reason,cube`, `--coverage`, `--maturity` | `doctor/result.json` |
 | `demo` | loader 역할로 가상 데이터 적재 | `--variant clean\|dirty`, `--seed N`, `--scale N` | `demo/result.json`, `demo/expected.json` |
-| `build` | 위반 뷰·계층 폐포 생성 | `--hierarchy NAME` | `build/result.json`, `build/build.sql`, `build/shapes.ttl`, `build/fk_review.sql` |
+| `build` | 위반 뷰·계층 폐포 생성. `--clean`이면 만들지 않고 build가 만든 뷰·표만 삭제 | `--hierarchy NAME`, `--clean[=views]` | `build/result.json`, `build/build.sql`, `build/shapes.ttl`, `build/fk_review.sql` |
 | `reason` | SHACL ↔ SQL, OWL 일관성·폐포·분류 대조 | `--only shacl,owl`, `--synthetic-witnesses`, `--shacl-gold`, `--elk`, `--oops`, `--astrea`, `--jena`, `--jena-home DIR`, `--subset-acceptance`, `--owlrl` | `reason/result.json` |
 | `cube` | Cube 모델 생성·시작·검사 | 별도 옵션 없음 | `cube/result.json`, `cube/model/*.yml`, `cube/model.json`, `cube/server.log` |
 | `verify` | V1·V2·V3·V4 검증 | `--only v1,v2,v3,v4`, `--gold ID`, `--require-gold-observation`, `--check-deployed`, `--challenge FILE` | `verify/result.json`, `verify/server.log`, `verify/mutants/*/` |
@@ -74,7 +74,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out 
 | 종료 코드 | 뜻 |
 |:---:|---|
 | **0** | 통과 |
-| **1** | 검사 실패·오류·미실행, 또는 `--only`·`--gold`·`--hierarchy`·`--rule`로 범위를 좁힌 실행 |
+| **1** | 검사 실패·오류·미실행, 또는 `--only`·`--gold`·`--hierarchy`·`--rule`로 범위를 좁힌 실행, `build --clean` |
 | **2** | 설정·사용법 오류 |
 | **3** | DSN·DB 버전·Python 패키지·Java·Node.js·Cube 어댑터 등 환경 부족 |
 

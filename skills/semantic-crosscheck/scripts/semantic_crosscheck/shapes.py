@@ -30,7 +30,7 @@ a file for a person to review, never executed by the tool.
 import re
 from decimal import Decimal, InvalidOperation
 
-from . import ident, naming
+from . import ident, marks, naming
 from .result import EXIT_CONFIG, StageError
 
 # (Shape attribute, SQL operator a valid value satisfies, SHACL constraint parameter)
@@ -174,9 +174,9 @@ def sqlstate(e: BaseException) -> str:
     return str(arg.get("C", "")) if isinstance(arg, dict) else ""
 
 
-def _attempt(conn, statements: list[str]) -> tuple[str, list]:
+def attempt(conn, statements: list[str]) -> tuple[str, list]:
     """Run statements under a savepoint. Returns ('', rows of the last statement) or (SQLSTATE, []) after rolling
-    the savepoint back, so one failing shape leaves the caller's transaction usable."""
+    the savepoint back, so one failing statement leaves the caller's transaction usable."""
     conn.run(f"SAVEPOINT {_SAVEPOINT}")
     try:
         rows = []
@@ -193,21 +193,27 @@ def _attempt(conn, statements: list[str]) -> tuple[str, list]:
     return "", rows or []
 
 
-def _create_view(conn, cfg, shape) -> dict:
+def planned(cfg) -> list:
+    """Every shape view with its mark (marks.py), in configuration order. A view's definition is its SELECT."""
+    return [marks.planned(cfg, marks.SHAPE, shape.id, violation_sql(cfg, shape)) for shape in cfg.shapes]
+
+
+def _create_view(conn, cfg, shape, mark) -> dict:
     view = ident.qualified(naming.shape_view(cfg, shape.id))
     select = violation_sql(cfg, shape)
-    log = [f"CREATE OR REPLACE VIEW {view} AS\n{select}"]
-    code, _ = _attempt(conn, log)
+    comment = marks.comment_statement(mark)
+    log = [f"CREATE OR REPLACE VIEW {view} AS\n{select}", comment]
+    code, _ = attempt(conn, log)
     if code == "42P16":   # the view's columns changed (another target or key): replace it by drop and create
-        log += [f"DROP VIEW {view}", f"CREATE VIEW {view} AS\n{select}"]
-        code, _ = _attempt(conn, log[1:])
+        log = [log[0], f"DROP VIEW {view}", f"CREATE VIEW {view} AS\n{select}", comment]
+        code, _ = attempt(conn, log[1:])
     count = None
     if not code:
-        code, rows = _attempt(conn, [f"SELECT count(*) FROM {view}"])
+        code, rows = attempt(conn, [f"SELECT count(*) FROM {view}"])
         count = int(rows[0][0]) if not code else None
     if code:
         log.append(f"DROP VIEW IF EXISTS {view}")
-        _attempt(conn, log[-1:])   # leave no stale or broken view behind; a failure here changes nothing reported
+        attempt(conn, log[-1:])   # leave no stale or broken view behind; a failure here changes nothing reported
         return {"shape": shape.id, "violations": None, "sql": _script(log), "sqlstate": code}
     return {"shape": shape.id, "violations": count, "sql": _script(log)}
 
@@ -217,13 +223,23 @@ def _script(statements: list[str]) -> str:
 
 
 def create_views(conn, cfg) -> list[dict]:
-    """Create or replace every shape view inside the caller's transaction and count its rows.
+    """Create or replace every shape view inside the caller's transaction, mark it and count its rows.
 
-    Returns [{"shape": id, "violations": n, "sql": ddl}] in configuration order. Each shape runs under a savepoint:
-    a database error (a broken trusted predicate, a type mismatch, a timeout) gives {"violations": None,
-    "sqlstate": code}, the shape's view is dropped so no stale definition survives, and the other shapes still build.
+    Returns [{"shape": id, "violations": n, "sql": ddl}] in configuration order, with "replaced": True for a view that
+    had the mark of another definition. Each shape runs under a savepoint: a database error (a broken trusted
+    predicate, a type mismatch, a timeout) gives {"violations": None, "sqlstate": code}, the shape's view is dropped so
+    no stale definition survives, and the other shapes still build. Raises marks.ForeignObjects, before the first
+    change, when a relation of one of these names exists without build's mark.
     """
-    return [_create_view(conn, cfg, shape) for shape in cfg.shapes]
+    planned_views = planned(cfg)
+    existing = marks.check(conn, cfg, planned_views)
+    views = []
+    for shape, mark in zip(cfg.shapes, planned_views):
+        view = _create_view(conn, cfg, shape, mark)
+        if marks.redefined(existing, mark) and not view.get("sqlstate"):
+            view["replaced"] = True
+        views.append(view)
+    return views
 
 
 def fk_review_sql(cfg) -> str:

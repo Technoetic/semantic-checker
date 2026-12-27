@@ -229,6 +229,56 @@ class NoWriteIntegration(TempDirTest):
                          ("fail", "TRIGGER"))
         self.assertEqual(checks["privileges:no_write:stock"]["status"], "pass")
 
+    def test_update_on_one_column_fails(self):
+        self.change(f'GRANT UPDATE (name) ON sxc_demo.part TO "{self.fx.check}"',
+                    f'REVOKE UPDATE (name) ON sxc_demo.part FROM "{self.fx.check}"')
+        code, checks, _saved = self.run_doctor()
+        check = checks["privileges:no_write:part"]
+        self.assertEqual((code, check["status"], check["detail"]["held"]), (1, "fail", "UPDATE"))
+
+    def test_a_membership_without_inherit_in_the_owner_of_the_tables_fails(self):
+        self.change(f'GRANT "{self.fx.owner}" TO "{self.fx.check}" WITH INHERIT FALSE, SET TRUE',
+                    f'REVOKE "{self.fx.owner}" FROM "{self.fx.check}"')
+        code, checks, _saved = self.run_doctor()
+        for e in self.cfg.entities:
+            check = checks[f"privileges:no_write:{e}"]
+            self.assertEqual((code, check["status"], check["detail"]["member_of_owner"], check["detail"]["held"]),
+                             (1, "fail", True, ""))
+
+    def test_a_membership_without_inherit_in_the_owner_of_the_schema_fails(self):
+        other = f"{self.fx.check}_schema"                    # owns the schema and none of the tables
+        self.change(f'CREATE ROLE "{other}"', f'DROP ROLE "{other}"')
+        self.change(f'ALTER SCHEMA sxc_demo OWNER TO "{other}"', f'ALTER SCHEMA sxc_demo OWNER TO "{self.fx.owner}"')
+        self.change(f'GRANT "{other}" TO "{self.fx.check}" WITH INHERIT FALSE, SET TRUE', f'REVOKE "{other}" FROM "{self.fx.check}"')
+        code, checks, _saved = self.run_doctor()
+        detail = checks["privileges:no_write:part"]["detail"]
+        self.assertEqual((code, checks["privileges:no_write:part"]["status"], detail["schema_owner"], detail["member_of_owner"],
+                          detail["schema_create"]), (1, "fail", True, False, False))
+
+    def test_a_table_that_the_role_may_not_read_fails(self):
+        self.change(f'REVOKE SELECT ON sxc_demo.stock FROM "{self.fx.check}"',
+                    f'GRANT SELECT ON sxc_demo.stock TO "{self.fx.check}"')
+        code, checks, saved = self.run_doctor()
+        check = checks["privileges:select:stock"]
+        self.assertEqual((code, check["status"], check["detail"]["select"], check["detail"]["schema_usage"]), (1, "fail", False, True))
+        self.assertEqual(checks["privileges:select:part"]["status"], "pass")
+        self.assertIn("grant the check role USAGE on the schema and SELECT on sxc_demo.stock", saved["next_safe_action"])
+
+    def test_an_output_schema_without_create_fails(self):
+        self.change(f'ALTER SCHEMA sxc_out OWNER TO "{self.fx.owner}"', f'ALTER SCHEMA sxc_out OWNER TO "{self.fx.check}"')
+        self.change(f'GRANT USAGE ON SCHEMA sxc_out TO "{self.fx.check}"', "SELECT 1")
+        code, checks, saved = self.run_doctor()
+        check = checks["output_schema"]
+        self.assertEqual((code, check["status"], check["detail"]["usage"], check["detail"]["create"]), (1, "fail", True, False))
+        self.assertIn("grant it CREATE and USAGE on sxc_out", saved["next_safe_action"])
+
+    def test_a_catalog_query_that_fails_is_an_error(self):
+        self.change("REVOKE SELECT ON pg_catalog.pg_inherits FROM PUBLIC", "GRANT SELECT ON pg_catalog.pg_inherits TO PUBLIC")
+        code, checks, saved = self.run_doctor()
+        self.assertEqual((code, saved["status"], checks["database"]["status"], checks["database"]["detail"]["sqlstate"]),
+                         (1, "error", "error", "42501"))
+        self.assertIn("a catalog query failed", saved["next_safe_action"])
+
     def test_without_temporary_privilege_doctor_fails(self):
         self.change(f'REVOKE TEMPORARY ON DATABASE "{self.fx.name}" FROM PUBLIC',
                     f'GRANT TEMPORARY ON DATABASE "{self.fx.name}" TO PUBLIC')

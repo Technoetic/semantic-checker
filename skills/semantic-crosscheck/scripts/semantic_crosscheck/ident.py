@@ -1,8 +1,10 @@
-"""SQL identifier safety. Every identifier that reaches SQL text goes through these helpers."""
+"""SQL identifier safety. Every identifier that reaches SQL text goes through these helpers. Also here: the characters
+that a text in a generated Cube model may not have."""
 
 import re
 
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+CUBE_SPECIAL = "\\{}"      # Cube reads a backslash as an escape and { } as a template, also inside a quoted SQL text
 
 
 class IdentError(ValueError):

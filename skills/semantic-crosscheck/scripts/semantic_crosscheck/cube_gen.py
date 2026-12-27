@@ -38,6 +38,8 @@ def _lit(v) -> str:
         raise ValueError("boolean filter values are not supported")
     if isinstance(v, int):
         return str(v)
+    if any(c in str(v) for c in ident.CUBE_SPECIAL):
+        raise ValueError("a filter value with a backslash, { or } does not reach PostgreSQL unchanged")
     return "'" + str(v).replace("'", "''") + "'"
 
 
@@ -232,6 +234,10 @@ def members(model: dict) -> set[str]:
     return out
 
 
+# JSON leaves these characters as they are, but str.splitlines() in to_yaml and YAML 1.1 readers break the line there
+_LINE_BREAKS = {ord(c): json.dumps(c)[1:-1] for c in "\x85\u2028\u2029"}
+
+
 def _scalar(v) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
@@ -239,7 +245,7 @@ def _scalar(v) -> str:
         return str(v)
     if v is None:
         return "null"
-    return json.dumps(str(v), ensure_ascii=False)
+    return json.dumps(str(v), ensure_ascii=False).translate(_LINE_BREAKS)
 
 
 def to_yaml(obj, indent: int = 0) -> str:

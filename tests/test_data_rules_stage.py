@@ -29,7 +29,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, data_rules, data_rules_eval as ev, data_rules_sql as dsql, db, stage_build
+from semantic_crosscheck import config, data_rules, data_rules_eval as ev, data_rules_sql as dsql, db, marks, stage_build
 from semantic_crosscheck import stage_data_rules as sdr
 from semantic_crosscheck.result import Result, StageError
 
@@ -281,6 +281,7 @@ class World:
         self.extra: dict = {}             # statement text -> answer (build tests)
         self.hooks: dict = {}             # statement text -> callable run before answering
         self.orphans: list = []           # relation names the orphan-view query returns (build)
+        self.relations: list = []         # (name, relkind, SQL name, comment) of the output schema (build)
         self.selection: list = []         # the --rule ids of the current run
         self.conn = None
         if build and self.spec is not None:
@@ -336,6 +337,10 @@ class World:
             return []                                                     # build's view statements
         if sql == stage_build.LOCK_SQL:
             return [[None]]
+        if sql == marks.NAMED_SQL:
+            return [list(r) for r in self.relations if r[0] in params["names"]]
+        if sql == marks.DEPENDENCY_SQL:
+            return []
         if sql.startswith("SELECT 1 FROM pg_namespace"):
             return [[1]]
         if sql.startswith("SELECT current_user"):
@@ -1243,7 +1248,10 @@ class BuildViewsTest(StageCase):
         self.assertTrue(sql[begin + 1].startswith("SET LOCAL statement_timeout"))
         self.assertEqual(sql[begin + 2], stage_build.LOCK_SQL)
         self.assertEqual(w.conn.statements[begin + 2][1], {"key": "semantic-crosscheck build sxc_out"})
-        self.assertEqual(sql[begin + 3], 'DROP VIEW IF EXISTS "sxc_out"."v_rules_subjects"')
+        self.assertEqual(sql[begin + 3], marks.NAMED_SQL)            # the marks are read again under the lock
+        self.assertEqual(w.conn.statements[begin + 3][1]["names"],
+                         sorted([f"v_rule_{i}" for i in ids] + ["v_rules_subjects"]))
+        self.assertEqual(sql[begin + 4], 'DROP VIEW IF EXISTS "sxc_out"."v_rules_subjects"')
         for rule_id in ids:
             i = sql.index(create_text(w, rule_id))
             self.assertEqual((sql[i - 1], sql[i + 1]),
@@ -1317,6 +1325,38 @@ class BuildViewsTest(StageCase):
         self.assertTrue(any("1 marked view(s) the rule file no longer generates could not be dropped" in n
                             for n in res.not_proven))
         self.assertEqual(statuses(res)["rule_subjects:view"], "pass")
+
+    def test_a_view_without_the_marker_stops_build_before_the_first_transaction(self):
+        marker = dsql.VIEW_MARKER
+        for relations, statements in (
+                ([("v_rule_odd_quantity", "v", "sxc_out.v_rule_odd_quantity", "")], ["DROP VIEW sxc_out.v_rule_odd_quantity;"]),
+                ([("v_rules_subjects", "v", "sxc_out.v_rules_subjects", "my own view")], ["DROP VIEW sxc_out.v_rules_subjects;"]),
+                ([("v_rule_odd_quantity", "r", "sxc_out.v_rule_odd_quantity", marker),
+                  ("v_rule_qty_over_limit", "v", "sxc_out.v_rule_qty_over_limit", marker),
+                  ("v_rules_subjects", "v", "sxc_out.v_rules_subjects", "")],
+                 ["DROP VIEW sxc_out.v_rules_subjects;", "DROP TABLE sxc_out.v_rule_odd_quantity;"])):
+            w = self.clean_room()
+            w.relations = relations
+            with self.assertRaises(marks.ForeignObjects) as e:
+                self.build(w)
+            self.assertEqual((e.exception.exit_code, e.exception.lines), (2, statements))
+            self.assertNotIn("BEGIN", w.conn.sql())
+            self.assertFalse(any(s.startswith(("CREATE", "DROP", "COMMENT")) for s in w.conn.sql()))
+
+    def test_marked_rule_views_of_v066_are_replaced_as_before(self):
+        w = self.clean_room()
+        w.relations = [(f"v_rule_{r.id}", "v", f"sxc_out.v_rule_{r.id}", dsql.VIEW_MARKER) for r in w.spec.rules]
+        w.relations.append(("v_rules_subjects", "v", "sxc_out.v_rules_subjects", dsql.VIEW_MARKER))
+        res = self.build(w)
+        self.assertEqual(statuses(res)["rule_subjects:view"], "pass")
+
+    def test_the_view_of_a_rule_that_gets_none_is_not_asked_for(self):
+        schema = {**CLEAN_SCHEMA, "part": {**CLEAN_SCHEMA["part"], "retired": "uuid"}}
+        w = self.clean_room(schema=schema)
+        w.relations = [("v_rule_all_children_retired", "v", "sxc_out.v_rule_all_children_retired", "")]
+        res = self.build(w)                     # build neither creates nor drops this name, so it is no obstacle
+        self.assertEqual(statuses(res)["rule_view:all_children_retired"], "not_run")
+        self.assertFalse(any("v_rule_all_children_retired" in s for s in w.conn.sql()))
 
     def test_an_invalid_rule_file_stops_build_before_it_connects(self):
         w = self.clean_room(rules="version = 1\n[[rule]]\nid = \"x\"\n")

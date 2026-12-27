@@ -103,6 +103,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
   FAIL    shape:open_le_total  [shapes[3] open_le_total]  violations=3 severity=violation kind=sql view=sxc_out.v_shape_open_le_total trusted_sql=True
   NOT PROVEN  runtime evidence is unbound: actual PostgreSQL, Node, Java, HermiT and selected Cube installation were not bound; local engine/package metadata alone does not establish the executing runtime
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
+  NOTE  sxc_out: 4 view(s) now depend on 4 source table(s), so PostgreSQL refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on what they read. Run `sxc.py build --clean=views` before such a change; the next build creates the views again
   next: shapes failed: inspect the violating keys in sxc_out.v_shape_child_exists, sxc_out.v_shape_open_le_total, then fix the data or the [[shapes]] entries; then rerun build
 ```
 
@@ -114,6 +115,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 | `violations=2`, `view=sxc_out.v_shape_child_exists` | 규칙을 어긴 행이 2건입니다. 행 값은 출력하지 않습니다. 어긴 행은 출력 스키마의 이 뷰에 있으므로 DB에서 조회합니다. |
 | `kind=sql`, `trusted_sql=True` | 설정에 적은 `sql_violation` 조건으로 검사한 규칙이라는 표시입니다. |
 | `NOT PROVEN` 두 줄 | 이 실행이 증명하지 못한 범위입니다. 통과한 실행에도 나오며 판정을 바꾸지 않습니다. |
+| `NOTE` | 0.67.0부터 나오는 알림이며 판정과 관계없습니다. build가 만든 뷰 4개가 원본 표 4개를 읽고 있어, 그 열의 형식 변경·삭제와 표 삭제를 PostgreSQL이 거절합니다. 그런 변경 전에는 `build --clean=views`로 뷰를 지웁니다. |
 | `next:` | 다음에 할 일입니다. 두 뷰에서 어긴 행의 키를 확인하고, 데이터나 `[[shapes]]` 항목을 고친 뒤 `build`를 다시 실행하라고 합니다. |
 
 이 상태에서 `report`를 실행하면 최종 판정은 다음과 같습니다([`report_fail/console.txt`](../../tests/fixtures/compat_v0_21_1/report_fail/console.txt), 같은 실행의 [`report.md`](../../tests/fixtures/compat_v0_21_1/report_fail/report.md)).

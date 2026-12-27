@@ -156,6 +156,10 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
 
     s = sub.add_parser("build", parents=[common], help="shape violation views and hierarchy closures in the output schema")
     s.add_argument("--hierarchy", default="", help="build only this hierarchy")
+    s.add_argument("--clean", nargs="?", const="all", default="", choices=["all", "views"],
+                   help="build nothing: drop the views and tables that earlier builds left in the output schema, for example "
+                        "before ALTER TABLE on a source table (--clean=views: only the views; objects without the mark of "
+                        "build stay; exits 1, because nothing is checked)")
 
     s = sub.add_parser("reason", parents=[common], help="SHACL (pySHACL) and OWL (HermiT) cross-checks against SQL")
     s.add_argument("--only", type=_csv, default=["shacl", "owl"], help="shacl,owl (default: both)")
@@ -666,6 +670,7 @@ def _summary(res: Result, path, quiet: bool) -> str:
             lines.append(f"  NOT PROVEN  {n}")
         for n in getattr(res, "_evidence_lines", ()):
             lines.append(f"  EVIDENCE  {n}")
+        lines += [f"  {n}" for n in getattr(res, "_note_lines", ())]
         coverage = getattr(res, "coverage", None)
         if isinstance(coverage, dict):
             from semantic_crosscheck import coverage_matrix
@@ -1232,6 +1237,12 @@ def main(argv=None) -> int:
             if universe_id:
                 cfg, universe_info = config.with_universe(cfg, universe_id)
                 inputs["universe"] = universe_info
+        if stage == "build" and args.clean:     # reads no source table, so no data revision is taken around it
+            from semantic_crosscheck import stage_build
+            res = stage_build.clean(cfg, args, out)
+            res.inputs = inputs
+            print(_summary(res, res.write(out), args.quiet))
+            return res.exit_code()
         revision_start = provenance.begin(None if diagnostic_mode else cfg, result_name)
         origin_start = origin.begin(None if diagnostic_mode else cfg, result_name, out)
         mod = importlib.import_module(f"semantic_crosscheck.{STAGES[stage]}")
@@ -1298,8 +1309,10 @@ def main(argv=None) -> int:
             res._suppress_paths = True
             res.add('stage', 'error', '', reason='expect_environment_unavailable' if e.exit_code == 3 else 'invalid_expect_inputs')
         else:
-            res.add("stage", "error", "", message=str(e))
-        res.next_safe_action = "fix the configuration or environment named in the message, then rerun this stage"
+            res.add("stage", "error", "", message=str(e), **getattr(e, "detail", {}))
+        res._note_lines = getattr(e, "lines", ())      # a StageError may bring its own lines, detail and next step
+        res.next_safe_action = getattr(e, "next_action", "") or (
+            "fix the configuration or environment named in the message, then rerun this stage")
         path = (_report_write(res, out, cfg or report_cfg) if stage == 'report' else
                 (_write(res, out) if expect_legacy_error and expect_cfg is None else _expect_write(res, out, expect_cfg, expect_cfg_sha)) if stage == 'expect' else
                 _diagnostic_write(res, out, args) if diagnostic_mode else _write(res, out))

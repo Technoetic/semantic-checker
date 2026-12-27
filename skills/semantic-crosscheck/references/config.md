@@ -52,8 +52,8 @@ The other top-level keys are the tables `source`, `entities`, `hierarchies`, `sh
 | `dsn_env` | string | `"SXC_PG_DSN"` | Name of the environment variable holding the check role's DSN (`postgresql://user@host:port/database`). |
 | `owner_dsn_env` | string | `"SXC_PG_OWNER_DSN"` | Name of the environment variable holding the loader role's DSN; used only by `demo`. |
 | `schemas` | list of strings | required | Source schemas. Every entity table must be in one of them. |
-| `output_schema` | string | `"sxc_out"` | Schema owned by the check role, where closures, cycle examples and `v_shape_<id>` views are created. Must differ from every source schema. |
-| `statement_timeout_ms` | integer | `60000` | `statement_timeout` for the stages' database transactions; at least 1000. A build waiting for another build of the same output schema counts against it. |
+| `output_schema` | string | `"sxc_out"` | Schema owned by the check role, where closures, cycle examples and `v_shape_<id>` views are created. Must differ from every source schema. Build marks what it creates there with a comment; a table or view of yours that has one of these names without the mark stops build (exit 2) and stays as it is. `build --clean` drops the marked objects. |
+| `statement_timeout_ms` | integer | `60000` | `statement_timeout` for the stages' database transactions; at least 1000. Until v0.66 a statement that ran longer than 30 seconds failed whatever the value was. A build waiting for another build of the same output schema counts against it. |
 | `data_fingerprint` | string | `"require"` | Since 0.67.0. What `report` does when source data changed after the checks, or could not be read to compare it: `"require"` does not pass, `"disclose"` passes with a NOT PROVEN line that names the changed entries, `"off"` does not read source data for this at all and says so. See "What a pass belongs to" below. |
 | `data_revision_sql_file` | string | `""` | Optional configuration-relative trusted SQL file returning exactly one nonempty text revision. Start/end probes and report freshness checks record only its hash. |
 | `runtime_evidence` | boolean | `False` | Opt into actual full-pipeline runtime binding at build/reason/cube/verify boundaries and report. Requires both PG roles, Node, Java, HermiT and the selected installed Cube adapter. Missing or changed evidence fails closed. |
@@ -146,12 +146,26 @@ protection against between-probe replacement, or a shared PostgreSQL/Cube MVCC s
 
 A DSN may carry the password in the URL (percent-encoded: reserved characters such as `/ # ? @ : %` in the
 user name or password must be encoded); when it does not, `PGPASSWORD` is used. TLS settings go in the
-DSN (case-insensitive parameter keys, no duplicate `sslmode`/`sslrootcert`): `?sslmode=disable|allow|prefer|require|verify-ca|verify-full`
+DSN: `?sslmode=disable|allow|prefer|require|verify-ca|verify-full`
 and `sslrootcert=<file>` (or `system`), or via `PGSSLMODE` / `PGSSLROOTCERT` when omitted from the DSN; see
 SECURITY.md for what each mode verifies (Cube refuses explicit `allow`/`prefer` with exit 3 rather than downgrading
-to plaintext). `sslcert`, `sslkey`, `sslpassword`, `sslcrl`, `sslcrldir`, `sslcertmode`, `channel_binding`,
-`sslnegotiation`, `target_session_attrs`, `sslminprotocolversion`, `sslmaxprotocolversion`, `gssencmode`,
-`require_auth` and their `PG*` environment variables are refused. A malformed DSN is exit 3 naming only the variable.
+to plaintext). A malformed DSN is exit 3 naming only the variable.
+
+### DSN parameters
+
+Since v0.67.0 no parameter is dropped without a word. Names are case-insensitive, the first three rows may be given
+once, and a refusal is exit 3 and names the parameter, never its value.
+
+| Parameter | What happens |
+|---|---|
+| `sslmode`, `sslrootcert` | TLS, as above. |
+| `application_name`, `options` | As in libpq, for the Python stages and Cube: the name of the sessions (otherwise `semantic-crosscheck` in the Python stages) and settings such as `options=-c%20work_mem%3D64MB`. For Cube the tool's own read-only and time limit settings follow them and win. |
+| `connect_timeout` | Whole seconds for a connection attempt of the Python stages: 30 without it, no limit for 0 or less. How long a statement may run is `source.statement_timeout_ms`. |
+| `client_encoding`, `fallback_application_name`, `keepalives`, `keepalives_idle`, `keepalives_interval`, `keepalives_count`, `tcp_user_timeout`, `load_balance_hosts`, `sslcompression`, `krbsrvname`, `gsslib`, `gssdelegation` | Accepted without effect: they tune the connection and change no answer. |
+| `user`, `password`, `host`, `hostaddr`, `port`, `dbname` | Refused: write them into the URL itself, the password also into `PGPASSWORD`. |
+| `passfile`, `service`, `servicefile`, `scram_client_key`, `scram_server_key`, `oauth_issuer`, `oauth_client_id`, `oauth_client_secret`, `oauth_scope` | Refused: these files, keys and logins are not used. |
+| `sslcert`, `sslkey`, `sslpassword`, `sslcrl`, `sslcrldir`, `sslcertmode`, `ssl`, `requiressl`, `channel_binding`, `gssencmode`, `require_auth`, `requirepeer`, `sslnegotiation`, `sslsni`, `ssl_min_protocol_version`, `ssl_max_protocol_version`, `min_protocol_version`, `max_protocol_version`, `target_session_attrs`, `replication`, `sslkeylogfile` | Refused, because the connection would be weaker or another one than asked for. The `PG*` environment variables of the certificate, protocol and authentication settings (`PGSSLCERT`, `PGCHANNELBINDING`, `PGREQUIREAUTH` and the like) are refused as well. |
+| any other name | Refused as unknown. |
 
 ## `[entities.<name>]`
 
@@ -174,7 +188,7 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 | `node` | string | required | Entity whose single-column key identifies the nodes. |
 | `parent` | string | required | Parent column of the edge entity. |
 | `child` | string | required | Child column of the edge entity. |
-| `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. |
+| `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. |
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"` declared under `[decisions]`; selecting an excluded option is exit 2 naming ids only. |
@@ -232,7 +246,7 @@ measure `value`.
 | `column` | string | required | Column to aggregate. |
 | `agg` | string | required | `"sum"`, `"count"`, `"min"` or `"max"`. |
 | `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. |
-| `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. |
+| `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. Since v0.67.0 a value with a backslash, `{` or `}` is refused (exit 2) here and in `filter_normalized`, because Cube reads these characters as an escape or a template and would select other rows: filter on another column, for example one that a view over the table adds. |
 | `filter_normalized` | table of lists | `{}` | Match on `upper(btrim(column))`. Values must already be upper-case and trimmed strings. A column cannot be in both filters. |
 | `date_column` | string | `""` | Makes the measure row-level with a time dimension `ts`, for date-window gold queries. Date and timestamp-without-time-zone columns are exposed as UTC timestamps. |
 | `closure_join` | string | `""` | `"ancestor"` or `"descendant"`: join the measure to that end of the closure cube. Needs exactly one hierarchy; not allowed with `date_column`. |
