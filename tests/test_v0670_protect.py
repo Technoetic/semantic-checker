@@ -48,7 +48,7 @@ class CatalogConn:
         if sql == stage_build.SOURCE_SQL:
             self.columns = [{"name": n} for n in ("found", "usage", "readable", "columns")]
             return [[True, True, True, ["parent_id", "child_id", "line_no", "qty_per", "part_id", "location_id", "qty",
-                                        "order_id"]]]
+                                        "order_id", "qty_open", "status", "due_date"]]]
         if sql == marks.NAMED_SQL:
             return [list(r) for r in self.relations if r[0] in params["names"]]
         raise AssertionError("build went on: " + sql[:80])
