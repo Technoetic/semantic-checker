@@ -56,6 +56,10 @@ each killed or surviving mutant and the kind of each receipt item.
 (reason excluded_by_only) and every gold query --gold leaves out a not_run check scope:gold:<id> (reason
 excluded_by_gold), so a narrowed run never passes.
 
+Every run is held against expected_checks(), which reads the ids of its V1, V2 and scope checks, of the closure oracle
+and of the V3 total and pair tests off the configuration alone: one that is missing at the end becomes an error with
+reason expected_check_missing. A generated model without a join therefore cannot drop its tests and leave a pass.
+
 Evidence (the `evidence` key of verify/result.json; no other stage writes it; statuses do not change): at plan time
 each gold file is read once and matched for generated text (generated_text: the output schema as a qualifier, the bare
 name of a generated relation, a verbatim measure filter clause); a match makes the gold's kind generated, and a
@@ -90,6 +94,7 @@ Results hold counts, check ids and positions in the deterministic binding order,
 
 import contextlib
 import hashlib
+import itertools
 import json
 import re
 import uuid
@@ -233,6 +238,7 @@ def run(cfg, args, out: Path) -> Result:
     finally:
         conn.close()
     v.scope()
+    v.missing()
     v.res.evidence = v.evidence_object()
     if challenge_raw is not None:
         from . import challenge_contract
@@ -262,6 +268,44 @@ def _golds(cfg, args) -> list[tuple[int, object]]:
     if unknown:
         raise StageError(f"--gold: unknown gold id {', '.join(unknown)}", EXIT_CONFIG)
     return [(i, g) for i, g in enumerate(cfg.gold) if not wanted or g.id in wanted]
+
+
+def expected_checks(cfg, only: list[str], golds: list, closure: dict) -> dict[str, str]:
+    """{check id: configuration entry} of the checks this run must have made, whatever their status. closure: hierarchy
+    -> status of its closure in build.
+
+    Read off the configuration and the options only: neither the generated model nor the code that plans tests from it
+    takes part, so a test that either of them drops is missed here. Three kinds are not covered. The additive tests
+    need the class column's type, which only the database knows; a mutant can end without a check and is counted in the
+    evidence object instead; and the optional checks are decided by their own code."""
+    want = {}
+    for i, g in golds:
+        ref = f"gold[{i}] {g.id}"
+        if "v1" in only:
+            want[f"v1:{g.id}"] = ref
+        if "v2" in only:
+            want.update({f"v2:{g.id}:{stratum}": ref for stratum in sweep.strata_names(g)})
+    if "v3" in only:
+        value = {m: naming.member(naming.cube_measure(m), naming.MEASURE_VALUE) for m in cfg.measures}
+        want.update({f"v3:total:{value[m]}": f"measures.{m}" for m in cfg.measures})
+        for h, status in closure.items():
+            want[f"v3:closure_oracle:{h}"] = f"hierarchies.{h}"
+            if status != "pass":                         # without its table the model has no closure cube to test
+                continue
+            totals = [naming.member(naming.cube_closure(h), col) for col in naming.CLOSURE_MEASURES]
+            want.update({f"v3:total:{member}": f"hierarchies.{h}" for member in totals})
+            want.update({f"v3:pair:{totals[0]}+{value[m.name]}": f"measures.{m.name}"
+                         for m in cfg.measures.values() if m.closure_join})
+        for name, entity in cfg.entities.items():
+            if len(entity.key) != 1:                     # Cube joins measures to a node by its one key column
+                continue
+            joined = [m.name for m in cfg.measures.values() if m.node == name and not m.date_column]
+            want.update({f"v3:pair:{value[a]}+{value[b]}": f"measures.{a}, measures.{b}"
+                         for a, b in itertools.combinations(joined, 2)})
+    want.update({f"scope:{part}": "--only" for part in PARTS if part not in only})
+    chosen = {g.id for _i, g in golds}
+    want.update({f"scope:gold:{g.id}": "--gold" for g in cfg.gold if g.id not in chosen})
+    return want
 
 
 def _model(out: Path) -> dict:
@@ -598,6 +642,13 @@ class _Verify:
         for g in self.cfg.gold:
             if g.id not in kept:
                 self.res.add(f"scope:gold:{g.id}", "not_run", "", reason="excluded_by_gold")
+
+    def missing(self):
+        """After every other check: what expected_checks() asks for and the run did not make is an error."""
+        made = {c.id for c in self.res.checks}
+        for cid, ref in expected_checks(self.cfg, self.only, self.golds, self.closure).items():
+            if cid not in made:
+                self.res.add(cid, "error", ref, reason="expected_check_missing")
 
     def _blocked(self, cid: str, plan: dict) -> bool:
         if plan["gate"]:
@@ -1166,6 +1217,9 @@ class _Verify:
 def _error_action(c: Check) -> str:
     d, ref = c.detail, c.config_ref or "named by the check"
     reason = d.get("reason")
+    if reason == "expected_check_missing":
+        return (f"{ref}: the run left out the check {c.id}. Rerun cube, then verify; if the check is still missing, that is "
+                "a defect in semantic-crosscheck, not in your data: reinstall the plugin, and report it if it stays")
     if reason == "suite_error":
         culprit = f"suite item {d['item']}" if d.get("item") else f"the suite ({d.get('exception', 'error')})"
         return (f"{c.id} was not judged: {culprit} could not run against the mutant; make sure PostgreSQL and Cube stay "

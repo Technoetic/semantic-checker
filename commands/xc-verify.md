@@ -215,6 +215,10 @@ that generated the model. Fix `crosscheck.toml` or the gold SQL file, never the 
   Cube's answer was not a load result for the query (no `data` list of row objects, or a row without a
   mapped member, `MissingMember`), so nothing was compared: check the adapter with
   `/xc-doctor --require cube` and rerun [/xc-cube](xc-cube.md)).
+- `error` with `expected_check_missing` (since v0.67.0): the configuration asks for this check, but the run left it out,
+  for example because the generated model lacks a join. Rerun [/xc-cube](xc-cube.md), then this stage. If the check is
+  still missing, that is a defect in semantic-crosscheck, not in your data: reinstall the plugin, and report it if it
+  stays.
 - Exit code 2: no cube result or model, an unknown `--only` or `--gold` value, or an unknown mutation
   operator. Exit code 3: Cube could not start; see [/xc-cube](xc-cube.md).
 
