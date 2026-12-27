@@ -15,6 +15,7 @@
 | demo | `demo:rows:<table>`, `demo:copy_on_error` | 적재 건수가 생성 기준과 일치, 잘못된 행만 COPY에서 제외 |
 | build | `shape:<id>` | 위반 없음; warning 규칙은 건수를 보고하고 통과 |
 | build | `closure:<h>`, `closure_apply:<h>` | 순환 정책·최대 깊이 충족, 적용한 폐포가 재계산과 일치 |
+| build | `node_key:<entity>` | 0.67.0부터: 계층이나 지표의 `node`로 쓰이는 엔터티마다, 키가 비어 있는 행(`null_keys`)과 두 행 이상이 함께 쓰는 키(`duplicate_keys`)가 없음. Cube는 이 키 하나에 행 하나라는 전제로 폐포와 지표를 조인하므로, 키가 겹치면 합계에 같은 행이 두 번 들어감 |
 | build | `rule_view:<id>`, `rule_subjects:view` | 0.22.0부터, `[data_rules]`의 `views = true`일 때만: 현재 규칙 파일로 규칙별 조회 뷰 `v_rule_<id>`와 문제 키 뷰 `v_rules_subjects`를 생성. 뷰의 행이 맞는지는 data-rules가 확인 |
 | reason | `shacl:<id>` | pySHACL의 위반 대상과 SQL 위반 키 일치 |
 | reason | `shacl:meta:generated` | 0.10.0부터: 생성한 규칙을 shacl-shacl 구문 규칙의 부분집합으로 사전 검사 |

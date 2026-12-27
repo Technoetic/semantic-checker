@@ -125,7 +125,7 @@ One table per entity. `<name>` is an identifier and becomes the entity's Cube na
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `table` | string | required | `"schema.table"`; the schema must be listed in `source.schemas`. |
-| `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. |
+| `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. In the table of a node entity one key must belong to one row and never be NULL: `build` counts both (`node_key:<entity>`, since v0.67.0). |
 
 ## `[hierarchies.<name>]`
 

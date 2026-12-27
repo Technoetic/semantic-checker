@@ -260,7 +260,7 @@ def expected_statement(cfg) -> dict:
     for sh in sorted(cfg.shapes, key=lambda s: s.id):
         required.setdefault("build", []).append(f"shape:{sh.id}")
         required.setdefault("reason", []).append(f"shacl:{sh.id}")
-    prefixes = ["v2:", "v3:", "v3w:", "v4:", "scope:", "gold_evidence:", "gold_lineage:", "stage:",
+    prefixes = ["v2:", "v3:", "v3w:", "v4:", "scope:", "gold_evidence:", "gold_lineage:", "stage:", "node_key:",
                 "data_revision:", "runtime_evidence:", "cube:", "owl:", "v5:", "closure_apply:", "closure:",
                 "shape:", "shacl:", "rule_view:", "rule_subjects:", "reason:", "challenge:", "signature:",
                 "pair:", "guardrail:", "impact:", "census:", "meta_audit:"]

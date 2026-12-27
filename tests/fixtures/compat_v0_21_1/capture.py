@@ -2,7 +2,9 @@
 
 The goldens next to this file were written by this script on v0.21.1, before any data-rules code existed.
 Only the two report.md and two report.json snapshots were updated in v0.29.0 for the first-page metric table, and in
-v0.67.0 the consoles, report.md and report.json of the scenario "fail" for the line about its warning rule:
+v0.67.0 the consoles, report.md and report.json of the scenario "fail" for the line about its warning rule. In v0.67.0
+build also counts the keys of the node table (node_key:part): statements.sql, result.json, console.txt, the report files
+and checks.txt gained that check, while build.sql, shapes.ttl, fk_review.sql and static/ stayed as they were:
 
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py --write     # write the goldens (done once, in P0)
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py             # compare the current code with them
@@ -39,7 +41,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import sxc  # noqa: E402
-from semantic_crosscheck import config, db, report, shapes, stage_build  # noqa: E402
+from semantic_crosscheck import config, db, node_keys, report, shapes, stage_build  # noqa: E402
 from semantic_crosscheck.result import inputs_fingerprint  # noqa: E402
 
 DEMO = ROOT / "demo" / "crosscheck.toml"
@@ -107,6 +109,8 @@ class RecordingConnection:
         }
         if text in answers:
             return answers[text]
+        if text == node_keys.statement(config.load(DEMO).entities["part"]):
+            return [[0, 0]]                                # no part without a part_id, none with two rows
         if text == "SELECT count(*) FROM sxc_level":
             return [[self.level_counts.pop(0)]]
         if text.startswith("SELECT count(*) FROM") and "IS NULL OR" in text:

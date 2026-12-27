@@ -24,7 +24,7 @@ import re
 import stat
 from pathlib import Path
 
-from . import naming
+from . import naming, node_keys
 from .result import EXIT_CONFIG, Result, StageError
 
 CENSUS_BUCKETS = (
@@ -373,6 +373,9 @@ def impact_report(old_cfg, new_cfg) -> dict:
                 concrete.add(f"closure:{h}")
                 prefixes.update({f"v3:closure_oracle:{h}", f"v4:closure_*:{h}", f"v5:closure:{h}"})
                 concrete.add(f"v3:closure_oracle:{h}")
+            prefixes.add(node_keys.PREFIX)
+            if head == "entities" and len(parts) > 1 and parts[1] in node_keys.node_entities(new_cfg):
+                concrete.add(node_keys.PREFIX + parts[1])
         elif head == "shapes":
             stages.add("reason")
             sid = parts[1] if len(parts) > 1 else ""
@@ -384,6 +387,11 @@ def impact_report(old_cfg, new_cfg) -> dict:
                 prefixes.add(f"v5:closure:{h}")
         elif head == "measures":
             stages.update({"reason", "cube", "verify"})
+            setting = parts[2] if len(parts) > 2 else ""
+            if setting not in ("agg", "closure_join", "decision"):     # build looks up the columns and the node
+                stages.add("build")
+            if setting == "node":
+                prefixes.add(node_keys.PREFIX)
             m = parts[1] if len(parts) > 1 else ""
             prefixes.update({"v3:", "v4:"})
             if m in new_cfg.measures:

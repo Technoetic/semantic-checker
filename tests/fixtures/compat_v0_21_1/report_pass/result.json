@@ -5,7 +5,7 @@
    "id": "stage:build",
    "status": "pass",
    "detail": {
-    "pass": 6,
+    "pass": 7,
     "fail": 0,
     "error": 0,
     "not_run": 0,
@@ -50,7 +50,7 @@
  "started_at": "<time>",
  "finished_at": "<time>",
  "inputs": {
-  "config_sha256": "db6400b6f048b8775f777bdc3d102c179e305f17d835f1fb6c8d67db379abd95",
+  "config_sha256": "<config>",
   "gold_sha256": "eab5e045cc968b41c4f36b6dd8a506e2dde6064f35ab994f407a6882a31173c6",
   "engine_sha256": "<engine>",
   "revision_query_sha256": ""

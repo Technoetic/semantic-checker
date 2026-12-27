@@ -58,7 +58,8 @@ source table), `privileges:no_write:<entity>` (it cannot change them: no INSERT,
 or TRIGGER, not the owner of the table or of its schema nor a member of either owner's role, no CREATE on
 the schema), `output_schema` (it can create objects in the output schema, or create that schema), plus
 `reason:owlready2`, `reason:pyshacl`, `reason:java`, `cube:node`, `cube:adapter` and `cube:native` for the
-required components. The `next:` line then reads `ready: run sxc.py build`.
+required components. The `next:` line then reads `ready: run sxc.py build`. doctor looks at tables and rights, not at
+columns: `build` stops with exit 2 when a column that the configuration names does not exist.
 
 ## Failures
 

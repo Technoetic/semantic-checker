@@ -1,6 +1,6 @@
 exit 1
 [sxc report] FAIL  checks: 0 pass, 1 fail, 0 error, 3 not_run  -> <out>/report/result.json
-  FAIL    stage:build  [shapes[0] child_exists]  pass=4 fail=2 error=0 not_run=0 not_proven=2 required=True
+  FAIL    stage:build  [shapes[0] child_exists]  pass=5 fail=2 error=0 not_run=0 not_proven=2 required=True
   NOT_RUN stage:reason  reason=missing required=True
   NOT_RUN stage:cube  reason=missing required=True
   NOT_RUN stage:verify  reason=missing required=True

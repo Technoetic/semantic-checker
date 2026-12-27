@@ -30,7 +30,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   rerun `build` without it.
 - Everything derived from the configuration alone is generated first, so a bad entry fails with exit
   code 2 before the database is touched. Then every table and column the shapes and hierarchies name
-  must exist (exit 2) and be readable by the check role (exit 3).
+  must exist (exit 2) and be readable by the check role (exit 3). Since v0.67.0 this includes every column that a
+  `[measures.<name>]` entry names (`column`, `by`, `date_column`, `filter`, `filter_normalized`) and the key of every
+  node table; the message names the setting, for example `[measures.on_hand.by]`.
 - The stage connects with the check role and writes only to `source.output_schema` and to temporary
   tables: one `v_shape_<id>` view per shape, one `<h>_closure` table per hierarchy (applied with
   `MERGE`) and `<h>_cycles` with example cycle paths when cycles exist. It reads the source tables inside
@@ -66,6 +68,8 @@ Exit code 0 with:
   detail has edge, pair, path and depth counts.
 - `closure_apply:<h>`: after the `MERGE`, the table equals the recomputation in both directions
   (inserted, updated and deleted counts are reported).
+- `node_key:<entity>` (since v0.67.0): in the table of every entity that is the `node` of a hierarchy or of a measure,
+  one key belongs to one row (`duplicate_keys` is 0) and no key is NULL (`null_keys` is 0).
 - `rule_view:<id>` (with `[data_rules]` and `views = true`): `v_rule_<id>` was created or replaced from the
   current rule file (detail `kind`, `view`). `rule_subjects:view`: `v_rules_subjects` was created over the
   views of every rule that names a subject. A pass says the view exists, not that its rows are right:
@@ -95,6 +99,12 @@ views: they are rewritten on every run.
   `23505`, `40001`, `40P01`, `42P06` or `42P07`: another run wrote the same output schema, rerun build).
 - `closure_apply:<h>` fails: the table differs from the recomputation, typically because something
   else writes to it. Rerun `build`; never edit the closure table by hand.
+- `node_key:<entity>` fails: `duplicate_keys` counts the keys that more than one row of the node table has,
+  `null_keys` the rows without a key. The Cube model joins closures and measures to this table by the key and expects
+  one row, so a repeated key would count everything joined to it twice. The key in `[entities.<entity>]` names the
+  wrong column, or the table keeps several rows per item (revisions, plants): name the column that identifies one row,
+  or set `table` to a database view with one row per key. Ask the user which row counts. `error`: PostgreSQL could not
+  compare the key (the detail has the SQLSTATE).
 - A note about `null_quantity_edges`: edges with a NULL quantity give a NULL `qty` for the affected
   pairs. Fix the data or accept it explicitly in the report.
 - `rule_view:<id>` is `error`: the view could not be created (the detail has the SQLSTATE); it is dropped
@@ -103,8 +113,8 @@ views: they are rewritten on every run.
   nondeterministic collation, so it gets no view; cast the column in a database view, change the rule, or
   set `data_rules.views = false`. `rule_subjects:view` is `not_run` (`rule_view_missing`) while a subject
   rule's view is missing.
-- Exit code 2: unknown entity, column or identifier in the configuration, or a table or column that does
-  not exist in the database; with `[data_rules]` and `views = true` also an invalid rule file or a rule
+- Exit code 2: unknown entity, column or identifier in the configuration, or a table or column named by a shape, a
+  hierarchy, a node entity's key or a measure that does not exist in the database; with `[data_rules]` and `views = true` also an invalid rule file or a rule
   whose constants do not suit its column types. Exit code 3: no connection, PostgreSQL older than 17, a
   source table the check role cannot read, or an output schema it cannot create or use.
 

@@ -21,6 +21,8 @@ drops v_rules_subjects, creates or replaces v_rule_<id> for every rule under a s
 rule_view:<id>), drops the marked rule views the rule file no longer generates (never an unmarked object, never
 CASCADE) and creates v_rules_subjects over the subject rules' views (rule_subjects:view). sxc.py data-rules certifies
 those views; build records them in build.sql in literal form. Without [data_rules] nothing of this runs.
+The columns that [measures] names join the source check as well (exit 2), and node_key:<entity> counts the repeated and
+missing keys of every node table in a read-only transaction before the output schema is touched (node_keys.py).
 Two runs on the same output schema (two terminals, two agents) would otherwise race on the same views and closure
 tables and fail with a unique violation: every write transaction starts by taking a transaction-level advisory
 lock on the output schema, so concurrent builds wait for each other's transactions instead.
@@ -32,6 +34,7 @@ from pathlib import Path
 
 from . import closure, config, db, ident, naming, shapes
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
+from . import node_keys
 
 BUILD_SQL_HEADER = """\
 -- semantic-crosscheck build: every statement this run executed, in order (generated from crosscheck.toml).
@@ -75,8 +78,9 @@ def source_columns(cfg, hierarchies) -> list[tuple[str, str, list[str]]]:
 
 def check_sources(conn, cfg, hierarchies) -> None:
     """A missing table or column is a configuration error (exit 2); a table the check role cannot read is an
-    environment error (exit 3). Columns used only inside a trusted sql_violation predicate are not checked."""
-    check_tables(conn, source_columns(cfg, hierarchies))
+    environment error (exit 3). Columns used only inside a trusted sql_violation predicate are not checked. The keys of
+    the node tables come first, so that a wrong key is named there and not at a shape that reads it."""
+    check_tables(conn, node_keys.key_columns(cfg) + source_columns(cfg, hierarchies) + node_keys.measure_columns(cfg))
 
 
 def check_tables(conn, needed, origin: str = "crosscheck.toml") -> None:
@@ -386,6 +390,7 @@ def _next_action(cfg, res: Result) -> str:
         else:
             clauses.append(f"hierarchy {name} is deeper than max_depth = {h.max_depth}: raise hierarchies.{name}.max_depth "
                            f"(at most 64) or fix the rows of {edges}")
+    clauses += node_keys.clauses(cfg, res)
     views = [c.detail["view"] for c in res.checks if c.status == "fail" and c.id.startswith("shape:")]
     if views:
         clauses.append(f"shapes failed: inspect the violating keys in {', '.join(views)}, then fix the data or the [[shapes]] entries")
@@ -432,6 +437,8 @@ def run(cfg, args, out: Path) -> Result:
     conn = db.connect(cfg.source.dsn_env)
     try:
         check_sources(conn, cfg, hierarchies)
+        if cfg.shapes or cfg.hierarchies or rules is not None:
+            node_keys.add_checks(conn, cfg, res)     # not for a build with nothing to build: one pass would make it a pass
         plan = prepare_rule_views(conn, cfg, rules) if rules is not None else None
         executed += ensure_output_schema(conn, cfg)
         build_shapes(conn, cfg, res, executed)

@@ -145,8 +145,9 @@ that generated the model. Fix `crosscheck.toml` or the gold SQL file, never the 
 - `v3:total:<member>` fails: Cube's total differs from SQL computed from the configuration (filters,
   normalisation, rows whose grain column is NULL).
 - `v3:additive:<member>:<member>` fails: the groups, NULL group included, do not add up to the total
-  (`equal` false: a relationship declared many-to-one that is one-to-many in the data, such as a repeated
-  node key, or measure keys missing from the node table), or Cube's NULL group differs from the rows
+  (`equal` false: a relationship declared many-to-one that is one-to-many in the data, such as a node key repeated
+  since the last build, whose `node_key:<entity>` check counts such keys, or measure keys missing from the node table),
+  or Cube's NULL group differs from the rows
   without a classified dimension row (`null_group_equal` false; `orphan_rows` counts the rows with no
   dimension row at all).
 - `v3:pair:<member>+<member>` fails: measures queried together differ from the same measures queried
