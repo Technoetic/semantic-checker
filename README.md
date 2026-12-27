@@ -22,7 +22,7 @@ Cube는 지표·조인·필터를 한곳에 정의해 두고 업무 질문에 �
 **맞는 곳**
 
 - 이미 쓰는 Cube 모델의 숫자가 보고서 SQL과 같은지 확인할 때
-- 자재 명세서(BOM)처럼 부모·자식 관계가 있는 데이터로 Cube 모델을 새로 만들고, 그 모델을 검사할 때
+- 자재 명세서(BOM)처럼 부모·자식 관계가 있는 데이터에서, 지표와 데이터 규칙을 설정 파일 하나에 적고 여러 엔진의 답을 견줄 때
 - 사람, 코딩 에이전트, CI가 결과를 검사 이름·건수·종료 코드로 받아야 할 때
 
 **맞지 않는 곳**
@@ -120,7 +120,7 @@ next: gold:01_on_hand_by_part: compare the definition of part_overview.on_hand w
 <a id="quick-start-with-the-demo"></a>
 ### 처음부터 만들 때
 
-설정 파일 `crosscheck.toml` 하나에 테이블, 부모·자식 관계, 지표, 데이터 규칙을 적습니다. 이 도구는 그 파일로 Cube 모델과 나머지 비교 대상을 만들고 서로 비교합니다.
+설정 파일 `crosscheck.toml` 하나에 테이블, 부모·자식 관계, 지표, 데이터 규칙을 적습니다. gold SQL은 따로 씁니다. 이 도구는 설정 파일로 Cube 모델과 나머지 비교 대상을 만들고 서로 비교합니다. 만든 Cube 모델은 비교용이라 조인과 설명이 적습니다. 업무에서 쓰는 모델을 대신하지 않습니다.
 
 저장소에 든 가상 BOM 데이터로 먼저 해 봅니다. [빠른 시작](docs/quick-start.md)의 1단계와 2단계에서 Python 패키지, 버려도 되는 데이터베이스, 역할 두 개, Cube를 준비합니다. 그다음 일곱 명령을 차례로 실행합니다.
 
@@ -272,7 +272,8 @@ Cube는 Windows x64, macOS arm64, Linux x64·arm64에서 실행됩니다. 패키
 | 통과가 증명하지 못하는 것 알기 | [검증 한계](docs/limits.md) |
 | 단계, 옵션, 종료 코드 찾기 | [단계·옵션·종료 코드](docs/reference/cli.md) |
 | 필요할 때만 쓰는 진단 고르기 | [선택 진단](docs/reference/cli.md#optional-diagnostic-contracts) · [업무 정의 사전 점검](docs/reference/cli.md#offline-business-definition-preflight) |
-| 두 SQL의 차이를 합성 데이터로 찾기 | [합성 반례와 데이터 버전 추적](docs/data-versions.md) |
+| 결과를 데이터 버전에 묶기 | [데이터 버전 추적](docs/data-versions.md) |
+| 두 SQL의 차이를 합성 데이터로 찾기 | [합성 반례](docs/data-versions.md#counterexamples) |
 | 오류 해결하기 | [문제 해결](docs/troubleshooting.md) |
 | 보안 경계 확인하기, 취약점 알리기 | [보안 모델](docs/security-model.md) · [보안 정책](SECURITY.md) |
 | 릴리스 파일 확인하기, 개발에 참여하기 | [검증 근거](docs/evidence.md) · [CONTRIBUTING.md](CONTRIBUTING.md) |
