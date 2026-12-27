@@ -400,6 +400,11 @@ def _holds(value) -> bool:
     return has_value(value if exact is None else exact)
 
 
+def _half_unit(decimals: int) -> Decimal:
+    """The largest difference that `decimals` allows: half a unit of the last decimal."""
+    return Decimal(5).scaleb(-decimals - 1)
+
+
 def _same(gold, cube, decimals: int | None) -> bool:
     if gold == cube:
         return True
@@ -407,7 +412,13 @@ def _same(gold, cube, decimals: int | None) -> bool:
     if decimals is None or a is None or b is None:
         return False
     with localcontext(prec=200):
-        return abs(a - b) <= Decimal(5).scaleb(-decimals - 1)
+        return abs(a - b) <= _half_unit(decimals)
+
+
+def _shown_decimals(value: Decimal) -> int:
+    """How many decimals a number needs, without zeros at the end."""
+    with localcontext(prec=200):
+        return max(0, -value.normalize().as_tuple().exponent)
 
 
 class Tally:
@@ -415,7 +426,10 @@ class Tally:
 
     def __init__(self, entry: GoldFile):
         self.entry = entry
-        self.cases = self.failed = self.empty_cases = 0
+        self.cases = self.failed = 0
+        self.empty_cases: list[int] = []                          # numbers of the cases that agree on nothing
+        self.within = {column: 0 for column in entry.decimals}    # values that agree only because of `decimals`
+        self.finer = {column: 0 for column in entry.decimals}     # those of them whose gold value has more decimals
         self.rows = self.gold_rows = self.cube_rows = 0
         self.only_gold = self.only_cube = self.repeated_gold = self.repeated_cube = self.zero_only = 0
         self.left_out = 0                                         # gold rows that do not fulfil `where`
@@ -431,13 +445,12 @@ class Tally:
         before = self._differences()
         self.cases += 1
         self.left_out += left_out
-        self.empty_cases += not gold and not cube
         self.gold_rows += len(gold)
         self.cube_rows += len(cube)
         self.repeated_gold += len(repeated_gold)
         self.repeated_cube += len(repeated_cube)
         for column in self.with_value:
-            self.with_value[column] += sum(_holds(row[column]) for row in gold)
+            self.with_value[column] += sum(self._tells(column, row) for row in gold)
         for key, g in gold_index.items():
             if key not in cube_index:
                 self.only_gold += self._alone(g)
@@ -450,6 +463,15 @@ class Tally:
         if self._differences() != before:
             self.failed += 1
             self.first_failed = self.first_failed or (case, gold)
+        elif not (any(self._tells(column, row) for row in gold for column in entry.measures) if entry.measures else gold):
+            self.empty_cases.append(self.cases)
+
+    def _tells(self, column: str, row: dict) -> bool:
+        """Whether a gold value can show a mistake: it holds something, and `decimals` can tell it from 0."""
+        exact, decimals = number(row[column]), self.entry.decimals.get(column)
+        if exact is not None and decimals is not None and abs(exact) <= _half_unit(decimals):
+            return False
+        return _holds(row[column])
 
     def _differences(self) -> int:
         return (self.only_gold + self.only_cube + self.repeated_gold + self.repeated_cube
@@ -466,8 +488,12 @@ class Tally:
     def _pair(self, gold: dict, cube: dict) -> None:
         self.rows += 1
         for column, pairs in self.differing.items():
-            if not _same(gold[column], cube[column], self.entry.decimals.get(column)):
+            decimals = self.entry.decimals.get(column)
+            if not _same(gold[column], cube[column], decimals):
                 pairs.append((gold[column], cube[column]))
+            elif decimals is not None and gold[column] != cube[column]:
+                self.within[column] += 1
+                self.finer[column] += _shown_decimals(number(gold[column])) > decimals
 
     def _add_totals(self, gold: list[dict], cube: list[dict]) -> None:
         with localcontext(prec=200):
@@ -486,7 +512,8 @@ class Tally:
         counts = {"cases": self.cases, "failed": self.failed, "rows": self.rows}
         extra = {"rows_only_in_gold": self.only_gold, "rows_only_in_cube": self.only_cube,
                  "repeated_keys_in_gold": self.repeated_gold, "repeated_keys_in_cube": self.repeated_cube,
-                 "cases_without_rows": self.empty_cases,
+                 "cases_without_values": len(self.empty_cases),
+                 "values_equal_only_within_decimals": sum(self.within.values()),
                  "gold_rows_left_out_by_where": self.left_out,
                  "zero_rows_ignored": self.zero_only if self.entry.ignore_zero_rows else 0}
         counts.update({name: count for name, count in extra.items() if count})

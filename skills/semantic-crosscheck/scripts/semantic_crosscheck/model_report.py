@@ -13,7 +13,8 @@ NEXT = {
     "stage": "correct what the message names, then rerun",
     "model:compile": "repair the place that Cube names, then rerun",
     "model:members": "compare the SQL of these members with the tables of the database",
-    "model:values": "choose cases for which the gold SQL returns values, or set allow_empty = true for the file",
+    "model:values": "choose cases for which the gold SQL returns values and check the decimals of these columns, or set "
+                    "allow_empty = true for the file",
     "model:coverage": f"map a gold file in {DEFAULT_CONFIG} (check-model --init writes a draft)",
     "model:unchanged": "rerun while nobody edits the model or the gold files",
 }
@@ -97,6 +98,20 @@ def _never_compared(run) -> list[str]:
     return [name for name in run.members.public("measure") if name not in seen]
 
 
+def _agreed_on_little(run):
+    """Agreement that proves less than the word pass says: cases without a value, and values equal only in `decimals`."""
+    for name, tally in run.compared.items():
+        if tally.empty_cases:
+            numbers = "" if name in run.from_model else f" (case {names(map(str, tally.empty_cases))})"
+            yield (f"{name}: in {len(tally.empty_cases)} of {tally.cases} cases neither side returned a value other than "
+                   f"NULL and 0, so nothing was compared there{numbers}; check the spelling of the parameters")
+        for column, count in tally.within.items():
+            if count:
+                finer = f"; {tally.finer[column]} of these gold values have more decimals than that" if tally.finer[column] else ""
+                yield (f"{name}.{column}: {count} of {tally.rows} values are the same only with decimals = "
+                       f"{tally.entry.decimals[column]}{finer}")
+
+
 def _gold_coverage(run):
     if run.structure_only:
         yield "no number was compared: --structure-only leaves every measure and every gold file out"
@@ -117,12 +132,13 @@ def _gold_coverage(run):
     left_out = [f"{name} ({tally.left_out} gold rows)" for name, tally in run.compared.items() if tally.left_out]
     if left_out:
         yield f"where left these rows and the Cube rows with the same keys out of the comparison: {names(left_out)}"
+    yield from _agreed_on_little(run)
     never = _never_compared(run)
     if never:
         yield f"{len(never)} measures were never compared: {names(never)}"
     if run.from_model:
         yield ("these parameter values came from the model itself, so a value that the model lost was not asked: "
-               f"{names(run.from_model)}")
+               f"{names(run.from_model.values())}")
     uses_time = any(tally.entry.dates or any(target.granularity for target in tally.entry.map.values())
                     for tally in run.compared.values())
     if uses_time and run.server_zone != run.cfg.timezone:
@@ -171,7 +187,8 @@ def block(check) -> list[str]:
         code = f" [{problem['sqlstate']}]" if "sqlstate" in problem else ""
         lines.append(f"  {problem['member']}{code}: {problem.get('message') or problem.get('cube') or problem['error']}")
     if detail.get("columns"):
-        lines.append(f"  no gold value other than NULL and 0: {', '.join(detail['columns'])}")
+        lines.append("  no gold value that can be told from NULL and 0 (with the decimals of the mapping): "
+                     f"{', '.join(detail['columns'])}")
     lines += [f"  {line}" for line in detail.get("differences", [])]
     step = next_step(check)
     return lines + ([f"next: {check.id}: {step}"] if step else [])
@@ -201,9 +218,10 @@ def summary(res) -> str:
     gold = [check for check in res.checks if check.id.startswith("gold:")]
     other = [check for check in res.checks if check not in gold]
     if gold:
-        lines += ["| Gold file | Result | Cases | Cases that differ | Rows compared |", "|---|---|---|---|---|"]
+        lines += ["| Gold file | Result | Cases | Cases that differ | Cases without values | Rows compared |",
+                  "|---|---|---|---|---|---|"]
         for check in gold:
-            numbers = " | ".join(str(check.detail.get(name, 0)) for name in ("cases", "failed", "rows"))
+            numbers = " | ".join(str(check.detail.get(name, 0)) for name in ("cases", "failed", "cases_without_values", "rows"))
             lines.append(f"| {check.id[5:]} | {check.status.replace('_', ' ')} | {numbers} |")
         lines.append("")
     for title, checks in (("Gold SQL and Cube", gold), ("Structure and coverage", other)):

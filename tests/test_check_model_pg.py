@@ -157,6 +157,34 @@ class CheckModel(unittest.TestCase):
         self.assertGreater(checks["gold:02_firm_open_by_month"][1]["gold_rows_left_out_by_where"], 0)
         self.assertIn("02_firm_open_by_month (", "".join(p for p in self.result["not_proven"] if p.startswith("where left")))
 
+    def test_a_case_that_compares_nothing_is_disclosed(self):
+        self.change("cube-check.toml", "cases = [{ year = 2026 }]", "cases = [{ year = 2026 }, { year = 2062 }]")
+        code, _, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(code, 0, text)
+        line = next(p for p in self.result["not_proven"] if "nothing was compared" in p)
+        self.assertIn("02_firm_open_by_month: in 1 of 2 cases", line)
+        self.assertIn("(case 2)", line)
+        summary = (self.out / "check-model" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("| 02_firm_open_by_month | pass | 2 | 0 | 1 |", summary)
+
+    def test_a_lost_value_of_an_asked_dimension_leaves_a_trace(self):
+        self.change("model/parts.yml", "        sql: part_class\n", "        sql: \"NULLIF({CUBE}.part_class, 'raw')\"\n")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertIn("is also NULL, which was not asked", text)
+        self.setUp()
+        self.assertNotIn("also NULL", self.run_stage("--config", str(self.config))[2])
+
+    def test_decimals_that_hide_a_wrong_measure_give_no_pass(self):
+        self.change("reports/02_firm_open_by_month.sql", "       count(DISTINCT part_id) AS parts",
+                    "       round(1.0 / (1 + count(DISTINCT part_id)), 3) AS parts")
+        self.change("model/orders.js", "type: `count_distinct` }", "type: `count_distinct` },\n    share: { sql: `1 / (1 + ${ordered_parts})`, type: `number` }")
+        self.change("cube-check.toml", "parts = \"orders.ordered_parts\" }", "parts = \"orders.share\" }\ndecimals = { parts = 0 }")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["model:values"]),
+                         (1, ("not_run", {"reason": "no_values_compared", "columns": ["02_firm_open_by_month.parts"]})), text)
+        self.assertIn("values are the same only with decimals = 0", text)
+        self.assertIn("have more decimals than that", text)
+
     def test_a_result_at_the_row_limit_is_no_answer(self):
         self.change("cube-check.toml", "null_is_zero = true", "max_rows = 5\nnull_is_zero = true")
         code, checks, text = self.run_stage("--config", str(self.config))

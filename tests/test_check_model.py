@@ -335,6 +335,29 @@ class Values(unittest.TestCase):
         self.assertEqual(self.tally(MAP, ([("a", 1)], []))[0].without_values(), [])     # it fails for another reason
         self.assertEqual(self.tally("[gold.a]\nmap = { item_id = 'stock.item_id' }\n", ([], []))[0].without_values(), ["a"])
 
+    def test_a_case_that_agrees_on_nothing_is_counted(self):
+        cases = ([("a", 1)], [("a", 1)]), ([], []), ([("a", 0), ("b", None)], [("a", 0), ("b", None)]), ([], [("a", 1)])
+        total, _ = self.tally(MAP, *cases)
+        self.assertEqual((total.cases, total.failed, total.empty_cases), (4, 1, [2, 3]))
+        self.assertEqual(total.details()["cases_without_values"], 2)
+        # A file that compares no measure compares its rows.
+        total, _ = self.tally("[gold.a]\nmap = { item_id = 'stock.item_id' }\n", ([("a",)], [("a",)]), ([], []))
+        self.assertEqual(total.empty_cases, [2])
+
+    def test_decimals_that_cannot_tell_a_value_from_zero_prove_nothing(self):
+        always_zero = ([("a", Decimal("0.231")), ("b", Decimal("0.187"))], [("a", 0), ("b", 0)])
+        total, _ = self.tally(MAP + "decimals = { on_hand = 0 }\n", always_zero)
+        self.assertEqual((total.failed, total.without_values(), total.within, total.finer),
+                         (0, ["a.on_hand"], {"on_hand": 2}, {"on_hand": 2}))
+        self.assertEqual(self.tally(MAP + "decimals = { on_hand = 3 }\n", always_zero)[0].failed, 1)
+        # The ordinary use: the gold value is rounded and Cube is not. It counts, and nothing is held against it.
+        rounded = ([("a", Decimal("0.23")), ("b", Decimal("5.00")), ("c", 0)], [("a", "0.2312"), ("b", 5), ("c", "0.001")])
+        total, _ = self.tally(MAP + "decimals = { on_hand = 2 }\n", rounded)
+        self.assertEqual((total.failed, total.without_values(), total.within, total.finer), (0, [], {"on_hand": 2}, {"on_hand": 0}))
+        # A row that only one side has is no row of zeros because its value lies below the tolerance.
+        total, _ = self.tally(MAP + "decimals = { on_hand = 0 }\nignore_zero_rows = true\n", ([("a", Decimal("0.4")), ("b", 5)], [("b", 5)]))
+        self.assertEqual((total.failed, total.only_gold), (1, 1))
+
     def test_where_leaves_out_the_same_keys_on_both_sides(self):
         gold, cube = [("a", 1), ("b", 2)], [("a", 1), ("b", 2), ("c", 3)]
         self.assertEqual(self.tally(MAP, (gold, cube))[0].only_cube, 1)

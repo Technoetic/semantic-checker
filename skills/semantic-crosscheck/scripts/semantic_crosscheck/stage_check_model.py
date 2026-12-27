@@ -100,7 +100,7 @@ class Run:
         self.runner = runner_config(cfg)
         self.compared: dict[str, model_compare.Tally] = {}
         self.unmapped: dict[str, list[str]] = {}
-        self.from_model: list[str] = []
+        self.from_model: dict[str, str] = {}                      # gold file -> which values its parameter got
         self.python_files = 0
         self.gold_bytes = self._read_gold()
         res.inputs = {"check_model": {
@@ -256,7 +256,8 @@ class Run:
                                                     "timezone": self.cfg.timezone, "limit": self.cfg.max_rows})
         values = {model_compare.as_text(row[member]) for row in rows if row.get(member) is not None}
         chosen = model_compare.sample(sorted(values), self.cfg.max_cases)
-        self.from_model.append(f"{entry.name} (:{parameter}, {len(chosen)} of {len(values)} values of {member})")
+        null = ", and it is also NULL, which was not asked" if any(row.get(member) is None for row in rows) else ""
+        self.from_model[entry.name] = f"{entry.name} (:{parameter}, {len(chosen)} of {len(values)} values of {member}{null})"
         return [{parameter: value} for value in chosen]
 
     def _place(self, member: str) -> str:
