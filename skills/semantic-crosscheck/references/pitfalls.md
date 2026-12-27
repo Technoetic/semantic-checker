@@ -130,7 +130,8 @@ gold SQL and `crosscheck.toml` avoid them too.
 - **Cube reads timestamps to the millisecond.** Time values are compared at millisecond resolution
   (truncated, as Cube's PostgreSQL type parser does); finer differences cannot be checked through Cube.
 - **min and max keep their column's kind.** A min or max over a text column is compared as text
-  (`'007'` is not `'7'`) and over a date or timestamp column as time; sums and counts as numbers.
+  (`'007'` is not `'7'`) and over a date or timestamp column as time; sums and counts as numbers. This
+  holds for the gold queries and, since v0.67.0, for the totals of V3.
 
 ## PostgreSQL 17
 
