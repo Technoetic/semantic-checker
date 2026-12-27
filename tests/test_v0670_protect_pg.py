@@ -1010,12 +1010,14 @@ class CubeTextTest(ProtectCase):
     database = "cubetext"
     ROWS = (("O'Brien", 1), ("OBrien", 2), ("O''Brien", 4), ("50%", 8), ("50", 16), ("50%%", 32), ('say "hi"', 64),
             ("say hi", 128), ('say \\"hi\\"', 256), ("\ud655\uc815", 512), ("\ud655", 1024), ("", 2048), (" ", 4096),
-            ("null", 8192), (None, 16384), ("back\\slash", 32768), ("backslash", 65536), ("FIRM", 131072))
+            ("null", 8192), (None, 16384), ("back\\slash", 32768), ("backslash", 65536), ("FIRM", 131072),
+            ("a\u2028b", 1 << 18), ("a\u2029b", 1 << 19), ("a\x85b", 1 << 20), ("a b", 1 << 21), ("a\nb", 1 << 22))
     FILTERS = {"quote": ("filter", ["O'Brien"], 1), "percent": ("filter", ["50%"], 8), "double": ("filter", ['say "hi"'], 64),
                "korean": ("filter", ["\ud655\uc815"], 512), "empty": ("filter", [""], 2048),
                "all": ("filter", ["O'Brien", "50%", 'say "hi"', "\ud655\uc815", ""], 1 + 8 + 64 + 512 + 2048),
                "trimmed": ("filter_normalized", ["O'BRIEN", "50%", 'SAY "HI"', "\ud655\uc815", ""], 1 + 8 + 64 + 512 + 2048 + 4096),
-               "firm": ("filter", ["FIRM"], 131072)}
+               "separators": ("filter", ["a\u2028b", "a\u2029b", "a\x85b"], (1 << 18) + (1 << 19) + (1 << 20)),
+               "newline": ("filter", ["a\nb"], 1 << 22), "firm": ("filter", ["FIRM"], 131072)}
 
     client = None
 

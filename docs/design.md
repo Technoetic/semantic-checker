@@ -259,10 +259,10 @@ loaded as a PEM file is exit 3; a relative `sslrootcert` (or `PGSSLROOTCERT`) is
 directory. The `PG*` environment variables in `UNSUPPORTED_PG_ENV` (client certificates, revocation lists, protocol
 and authentication requirements) are refused with exit 3 as well.
 
-No message holds a part of the password. `redact` shows the user and database name only up to the first character that
-such names hardly ever have, so a password behind an encoded colon (`user%3Apassword@host`) is cut off (`user...`),
-and `NoPassword` is the cause of the error when the server asks for a password and none is configured (pg8000 itself
-raises an AttributeError for SCRAM).
+Messages name the variable and the parameter, never a value, and a DSN appears only as `redact` writes it: user, host,
+port and database, the user and the database name only up to the first character that such names hardly ever have. A
+password behind an encoded colon (`user%3Apassword@host`) is cut off that way (`user...`). `NoPassword` is the cause of
+the error when the server asks for a password and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 
 ## 4. Shared modules (stable contracts)
 

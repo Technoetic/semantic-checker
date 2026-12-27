@@ -506,6 +506,15 @@ class FilterValueTest(unittest.TestCase):
                 cube_gen._lit(value)
         self.assertEqual([cube_gen._lit(v) for v in ("O'Brien", "", 7)], ["'O''Brien'", "''", "7"])
 
+    def test_a_line_separator_does_not_break_the_line_in_the_model(self):
+        """str.splitlines() and some YAML readers break at three characters that JSON leaves as they are. The writer cut the
+        text there, and Cube read a space in their place."""
+        for char in ("\x85", "\u2028", "\u2029"):
+            with self.subTest(char=ascii(char)):
+                lines = cube_gen.to_yaml({"cubes": [{"name": "m", "sql": f"SELECT 'a{char}b'"}]}).splitlines()
+                self.assertEqual(lines[:2], ["cubes:", "  - name: \"m\""])
+                self.assertEqual([json.loads(line.partition("sql: ")[2]) for line in lines[2:]], [f"SELECT 'a{char}b'"])
+
 
 class SchemaConn:
     """pg8000 stand-in for `build --clean`: an output schema that holds the given relations. refuse maps the name of a
