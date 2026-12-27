@@ -647,6 +647,24 @@ in `build` is `not_run`. Detail keys: `gold_rows`, `cube_rows`, `matched_rows`, 
 `declared_null_as_zero` (V2 adds `bindings`, `failed_bindings`, `error_bindings`, `empty_bindings`,
 `rows_compared` and the positions of failed bindings).
 
+**After a difference.** The console line and `report.md` name the columns that differ with their counts, the highest
+count first and at most five (`mismatched_columns: on_hand=12, consigned=3`). `next_safe_action` names the entry of
+`crosscheck.toml` behind them, not the gold query that noticed (`next_step.py`): `map` leads from a column to its Cube
+member, and the member's cube to `measures.<m>`, `hierarchies.<h>` or `entities.<e>`. Rows on one side only lead to the
+entries that decide which rows the query returns. What the run already knows narrows the candidates:
+
+- An authored gold query of the same run confirms an entry when it returned the right rows and compared values of the
+  member without a difference, so many that a difference of this size would have shown (the chance that all of them miss
+  it is below 5%). A measure is confirmed in parts: `date_column` only by a query that filters by date, `closure_join`
+  only by a query through the closure, the other settings also by another measure with the same definition.
+- The entry that explains the most differences of the run comes first, and every entry is named once.
+- The first differing comparison of up to five gold queries is repeated with one thing changed in memory: columns moved
+  into or out of `zero_if_null`, the members of two differing columns exchanged in `map`, ancestor and descendant
+  exchanged. When that removes the difference, the step says so ("tried on one comparison"). No status depends on it.
+
+When other gold queries confirm every entry a query uses, the step names the gold query itself. A comparison cannot
+tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.
+
 Since 0.23.0 `compare_rows` also counts `value_rows`: per mapped gold column, the matched rows whose gold value has a
 value (not NULL, a number other than 0, a non-empty string; every boolean counts, `False` included). It is a count
 only, kept out of the V1 and V2 check details and summed per gold query into verify's `evidence` object, because a

@@ -40,7 +40,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import config, contract_evidence, contracts, cube_run, epistemic_audit, evidence as kinds, metric_evidence, provenance, runtime_provenance
+from . import config, console, contract_evidence, contracts, cube_run, epistemic_audit, evidence as kinds, metric_evidence, provenance, runtime_provenance
 from .result import EXIT_CONFIG, STATUSES, Result, StageError, inputs_fingerprint, load_result
 from .result_contract import ResultContractError, invalid_result, validate_result
 
@@ -159,9 +159,7 @@ def _stage_order(required):
 
 
 def _brief(detail) -> str:
-    if not isinstance(detail, dict):
-        return ""
-    return " ".join(f"{k}={v}" for k, v in detail.items() if not isinstance(v, (dict, list)))[:200]
+    return console.brief(detail, 200)
 
 
 def _when(text) -> datetime | None:

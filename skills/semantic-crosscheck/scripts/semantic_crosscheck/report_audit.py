@@ -32,7 +32,7 @@ import stat
 from datetime import datetime
 from pathlib import Path
 
-from . import config, cube_run, evidence as kinds, metric_evidence, provenance, runtime_provenance
+from . import config, console, cube_run, evidence as kinds, metric_evidence, provenance, runtime_provenance
 from .result import Result, inputs_fingerprint
 from .result_contract import ResultContractError, decode_result, invalid_result, validate_result
 
@@ -278,12 +278,6 @@ def _counted(status: str, required: bool, stale: dict | None):
     return status
 
 
-def _brief(detail) -> str:
-    if not isinstance(detail, dict):
-        return ""
-    return " ".join(f"{k}={v}" for k, v in detail.items() if not isinstance(v, (dict, list)))[:200]
-
-
 def _stage_summary(r: dict, status: str, required: bool, stale: dict | None, counted) -> dict:
     return {
         "status": status,
@@ -292,7 +286,7 @@ def _stage_summary(r: dict, status: str, required: bool, stale: dict | None, cou
         "stale": dict(stale) if stale else None,
         "counts": _counts(r),
         "failing": [{"id": str(c.get("id", "")), "status": str(c.get("status", "")),
-                     "config_ref": str(c.get("config_ref", "")), "detail": _brief(c.get("detail"))}
+                     "config_ref": str(c.get("config_ref", "")), "detail": console.brief(c.get("detail"), 200)}
                     for c in _checks(r) if c.get("status") != "pass"],
         "not_proven": [str(n) for n in (r.get("not_proven") if isinstance(r.get("not_proven"), list) else [])],
         "next_safe_action": str(r.get("next_safe_action", "")),

@@ -38,7 +38,7 @@ from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from semantic_crosscheck import VERSION, config, mutation_coverage, provenance  # noqa: E402
+from semantic_crosscheck import VERSION, config, console, mutation_coverage, provenance  # noqa: E402
 from semantic_crosscheck.result import (  # noqa: E402
     EXIT_CONFIG, EXIT_FAIL, Result, StageError, _protected_resolved_set,
     _real_existing_dir, argv_option, discard, discard_own_report,
@@ -637,9 +637,7 @@ def _write(res: Result, out: Path | None) -> Path | None:
     return res.write(out)
 
 
-def _brief(detail: dict) -> str:
-    items = [f"{k}={v}" for k, v in detail.items() if not isinstance(v, (dict, list))]
-    return " ".join(items)[:300]
+BRIEF = 300   # characters of a check's single values in its console line
 
 
 def _summary(res: Result, path, quiet: bool) -> str:
@@ -658,10 +656,7 @@ def _summary(res: Result, path, quiet: bool) -> str:
     lines = [f"[sxc {res.stage}] {res.status.upper()}  checks: " + ", ".join(f"{n} {s}" for s, n in counts.items())
              + (f"  -> {path}" if path else "")]
     if not quiet:
-        for c in res.checks:
-            if c.status != "pass":
-                lines.append(f"  {c.status.upper():7} {c.id}" + (f"  [{c.config_ref}]" if c.config_ref else "")
-                             + (f"  {_brief(c.detail)}" if c.detail else ""))
+        lines += [console.check_line(c.status.upper(), c, BRIEF) for c in res.checks if c.status != "pass"]
         for n in res.not_proven:
             lines.append(f"  NOT PROVEN  {n}")
         for n in getattr(res, "_evidence_lines", ()):
