@@ -10,7 +10,8 @@ separate plugin layout, so this script generates ``antigravity/`` containing:
   skill body budget, plus copies of ``scripts/``, ``adapters/cube/`` and ``adapters/shacl-engine/``),
 - one ``skills/xc-*/SKILL.md`` per ``commands/xc-*.md`` (``disable-model-invocation: true``),
 - copies of ``requirements/``, ``demo/``, ``examples/``, ``docs/setup-roles.sql``,
-  and the transitive ``docs/`` markdown files linked from skills and commands.
+  the pages for users in ``USER_PAGES``, and the transitive ``docs/`` markdown files linked from
+  skills, commands and those pages.
 
 Links to packaged files remain relative; links to files outside the package
 become tag-pinned GitHub URLs at ``v<VERSION>``. Standard library only.
@@ -58,6 +59,11 @@ SKIPPED_SUFFIXES = (".pyc", ".pyo", ".tmp", "~")
 BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".pdf", ".zip")
 DOC_PATH_RE = re.compile(r"docs/(?:reference/)?[^/\\:]+\.md")
 EXCLUDED_DOC_FOLDERS = frozenset({"releases", "images"})
+# Pages for users to which README.md of the repository leads. No skill or command has to link them.
+USER_PAGES = tuple(f"docs/{name}.md" for name in (
+    "install", "quick-start", "check-model", "concepts", "limits", "data-versions", "troubleshooting", "security-model", "evidence",
+    "reference/check-ids",
+))
 VERSION_RE = re.compile(r'^VERSION\s*=\s*"([^"]+)"', re.M)
 FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 ATX_HEADING_RE = re.compile(r"^(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
@@ -486,9 +492,10 @@ def _split_main_skill_body(body: str) -> tuple[str, str]:
     return kept, moved
 
 
-def _docs_closure(repo: Path, seeds: dict[str, str]) -> list[str]:
-    included: set[str] = set()
-    queue = sorted(seeds)
+def _docs_closure(repo: Path, seeds: dict[str, str], pages: Iterable[str] = ()) -> list[str]:
+    """`pages` and every document that a seed, a page or one of these documents links."""
+    included: set[str] = set(pages)
+    queue = sorted(seeds) + sorted(included)
     texts = dict(seeds)
     while queue:
         path = queue.pop(0)
@@ -689,7 +696,7 @@ def build_package(repo: Path) -> Package:
         rel = f"skills/{PACKAGE_NAME}/references/{ref_name}"
         seeds[rel] = _read_text(repo, rel)
     seeds.update(example_md)
-    docs = _docs_closure(repo, seeds)
+    docs = _docs_closure(repo, seeds, USER_PAGES)
 
     planned = (
         set(copies)
