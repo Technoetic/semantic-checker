@@ -1,4 +1,5 @@
-"""v0.67.0 without a database: the marks on generated tables and views, and how build reports objects it did not make.
+"""v0.67.0 without a database: the marks on generated tables and views, how build reports objects it did not make, what
+doctor makes of the ways to a source table, and what a DSN may ask for.
 
 The same behaviour against PostgreSQL 17 is in test_v0670_protect_pg.py.
 """
@@ -7,18 +8,22 @@ import contextlib
 import copy
 import io
 import json
+import os
 import re
+import socket
+import struct
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import (closure, config, data_rules_sql, db, doctor, evidence, marks, shapes, stage_build,
-                                 write_access)
+from semantic_crosscheck import (closure, config, cube_run, data_rules_sql, db, doctor, evidence, marks, shapes,
+                                 stage_build, write_access)
 from semantic_crosscheck.marks import Existing
-from semantic_crosscheck.result import Result
+from semantic_crosscheck.result import EXIT_ENV, Result, StageError
 
 HEX = "0" * 64
 DEMO = pgfixture.DEMO_CONFIG
@@ -207,6 +212,244 @@ class WriteAccessTest(unittest.TestCase):
                 self.assertNotIn(name, old)
                 self.assertIn(name, write_access.attributes_sql(170000) + write_access.tables_sql(170000))
         self.assertIn("coalesce(c.oid, 0)::bigint AS relation_oid", doctor._privileges_sql(130000))
+
+
+SECRET = "Sekret77"                                           # synthetic; no output may hold it
+# every connection parameter in the documentation of libpq 17 and 18
+LIBPQ = """host hostaddr port dbname user password passfile require_auth channel_binding connect_timeout client_encoding
+options application_name fallback_application_name keepalives keepalives_idle keepalives_interval keepalives_count
+tcp_user_timeout replication gssencmode sslmode requiressl sslnegotiation sslcompression sslcert sslkey sslpassword
+sslcertmode sslrootcert sslcrl sslcrldir sslsni requirepeer ssl_min_protocol_version ssl_max_protocol_version
+min_protocol_version max_protocol_version krbsrvname gsslib gssdelegation scram_client_key scram_server_key service
+servicefile target_session_attrs load_balance_hosts sslkeylogfile oauth_issuer oauth_client_id oauth_client_secret
+oauth_scope""".split()
+
+
+class RecordingConnection:
+    """Takes pg8000's place and keeps the arguments."""
+
+    def __init__(self, **kwargs):
+        self.kwargs, self.sent = kwargs, []
+
+    def run(self, sql: str, **_params):
+        self.sent.append(sql)
+        return [["170004"]] if sql == "SHOW server_version_num" else []
+
+    def close(self):
+        pass
+
+
+class AskingServer:
+    """The front door of a PostgreSQL server: no TLS, asks for a password in one of three ways, refuses every answer."""
+
+    REQUESTS = {"scram": struct.pack("!I", 10) + b"SCRAM-SHA-256\0\0", "md5": struct.pack("!I", 5) + b"salt",
+                "clear": struct.pack("!I", 3)}
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        self.socket = socket.create_server(("127.0.0.1", 0))
+        self.port = self.socket.getsockname()[1]
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.socket.accept()
+            except OSError:                                    # closed
+                return
+            with conn, contextlib.suppress(OSError, struct.error):
+                conn.settimeout(20)
+                if struct.unpack("!I", self.message(conn)[:4])[0] == 80877103:         # SSLRequest
+                    conn.sendall(b"N")
+                    self.message(conn)
+                body = self.REQUESTS[self.kind]
+                conn.sendall(b"R" + struct.pack("!I", len(body) + 4) + body)
+                if conn.recv(4096):
+                    error = b"SFATAL\0VFATAL\0C28P01\0Mpassword authentication failed\0\0"
+                    conn.sendall(b"E" + struct.pack("!I", len(error) + 4) + error)
+
+    @staticmethod
+    def message(conn) -> bytes:
+        return conn.recv(struct.unpack("!I", conn.recv(4))[0] - 4)
+
+    def close(self):
+        self.socket.close()
+        self.thread.join(5)
+
+
+class DsnCase(unittest.TestCase):
+    ENV = "SXC_PG_DSN"
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for var in ("PGPASSWORD", "PGSSLMODE", "PGSSLROOTCERT", *db.UNSUPPORTED_PG_ENV):
+            os.environ.pop(var, None)
+
+    def connect(self, query: str = "", start: str = f"postgresql://u:{SECRET}@h/db"):
+        os.environ[self.ENV] = start + (f"?{query}" if query else "")
+        with mock.patch("pg8000.native.Connection", RecordingConnection):
+            return db.connect(self.ENV)
+
+    def refused(self, query: str) -> StageError:
+        with self.assertRaises(StageError) as caught:
+            self.connect(query)
+        self.assertEqual(caught.exception.exit_code, EXIT_ENV)
+        self.assertIsInstance(caught.exception.__cause__, db.DsnError)
+        self.assertNotIn(SECRET, str(caught.exception) + str(caught.exception.__cause__.parameter))
+        self.assertTrue(str(caught.exception).startswith(f"{self.ENV}: "))
+        return caught.exception
+
+
+class DsnParameterTest(DsnCase):
+    """P6: what a DSN asks for is done, accepted because it changes nothing, or refused by name; never dropped silently."""
+
+    def test_every_name_of_libpq_has_exactly_one_group(self):
+        refused = [name for names, _why in db.REFUSED for name in names]
+        groups = [*db.HONOURED, *db.WITHOUT_EFFECT, *refused]
+        self.assertEqual(sorted(groups), sorted({*LIBPQ, "ssl"}))              # ?ssl=true is JDBC's spelling
+        self.assertEqual(len(groups), len(set(groups)))
+
+    def test_refused_names_are_named_and_say_what_to_do(self):
+        for names, why in db.REFUSED:
+            for name in names:
+                with self.subTest(name):
+                    e = self.refused(f"{name}={SECRET}")
+                    self.assertEqual((str(e), e.__cause__.parameter), (f"{self.ENV}: DSN parameter {name} {why}", name))
+        self.assertIn("PGPASSWORD", str(self.refused("password=x")))
+        self.assertIn("use sslmode=require", str(self.refused("ssl=true")))
+
+    def test_an_unknown_name_is_refused_by_name(self):
+        e = self.refused(f"foo={SECRET}")
+        self.assertIn("unknown DSN parameter foo;", str(e))
+        self.assertEqual(e.__cause__.parameter, "foo")
+
+    def test_the_rest_of_a_password_is_not_taken_for_a_name(self):
+        """?password=ab&cd=ef: the password was meant to be ab&cd=ef."""
+        for query in (f"password=ab&{SECRET}=1", f"sslpassword=ab&{SECRET}=1", f"foo%20{SECRET}=1", f"foo=1&%2B{SECRET}=1"):
+            with self.subTest(query.replace(SECRET, "<secret>")):
+                self.assertNotIn(SECRET.lower(), str(self.refused(query)).lower())
+
+    def test_honoured_parameters_reach_the_driver(self):
+        plain = self.connect()
+        self.assertEqual((plain.kwargs["timeout"], plain.sent[0]),
+                         (db.CONNECT_TIMEOUT_S, "SET application_name = 'semantic-crosscheck'"))
+        self.assertEqual(plain.kwargs.keys() & {"application_name", "startup_params"}, set())
+        conn = self.connect("application_name=nightly&connect_timeout=5&options=-c%20work_mem%3D8MB")
+        self.assertEqual((conn.kwargs["application_name"], conn.kwargs["timeout"], conn.kwargs["startup_params"]),
+                         ("nightly", 5, {"options": "-c work_mem=8MB"}))
+        self.assertEqual([sql for sql in conn.sent if "application_name" in sql], [])
+        for value, seconds in (("0", None), ("-1", None), ("", db.CONNECT_TIMEOUT_S)):
+            with self.subTest(connect_timeout=value):
+                self.assertEqual(self.connect(f"connect_timeout={value}").kwargs["timeout"], seconds)
+        for value in (SECRET, "5s", "1.5"):
+            with self.subTest(bad=value):
+                self.assertIn("connect_timeout must be a whole number of seconds", str(self.refused(f"connect_timeout={value}")))
+
+    def test_a_honoured_parameter_may_stand_there_once(self):
+        for name in db.HONOURED:
+            with self.subTest(name):
+                e = self.refused(f"{name}=1&{name.upper()}=1")
+                self.assertIn(f"duplicate DSN parameter {name} is not allowed", str(e))
+                self.assertEqual(e.__cause__.parameter, name)
+
+    def test_names_without_an_effect_change_nothing(self):
+        plain = self.connect().kwargs
+        for name in db.WITHOUT_EFFECT:
+            with self.subTest(name):
+                self.assertEqual(self.connect(f"{name}=1").kwargs, plain)
+
+    def test_the_cube_child_gets_the_same_options_and_name(self):
+        cfg = config.load(DEMO)
+        own = f"-c default_transaction_read_only=on -c statement_timeout={cfg.cube.query_timeout_s * 1000}"
+        os.environ[self.ENV] = "postgresql://u@h/db"
+        env = cube_run.child_env(cfg, 1, "s")
+        self.assertEqual((env["PGOPTIONS"], env.get("PGAPPNAME")), (own, None))
+        os.environ[self.ENV] += "?application_name=nightly&options=-c%20default_transaction_read_only%3Doff"
+        env = cube_run.child_env(cfg, 1, "s")
+        self.assertEqual((env["PGOPTIONS"], env["PGAPPNAME"]), (f"-c default_transaction_read_only=off {own}", "nightly"))
+
+
+class RedactTest(unittest.TestCase):
+    def test_a_password_behind_an_encoded_separator_is_not_shown(self):
+        for dsn, shown in ((f"postgresql://sxc_check%3A{SECRET}@h:5432/db", "postgresql://sxc_check...@h:5432/db"),
+                           (f"postgresql://sxc_check%20{SECRET}@h/db", "postgresql://sxc_check...@h/db"),
+                           (f"postgresql://%3A{SECRET}@h/db", "postgresql://...@h/db"),
+                           (f"postgresql://u@h/db%3Fpassword%3D{SECRET}", "postgresql://u@h/db..."),
+                           (f"postgresql://u:{SECRET}@h/db?options={SECRET}", "postgresql://u@h/db")):
+            with self.subTest(shown):
+                self.assertEqual(db.redact(dsn), shown)
+
+    def test_ordinary_names_are_shown_whole(self):
+        for dsn in ("postgresql://us%40er@h/my%20db", "postgresql://sxc-check.2@[::1]:5433/db_1", "postgres://h/", "postgres://u@h",
+                    "postgresql://%EA%B2%80%EC%82%AC@h/%EC%9E%90%EC%9E%AC"):
+            with self.subTest(dsn):
+                self.assertEqual(db.redact(dsn), dsn)
+
+
+class DoctorConnectTest(DsnCase):
+    """D15 and P6 as the user meets them: one line of doctor or build has to say what is wrong with the connection."""
+
+    def stage(self, name: str, dsn: str) -> tuple:
+        os.environ[self.ENV] = dsn
+        with tempfile.TemporaryDirectory() as d:
+            code, console = console_of([name, "--config", str(DEMO), "--out", d])
+            files = "".join(p.read_text(encoding="utf-8") for p in Path(d).rglob("*") if p.is_file())
+            result = json.loads((Path(d) / name / "result.json").read_text(encoding="utf-8"))
+        self.assertNotIn(SECRET, console + files)
+        return code, console, result
+
+    def test_doctor_names_a_refused_parameter(self):
+        dsn = "postgresql://u@127.0.0.1:1/db?"
+        for query, parameter, words in (("sslmode=disable&sslmode=disable", "sslmode", "duplicate DSN parameter sslmode"),
+                                        ("sslcert=x.pem", "sslcert", "DSN parameter sslcert is not supported"),
+                                        ("sslmode=foo", "sslmode", "sslmode must be one of disable"),
+                                        (f"password={SECRET}", "password", "DSN parameter password is not read"),
+                                        ("foo=bar", "foo", "unknown DSN parameter foo")):
+            with self.subTest(query.split("=")[0]):
+                code, console, result = self.stage("doctor", dsn + query)
+                check = next(c for c in result["checks"] if c["id"] == "connect")
+                self.assertEqual((code, check["status"], check["detail"]["reason"], check["detail"]["parameter"]),
+                                 (1, "fail", "bad_dsn", parameter))
+                self.assertIn(f"parameter={parameter}", console)
+                self.assertIn(words, result["next_safe_action"])
+                self.assertIn(result["next_safe_action"], console)
+                self.assertNotIn("start PostgreSQL", result["next_safe_action"])
+
+    def test_a_missing_password_is_called_that(self):
+        for kind in AskingServer.REQUESTS:
+            with self.subTest(kind):
+                server = AskingServer(kind)
+                self.addCleanup(server.close)
+                dsn = f"postgresql://sxc_check@127.0.0.1:{server.port}/db"
+                code, _console, result = self.stage("doctor", dsn)
+                check = next(c for c in result["checks"] if c["id"] == "connect")
+                self.assertEqual((code, check["detail"]), (1, {"reason": "no_password", "exception": "NoPassword", "sqlstate": ""}))
+                self.assertIn("set PGPASSWORD", result["next_safe_action"])
+                code, console, _result = self.stage("build", dsn)
+                self.assertEqual(code, EXIT_ENV)
+                self.assertIn("the server asks for a password, and there is none in the DSN or in PGPASSWORD", console)
+
+    def test_a_password_behind_an_encoded_colon_is_never_shown(self):
+        server = AskingServer("scram")
+        self.addCleanup(server.close)
+        for name in ("doctor", "build"):
+            with self.subTest(name):
+                _code, console, _result = self.stage(name, f"postgresql://sxc_check%3A{SECRET}@127.0.0.1:{server.port}/db")
+                if name == "build":
+                    self.assertIn(f"postgresql://sxc_check...@127.0.0.1:{server.port}/db", console)
+
+    def test_a_wrong_password_is_a_refusal_by_the_server(self):
+        server = AskingServer("clear")
+        self.addCleanup(server.close)
+        dsn = f"postgresql://sxc_check:{SECRET}@127.0.0.1:{server.port}/db"
+        _code, _console, result = self.stage("doctor", dsn)
+        check = next(c for c in result["checks"] if c["id"] == "connect")
+        self.assertEqual((check["detail"]["reason"], check["detail"]["sqlstate"]), ("rejected", "28P01"))
+        self.assertIn("the server refused the connection (SQLSTATE 28P01)", result["next_safe_action"])
+        self.assertIn("DatabaseError, SQLSTATE 28P01", self.stage("build", dsn)[1])
 
 
 class SchemaConn:

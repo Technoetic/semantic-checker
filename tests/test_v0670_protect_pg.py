@@ -10,14 +10,16 @@ import io
 import json
 import os
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pgfixture
 import sxc
 from semantic_crosscheck import closure, config, db, marks, shapes, stage_build, write_access
-from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS, StageError
 
 PREFIX = "sxc_t_v0670"
 DEMO = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
@@ -953,6 +955,49 @@ q = "m_q.value"
         self.assertEqual(len(lines), 1, result["not_proven"])
         self.assertIn("could not prepare the gold queries a (SQLSTATE 42P01)", lines[0])
         self.assertNotIn("not_there", json.dumps(result))
+
+
+class ConnectionTest(ProtectCase):
+    """P6: the parameters of the DSN that have an effect, and how long a statement may take."""
+
+    database = "connection"
+
+    def connect(self, query: str = ""):
+        with mock.patch.dict(os.environ, {"SXC_PG_DSN": os.environ["SXC_PG_DSN"] + query}):
+            conn = db.connect("SXC_PG_DSN")
+        self.addCleanup(conn.close)
+        return conn
+
+    def test_the_session_has_what_the_dsn_asks_for(self):
+        conn = self.connect("?application_name=nightly&connect_timeout=7&options=-c%20work_mem%3D7MB%20-c%20search_path%3Dsxc_out")
+        self.assertEqual([conn.run(f"SHOW {name}")[0][0] for name in ("application_name", "work_mem", "search_path")],
+                         ["nightly", "7MB", "sxc_out"])
+        self.assertEqual(self.connect().run("SHOW application_name")[0][0], "semantic-crosscheck")
+
+    def test_an_option_that_the_server_refuses(self):
+        with self.assertRaises(StageError) as caught:
+            self.connect("?options=-c%20no_such_setting%3D1")
+        self.assertIn("DatabaseError, SQLSTATE 42704", str(caught.exception))
+
+    def test_a_statement_may_run_as_long_as_its_own_limit_allows(self):
+        """The limit of the connection attempt stayed on the socket and ended every statement after 30 seconds."""
+        with mock.patch.object(db, "CONNECT_TIMEOUT_S", 1):
+            conn = self.connect()
+            for transaction in (db.read_only, db.write_tx):
+                with self.subTest(transaction.__name__):
+                    with transaction(conn, 20000):
+                        self.assertEqual(conn.run("SELECT count(*) FROM pg_sleep(2)"), [[1]])
+                    self.assertEqual(conn._usock.gettimeout(), 1)
+
+    def test_a_server_that_falls_silent_does_not_hold_the_tool(self):
+        with mock.patch.object(db, "CONNECT_TIMEOUT_S", 1):
+            conn = self.connect()
+            start = time.monotonic()
+            with self.assertRaises(Exception) as caught:
+                with db.read_only(conn, 1000):
+                    conn.run("SET LOCAL statement_timeout = 0")
+                    conn.run("SELECT pg_sleep(60)")
+            self.assertLess(time.monotonic() - start, 30, caught.exception)
 
 
 del ProtectCase   # the base class has no tests of its own

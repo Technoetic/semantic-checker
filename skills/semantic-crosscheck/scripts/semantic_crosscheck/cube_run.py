@@ -11,7 +11,8 @@
   SXC_CUBE_HOME would point somewhere else.
 - Environment for the child: only the OS and locale variables in INHERITED_ENV_ALLOWLIST (minus any configured DSN
   variable name and any value holding a postgres:// or postgresql:// URL; CUBEJS_*, PG*, SXC_* and NODE_OPTIONS are
-  never inherited), plus the connection parsed from the Cube DSN variable, a random per-run API secret, development mode and telemetry off,
+  never inherited), plus the connection parsed from the Cube DSN variable (with its application_name and options), a
+  random per-run API secret, development mode and telemetry off,
   the Tesseract SQL planner, TLS settings from the DSN's sslmode, and a statement timeout of cube.query_timeout_s, so
   a query the client gave up on also stops in PostgreSQL instead of running on and holding Cube's queue. The timeout is set twice because Cube's Postgres driver runs `SET statement_timeout` from
   CUBEJS_DB_QUERY_TIMEOUT (default 10 minutes, also its queue's execution timeout) on every connection, overriding the
@@ -320,7 +321,8 @@ def child_env(cfg, port: int, secret: str) -> dict:
         "CUBEJS_LOG_LEVEL": "error",
         "CUBEJS_DB_QUERY_TIMEOUT": str(timeout_s),
         **PLANNER_ENV,
-        "PGOPTIONS": f"-c default_transaction_read_only=on -c statement_timeout={timeout_s * 1000}",
+        # after the DSN's own options: of two settings with one name PostgreSQL takes the last
+        "PGOPTIONS": f"{p['options']} -c default_transaction_read_only=on -c statement_timeout={timeout_s * 1000}".strip(),
         "SXC_PORT": str(port),
         "SXC_MODEL_DIR": "model",
     })
@@ -328,6 +330,8 @@ def child_env(cfg, port: int, secret: str) -> dict:
         env["SXC_CUBE_DEBUG"] = "1"
     if p.get("password"):
         env["CUBEJS_DB_PASS"] = p["password"]
+    if p["application_name"]:
+        env["PGAPPNAME"] = p["application_name"]
     env.update(ssl_env(p["sslmode"], p["sslrootcert"], env_name))
     return env
 

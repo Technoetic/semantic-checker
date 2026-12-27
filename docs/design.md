@@ -247,13 +247,22 @@ exit 3, so one run lists everything to fix.
 | `verify-ca` | certificate checked against `sslrootcert` / `PGSSLROOTCERT` (or the system store when absent or `system`), no host name check | `CUBEJS_DB_SSL=true`, `CUBEJS_DB_SSL_REJECT_UNAUTHORIZED=true`, `CUBEJS_DB_SSL_CA=<absolute sslrootcert>`; Node.js then also checks the host name |
 | `verify-full` | certificate and host name checked | as `verify-ca` |
 
-DSN query parameter keys are matched case-insensitively and duplicate `sslmode` or `sslrootcert` keys are refused with
-exit 3. Another `sslmode` value is exit 3 (`<VAR>: sslmode must be one of disable, allow, prefer, require, verify-ca,
-verify-full`); an `sslrootcert` that cannot be loaded as a PEM file is exit 3; a relative `sslrootcert` (or
-`PGSSLROOTCERT`) is resolved against the current directory. `sslcert`, `sslkey`, `sslpassword`, `sslcrl`, `sslcrldir`,
-`sslcertmode`, `channel_binding`, `sslnegotiation`, `target_session_attrs`, `sslminprotocolversion`,
-`sslmaxprotocolversion`, `gssencmode`, `require_auth`, and their corresponding `PG*` environment variables are refused
-with exit 3 rather than silently ignored. Other non-security DSN parameters are ignored.
+DSN query parameter keys are matched case-insensitively. Since v0.67.0 every name that libpq 17 or 18 knows is in one
+of three groups in `db.py`: `HONOURED` (`sslmode`, `sslrootcert`, `application_name`, `connect_timeout`, `options`;
+given twice they are refused with exit 3), `WITHOUT_EFFECT` (TCP tuning, GSSAPI names, the client encoding: accepted,
+because they change no answer) and `REFUSED` (exit 3, with what to do instead); any other name is refused as unknown.
+A known name is refused before an unknown one, because an `&` that somebody forgot to encode in a password makes the
+rest of the password look like a name. The Cube child gets `application_name` as `PGAPPNAME` and `options` in front of
+the runner's own `PGOPTIONS`, of which the last value of a setting wins. Another `sslmode` value is exit 3 (`<VAR>:
+sslmode must be one of disable, allow, prefer, require, verify-ca, verify-full`); an `sslrootcert` that cannot be
+loaded as a PEM file is exit 3; a relative `sslrootcert` (or `PGSSLROOTCERT`) is resolved against the current
+directory. The `PG*` environment variables in `UNSUPPORTED_PG_ENV` (client certificates, revocation lists, protocol
+and authentication requirements) are refused with exit 3 as well.
+
+No message holds a part of the password. `redact` shows the user and database name only up to the first character that
+such names hardly ever have, so a password behind an encoded colon (`user%3Apassword@host`) is cut off (`user...`),
+and `NoPassword` is the cause of the error when the server asks for a password and none is configured (pg8000 itself
+raises an AttributeError for SCRAM).
 
 ## 4. Shared modules (stable contracts)
 
@@ -410,7 +419,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | doctor | `python` | Python >= 3.11 | `fail` |
 | doctor | `pg8000` | pg8000 can be imported | `fail`, with the absolute pip command as the next action |
 | doctor | `dsn` | the check-role DSN variable (`source.dsn_env`, or `SXC_PG_DSN` without a configuration) is set | `fail`; the database checks after it are `not_run` (`no_dsn`) |
-| doctor | `connect` | a connection opens | `fail` (`reason` `bad_dsn`, `rejected` with SQLSTATE, or `unreachable`; later checks `not_run`, `no_connection`); `not_run` (`no_pg8000`) |
+| doctor | `connect` | a connection opens | `fail` (`reason` `bad_dsn` (since v0.67.0 with `parameter`), `no_password` (since v0.67.0), `rejected` with SQLSTATE, or `unreachable`; later checks `not_run`, `no_connection`); `not_run` (`no_pg8000`) |
 | doctor | `pg_version` | server_version_num >= 170000 | `fail` |
 | doctor | `privileges:temporary` | the check role may create temporary tables in the database | `fail` |
 | doctor | `privileges:select:<entity>` | USAGE on the schema and SELECT on the table | `fail` (a missing table gets a load hint, not a grant hint) |
@@ -1786,7 +1795,8 @@ the verdict the same under either reading.
   not used while retaining full suppression whenever `spec_source` is present.
 - **Runtime bounds and child environment allowlist:** `cube_run.child_env` passes only an explicit allowlist of OS and
   locale variables (`INHERITED_ENV_ALLOWLIST`) plus the Cube runtime variables, `db.connect` sets a bounded 30-second
-  socket timeout (`CONNECT_TIMEOUT_S`), `owl.hermit` bounds the HermiT Java subprocess (`HERMIT_TIMEOUT_S = 60`), and
+  socket timeout (`CONNECT_TIMEOUT_S`; since v0.67.0 `read_only` and `write_tx` add their statement timeout to it,
+  because it ended every statement after 30 seconds), `owl.hermit` bounds the HermiT Java subprocess (`HERMIT_TIMEOUT_S = 60`), and
   closure-table queries in `closure_oracle`, `sweep` and `shape_q` quote `naming.closure_table(...)` with
   `ident.qualified(...)`.
 - **Opt-in `doctor` gate and `expect` empty-case disclosure:** `[verify] doctor_observation = "disclose" | "require"`

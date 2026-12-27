@@ -855,6 +855,30 @@ def _output_schema(conn, cfg, res: Result, hints: dict):
                                   f"<check role>) or grant it CREATE and USAGE on {schema}, then rerun doctor")
 
 
+def _refusal(cause) -> tuple[str, dict]:
+    """(reason, detail) of a failed connection attempt; never the text of the exception."""
+    state = _sqlstate(cause)
+    detail = {"exception": type(cause).__name__ if cause else "", "sqlstate": state}
+    if isinstance(cause, db.NoPassword):
+        return "no_password", detail
+    if isinstance(cause, (StageError, ValueError)):
+        return "bad_dsn", detail | ({"parameter": cause.parameter} if getattr(cause, "parameter", "") else {})
+    return ("rejected" if state else "unreachable"), detail
+
+
+def connect_hint(env: str, reason: str, detail: dict, error) -> str:
+    if reason == "bad_dsn":                    # these messages name the variable and the parameter, never a value
+        return f"{error}. Correct {env}, then rerun doctor"
+    if reason == "no_password":
+        return (f"the server asks for a password, and there is none in {env} or in PGPASSWORD: set PGPASSWORD (or put the "
+                "password into the DSN, percent-encoded), then rerun doctor")
+    if reason == "rejected":
+        return (f"the server refused the connection (SQLSTATE {detail['sqlstate']}): correct the role, password, database or "
+                f"options in {env}, or the server's pg_hba.conf, then rerun doctor")
+    return (f"start PostgreSQL or fix {env} (scheme postgresql://, host, port, database and role; "
+            "password in PGPASSWORD), then rerun doctor")
+
+
 def _database(cfg, res: Result, hints: dict, have_pg8000: bool):
     env = cfg.source.dsn_env if cfg else "SXC_PG_DSN"
     ref = "source.dsn_env" if cfg else ""
@@ -876,12 +900,9 @@ def _database(cfg, res: Result, hints: dict, have_pg8000: bool):
     try:
         conn = db.connect(env, require_pg17=False)
     except (StageError, DatabaseError, InterfaceError) as e:
-        cause = e.__cause__ if isinstance(e, StageError) else e
-        state = _sqlstate(cause)
-        reason = "bad_dsn" if isinstance(cause, (StageError, ValueError)) else ("rejected" if state else "unreachable")
-        res.add("connect", "fail", ref, reason=reason, exception=type(cause).__name__ if cause else "", sqlstate=state)
-        hints["connect"] = (f"start PostgreSQL or fix {env} (scheme postgresql://, host, port, database and role; "
-                            "password in PGPASSWORD), then rerun doctor")
+        reason, detail = _refusal(e.__cause__ if isinstance(e, StageError) else e)
+        res.add("connect", "fail", ref, reason=reason, **detail)
+        hints["connect"] = connect_hint(env, reason, detail, e)
         return skip("no_connection", 1)
     res.add("connect", "pass", ref)
     try:
