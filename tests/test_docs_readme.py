@@ -74,10 +74,11 @@ class QuickStartProseTest(unittest.TestCase):
         prose = quickstart.quick_start()
         self.assertEqual(re.findall(r"`NOT PROVEN` (\d+)줄", prose), [str(len(notes))])
         self.assertEqual(re.findall(r"안내가 나옵니다\((\d+)줄\)", prose), [str(revision), str(runtime)])
-        rest = re.search(r"나머지 (\d+)줄은 reason의 (\d+)줄과 verify의 (\d+)줄", prose)
+        rest = re.search(r"나머지 (\d+)줄은 doctor의 (\d+)줄, reason의 (\d+)줄, verify의 (\d+)줄", prose)
         self.assertIsNotNone(rest)
-        self.assertEqual([int(n) for n in rest.groups()], [sum(other.values()), other["reason"], other["verify"]])
-        self.assertEqual(sum(other.values()), other["reason"] + other["verify"])
+        named = [other[stage] for stage in ("doctor", "reason", "verify")]
+        self.assertEqual([int(n) for n in rest.groups()], [sum(other.values()), *named])
+        self.assertEqual(sum(other.values()), sum(named))
 
 
 class FailureExampleTest(unittest.TestCase):
@@ -95,9 +96,11 @@ class FailureExampleTest(unittest.TestCase):
         self.assertEqual(blocks, goldens)
         checks = json.loads(read(GOLDEN / "build_fail" / "result.json"))["checks"]
         statuses = [c["status"] for c in checks]
-        self.assertEqual((statuses.count("fail"), statuses.count("pass"), len(checks)), (2, 5, 7))
+        self.assertEqual((statuses.count("fail"), statuses.count("pass"), len(checks)), (2, 6, 8))
         self.assertIn("검사 두 개가 실패", section)
-        self.assertIn("통과한 검사 5개", section)
+        self.assertIn("통과한 검사 6개", section)
+        counts = goldens[0].split("checks: ", 1)[1].split("  ->", 1)[0]
+        self.assertIn(f"| 첫 줄의 `{counts}` |", section, "first line of the table")
         warning = next(c for c in checks if c["id"] == "shape:stock_nonnegative")
         self.assertEqual((warning["status"], warning["detail"]["severity"], warning["detail"]["violations"]),
                          ("pass", "warning", 1))

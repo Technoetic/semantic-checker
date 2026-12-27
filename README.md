@@ -77,7 +77,7 @@ python skills/semantic-crosscheck/scripts/sxc.py cube-install
 <!-- md-viz:start:stages -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-stage-checks-dark.svg">
-  <img src="docs/images/demo-stage-checks.svg" width="640" alt="정상 데모 7단계: 검사 102건 중 verify에 47건 집중. 단계별 통과 검사 수 · 괄호는 함께 공시되는 NOT PROVEN (총 19줄). demo: 5건; doctor: 21건; build: 6건 (미증명 2); reason: 10건 (미증명 6); cube: 7건 (미증명 2); verify: 47건 (미증명 8); report: 6건 (미증명 1)">
+  <img src="docs/images/demo-stage-checks.svg" width="640" alt="정상 데모 7단계: 검사 105건 중 verify에 48건 집중. 단계별 통과 검사 수 · 괄호는 함께 공시되는 NOT PROVEN (총 20줄). demo: 5건; doctor: 21건 (미증명 1); build: 8건 (미증명 2); reason: 10건 (미증명 6); cube: 7건 (미증명 2); verify: 48건 (미증명 8); report: 6건 (미증명 1)">
 </picture>
 <!-- md-viz:end:stages -->
 
@@ -94,16 +94,18 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 모든 명령의 기대 종료 코드는 **0**입니다. 결과는 `demo/.sxc/`에 단계별 `result.json`으로 남고, 마지막에 `report.md`·`report.json`이 만들어집니다.
 
 <details>
-<summary>정상 데모의 실제 기대 출력과 NOT PROVEN 19줄 펼치기</summary>
+<summary>정상 데모의 실제 기대 출력과 NOT PROVEN 20줄 펼치기</summary>
 
 CLI 출력 원문을 유지했고 `next:` 줄만 생략했습니다. 아래 검사 수, `NOT PROVEN` 문장과 report의 `EVIDENCE` 줄은 문서 통합 테스트에서도 대조합니다. `reason` 출력은 0.10.0부터 구문 사전 검사를 포함합니다.
 
 ```text
 [sxc demo] PASS  checks: 5 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/demo/result.json
 [sxc doctor] PASS  checks: 21 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/doctor/result.json
-[sxc build] PASS  checks: 6 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/build/result.json
+  NOT PROVEN  privileges:no_write: not checked are other views, rules, triggers and foreign servers through which the check role could write to a source table, what functions do inside, and the privileges MAINTAIN and REFERENCES (they change no rows)
+[sxc build] PASS  checks: 8 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/build/result.json
   NOT PROVEN  runtime evidence is unbound: actual PostgreSQL, Node, Java, HermiT and selected Cube installation were not bound; local engine/package metadata alone does not establish the executing runtime
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
+  NOTE  sxc_out: 4 view(s) now depend on 4 source table(s), so PostgreSQL refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on what they read. Run `sxc.py build --clean=views` before such a change; the next build creates the views again
 [sxc reason] PASS  checks: 10 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/reason/result.json
   NOT PROVEN  Generated SHACL preflight checks only the available shacl-shacl syntax subset; this does not prove complete syntax coverage or business-rule semantics
   NOT PROVEN  shacl:open_le_total: no SHACL form (sql_violation); checked only in SQL (shape:open_le_total in build)
@@ -114,7 +116,7 @@ CLI 출력 원문을 유지했고 `next:` 줄만 생략했습니다. 아래 검�
 [sxc cube] PASS  checks: 7 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/cube/result.json
   NOT PROVEN  runtime evidence is unbound: actual PostgreSQL, Node, Java, HermiT and selected Cube installation were not bound; local engine/package metadata alone does not establish the executing runtime
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
-[sxc verify] PASS  checks: 47 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/verify/result.json
+[sxc verify] PASS  checks: 48 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/verify/result.json
   NOT PROVEN  v4:measure_normalization_drop:on_hand equivalent on this data
   NOT PROVEN  v4:measure_normalization_drop:consigned equivalent on this data
   NOT PROVEN  v4:measure_agg_to_max:firm_open: killed by v3:total:m_firm_open.value, a check between generated layers; no replayed gold item detected this change to measures.firm_open (gold queries that compare m_firm_open.value: q02_where_used); a gold query that returns one row per key of measures.firm_open cannot see this change, because the measure cube holds one pre-aggregated row per key; add a gold query that aggregates measures.firm_open over more than one key
@@ -125,13 +127,15 @@ CLI 출력 원문을 유지했고 `next:` 줄만 생략했습니다. 아래 검�
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
 [sxc report] PASS  checks: 6 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/report/result.json
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
-  EVIDENCE  checks by kind (pass of all): authored 17/17 (1+1 compared no row), recomputed 1/1, generated 26/26, structural 40/40, mutation 12/12
+  EVIDENCE  checks by kind (pass of all): authored 17/17 (1+1 compared no row), recomputed 1/1, generated 26/26, structural 43/43, mutation 12/12
   EVIDENCE  mutants (9 of 9 operators selected): 9 killed with authored detection, 3 killed by generated checks only (v4:measure_agg_to_max:firm_open, v4:measure_agg_to_max:on_hand, v4:measure_agg_to_max:consigned), 0 unattributed, 0 accepted, 0 survived, 0 not judged, 2 equivalent, 0 not applicable
   EVIDENCE  facets: 15 of 17 compared with rows holding values by authored gold SQL, 1 more detected by an authored mutant kill; no authored evidence: part+m_firm_open (no_gold_reads)
   EVIDENCE  zero rows: 1 authored check(s) compared no row (v2:q02_where_used:top), 1 more in strata named empty; gold queries that compared no row: none; gold SQL with generated text: none
+  EVIDENCE  gold queries with authored expected rows: 0 of 5 (separate stage: expect)
+  EVIDENCE  rules without independent evidence: 5 (shapes[0] child_exists, shapes[1] qty_positive, shapes[2] stock_nonnegative, shapes[3] open_le_total, ontology.no_children[0]); every check of a rule reads the same entry, so a rule that is too weak or missing passes
 ```
 
-`NOT PROVEN` 19줄은 정상 데모에서도 나옵니다. 기본 데모에는 revision 조회가 없어 build·reason·cube·verify·report 각각에 데이터 버전 미확인 안내가 나옵니다(5줄). 실제 실행 환경을 결과에 묶는 `runtime_evidence` 설정도 기본값대로 꺼져 있어 build·reason·cube·verify 각각에 실행 환경 미확인 안내가 나옵니다(4줄). 나머지 10줄은 reason의 4줄과 verify의 6줄입니다. reason에서는 생성한 SHACL의 사전 검사가 구문 규칙의 일부만 확인한다는 안내가 나오고, `open_le_total`은 SQL 전용 규칙입니다. 정상 데이터라 나머지 세 규칙(`child_exists`·`qty_positive`·`stock_nonnegative`)은 pySHACL도 SQL 뷰도 위반 키를 찾지 않은 채 통과하므로, 두 엔진이 같은 위반 행을 찾는다는 것까지는 보이지 않습니다(`empty: true`). 부품으로 쓰인 제품의 정의 클래스는 양쪽 모두 비어 있습니다. verify에서는 위치 코드의 공백·대소문자 변형이 없는 데이터라서 정규화를 제거한 두 변이가 원래 결과와 같습니다(2줄). 집계를 `max`로 바꾼 세 변이(`v4:measure_agg_to_max:firm_open`, `v4:measure_agg_to_max:on_hand`, `v4:measure_agg_to_max:consigned`)는 생성 계층끼리의 검사 `v3:total:*`만 검출했습니다(3줄). 지표 cube가 키마다 미리 집계한 한 행을 두므로, 키마다 한 행을 돌려주는 gold 질의로는 이 변화를 볼 수 없습니다. 마지막 1줄은 부품 cube와 `firm_open` 지표의 조인 `part+m_firm_open`을 비교하는 gold 질의가 없어 사람이 쓴 근거가 없다는 안내입니다. 세 검사는 기본 모드에서 통과하며, 이 줄들은 판정을 바꾸지 않습니다. report의 `EVIDENCE` 4줄은 `NOT PROVEN` 줄이 아닙니다. 종류별 검사 수, 변이 분류(사람이 쓴 항목이 검출 9, 생성 계층끼리의 검사만 검출 3, 이 데이터에서 동등 2), facet(17개 중 15개를 값이 있는 행으로 비교, 1개는 사람이 쓴 항목의 변이 검출, 1개는 근거 없음), 0행 비교(`v2:q02_where_used:top`, 이름이 `empty`인 층의 `v2:q01_explosion:empty`)를 보여 줍니다. `verify`는 변이마다 Cube를 시작하므로 느립니다. 기존 문서화된 측정 환경에서는 약 43초였으며 실행 환경에 따라 달라집니다.
+`NOT PROVEN` 20줄은 정상 데모에서도 나옵니다. 기본 데모에는 revision 조회가 없어 build·reason·cube·verify·report 각각에 데이터 버전 미확인 안내가 나옵니다(5줄). 실제 실행 환경을 결과에 묶는 `runtime_evidence` 설정도 기본값대로 꺼져 있어 build·reason·cube·verify 각각에 실행 환경 미확인 안내가 나옵니다(4줄). 나머지 11줄은 doctor의 1줄, reason의 4줄, verify의 6줄입니다. doctor의 1줄은 검사 역할이 원본 테이블에 쓸 수 있는 길 가운데 어디까지는 따라가 보지 않았는지 적은 것입니다. reason에서는 생성한 SHACL의 사전 검사가 구문 규칙의 일부만 확인한다는 안내가 나오고, `open_le_total`은 SQL 전용 규칙입니다. 정상 데이터라 나머지 세 규칙(`child_exists`·`qty_positive`·`stock_nonnegative`)은 pySHACL도 SQL 뷰도 위반 키를 찾지 않은 채 통과하므로, 두 엔진이 같은 위반 행을 찾는다는 것까지는 보이지 않습니다(`empty: true`). 부품으로 쓰인 제품의 정의 클래스는 양쪽 모두 비어 있습니다. verify에서는 위치 코드의 공백·대소문자 변형이 없는 데이터라서 정규화를 제거한 두 변이가 원래 결과와 같습니다(2줄). 집계를 `max`로 바꾼 세 변이(`v4:measure_agg_to_max:firm_open`, `v4:measure_agg_to_max:on_hand`, `v4:measure_agg_to_max:consigned`)는 생성 계층끼리의 검사 `v3:total:*`만 검출했습니다(3줄). 지표 cube가 키마다 미리 집계한 한 행을 두므로, 키마다 한 행을 돌려주는 gold 질의로는 이 변화를 볼 수 없습니다. 마지막 1줄은 부품 cube와 `firm_open` 지표의 조인 `part+m_firm_open`을 비교하는 gold 질의가 없어 사람이 쓴 근거가 없다는 안내입니다. 세 검사는 기본 모드에서 통과하며, 이 줄들은 판정을 바꾸지 않습니다. build의 `NOTE` 줄은 판정과 상관없는 안내입니다. build가 만든 뷰가 원본 테이블을 읽고 있어서, 테이블 구조를 바꾸려면 먼저 `build --clean=views`로 뷰를 걷어야 한다고 알려 줍니다. report의 `EVIDENCE` 6줄도 `NOT PROVEN` 줄이 아닙니다. 종류별 검사 수, 변이 분류(사람이 쓴 항목이 검출 9, 생성 계층끼리의 검사만 검출 3, 이 데이터에서 동등 2), facet(17개 중 15개를 값이 있는 행으로 비교, 1개는 사람이 쓴 항목의 변이 검출, 1개는 근거 없음), 0행 비교(`v2:q02_where_used:top`, 이름이 `empty`인 층의 `v2:q01_explosion:empty`), 업무 명세에서 옮겨 쓴 기대 행이 있는 gold 질의 수(데모는 0개), 독립 근거가 없는 규칙 5개의 이름을 보여 줍니다. `verify`는 변이마다 Cube를 시작하므로 느립니다. 기존 문서화된 측정 환경에서는 약 43초였으며 실행 환경에 따라 달라집니다.
 
 </details>
 
@@ -200,18 +204,18 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 <!-- md-viz:start:evidence -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/clean-demo-evidence-dark.svg">
-  <img src="docs/images/clean-demo-evidence.svg" width="640" alt="정상 데모 96건: 생성 계층 26건, 직접 작성 17건. 근거 종류별 통과 96건 (파랑: 독립 근거), structural (환경·형식): 40건; 근거 종류별 통과 96건 (파랑: 독립 근거), generated (생성 계층 간): 26건; 근거 종류별 통과 96건 (파랑: 독립 근거), authored (gold SQL): 17건; 근거 종류별 통과 96건 (파랑: 독립 근거), mutation (V4 변이): 12건; 근거 종류별 통과 96건 (파랑: 독립 근거), recomputed (폐포 검산): 1건; …">
+  <img src="docs/images/clean-demo-evidence.svg" width="640" alt="정상 데모 99건: 생성 계층 26건, 직접 작성 17건. 근거 종류별 통과 99건 (파랑: 독립 근거), structural (환경·형식): 43건; 근거 종류별 통과 99건 (파랑: 독립 근거), generated (생성 계층 간): 26건; 근거 종류별 통과 99건 (파랑: 독립 근거), authored (gold SQL): 17건; 근거 종류별 통과 99건 (파랑: 독립 근거), mutation (V4 변이): 12건; 근거 종류별 통과 99건 (파랑: 독립 근거), recomputed (폐포 검산): 1건; …">
 </picture>
 
 <details><summary>정상 데모 근거 수치 전체</summary>
 
-| 항목 | 정상 데모 96건: 생성 계층 26건, 직접 작성 17건 |
+| 항목 | 정상 데모 99건: 생성 계층 26건, 직접 작성 17건 |
 |:--|--:|
-| 근거 종류별 통과 96건 (파랑: 독립 근거), structural (환경·형식) | 40건 |
-| 근거 종류별 통과 96건 (파랑: 독립 근거), generated (생성 계층 간) | 26건 |
-| 근거 종류별 통과 96건 (파랑: 독립 근거), authored (gold SQL) | 17건 |
-| 근거 종류별 통과 96건 (파랑: 독립 근거), mutation (V4 변이) | 12건 |
-| 근거 종류별 통과 96건 (파랑: 독립 근거), recomputed (폐포 검산) | 1건 |
+| 근거 종류별 통과 99건 (파랑: 독립 근거), structural (환경·형식) | 43건 |
+| 근거 종류별 통과 99건 (파랑: 독립 근거), generated (생성 계층 간) | 26건 |
+| 근거 종류별 통과 99건 (파랑: 독립 근거), authored (gold SQL) | 17건 |
+| 근거 종류별 통과 99건 (파랑: 독립 근거), mutation (V4 변이) | 12건 |
+| 근거 종류별 통과 99건 (파랑: 독립 근거), recomputed (폐포 검산) | 1건 |
 | V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출), authored 검출 | 9건 |
 | V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출), generated\_only | 3건 |
 | V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출), 동등 변이 (미구분) | 2건 |
