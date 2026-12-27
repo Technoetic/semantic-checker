@@ -20,7 +20,24 @@ from semantic_crosscheck import db, demo  # noqa: E402
 
 ADMIN_ENV = "SXC_TEST_ADMIN_DSN"
 PASSWORD_ENV = "SXC_TEST_ROLE_PASSWORD"
+TIME_SCALE_ENV = "SXC_TEST_TIME_SCALE"
 DEMO_CONFIG = ROOT / "demo" / "crosscheck.toml"
+
+
+def limit(value, most=None):
+    """A time limit of a test, in seconds or milliseconds, multiplied by SXC_TEST_TIME_SCALE for a slow or busy machine.
+
+    `most` is the largest value that the code under test accepts. Choose a limit that is only a guard against a hang
+    generously, because it costs no time. The factor ends at 10: processes that a test expects to be stopped live for
+    600 seconds, so that no limit can wait until they end by themselves."""
+    try:
+        scale = float(os.environ.get(TIME_SCALE_ENV) or 1)
+    except ValueError:
+        scale = 0.0
+    if not 1 <= scale <= 10:
+        raise ValueError(f"{TIME_SCALE_ENV} must be a number from 1 to 10.")
+    scaled = type(value)(value * scale)
+    return scaled if most is None else min(scaled, most)
 
 
 def symlink(target, link, target_is_directory: bool = False) -> None:

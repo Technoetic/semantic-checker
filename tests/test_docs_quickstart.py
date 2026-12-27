@@ -263,7 +263,7 @@ class QuickStartRunTest(unittest.TestCase):
                    SXC_PG_DSN=pgfixture.dsn_for(CHECK, DATABASE))
         env.pop(pgfixture.ADMIN_ENV, None)
         p = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / SCRIPT), *argv], cwd=str(self.work), env=env,
-                           capture_output=True, text=True, encoding="utf-8", timeout=1800)
+                           capture_output=True, text=True, encoding="utf-8", timeout=pgfixture.limit(1800))
         return p.returncode, p.stdout + p.stderr
 
     def results(self) -> dict[str, dict]:

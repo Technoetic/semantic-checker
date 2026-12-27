@@ -198,7 +198,7 @@ class PythonVersionTest(unittest.TestCase):
                  "finally:\n"
                  "    sys.stdout.write('imported=' + str('semantic_crosscheck' in sys.modules))\n")
         p = subprocess.run([sys.executable, "-X", "utf8", "-c", probe.replace("sys.argv_path", repr(str(SXC)))],
-                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", timeout=pgfixture.limit(60))
         self.assertEqual(p.returncode, EXIT_ENV, p.stderr)
         self.assertIn("semantic-crosscheck needs Python 3.11 or newer (this is 3.10)", p.stderr)
         self.assertEqual(p.stdout, "imported=False")

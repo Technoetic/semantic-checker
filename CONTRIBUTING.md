@@ -21,6 +21,9 @@ that it still catches what it should.
   `SXC_TEST_ROBOT_JAR` set to the verified ROBOT 1.9.11 JAR used in the workflow. Set that variable and
   run `python -m unittest discover -s tests -p test_robot_cli.py` with the reason dependencies to exercise
   the diff, profile and SPARQL adapters separately.
+- Set `SXC_TEST_TIME_SCALE` to a number from 1 to 10 (default 1) on a slow or busy machine: it multiplies the time
+  limits of the tests. Tests that need a symbolic link are skipped where the account may not create one, which is
+  usual on Windows without Developer Mode.
 
 ## Rules for changes
 
@@ -31,6 +34,8 @@ that it still catches what it should.
 - Keep `docs/design.md`, `README.md`, `SKILL.md`, `commands/` and `references/` in step with the code;
   `tests/test_packaging.py` and the docs tests check part of that.
 - Use synthetic data only (the demo vocabulary: part, bom_line, sales_order, stock).
+- Two helpers of `tests/pgfixture.py` keep tests independent of the machine: take a time limit from
+  `pgfixture.limit(seconds)` and create a symbolic link with `pgfixture.symlink(target, link)`.
 
 ## Dependency updates
 

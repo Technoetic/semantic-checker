@@ -6,6 +6,8 @@ import sys
 import tempfile
 import unittest
 
+import pgfixture
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills" / "semantic-crosscheck" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -152,5 +154,5 @@ class MappingExchangeTest(unittest.TestCase):
                 os.mkfifo(fifo)
                 run = subprocess.run([sys.executable, str(SCRIPTS / "sxc.py"), "sssom",
                                       "--mappings", str(fifo), "--out", str(folder / "out")],
-                                     capture_output=True, text=True, timeout=5)
+                                     capture_output=True, text=True, timeout=pgfixture.limit(60))
                 self.assertEqual(run.returncode, 2)

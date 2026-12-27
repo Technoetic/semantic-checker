@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-import pgfixture  # noqa: F401
+import pgfixture
 from semantic_crosscheck.result import StageError
 
 SH = 'http://www.w3.org/ns/shacl#'
@@ -527,7 +527,7 @@ class PinnedW3CSuiteTests(unittest.TestCase):
     def test_actual_engines_on_the_pinned_core_suite_match_the_observed_outcomes(self):
         m = importlib.import_module('semantic_crosscheck.shacl_corpus')
         with tempfile.TemporaryDirectory() as temp:
-            args = argparse.Namespace(jena_home=os.environ['SXC_JENA_HOME'], timeout_ms=60000, w3c_suite='',
+            args = argparse.Namespace(jena_home=os.environ['SXC_JENA_HOME'], timeout_ms=pgfixture.limit(60000), w3c_suite='',
                                       allow_unpinned_suite=False)
             result = m.run(None, args, Path(temp))
         self.assertTrue(result.inputs['w3c_suite_pinned'], 'SXC_W3C_SHACL_SUITE must hold the pinned commit')

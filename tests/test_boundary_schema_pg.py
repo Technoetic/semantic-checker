@@ -38,13 +38,13 @@ class BoundarySchemaPgTest(unittest.TestCase):
                         result = boundary.run(None, SimpleNamespace(spec=str(source)), root / str(index))
                         self.assertEqual(result.status, 'pass')
                         spec = witness.load(root / str(index) / 'boundary_schema' / 'witness-schema.json')
-                        generation = witness.generate(spec, max_examples=5, timeout_ms=10000)
+                        generation = witness.generate(spec, max_examples=5, timeout_ms=pgfixture.limit(10000, 60000))
                         self.assertEqual(len(generation.fixtures), 5)
                         reference = 'SELECT count(*) AS n FROM items WHERE ' + reference_predicate
                         candidate = 'SELECT count(*) AS n FROM items WHERE ' + candidate_predicate
                         mismatches = []
                         for fixture in generation.fixtures:
-                            answer = ce.evaluate(conn, fixture, reference, candidate, 1000, schema=spec.schema)
+                            answer = ce.evaluate(conn, fixture, reference, candidate, pgfixture.limit(1000), schema=spec.schema)
                             if not answer['equal']:
                                 mismatches.append(fixture)
                                 # Independently checked: exactly the boundary row contributes

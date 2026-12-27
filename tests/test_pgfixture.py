@@ -1,4 +1,4 @@
-"""The helpers of tests/pgfixture.py: symbolic links that this account may not create.
+"""The helpers of tests/pgfixture.py: time limits for a busy machine, symbolic links that this account may not create.
 
 No database: PgFixture itself is exercised by every test that uses it.
 """
@@ -13,6 +13,28 @@ from unittest import mock
 import pgfixture
 
 TESTS = Path(__file__).resolve().parent
+
+
+class TimeLimitTest(unittest.TestCase):
+    def scaled(self, text, *arguments):
+        with mock.patch.dict(os.environ):
+            os.environ.pop(pgfixture.TIME_SCALE_ENV, None)
+            if text is not None:
+                os.environ[pgfixture.TIME_SCALE_ENV] = text
+            return pgfixture.limit(*arguments)
+
+    def test_limits_grow_with_the_variable_and_keep_their_type(self):
+        for text, value, expected in ((None, 5, 5), ("", 1200, 1200), ("1", .25, .25), ("4", 1200, 4800), ("2.5", 1000, 2500),
+                                      ("10", .25, 2.5)):
+            with self.subTest(text=text, value=value):
+                scaled = self.scaled(text, value)
+                self.assertEqual((scaled, type(scaled)), (expected, type(value)))
+        self.assertEqual(self.scaled("10", 120000, 300000), 300000, "never above what the code under test accepts")
+
+    def test_a_wrong_factor_is_refused_with_the_name_of_the_variable(self):
+        for text in ("0", "0.5", "-1", "10.1", "nan", "inf", "fast"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "SXC_TEST_TIME_SCALE must be a number from 1 to 10"):
+                self.scaled(text, 5)
 
 
 class SymlinkTest(unittest.TestCase):

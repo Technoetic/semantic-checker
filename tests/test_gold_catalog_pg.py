@@ -29,7 +29,7 @@ class GoldCatalogPgTest(unittest.TestCase):
         query = "SELECT part_id FROM sxc_demo.outer_review"
 
         def observe():
-            return gold_catalog.check(engine, check, 3000), engine.classify(query)
+            return gold_catalog.check(engine, check, pgfixture.limit(3000)), engine.classify(query)
 
         self.assertEqual(observe(), (("pass", {"matched": 3, "mismatched": 0, "unknown": 0}), gold_lineage.CLEAR))
         admin.run("CREATE OR REPLACE VIEW sxc_demo.reviewed AS SELECT part_id FROM sxc_out.substitute")

@@ -43,13 +43,13 @@ class TlpPostgresTest(unittest.TestCase):
         conn = self.fx.check_conn()
         try:
             fixture = tlp.ce.generate(spec['scenario'], 7, 0)
-            return tlp.evaluate(conn, fixture, spec, 1000, **changes)
+            return tlp.evaluate(conn, fixture, spec, pgfixture.limit(1000), **changes)
         finally:
             conn.close()
 
     def args(self, **changes):
         value = dict(spec=str(self.directory / 'spec.json'), seed=7, max_examples=3,
-                     dsn_env='SXC_PG_DSN', statement_timeout_ms=1000, replay=None)
+                     dsn_env='SXC_PG_DSN', statement_timeout_ms=pgfixture.limit(1000), replay=None)
         value.update(changes)
         return SimpleNamespace(**value)
 
@@ -129,7 +129,7 @@ class TlpPostgresTest(unittest.TestCase):
 
     def test_query_error_and_timeout_are_sanitized_and_never_pass(self):
         for relation, code in [('SELECT 1 / 0 AS qty', '22012'),
-                               ('SELECT 1::numeric AS qty FROM pg_sleep(2)', '57014')]:
+                               (f'SELECT 1::numeric AS qty FROM pg_sleep({pgfixture.limit(2)})', '57014')]:
             with self.subTest(code=code):
                 self.spec(relation_sql=relation)
                 result = tlp.run(None, self.args(max_examples=1), self.directory)
@@ -159,7 +159,7 @@ class TlpPostgresTest(unittest.TestCase):
         spec = self.spec(relation_sql='SELECT sxc_demo.tlp_volatile_value() AS qty')
         conn = self.fx.check_conn()
         try:
-            with db.read_only(conn, 1000, isolation='repeatable read'):
+            with db.read_only(conn, pgfixture.limit(1000), isolation='repeatable read'):
                 frozen = tlp._fetch(conn, tlp.ce.generate('nulls', 7, 0), spec)
                 self.assertTrue(tlp.compare(frozen)['equal'])
         finally:

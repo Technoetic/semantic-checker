@@ -38,7 +38,8 @@ class PlanComparePostgresTest(unittest.TestCase):
     def run_spec(self, value=None, example=None, **extra):
         source = self.spec(value, example)
         original = source.read_bytes()
-        args = SimpleNamespace(spec=str(source), dsn_env='SXC_PG_DSN', statement_timeout_ms=1000, quiet=True)
+        args = SimpleNamespace(spec=str(source), dsn_env='SXC_PG_DSN', statement_timeout_ms=pgfixture.limit(1000),
+                               quiet=True)
         for name, value in extra.items():
             setattr(args, name, value)
         result = pc.run(None, args, self.directory)
@@ -70,7 +71,7 @@ class PlanComparePostgresTest(unittest.TestCase):
             return plan
         try:
             with patch.object(pc, '_explain', side_effect=explain):
-                status, detail = pc.evaluate(conn, spec, 1000)
+                status, detail = pc.evaluate(conn, spec, pgfixture.limit(1000))
             self.assertEqual(status, 'pass')
             self.assertIn('Seq Scan', observed[0])
             self.assertTrue({'Index Scan', 'Index Only Scan', 'Bitmap Index Scan'} & observed[1])

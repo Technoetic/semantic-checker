@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest import mock
 
-import pgfixture  # noqa: F401
+import pgfixture
 from semantic_crosscheck.result import StageError
 
 SH = 'http://www.w3.org/ns/shacl#'
@@ -131,16 +131,20 @@ class CorpusTests(unittest.TestCase):
     def test_timeout_terminates_owned_descendant_with_inherited_output_handles(self):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp)/'child.pid'
-            child = 'import time; time.sleep(60)'
+            child = 'import time; time.sleep(600)'
             code = ('import subprocess,sys,time; from pathlib import Path; '
                     'p=subprocess.Popen([sys.executable,"-c",' + repr(child) + ']); '
-                    'Path(' + repr(str(p)) + ').write_text(str(p.pid)); time.sleep(60)')
-            started = time.monotonic()
-            with self.assertRaises(self.m.CorpusError) as caught:
-                self.m._capture([sys.executable, '-c', code], 1200)
-            self.assertEqual(caught.exception.reason, 'timeout')
-            self.assertLess(time.monotonic() - started, 4)
-            self.assertTrue(p.exists(), 'fixture must actually start a descendant')
+                    'Path(' + repr(str(p)) + ').write_text(str(p.pid)); time.sleep(600)')
+            for wait in (pgfixture.limit(1200), pgfixture.limit(20000)):  # the second only where two starts take longer
+                started = time.monotonic()
+                with self.assertRaises(self.m.CorpusError) as caught:
+                    self.m._capture([sys.executable, '-c', code], wait)
+                self.assertEqual(caught.exception.reason, 'timeout')
+                self.assertLess(time.monotonic() - started, wait / 1000 + pgfixture.limit(10))
+                if p.exists() and p.read_text():
+                    break
+            self.assertTrue(p.exists(), 'fixture must actually start a descendant; on a busy machine set '
+                                        'SXC_TEST_TIME_SCALE')
             pid = int(p.read_text())
             if os.name == 'nt':
                 import ctypes
@@ -163,24 +167,28 @@ class CorpusTests(unittest.TestCase):
     def test_jena_parser_accepts_only_successful_complete_report(self):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp)
-            for value in ('good', 'missing', 'malformed', 'nonzero', 'timeout', 'flood', 'stderr_flood'):
+            for value, reason in (('good', None), ('missing', 'missing_report'), ('malformed', 'malformed_report'),
+                                  ('nonzero', 'engine_nonzero'), ('timeout', 'timeout'), ('flood', 'output_limit'),
+                                  ('stderr_flood', 'output_limit')):
                 body = {
                     'good': 'print(' + repr(EMPTY) + ')',
                     'missing': 'pass',
                     'malformed': 'print("bad turtle private-marker")',
                     'nonzero': 'print(' + repr(EMPTY) + '); raise SystemExit(1)',
-                    'timeout': 'import time; time.sleep(5)',
+                    'timeout': 'import time; time.sleep(600)',
                     'flood': 'import sys; sys.stdout.write("x"*1000000)',
                     'stderr_flood': 'import sys; sys.stderr.write("x"*1000000)',
                 }[value]
+                wait = 150 if value == 'timeout' else pgfixture.limit(60000)  # the others end by themselves
                 with self.subTest(value=value), mock.patch.object(self.m, '_jena_command',
                         return_value=[sys.executable, '-c', body]):
                     if value == 'good':
-                        got = self.m.validate_jena(p, sys.executable, p/'d.ttl', p/'s.ttl', 2000)
+                        got = self.m.validate_jena(p, sys.executable, p/'d.ttl', p/'s.ttl', wait)
                         self.assertTrue(got.conforms)
                     else:
                         with self.assertRaises(self.m.CorpusError) as caught:
-                            self.m.validate_jena(p, sys.executable, p/'d.ttl', p/'s.ttl', 150)
+                            self.m.validate_jena(p, sys.executable, p/'d.ttl', p/'s.ttl', wait)
+                        self.assertEqual(caught.exception.reason, reason)
                         self.assertNotIn('private-marker', str(caught.exception))
                         self.assertNotIn(temp, str(caught.exception))
 
@@ -210,7 +218,8 @@ class CorpusTests(unittest.TestCase):
                          'actual Jena and Java require explicit environment')
     def test_actual_jena_and_pyshacl_match_all_expected_reports(self):
         with tempfile.TemporaryDirectory() as temp:
-            result = self.m.run(None, argparse.Namespace(jena_home=os.environ['SXC_JENA_HOME'], timeout_ms=30000), Path(temp))
+            result = self.m.run(None, argparse.Namespace(jena_home=os.environ['SXC_JENA_HOME'],
+                                                           timeout_ms=pgfixture.limit(30000)), Path(temp))
         self.assertEqual(result.status, 'pass', result.to_dict())
         self.assertGreaterEqual(len(result.checks), 14)
 

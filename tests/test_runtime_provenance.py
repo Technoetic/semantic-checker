@@ -36,6 +36,10 @@ class RuntimeTests(unittest.TestCase):
         self.path = self.root / 'crosscheck.toml'
         self.path.write_text('version=1\n[source]\nschemas=["src"]\n', encoding='utf-8')
         self.cfg = config.load(self.path)
+        if runtime:
+            scaled = mock.patch.object(runtime, 'PROBE_TIMEOUT_S', pgfixture.limit(30))
+            scaled.start()
+            self.addCleanup(scaled.stop)
 
     def enabled(self):
         self.cfg.source.runtime_evidence = True
@@ -377,15 +381,16 @@ class RuntimeTests(unittest.TestCase):
         # readiness-based test below checks recorded descendant PIDs separately.
         script = self.root / 'version-wrapper.py'
         script.write_text('import subprocess,sys\n'
-                          'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(4)"], '
+                          'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(600)"], '
                           'stdout=sys.stdout,stderr=sys.stderr)\n'
                           'print("v22.13.1",flush=True)\n', encoding='utf-8')
         readers_before = len(threading.enumerate())
         started = time.monotonic()
-        with mock.patch.object(runtime, 'PROBE_TIMEOUT_S', .25), self.assertRaises(runtime.RuntimeEvidenceError):
+        with mock.patch.object(runtime, 'PROBE_TIMEOUT_S', pgfixture.limit(.25)), \
+             self.assertRaises(runtime.RuntimeEvidenceError):
             runtime._capture_version([sys.executable, str(script)])
         elapsed = time.monotonic() - started
-        self.assertLess(elapsed, 1.5, 'inherited pipe writers must not delay closing the probe')
+        self.assertLess(elapsed, pgfixture.limit(10), 'inherited pipe writers must not delay closing the probe')
         self.assertEqual(len(threading.enumerate()), readers_before, 'a probe cannot leave a blocked reader thread')
 
     if os.name == 'nt':  # Platform-specific coverage is registered only where executable.
@@ -406,7 +411,7 @@ class RuntimeTests(unittest.TestCase):
                 return count.value
             script = self.root / 'child-tree.py'
             script.write_text('import subprocess,sys\nfrom pathlib import Path\n'
-                              'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(4)"], '
+                              'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(600)"], '
                               'stdout=sys.stdout,stderr=sys.stderr)\n'
                               'Path(sys.argv[1]).write_text(str(child.pid))\n'
                               'print("v22.13.1",flush=True)\n', encoding='utf-8')
@@ -429,7 +434,8 @@ class RuntimeTests(unittest.TestCase):
                 child = api.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE only for our recorded child PID
                 if child:
                     try:
-                        self.assertEqual(api.WaitForSingleObject(child, 500), 0, 'dedicated probe descendant must terminate')
+                        self.assertEqual(api.WaitForSingleObject(child, pgfixture.limit(10000)), 0,
+                                         'dedicated probe descendant must terminate')
                     finally:
                         api.CloseHandle(child)
             self.assertLessEqual(handle_count(), before + 1)

@@ -443,7 +443,7 @@ class Patterns(unittest.TestCase):
         line = ("a" * 100000 + "@") * 20 + "://" + "b" * 100000 + "token=" + "c" * 600
         start = time.perf_counter()
         self.rules.line_hits(line)
-        self.assertLess(time.perf_counter() - start, 5.0)
+        self.assertLess(time.perf_counter() - start, pgfixture.limit(5.0))
 
     def test_files_of_this_change_are_clean(self):
         tests = ROOT / "tests"

@@ -352,7 +352,7 @@ class SetupRolesDatabaseTest(unittest.TestCase):
                    SXC_PG_DSN=pgfixture.dsn_for(self.CHECK, DATABASE))
         stage = argv[0]
         p = subprocess.run([sys.executable, "-X", "utf8", str(SXC), *argv, "--config", str(pgfixture.DEMO_CONFIG),
-                            "--out", out], env=env, capture_output=True, text=True, encoding="utf-8", timeout=900)
+                            "--out", out], env=env, capture_output=True, text=True, encoding="utf-8", timeout=pgfixture.limit(900))
         result = json.loads((Path(out) / stage / "result.json").read_text(encoding="utf-8"))
         return p.returncode, result
 

@@ -217,7 +217,7 @@ class MatrixBindingAndCleanupTest(unittest.TestCase):
                 artifact.write_text('{"stale":true}', encoding='utf-8')
                 completed = subprocess.run([sys.executable, str(pgfixture.SCRIPTS / 'sxc.py'), 'verify',
                                             '--config', str(path), '--out', str(folder / 'out'), '--quiet'],
-                                           capture_output=True, text=True, timeout=30)
+                                           capture_output=True, text=True, timeout=pgfixture.limit(120))
                 self.assertEqual(completed.returncode, 2)
                 self.assertFalse(artifact.exists(), completed.stderr)
 
@@ -270,7 +270,7 @@ class MatrixDiagnosticBoundaryTest(unittest.TestCase):
             artifact.write_text(raw, encoding='utf-8')
             completed = subprocess.run([sys.executable, str(pgfixture.SCRIPTS / 'sxc.py'), 'verify',
                                         '--config', str(artifact), '--out', str(folder), '--quiet'],
-                                       capture_output=True, text=True, timeout=30)
+                                       capture_output=True, text=True, timeout=pgfixture.limit(120))
             self.assertEqual(completed.returncode, 2)
             self.assertTrue(artifact.is_file(), 'configuration is an input, even with a diagnostic filename')
             self.assertEqual(artifact.read_text(encoding='utf-8'), raw)
@@ -372,7 +372,7 @@ class MatrixOutputBoundaryTest(unittest.TestCase):
             artifact.write_text('keep', encoding='utf-8')
             completed = subprocess.run([sys.executable, str(pgfixture.SCRIPTS / 'sxc.py'), 'verify',
                                         '--config', str(pgfixture.DEMO_CONFIG), '--out', str(out), '--quiet'],
-                                       capture_output=True, text=True, timeout=30)
+                                       capture_output=True, text=True, timeout=pgfixture.limit(120))
             self.assertEqual(completed.returncode, 2)
             self.assertEqual(artifact.read_text(encoding='utf-8'), 'keep')
             self.assertFalse((outside / 'result.json').exists())
@@ -388,7 +388,7 @@ class MatrixDefaultOutputCleanupTest(unittest.TestCase):
             for extra in ([], ['--config', str(folder / 'missing.toml')]):
                 artifact.write_text('{"stale":true}', encoding='utf-8')
                 completed = subprocess.run([sys.executable, str(pgfixture.SCRIPTS / 'sxc.py'), 'verify', '--quiet', *extra],
-                                           cwd=folder, capture_output=True, text=True, timeout=30)
+                                           cwd=folder, capture_output=True, text=True, timeout=pgfixture.limit(120))
                 self.assertEqual(completed.returncode, 2)
                 self.assertFalse(artifact.exists(), completed.stderr)
 

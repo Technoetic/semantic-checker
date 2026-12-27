@@ -1558,11 +1558,11 @@ class SnapshotTest(_RulesCase):
 
         def prepare_with_a_slow_gate(cfg, spec, plan, selected):
             prep = prepare(cfg, spec, plan, selected)
-            prep.gates = [dsql.Gate(g.gate, g.entity, g.columns, dsql.Statement(dsql.Sql("SELECT pg_sleep(5)")))
+            prep.gates = [dsql.Gate(g.gate, g.entity, g.columns, dsql.Statement(dsql.Sql(f"SELECT pg_sleep({pgfixture.limit(5)})")))
                           if g.gate == "height" else g for g in prep.gates]
             return prep
 
-        p = self.project("snap_gate_timeout", "sxc_snap", "sxc_out_snap", views="false", timeout_ms=1000)
+        p = self.project("snap_gate_timeout", "sxc_snap", "sxc_out_snap", views="false", timeout_ms=pgfixture.limit(1000))
         with mock.patch.object(sdr, "prepare", prepare_with_a_slow_gate):
             code, console, res = p.data_rules()
         self.assertEqual(code, 1, console)
@@ -1596,14 +1596,15 @@ class SnapshotTest(_RulesCase):
         self.assert_rules(res, {k: v for k, v in BASE.items() if k != "parent_unknown"}, BASE_DETAIL)
 
     def test_a_statement_timeout_is_an_error_with_its_hint(self):
-        p = self.project("snap_timeout", "sxc_snap", "sxc_out_snap", views="false", timeout_ms=1000)
-        res = self.replaced_rule("kit_without_bom", "SELECT pg_sleep(5)", p)
+        timeout = pgfixture.limit(1000)
+        p = self.project("snap_timeout", "sxc_snap", "sxc_out_snap", views="false", timeout_ms=timeout)
+        res = self.replaced_rule("kit_without_bom", f"SELECT pg_sleep({pgfixture.limit(5)})", p)
         checks = by_id(res)
         rule = checks["rule:kit_without_bom"]
         self.assertEqual((rule["status"], rule["detail"]["sqlstate"], rule["detail"]["timeout_ms"]),
-                         ("error", "57014", 1000))
+                         ("error", "57014", timeout))
         self.assert_rules(res, {k: v for k, v in BASE.items() if k != "kit_without_bom"}, BASE_DETAIL, lookups=False)
-        self.assertIn("raise source.statement_timeout_ms (now 1000) or narrow the run with --rule",
+        self.assertIn(f"raise source.statement_timeout_ms (now {timeout}) or narrow the run with --rule",
                       res["next_safe_action"])
 
 

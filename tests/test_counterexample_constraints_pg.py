@@ -120,7 +120,7 @@ class ConstraintPostgresTest(unittest.TestCase):
                                                   'references': {'table': 'part', 'columns': ['part_id']}}]})
         args = SimpleNamespace(reference_sql=str(EXAMPLES / 'nulls-reference.sql'),
                                candidate_sql=str(EXAMPLES / 'nulls-candidate.sql'), scenario='nulls', seed=7,
-                               max_examples=2, max_shrink_steps=300, statement_timeout_ms=1000,
+                               max_examples=2, max_shrink_steps=300, statement_timeout_ms=pgfixture.limit(1000),
                                dsn_env='SXC_PG_DSN', replay=None, constraints=str(profile.source))
         result = ce.run(None, args, self.out)
         self.assertEqual(result.status, 'fail')
@@ -139,7 +139,7 @@ class ConstraintPostgresTest(unittest.TestCase):
                     del trial[table][index]
                     if self.valid(trial, profile):
                         answer = ce.evaluate(connection, trial, Path(args.reference_sql).read_text(encoding='utf-8'),
-                                             Path(args.candidate_sql).read_text(encoding='utf-8'), 1000, profile=profile)
+                                             Path(args.candidate_sql).read_text(encoding='utf-8'), pgfixture.limit(1000), profile=profile)
                         self.assertTrue(answer['equal'])
         finally:
             connection.close()
@@ -152,7 +152,7 @@ class ConstraintPostgresTest(unittest.TestCase):
         profile = self.profile({'version': 1, 'tables': {'stock': {'not_null': ['qty']}}})
         args = SimpleNamespace(reference_sql=str(EXAMPLES / 'nulls-reference.sql'),
                                candidate_sql=str(EXAMPLES / 'nulls-candidate.sql'), scenario='nulls', seed=7,
-                               max_examples=2, max_shrink_steps=300, statement_timeout_ms=1000,
+                               max_examples=2, max_shrink_steps=300, statement_timeout_ms=pgfixture.limit(1000),
                                dsn_env='SXC_PG_DSN', replay=None, constraints=str(profile.source))
         with patch.object(ce, 'evaluate', side_effect=AssertionError('Invalid domain must not execute SQL')):
             result = ce.run(None, args, self.out)
@@ -172,7 +172,7 @@ class ConstraintPostgresTest(unittest.TestCase):
                 'SELECT pg_collation_for((SELECT location_id FROM stock LIMIT 1))::text AS n',
             ]:
                 with self.subTest(candidate=candidate):
-                    answer = ce.evaluate(connection, fixture, '''SELECT '"C"'::text AS n''', candidate, 1000,
+                    answer = ce.evaluate(connection, fixture, '''SELECT '"C"'::text AS n''', candidate, pgfixture.limit(1000),
                                          profile=profile)
                     self.assertTrue(answer['equal'])
         finally:

@@ -83,7 +83,7 @@ class ExpectPgTest(unittest.TestCase):
     def cli(self, stage, path, out, env, *extra, code=0):
         command = [sys.executable, str(pgfixture.SCRIPTS / "sxc.py"), stage, "--config", str(path),
                    "--out", str(out), "--quiet", *extra]
-        proc = subprocess.run(command, env=env, capture_output=True, timeout=180)
+        proc = subprocess.run(command, env=env, capture_output=True, timeout=pgfixture.limit(180))
         self.assertTrue((out / stage / "result.json").is_file(), (proc.stdout, proc.stderr))
         receipt = json.loads((out / stage / "result.json").read_text(encoding="utf-8"))
         self.assertEqual(proc.returncode, code, receipt["checks"])
