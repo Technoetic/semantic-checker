@@ -27,7 +27,7 @@ class RuntimePostgresTests(unittest.TestCase):
                 os.environ[key] = value
 
     def setUp(self):
-        scaled = mock.patch.object(runtime, 'PROBE_TIMEOUT_S', pgfixture.limit(30))
+        scaled = mock.patch.object(runtime, 'PROBE_TIMEOUT_S', pgfixture.limit(runtime.PROBE_TIMEOUT_S))
         scaled.start()
         self.addCleanup(scaled.stop)
 
