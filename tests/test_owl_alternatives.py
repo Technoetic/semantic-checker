@@ -11,7 +11,7 @@ import pgfixture  # sets the local scripts import path
 import sxc
 from semantic_crosscheck import owl, owl_explain, stage_reason
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
-from test_owl_explain import HAVE_OWL, JAVA, SECRET, cfg_graph, options
+from test_owl_explain import HAVE_OWL, JAVA, SECRET, cfg_graph, options, patient
 
 
 class AlternativeExplainTest(unittest.TestCase):
@@ -274,7 +274,7 @@ class RealHermitAlternativeTest(unittest.TestCase):
         graph = owl.Graph({f"{SECRET}-1": {"raw"}, f"{SECRET}-2": {"raw"}, "leaf": set()},
                           [(f"{SECRET}-1", "leaf"), (f"{SECRET}-2", "leaf")])
         self.assertFalse(owl.reason(cfg, graph, JAVA).consistent)
-        got = owl_explain.explain(cfg, graph, JAVA, max_explanations=3, max_checks=512, timeout_ms=300000)
+        got = owl_explain.explain(cfg, graph, JAVA, max_explanations=3, max_checks=512, timeout_ms=patient(self))
         self.assertEqual((got["status"], got["uniqueness"], got["enumeration_status"]),
                          ("pass", "not_unique", "complete"), got)
         self.assertEqual(got["explanations_found"], 2)
