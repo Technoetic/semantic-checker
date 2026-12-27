@@ -4,8 +4,11 @@
           root with a closed set of exclusion buckets (tests/examples fixtures
           and generated outputs are excluded by default) and reports name
           collisions and fixture-only reference scope for the authored gold
-          SQL and DDL. Only logical labels, sizes, SHA-256 digests and bucket
-          counts are recorded; no absolute or relative path string is written.
+          SQL and DDL. The name of the configuration file does not count: a
+          second crosscheck.toml in a folder of tests is ordinary. Only logical
+          labels, sizes, SHA-256 digests and bucket counts are written to a
+          file; the console alone names the files that collide, by their path
+          below --root.
   impact  ``sxc.py impact --config OLD.toml --config-new NEW.toml --out DIR``
           (and ``report --blast-radius OLD.toml``) diffs two configurations by
           closed path address and maps every changed entry to the check id
@@ -27,7 +30,7 @@ import stat
 import time
 from pathlib import Path
 
-from . import naming, node_keys, shapes
+from . import console, naming, node_keys, shapes
 from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 CENSUS_BUCKETS = (
@@ -137,6 +140,33 @@ def _authored_artifacts(cfg) -> list[tuple[str, Path]]:
     return out
 
 
+def _authored_names(cfg, ddl_relations) -> dict:
+    """Name in small letters -> where the project has it. The configuration is not in the list: it is named on the command
+    line, and a copy of it in a folder of tests is ordinary."""
+    names = {}
+    for label, path in _authored_artifacts(cfg):
+        kind, _, gold_id = label.partition(":")
+        if kind == "gold":
+            names.setdefault(_stem(path.name).lower(), next(g.sql for g in cfg.gold if g.id == gold_id))
+            names.setdefault(gold_id.lower(), "gold id")
+        elif kind != "config":
+            names.setdefault(_stem(path.name).lower(), "[data_rules] file" if kind == "data_rules" else "DDL of [verify.gold_lineage]")
+    for relation in ddl_relations:
+        names.setdefault(relation, "table in the DDL of [verify.gold_lineage]")
+    return names
+
+
+def _collision_notes(res: Result, collisions, authored_names, fixture_names) -> None:
+    """The files behind the names, for the console only: a result file holds no path."""
+    shown = 5
+    lines = [f"NOTE  {name} ({authored_names[name]}): {console.listed(sorted(fixture_names[name]), 3)}" for name in collisions[:shown]]
+    if len(collisions) > shown:
+        lines.append(f"NOTE  {len(collisions) - shown} more name(s) in the list `collisions` of the result file")
+    setattr(res, "_note_lines", ["".join(c if c.isprintable() else "?" for c in line) for line in lines])
+    res.next_safe_action = ("rename the gold query or the other file, so that a search by name cannot take the test or generated "
+                            "file for the gold query, then rerun `sxc.py census`")
+
+
 def _stem(name: str) -> str:
     for suffix in (".sql", ".toml", ".json", ".yaml", ".yml", ".md", ".txt"):
         if name.lower().endswith(suffix):
@@ -171,37 +201,32 @@ def run_census(cfg, args, out) -> Result:
         raise StageError("census: --root must be a plain directory", EXIT_CONFIG)
     exclude = list((cfg.census or {}).get("exclude", []))
     include_fixtures = bool(getattr(args, "include_fixtures", False))
-    authored = _authored_artifacts(cfg)
     authored_paths = set()
-    authored_names = set()
-    authored_labels = {}
-    for label, path in authored:
+    for _label, path in _authored_artifacts(cfg):
         try:
             authored_paths.add(path.resolve())
         except OSError:
             pass
-        authored_names.add(_stem(path.name))
-        if label.startswith("gold:"):
-            authored_names.add(label.split(":", 1)[1])
-        authored_labels[label] = path
     ddl_text = ""
     lineage = getattr(cfg.verify, "gold_lineage", None)
     if isinstance(lineage, dict) and lineage.get("ddl"):
         ddl_text = _read_small(cfg.base_dir() / lineage["ddl"])
     ddl_relations = {m.group(1).lower() for m in _SQL_RELATION.finditer(ddl_text)}
-    authored_names |= ddl_relations
+    authored_names = _authored_names(cfg, ddl_relations)
     counts = {b: 0 for b in CENSUS_BUCKETS}
     files = []
-    fixture_names = set()
+    fixture_names = {}                          # name -> the files below --root that have it
     fixture_relations = set()
     total_bytes = 0
     examined = 0
     seen_labels = {}
+    complete = True
     for current, dirs, names in os.walk(root, topdown=True, followlinks=False):
         cur = Path(current)
         dirs[:] = sorted(d for d in dirs if not _is_link(cur / d))
         for name in sorted(names):
             if examined >= CENSUS_MAX_FILES:
+                complete = False
                 break
             examined += 1
             path = cur / name
@@ -227,7 +252,7 @@ def run_census(cfg, args, out) -> Result:
             stem = _stem(name).lower()
             if bucket in ("fixture_default", "generated") or (
                     not include_fixtures and any(p in ("tests", "examples", "fixtures") for p in rel_parts[:-1])):
-                fixture_names.add(stem)
+                fixture_names.setdefault(stem, []).append("/".join(rel_parts))
                 if name.lower().endswith(".sql"):
                     fixture_relations |= {m.group(1).lower() for m in _SQL_RELATION.finditer(_read_small(path))}
             if bucket in ("authored", "scanned", "fixture_default") and bucket != "fixture_default" or \
@@ -242,9 +267,9 @@ def run_census(cfg, args, out) -> Result:
                 seen_labels[key] = seen_labels.get(key, 0) + 1
                 label = base if seen_labels[key] == 1 else f"{base}#{seen_labels[key]}"
                 files.append({"label": label, "bucket": bucket, "size": size, "sha256": digest})
-        if examined >= CENSUS_MAX_FILES:
+        if not complete:
             break
-    collisions = sorted(authored_names & fixture_names)
+    collisions = sorted(authored_names.keys() & fixture_names.keys())
     res.add("census:scan", "pass", "", file_count=len(files), total_bytes=total_bytes, examined=examined,
             bucket_counts=counts, fixture_names=len(fixture_names), include_fixtures=include_fixtures)
     res.add("census:name_collision", "fail" if collisions else "pass", "", collisions=collisions,
@@ -252,8 +277,15 @@ def run_census(cfg, args, out) -> Result:
     if collisions:
         res.not_proven.append(f"census:name_collision: {len(collisions)} authored name(s) collide with test fixture or "
                               "generated names; excluded files must not be auto-selected for name resolution")
+        _collision_notes(res, collisions, authored_names, fixture_names)
+    else:
+        res.not_proven.append("census: a pass says only that no gold query shares its name with a file in a test, example or "
+                              "generated folder. It reads no data and does not check what a query returns")
+    if not complete:
+        res.not_proven.append(f"census: the scan ended after {CENSUS_MAX_FILES} files, so the names of the others were not "
+                              "compared. Name a smaller folder with --root")
     entity_relations = {e.table.split(".", 1)[1] for e in cfg.entities.values()}
-    known_relations = entity_relations | ddl_relations | authored_names
+    known_relations = entity_relations | ddl_relations | authored_names.keys()
     generated_relations = set()
     for h in cfg.hierarchies:
         generated_relations.add(f"{h}_closure")

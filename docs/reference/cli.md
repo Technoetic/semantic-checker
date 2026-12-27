@@ -47,7 +47,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `decisions` | ASTRA `[decisions.<id>]` 옵션·배제 이유와 선택 검증(진단) | `--decisions-md FILE` | `decisions/result.json`, 선택한 사람용 결정 로그 |
 | `claims` | ASTRA `[[prior_insights]]`/`[[findings]]` 원문 구절·산출물 해시 검증(오프라인) | `--artifacts LABEL=PATH`, `--lock FILE`, `--write-lock FILE` | `claims/result.json` |
 | `universes` | ASTRA `[universes]` 파생 선택 해석과 stale 유니버스 검사 | `--out-root DIR` | `universes/result.json` |
-| `census` | SpannerCG 스캔 경계: 제외 버킷·이름 충돌·참조 범위(진단) | `--root DIR`, `--include-fixtures` | `census/result.json`, `census/census.json` |
+| `census` | SpannerCG 스캔 경계: gold 쿼리와 이름이 같은 테스트·생성 파일이 있는지, gold SQL이 테스트 파일에만 정의된 테이블을 읽는지(진단) | `--root DIR`, `--include-fixtures` | `census/result.json`, `census/census.json` |
 | `impact` | 설정 파일을 바꾸면 `report`가 어느 단계의 결과를 더는 인정하지 않는지와, 바뀐 항목에 걸리는 검사 ID·gold ID | `--config-new FILE` | `impact/result.json`, `impact/blast_radius.json` |
 | `error-report` | FlashProve 수치 오차 보고: `L∞` 최악 오차 대 자기 기준선(self-drift) | `--spec FILE`(쌍마다 고유한 `key`가 필요, [예시](../../examples/error-report/errors.json)); `--config` 불가 | `error_report/result.json` |
 | `guardrail` | FlashProve 가드레일 사전 커밋·실행 영수증 | `commit`·`receipt`(`--receipt FILE`, `--commit FILE`, `--only LIST`, `--gold ID`, `--operators LIST`, `--challenge FILE`) | `guardrail/result.json`, `guardrail/receipt.json` |

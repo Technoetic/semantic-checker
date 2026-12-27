@@ -293,5 +293,76 @@ class ImpactTest(DemoCase):
                 self.assertEqual({c for c in got["concrete_check_ids"] if c.endswith(rule)}, wanted)
 
 
+class CensusTest(DemoCase):
+    """`census` fails for a gold query that shares its name with a test file, and says where that file is."""
+
+    def census(self):
+        """(exit code, console text, detail of the check on names)."""
+        code, text = self.stage("census", "--root", self.project)
+        check = self.result("census")["by_id"]["census:name_collision"]
+        self.assertEqual(check["status"], "fail" if code else "pass", text)
+        return code, text, check["detail"]
+
+    def test_a_second_configuration_in_a_folder_of_tests_is_ordinary(self):
+        text = self.cfg_path.read_text(encoding="utf-8")
+        for name in ("tests/crosscheck.toml", "examples/CROSSCHECK.toml", "tests/data/crosscheck.json", "build/crosscheck.toml"):
+            self.file(name, text)
+        code, text, detail = self.census()
+        self.assertEqual((code, detail["collisions"], detail["collision_count"]), (0, [], 0), text)
+        self.assertIn("NOT PROVEN  census: a pass says only that no gold query shares its name with a file in a test, example "
+                      "or generated folder", text)
+
+    def test_a_gold_file_with_the_name_of_a_test_file_fails_and_both_are_printed(self):
+        self.file("tests/data/q01_explosion.sql", "SELECT 1\n")
+        self.file("examples/Q01_Explosion.SQL", "SELECT 1\n")
+        code, text, detail = self.census()
+        self.assertEqual((code, detail["collisions"]), (1, ["q01_explosion"]))
+        self.assertIn("NOTE  q01_explosion (gold/q01_explosion.sql): examples/Q01_Explosion.SQL, tests/data/q01_explosion.sql", text)
+        self.assertIn("next: rename", text)
+        # the result file keeps names only, so it can be passed on without the folders of the project
+        self.assertNotIn("tests/", (self.out / "census" / "result.json").read_text(encoding="utf-8"))
+        self.assertNotIn(str(self.project), text.replace(str(self.out), ""))
+
+    def test_every_kind_of_name_that_counts(self):
+        cases = {
+            "the id of a gold query": ('id = "q03_stock"', 'id = "stock_level"', "tests/stock_level.json",
+                                       "stock_level (gold id): tests/stock_level.json"),
+            "a gold id like the configuration": ('id = "q03_stock"', 'id = "crosscheck"', "tests/crosscheck.toml",
+                                                 "crosscheck (gold id): tests/crosscheck.toml"),
+            "a generated folder": ("seed = 7", "seed = 8", "dist/q03_stock.sql", "q03_stock (gold/q03_stock.sql): dist/q03_stock.sql"),
+            "capital letters in the name of the gold file": (
+                'sql = "gold/q03_stock.sql"', 'sql = "gold/On_Hand.sql"', "tests/on_hand.sql", "on_hand (gold/On_Hand.sql): tests/on_hand.sql"),
+        }
+        for name, (old, new, path, line) in cases.items():
+            with self.subTest(case=name):
+                self.fresh(name.replace(" ", "-"))
+                shutil.copy(self.project / "gold/q03_stock.sql", self.project / "gold/On_Hand.sql")
+                self.edit((old, new))
+                self.assertEqual(self.census()[0], 0)
+                self.file(path, "x\n")
+                code, text, _detail = self.census()
+                self.assertEqual(code, 1)
+                self.assertIn(f"NOTE  {line}", text)
+
+    def test_a_long_list_is_cut(self):
+        gold = self.cfg.gold
+        self.edit(('id = "q04_depth_histogram"', 'id = "depths"'))          # its file still has the old name: six names
+        for name in [g.id for g in gold] + ["depths"]:
+            for number in range(5):
+                self.file(f"tests/{number}/{name}.sql", "SELECT 1\n")
+        code, text, detail = self.census()
+        self.assertEqual((code, detail["collision_count"]), (1, 6))
+        lines = [line for line in text.splitlines() if "NOTE  " in line]
+        self.assertEqual(len(lines), 6, text)
+        self.assertTrue(lines[0].endswith("depths (gold id): tests/0/depths.sql, tests/1/depths.sql, tests/2/depths.sql, +2 more"), lines[0])
+        self.assertIn("NOTE  1 more name(s) in the list `collisions` of the result file", lines[-1])
+
+    def test_a_scan_that_stops_early_says_so(self):
+        with mock.patch.object(spanner_cg, "CENSUS_MAX_FILES", 3):
+            _code, text, _detail = self.census()
+        self.assertIn("NOT PROVEN  census: the scan ended after 3 files", text)
+        self.assertNotIn("the scan ended", self.census()[1])
+
+
 if __name__ == "__main__":
     unittest.main()
