@@ -159,7 +159,7 @@ class MeasureOraclePostgresTest(unittest.TestCase):
         def exclusive_lock():
             conn = db.connect('SXC_PG_OWNER_DSN')
             try:
-                with db.write_tx(conn, 1000):
+                with db.write_tx(conn, pgfixture.limit(1000)):
                     conn.run('LOCK sxc_demo.oracle_orders IN ACCESS EXCLUSIVE MODE NOWAIT')
             finally:
                 conn.close()

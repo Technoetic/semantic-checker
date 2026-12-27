@@ -12,15 +12,20 @@ that it still catches what it should.
   `pglast`, or `requirements/reason.txt` for `owlready2`, `pySHACL` and `rdflib`) skip when those packages are
   missing unless `SXC_TEST_FULLSTACK=1` is set. The CI unit job installs `core.txt`, `witness.txt` and
   `sql-structure.txt`.
-- Integration tests need a throw-away PostgreSQL 17 server and a superuser DSN in `SXC_TEST_ADMIN_DSN`
-  (they create and drop databases and the roles `xc_owner` and `xc_check`). OWL tests need Java 11 or later
-  (`SXC_JAVA` or `java` on `PATH`); Cube tests need an adapter installed with `sxc.py cube-install`
+- Integration tests need a throw-away PostgreSQL 17 server and a superuser DSN in `SXC_TEST_ADMIN_DSN`.
+  They create and drop databases and roles whose names end in a token of the test run, so two runs can use one
+  server at the same time. A run that is killed leaves names that end in `_r` and six hexadecimal digits.
+  OWL tests need Java 11 or later (`SXC_JAVA` or `java` on `PATH`); Cube tests need an adapter installed with
+  `sxc.py cube-install`
   (`SXC_CUBE_HOME` when it is not in the default location). The actual Jena SHACL tests need an Apache Jena
   distribution in `SXC_JENA_HOME` and a Java 21 runtime in `SXC_JAVA`; the pinned W3C suite test also needs
   `SXC_W3C_SHACL_SUITE` (see `docs/shacl-corpus.md`). The full integration suite also needs
   `SXC_TEST_ROBOT_JAR` set to the verified ROBOT 1.9.11 JAR used in the workflow. Set that variable and
   run `python -m unittest discover -s tests -p test_robot_cli.py` with the reason dependencies to exercise
   the diff, profile and SPARQL adapters separately.
+- Set `SXC_TEST_TIME_SCALE` to a number from 1 to 10 (default 1) on a slow or busy machine: it multiplies the time
+  limits of the tests. Tests that need a symbolic link are skipped where the account may not create one, which is
+  usual on Windows without Developer Mode.
 
 ## Rules for changes
 
@@ -31,6 +36,31 @@ that it still catches what it should.
 - Keep `docs/design.md`, `README.md`, `SKILL.md`, `commands/` and `references/` in step with the code;
   `tests/test_packaging.py` and the docs tests check part of that.
 - Use synthetic data only (the demo vocabulary: part, bom_line, sales_order, stock).
+- Helpers of `tests/pgfixture.py` keep tests independent of the machine and of other runs: take a time limit from
+  `pgfixture.limit(seconds)`, create a symbolic link with `pgfixture.symlink(target, link)`, and take the names of
+  databases and roles from the fixture (`fx.name`, `fx.owner`, `fx.check`) or from `pgfixture.run_name(name)`.
+
+## Dependency updates
+
+- Python: change the version in `requirements/<name>.txt` and in the table of `THIRD_PARTY.md`, then run
+  `python tools/lock_requirements.py update`. It needs uv in the version that the tool names and rewrites the lock
+  files `requirements/<name>.lock.txt`, from which CI installs with `pip install --require-hashes`.
+- npm: run `npm update <package> --package-lock-only --ignore-scripts` in the adapter folder, then
+  `python tools/check_npm_advisories.py`. It compares the advisories known for both lock files with the reviewed
+  list `tools/npm-advisories.json`: write a reason for a new one and delete an entry that no longer applies. A
+  changed Cube lock file makes an installed adapter outdated, so run `sxc.py cube-install` before the Cube tests.
+- PostgreSQL image: the integration job names `postgres:17` with a digest, so a new minor version arrives only with
+  a commit. Take the digest under the heading `postgres:17` of `repos/postgres/remote/17.md` in the GitHub repository
+  docker-library/repo-info and write the version and the date of the list into the comment above it.
+- `antigravity/` holds a copy of these files, and a required check compares both sides. Run
+  `python tools/build_antigravity_package.py build` after every change and commit the result with it.
+- Dependabot opens security pull requests only. `.github/dependabot.yml` names each folder together with its copy,
+  so that one pull request changes both. When a pull request changed one side only, repair it on its own branch:
+  `gh pr checkout <number>`, `python tools/build_antigravity_package.py build`, commit and push.
+
+The Dependabot part was tested in a local clone on 2026-12-27, not on GitHub. The same npm update in both folders
+passed the package comparison and the leak scan. An update of the root folder alone failed the comparison and passed
+after the build command. Whether GitHub opens such a pull request has to be seen at the next security update.
 
 ## Before you push
 

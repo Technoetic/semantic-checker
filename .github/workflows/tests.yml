@@ -27,8 +27,13 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ matrix.python }}
+      # The lock files name every package with its SHA-256 (tools/lock_requirements.py); pip installs nothing else.
       - name: Install core requirements
-        run: python -m pip install --disable-pip-version-check -r requirements/core.txt -r requirements/witness.txt -r requirements/sql-structure.txt
+        run: python -m pip install --disable-pip-version-check --require-hashes -r requirements/core.lock.txt -r requirements/witness.lock.txt -r requirements/sql-structure.lock.txt
+      # Only the integration job installs the reason packages; here pip downloads them and compares every file.
+      - name: Reason requirements match their hashes on this platform
+        shell: bash
+        run: python -m pip download --disable-pip-version-check --require-hashes -r requirements/reason.lock.txt --quiet --dest "$RUNNER_TEMP/reason"
       - name: Command line starts
         run: python skills/semantic-crosscheck/scripts/sxc.py --version
       # Core and optional witness requirements are installed here: database tests skip without SXC_TEST_ADMIN_DSN, and
@@ -46,7 +51,9 @@ jobs:
     timeout-minutes: 60
     services:
       postgres:
-        image: postgres:17
+        # PostgreSQL 17.12. Digest of the multi-platform image, listed on 2026-12-22 in docker-library/repo-info,
+        # repos/postgres/remote/17.md. CONTRIBUTING.md ("Dependency updates") says how to renew it.
+        image: postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
         env:
           # Throw-away password for a container that exists only for this job. It is an expression so
           # that no literal credential is committed (tools/leak_scan.py rejects literal passwords).
@@ -93,7 +100,7 @@ jobs:
           echo "SXC_JAVA=$JAVA_HOME/bin/java" >> "$GITHUB_ENV"
           echo "SXC_CUBE_HOME=$RUNNER_TEMP/sxc-cube" >> "$GITHUB_ENV"
       - name: Install reason requirements
-        run: python -m pip install --disable-pip-version-check -r requirements/reason.txt -r requirements/witness.txt -r requirements/sql-structure.txt
+        run: python -m pip install --disable-pip-version-check --require-hashes -r requirements/reason.lock.txt -r requirements/witness.lock.txt -r requirements/sql-structure.lock.txt
       - name: Verify the ROBOT CLI for the real ontology diff test
         shell: bash
         run: |
@@ -103,6 +110,7 @@ jobs:
           echo "53cd275c8e4c0dad1fc2c1c34174876795cd7d6b6926e1444adcbb0cb3c7ab26  $jar" | sha256sum -c -
           echo "SXC_TEST_ROBOT_JAR=$jar" >> "$GITHUB_ENV"
       - name: Install the verified Apache Jena distribution
+        working-directory: skills/semantic-crosscheck/scripts
         run: |
           python - <<'EOF'
           import hashlib
@@ -112,30 +120,30 @@ jobs:
           import urllib.request
           import zipfile
 
-          url = "https://archive.apache.org/dist/jena/binaries/apache-jena-6.3.0.zip"
-          # Published Apache SHA-512, independently verified before pinning.
-          expected = ("05b2bef8bbb89db277ab3132973314fdfe473e1c454637b6e712f7412f4f1e4a6e2a"
-                      "261769affb030d521326d4e8459b416df680beb229f0358fc1d9b78a2cbc")
+          from semantic_crosscheck.tool_versions import JENA_ARCHIVE_SHA512, JENA_VERSION
+
+          url = f"https://archive.apache.org/dist/jena/binaries/apache-jena-{JENA_VERSION}.zip"
           with urllib.request.urlopen(url, timeout=60) as response:
               archive = response.read(64 * 1024 * 1024 + 1)
           # Not assert: python -O would strip the checks and extract an unverified archive.
           if len(archive) > 64 * 1024 * 1024:
               raise SystemExit("Jena archive exceeds the download limit")
-          if hashlib.sha512(archive).hexdigest() != expected:
+          if hashlib.sha512(archive).hexdigest() != JENA_ARCHIVE_SHA512:
               raise SystemExit("Jena archive checksum mismatch")
           destination = Path(os.environ["RUNNER_TEMP"]) / "sxc-jena"
           destination.mkdir()
           with zipfile.ZipFile(io.BytesIO(archive)) as package:
               package.extractall(destination)
-          home = destination / "apache-jena-6.3.0"
-          if not (home / "lib" / "jena-shacl-6.3.0.jar").is_file():
+          home = destination / f"apache-jena-{JENA_VERSION}"
+          if not (home / "lib" / f"jena-shacl-{JENA_VERSION}.jar").is_file():
               raise SystemExit("Jena SHACL is missing")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as environment:
               environment.write(f"SXC_JENA_HOME={home}\n")
-          print("Apache Jena 6.3.0: archive checksum verified")
+          print(f"Apache Jena {JENA_VERSION}: archive checksum verified")
           EOF
       # Test-time only: the W3C Software and Document License suite is read in place, never committed.
       - name: Fetch the pinned W3C SHACL test suite
+        working-directory: skills/semantic-crosscheck/scripts
         run: |
           python - <<'EOF'
           import hashlib
@@ -145,18 +153,15 @@ jobs:
           import tarfile
           import urllib.request
 
-          commit = "41980211ea54266a7d882ecd82844e99ba3d8bc4"
-          url = f"https://codeload.github.com/w3c/data-shapes/legacy.tar.gz/{commit}"
-          # SHA-256 of this commit's GitHub source tarball, verified before pinning. Should GitHub ever
-          # regenerate the bytes, this fails closed; shacl-corpus separately checks the extracted content.
-          # To re-pin: download the archive, check that load_w3c_suite on its extract still gives
-          # shacl_corpus.W3C_SUITE_SHA256, and only then replace this archive checksum.
-          expected = "55ba256c252e411606dad98da38717a2d8e64fe6e9d0e7302fe76c8b821670b8"
+          from semantic_crosscheck.tool_versions import W3C_ARCHIVE_SHA256, W3C_COMMIT
+
+          # shacl-corpus separately checks the extracted content. How to pin again: tool_versions.py.
+          url = f"https://codeload.github.com/w3c/data-shapes/legacy.tar.gz/{W3C_COMMIT}"
           with urllib.request.urlopen(url, timeout=60) as response:
               archive = response.read(32 * 1024 * 1024 + 1)
           if len(archive) > 32 * 1024 * 1024:
               raise SystemExit("W3C suite archive exceeds the download limit")
-          if hashlib.sha256(archive).hexdigest() != expected:
+          if hashlib.sha256(archive).hexdigest() != W3C_ARCHIVE_SHA256:
               raise SystemExit("W3C suite archive checksum mismatch")
           destination = Path(os.environ["RUNNER_TEMP"]) / "sxc-w3c-data-shapes"
           destination.mkdir()
@@ -228,7 +233,7 @@ jobs:
           import subprocess
 
           import pgfixture
-          from semantic_crosscheck import cube_run, db, shacl_corpus
+          from semantic_crosscheck import cube_run, db, shacl_corpus, tool_versions
 
           os.environ["SXC_CI_PROBE_DSN"] = os.environ["SXC_TEST_ADMIN_DSN"]
           conn = db.connect("SXC_CI_PROBE_DSN")
@@ -245,7 +250,7 @@ jobs:
           version = subprocess.run([os.environ["SXC_JAVA"], "-cp", str(jena / "lib" / "*"),
                                     "shacl.shacl", "version"], check=True, capture_output=True,
                                    text=True, timeout=30)
-          if "Apache Jena SHACL version 6.3.0" not in version.stdout + version.stderr:
+          if f"Apache Jena SHACL version {tool_versions.JENA_VERSION}" not in version.stdout + version.stderr:
               raise SystemExit("Jena cannot execute")
           suite = shacl_corpus.load_w3c_suite(os.environ["SXC_W3C_SHACL_SUITE"])
           if suite.sha256 != shacl_corpus.W3C_SUITE_SHA256:
@@ -391,11 +396,12 @@ jobs:
       # CI-only static, supply-chain and hygiene tools plus existing core requirements for type resolution;
       # never added to runtime requirements/*.txt.
       - name: Install pinned CI static tools
-        run: >-
-          python -m pip install --disable-pip-version-check -r requirements/core.txt
-          ruff==0.17.6 ty==0.0.107 sqruff==0.44.0
-          zizmor==1.32.0 pip-audit==2.10.1 cyclonedx-bom==9.0.0
-          complexipy==9.0.0 vulture==2.16 deptry==0.25.1
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes -r requirements/core.lock.txt
+          python -m pip install --disable-pip-version-check \
+            ruff==0.17.6 ty==0.0.107 sqruff==0.44.0 \
+            zizmor==1.32.0 pip-audit==2.10.1 cyclonedx-bom==9.0.0 \
+            complexipy==9.0.0 vulture==2.16 deptry==0.25.1
       - name: Ruff correctness checks
         run: |
           ruff check --isolated --select E9,F skills/semantic-crosscheck/scripts tools
@@ -409,8 +415,11 @@ jobs:
             tools/check_bom.py \
             tools/check_unicode.py \
             tools/check_doc_parity.py \
+            tools/check_npm_advisories.py \
+            tools/lock_requirements.py \
             tools/build_antigravity_package.py \
             tools/build_release_zip.py \
+            tools/release_notes.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/_shacl_repair_worker.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/bom_exhaustive.py \
@@ -467,9 +476,12 @@ jobs:
         run: zizmor --offline .github/workflows/tests.yml .github/workflows/prepare-release.yml .github/workflows/publish-release.yml
       - name: Python requirements vulnerability audit (pip-audit)
         run: >-
-          python -m pip_audit --no-deps --disable-pip --progress-spinner off
-          -r requirements/core.txt -r requirements/reason.txt
-          -r requirements/witness.txt -r requirements/sql-structure.txt
+          python -m pip_audit --require-hashes --disable-pip --progress-spinner off
+          -r requirements/core.lock.txt -r requirements/reason.lock.txt
+          -r requirements/witness.lock.txt -r requirements/sql-structure.lock.txt
+      # Both npm adapters: a new advisory, or an entry that npm no longer reports, fails here.
+      - name: npm lock file advisories match the reviewed list
+        run: python tools/check_npm_advisories.py
       - name: CycloneDX SBOM generation check (Python requirements and Cube adapter)
         run: |
           python - <<'EOF'
@@ -478,10 +490,10 @@ jobs:
           from pathlib import Path
 
           for req in (
-              "requirements/core.txt",
-              "requirements/reason.txt",
-              "requirements/witness.txt",
-              "requirements/sql-structure.txt",
+              "requirements/core.lock.txt",
+              "requirements/reason.lock.txt",
+              "requirements/witness.lock.txt",
+              "requirements/sql-structure.lock.txt",
           ):
               out = subprocess.check_output(
                   ["cyclonedx-py", "requirements", req, "--output-format", "JSON", "--output-reproducible"],

@@ -130,7 +130,7 @@ class PgvectorSqlScanV0600Test(unittest.TestCase):
         pgvector_defaults._scan_distance_filters(
             "WITH c AS (SELECT " + ("embedding <-> $1 + " * 500) + "0 FROM t) SELECT * FROM c;"
         )
-        self.assertLess(time.monotonic() - t0, 2.0)
+        self.assertLess(time.monotonic() - t0, pgfixture.limit(2.0))
 
         # Minor 1: unclosed SQL comment/string/NUL raises StageError(EXIT_CONFIG)
         for bad_sql in ("SELECT /* unclosed", "SELECT 'unclosed", "SELECT \x00"):

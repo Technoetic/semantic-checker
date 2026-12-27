@@ -165,7 +165,7 @@ class SourceTests(unittest.TestCase):
             mod.preflight(cfg, self.out)
         self.source.unlink()
         original.rename(self.source)
-        self.out.symlink_to(self.root, target_is_directory=True)
+        pgfixture.symlink(self.root, self.out, target_is_directory=True)
         with self.assertRaises(StageError):
             mod.preflight(cfg, self.out)
 

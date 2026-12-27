@@ -1,6 +1,7 @@
 """v0.61.0 tests: SpannerCG contracts (census scan boundary and blast-radius impact).
 
-Pure Python, zero database/network/tool, never skipped.
+Pure Python, zero database/network/tool. Only the part with a symbolic link is skipped where links cannot be
+created.
 """
 
 from __future__ import annotations
@@ -54,7 +55,6 @@ class CensusV0610Test(unittest.TestCase):
             (repo / "node_modules" / "pkg").mkdir(parents=True)
             (repo / "node_modules" / "pkg" / "index.js").write_text("module.exports = 1;\n", encoding="utf-8")
             (repo / "big.sql").write_text("x" * (spanner_cg.CENSUS_FILE_LIMIT + 1), encoding="utf-8")
-            (repo / "link.sql").symlink_to(repo / "gold" / "q01_explosion.sql")
             (repo / "notes.md").write_text("hello\n", encoding="utf-8")
             cfg_path = repo / "crosscheck.toml"
             _append(cfg_path, '\n[census]\nexclude = ["*.md"]\n')
@@ -66,7 +66,7 @@ class CensusV0610Test(unittest.TestCase):
             self.assertEqual(scan["bucket_counts"]["cache"], 1)
             self.assertEqual(scan["bucket_counts"]["generated"], 1)
             self.assertEqual(scan["bucket_counts"]["over_limit"], 1)
-            self.assertEqual(scan["bucket_counts"]["symlink_blocked"], 1)
+            self.assertEqual(scan["bucket_counts"]["symlink_blocked"], 0)
             self.assertEqual(scan["bucket_counts"]["config_exclude"], 1)
             self.assertEqual(scan["bucket_counts"]["fixture_default"], 1)
             self.assertEqual(scan["bucket_counts"]["authored"], 6)
@@ -82,6 +82,11 @@ class CensusV0610Test(unittest.TestCase):
             self.assertIn("q01_explosion.sql", labels)
             self.assertNotIn(str(repo), json.dumps(census))
             self.assertNotIn("/", "".join(labels))
+            # Last: where links cannot be created, only this part is skipped.
+            pgfixture.symlink(repo / "gold" / "q01_explosion.sql", repo / "link.sql")
+            res = spanner_cg.run_census(cfg, SimpleNamespace(root=str(repo), include_fixtures=False), out)
+            linked = next(c for c in res.checks if c.id == "census:scan").detail["bucket_counts"]
+            self.assertEqual(linked, {**scan["bucket_counts"], "symlink_blocked": 1})
 
     def test_include_fixtures_and_reference_scope(self):
         with tempfile.TemporaryDirectory() as tmp:

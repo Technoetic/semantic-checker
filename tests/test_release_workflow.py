@@ -1,7 +1,9 @@
 """Offline negative controls for repository-scoped release workflow evidence."""
 import argparse
 import copy
+import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -14,6 +16,9 @@ from unittest.mock import patch, Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import release_workflow as flow
 from tools import verify_release_bundle as bundle
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_release_bundle import rewrite
 
 COMMIT = "a" * 40
 PR_COMMIT = "b" * 40
@@ -258,6 +263,25 @@ class EvidenceTest(unittest.TestCase):
                 self.assertTrue(raw.endswith(b"\n"))
                 self.assertNotIn(b"\r", raw)
             self.assertEqual(bundle.verify(folder, TAG, repo)["commit"], commit)
+            # The recorded size is the one of the published ZIP, also where this Python compresses differently.
+            files = [folder / name for name in ("semantic-crosscheck-1.2.3.zip", "verification.json", "SHA256SUMS")]
+            saved = [path.read_bytes() for path in files]
+            rewrite(files[0], level=0)
+            published, rebuilt = files[0].stat().st_size, len(saved[0])
+            self.assertNotEqual(published, rebuilt)
+            doc = json.loads(saved[1])
+            for recorded in (published, rebuilt):
+                doc["archive"].update(sha256=hashlib.sha256(files[0].read_bytes()).hexdigest(), bytes=recorded)
+                files[1].write_bytes(json.dumps(doc).encode())
+                files[2].write_bytes("".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+                                             for path in files[:2]).encode())
+                if recorded == published:
+                    self.assertEqual(bundle.verify(folder, TAG, repo)["archive"], bundle.RECOMPRESSED)
+                else:
+                    with self.assertRaisesRegex(ValueError, "archive metadata"):
+                        bundle.verify(folder, TAG, repo)
+            for path, data in zip(files, saved):
+                path.write_bytes(data)
             git("tag", "-d", TAG)
             git("tag", TAG)
             with self.assertRaisesRegex(ValueError, "annotated"):
@@ -340,6 +364,58 @@ class PublicationBoundaryTest(unittest.TestCase):
                 api.assert_not_called()
                 self.assertIs(state.call_args.kwargs["draft"], False)
                 self.assertIs(download.call_args.kwargs["public"], True)
+
+    def test_the_release_page_gets_working_links_and_they_are_requested_last(self):
+        listed = b"README.md\0docs/a.md\0"
+        page = f"[a]({flow.REPO}/blob/{TAG}/docs/a.md)\n"
+
+        def git(_repo, command, *args):
+            return {"ls-tree": listed, "show": b"[a](../a.md)\n"}.get(command, TAG_OBJECT.encode())
+
+        for published in (False, True):
+            done = []
+            with tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(flow, "annotated_tag", return_value=TAG_OBJECT), \
+                    patch.object(flow, "ref", return_value={"object": {"sha": COMMIT}}), \
+                    patch.object(flow.archive, "resolve_commit", return_value=COMMIT), \
+                    patch.object(flow.archive, "_git", side_effect=git), \
+                    patch.object(flow, "preflight", return_value={}), \
+                    patch.object(flow, "bundle_files", return_value=[]), \
+                    patch.object(flow, "find_release", return_value={"id": 5, "draft": False} if published else None), \
+                    patch.object(flow, "release_state", return_value={"assets": []}) as state, \
+                    patch.object(flow, "download_bundle", side_effect=lambda *a, public, **k: done.append(public)), \
+                    patch.object(flow, "api", side_effect=lambda *a, method, body: done.append((method, body)) or {
+                        "id": 5, "draft": True}), \
+                    patch.object(flow.release_notes, "check_links", side_effect=lambda text: done.append(text) or (
+                        1, ["https://example.org/dead"], [])), \
+                    patch("builtins.print"), self.subTest(published=published):
+                with self.assertRaisesRegex(ValueError, "dead links on the release page"):
+                    flow.publish(self.args, Path(tmp), TREE)
+                self.assertTrue(all(call.args[2] == page for call in state.call_args_list))
+                if published:
+                    self.assertEqual(done, [True, page])
+                else:
+                    self.assertEqual(done[0][1]["body"], page)
+                    self.assertEqual(done[1:], [False, ("PATCH", {"draft": False}), True, page])
+
+    def test_a_dead_link_in_the_notes_stops_before_the_tag_exists(self):
+        environment = {"GITHUB_REPOSITORY": flow.SLUG, "GITHUB_EVENT_NAME": "workflow_dispatch",
+                       "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": COMMIT}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, environment), \
+                patch.object(flow.archive, "resolve_commit", return_value=COMMIT), \
+                patch.object(flow.archive, "resolve_version", return_value=TAG[1:]), \
+                patch.object(flow, "ref", return_value={"object": {"sha": COMMIT}}), \
+                patch.object(flow, "get_tree", return_value=TREE):
+            notes = Path(tmp) / "docs" / "releases" / f"{TAG}.md"
+            notes.parent.mkdir(parents=True)
+            notes.write_text("notes\n")
+            for target, refused in (("../a.md", False), ("../b.md", True)):
+                with patch.object(flow.archive, "_git", side_effect=[b"docs/a.md\0", f"[a]({target})".encode()]):
+                    if refused:
+                        with self.assertRaisesRegex(ValueError, "does not lead to a file"):
+                            flow.verify_main(TAG, COMMIT, Path(tmp))
+                    else:
+                        self.assertEqual(flow.verify_main(TAG, COMMIT, Path(tmp)), TREE)
 
     def test_draft_asset_snapshot_detects_replacement(self):
         old = {"assets": [{"id": 1, "name": "verification.json", "size": 2,

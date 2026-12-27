@@ -195,7 +195,7 @@ class BuildIntegration(unittest.TestCase):
             for t in threads:
                 t.start()
             for t in threads:
-                t.join(timeout=300)
+                t.join(timeout=pgfixture.limit(300))
             self.assertEqual(errors, [])
             for res in results.values():
                 self.assertEqual(res.status, "pass", [(c.id, c.status, c.detail.get("sqlstate")) for c in res.checks])

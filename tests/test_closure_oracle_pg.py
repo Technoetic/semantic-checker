@@ -29,7 +29,7 @@ class ClosureOraclePgTest(unittest.TestCase):
         cls.admin = pgfixture._admin(cls.fx.name)
         cls.addClassCleanup(cls.admin.close)
         cls.admin.run("CREATE TABLE sxc_demo.oracle_edge (parent text, child text, qty numeric)")
-        cls.admin.run('GRANT SELECT ON sxc_demo.oracle_edge TO "xc_oracle_check"')
+        cls.admin.run(f'GRANT SELECT ON sxc_demo.oracle_edge TO "{cls.fx.check}"')
 
     def setUp(self):
         with db.write_tx(self.admin):
@@ -204,7 +204,7 @@ class ClosureOraclePgTest(unittest.TestCase):
         # Break caught: bpchar ignores trailing spaces while Python str equality preserves them.
         self.admin.run("CREATE TABLE sxc_demo.oracle_char (parent char(4), child char(4), qty numeric)")
         try:
-            self.admin.run('GRANT SELECT ON sxc_demo.oracle_char TO "xc_oracle_check"')
+            self.admin.run(f'GRANT SELECT ON sxc_demo.oracle_char TO "{self.fx.check}"')
             cfg = copy.deepcopy(self.cfg)
             cfg.entities["oracle_edge"].table = "sxc_demo.oracle_char"
             status, detail = closure_oracle.run(self.conn, cfg, self.h)

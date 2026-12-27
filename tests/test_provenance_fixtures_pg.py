@@ -24,7 +24,7 @@ class ProvenanceFixturesPostgresTest(unittest.TestCase):
         try:
             for case in cases():
                 with self.subTest(case=case['id']):
-                    with db.read_only(conn, 1000):
+                    with db.read_only(conn, pgfixture.limit(1000)):
                         actual = conn.run(case['sql'])
                     expected = expected_bag(case)
                     self.assertEqual(pf.bag(actual), expected)
@@ -40,7 +40,7 @@ class ProvenanceFixturesPostgresTest(unittest.TestCase):
                       "r2(part_id) AS (VALUES ('P-A'::text)) ")
             for difference in ('EXCEPT', 'EXCEPT ALL'):
                 with self.subTest(difference=difference):
-                    with db.read_only(conn, 1000):
+                    with db.read_only(conn, pgfixture.limit(1000)):
                         actual = conn.run(prefix + 'SELECT DISTINCT part_id FROM r1 ' +
                                           difference + ' SELECT part_id FROM r2')
                     self.assertEqual(actual, [])

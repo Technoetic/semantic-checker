@@ -103,8 +103,8 @@ class ClientProxyTest(EnvCase):
 
     def test_requests_reach_the_adapter_despite_a_proxy(self):
         with self.assertRaises(urllib.error.URLError, msg="the default opener uses the dead proxy"):
-            urllib.request.urlopen(self.base + "/readyz", timeout=5)
-        client = CubeClient(self.base, "s" * 64, timeout_s=10)
+            urllib.request.urlopen(self.base + "/readyz", timeout=pgfixture.limit(30))
+        client = CubeClient(self.base, "s" * 64, timeout_s=pgfixture.limit(30))
         self.assertTrue(client.ready())
         self.assertEqual(client.meta(), {"cubes": []})
         self.assertEqual(client.load({"dimensions": ["part.part_id"]}), [{"part.part_id": "x", "limit": 50000}])

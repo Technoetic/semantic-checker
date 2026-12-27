@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import pgfixture  # noqa: F401
+import pgfixture
 from semantic_crosscheck import compare, cube_client, cube_replay
 from semantic_crosscheck.cube_client import CubeClient, CubeError, CubeResponseError
 from test_compare_unit import FakeConn, demo_cfg, gold_of
@@ -36,7 +36,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.do_POST()
 
     def do_POST(self):
-        self.connection.settimeout(2)
+        self.connection.settimeout(pgfixture.limit(10))
         if self.headers.get('Content-Length'):
             self.rfile.read(int(self.headers['Content-Length']))
         scenario = self.server.scenarios[self.path.split('/')[1]]
@@ -93,22 +93,22 @@ class CubeHttpTest(unittest.TestCase):
 
         cls.worker = threading.Thread(target=serve)
         cls.worker.start()
-        if not started.wait(2):
+        if not started.wait(pgfixture.limit(10)):
             raise RuntimeError('local HTTP server did not start')
 
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
-        cls.worker.join(2)
+        cls.worker.join(pgfixture.limit(10))
         cls.server.server_close()  # joins finite request handlers
         if cls.worker.is_alive():
             raise RuntimeError('local HTTP server did not stop')
 
-    def client(self, *, timeout_s=3, cap=CAP, **scenario):
+    def client(self, *, timeout_s=None, cap=CAP, **scenario):
         key = str(len(self.server.scenarios))
         scenario['requests'] = 0
         self.server.scenarios[key] = scenario
-        kwargs = {'timeout_s': timeout_s}
+        kwargs = {'timeout_s': timeout_s or pgfixture.limit(10)}
         if cap is not None:
             kwargs['max_response_bytes'] = cap
         return CubeClient(f'http://127.0.0.1:{self.server.server_port}/{key}',

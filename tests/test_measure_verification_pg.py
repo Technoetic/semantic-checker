@@ -35,7 +35,7 @@ class MeasureVerificationPgTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             args = ['--config', str(EXAMPLE / 'crosscheck.toml'), '--out', out, '--quiet']
             cmd = [sys.executable, str(pgfixture.SCRIPTS / 'sxc.py')]
-            built = subprocess.run([*cmd, 'cube', *args], capture_output=True, timeout=300)
+            built = subprocess.run([*cmd, 'cube', *args], capture_output=True, timeout=pgfixture.limit(300))
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             # The production receipt deliberately omits amounts and identities. Confirm the
             # exact synthetic controls directly against Cube as well as checking the verdicts.
@@ -64,7 +64,7 @@ class MeasureVerificationPgTest(unittest.TestCase):
                             spec['cube_query'][field] = [member + '.' + m.split('.')[1] for m in members]
                     path = Path(out) / 'input.json'
                     path.write_text(json.dumps(spec), encoding='utf8')
-                    proc = subprocess.run([*cmd, 'measure-oracle', *args, '--spec', str(path)], capture_output=True, timeout=300)
+                    proc = subprocess.run([*cmd, 'measure-oracle', *args, '--spec', str(path)], capture_output=True, timeout=pgfixture.limit(300))
                     receipt = json.loads((Path(out) / 'measure_oracle' / 'result.json').read_text(encoding='utf8'))
                     self.assertEqual(receipt['status'], status, receipt)
                     self.assertEqual(proc.returncode, int(status == 'fail'))

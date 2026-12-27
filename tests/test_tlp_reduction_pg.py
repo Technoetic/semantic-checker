@@ -44,7 +44,7 @@ class TlpReductionPostgresTests(unittest.TestCase):
 
     def args(self, **changes):
         value = dict(spec=str(self.path), oracle='tlp', seed=7, max_examples=1,
-                     dsn_env='SXC_PG_DSN', statement_timeout_ms=1000, replay=None,
+                     dsn_env='SXC_PG_DSN', statement_timeout_ms=pgfixture.limit(1000), replay=None,
                      shrink=True, max_shrink_steps=200)
         return SimpleNamespace(**dict(value, **changes))
 

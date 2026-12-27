@@ -419,7 +419,7 @@ class RlsAndNullsNotDistinctPostgresTest(unittest.TestCase):
         self.cfg_path = self.tmp / "crosscheck.toml"
         self.cfg_path.write_text(
             'version = 1\n'
-            '[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = 5000\n'
+            f'[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = {pgfixture.limit(5000)}\n'
             '[entities.fact]\ntable = "sxc_demo.rls_fact"\nkey = ["fact_id"]\n'
             '[entities.node]\ntable = "sxc_demo.rls_node"\nkey = ["node_id"]\n'
             '[measures.total]\nentity = "fact"\ncolumn = "qty"\nagg = "sum"\nby = "node_id"\nnode = "node"\n',
@@ -526,7 +526,7 @@ class RlsAndNullsNotDistinctPostgresTest(unittest.TestCase):
         cfg_path = self.tmp / "idx_guard.toml"
         cfg_path.write_text(
             'version = 1\n'
-            '[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = 5000\n'
+            f'[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = {pgfixture.limit(5000)}\n'
             '[entities.guard]\ntable = "sxc_demo.idx_guard_tbl"\nkey = ["id"]\n'
             '[entities.node]\ntable = "sxc_demo.rls_node"\nkey = ["node_id"]\n'
             '[measures.total]\nentity = "guard"\ncolumn = "id"\nagg = "count"\nby = "code"\nnode = "node"\n',
@@ -593,7 +593,7 @@ class RlsAndNullsNotDistinctPostgresTest(unittest.TestCase):
         cfg_path = self.tmp / "hygiene.toml"
         cfg_path.write_text(
             'version = 1\n'
-            '[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = 5000\n'
+            f'[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = {pgfixture.limit(5000)}\n'
             '[entities.mv]\ntable = "sxc_demo.mv_unpop"\nkey = ["node_id"]\n'
             '[entities.part_fact]\ntable = "sxc_demo.part_parent"\nkey = ["fact_id"]\n'
             '[entities.fact]\ntable = "sxc_demo.rls_fact"\nkey = ["fact_id"]\n'
@@ -716,7 +716,7 @@ class RlsAndNullsNotDistinctPostgresTest(unittest.TestCase):
         cfg_path = self.tmp / "v035_hygiene.toml"
         cfg_path.write_text(
             'version = 1\n'
-            '[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = 5000\n'
+            f'[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = {pgfixture.limit(5000)}\n'
             '[entities.v_def]\ntable = "sxc_demo.v_definer"\nkey = ["node_id"]\n'
             '[entities.v_inv]\ntable = "sxc_demo.v_invoker"\nkey = ["node_id"]\n'
             '[entities.ufact]\ntable = "sxc_demo.unlogged_fact"\nkey = ["fact_id"]\n'
@@ -933,7 +933,7 @@ class RlsAndNullsNotDistinctPostgresTest(unittest.TestCase):
         cfg_path = self.tmp / "v037_hygiene.toml"
         cfg_path.write_text(
             'version = 1\n'
-            '[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = 5000\n'
+            f'[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = {pgfixture.limit(5000)}\n'
             '[entities.dup]\ntable = "sxc_demo.v037_dup"\nkey = ["fact_id"]\n'
             '[entities.pidx]\ntable = "sxc_demo.v037_pidx"\nkey = ["fact_id"]\n'
             '[entities.vrisky]\ntable = "sxc_demo.v_inv_risky"\nkey = ["node_id"]\n'
@@ -1094,7 +1094,7 @@ class RlsAndNullsNotDistinctPostgresTest(unittest.TestCase):
         cfg_path = self.tmp / "v039_hygiene.toml"
         cfg_path.write_text(
             'version = 1\n'
-            '[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = 5000\n'
+            f'[source]\nschemas = ["sxc_demo"]\noutput_schema = "sxc_out"\nstatement_timeout_ms = {pgfixture.limit(5000)}\n'
             '[entities.child]\ntable = "sxc_demo.v039_child"\nkey = ["fact_id"]\n'
             '[entities.v_mv]\ntable = "sxc_demo.v039_v_over_mv"\nkey = ["id"]\n'
             '[entities.mv_pop]\ntable = "sxc_demo.v039_mv_pop"\nkey = ["id"]\n'

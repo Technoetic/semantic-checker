@@ -28,7 +28,7 @@ FIXTURE_ENV = "SXC_T_EXPECT_BOUNDARIES_FIXTURE_DSN"
 class ExpectBoundariesPgTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.database = f"sxc_t_expect_boundaries_{os.getpid()}"
+        cls.database = pgfixture.run_name("sxc_t_expect_boundaries")
         admin = pgfixture._admin()
         try:
             admin.run(f'CREATE DATABASE "{cls.database}"')

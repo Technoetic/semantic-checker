@@ -1,6 +1,6 @@
 """Offline DDL-evolution vs fresh-CREATE schema equivalence diagnostic (v0.63.0).
 
-Conceptually informed by DDLCheck (Song et al., PVLDB 18(8):2281, 2025):
+Conceptually informed by DDLCheck (Song et al., PVLDB 18(7):2281, 2025):
 checks whether a sequence of DDL evolution statements (``CREATE TABLE`` +
 ``ALTER TABLE`` column/default/nullability/constraint/rename steps) produces the
 same normalized relational schema as a fresh canonical ``CREATE TABLE`` statement.

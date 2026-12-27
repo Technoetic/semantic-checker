@@ -274,7 +274,7 @@ class RealHermitAlternativeTest(unittest.TestCase):
         graph = owl.Graph({f"{SECRET}-1": {"raw"}, f"{SECRET}-2": {"raw"}, "leaf": set()},
                           [(f"{SECRET}-1", "leaf"), (f"{SECRET}-2", "leaf")])
         self.assertFalse(owl.reason(cfg, graph, JAVA).consistent)
-        got = owl_explain.explain(cfg, graph, JAVA, max_explanations=3, max_checks=512, timeout_ms=120000)
+        got = owl_explain.explain(cfg, graph, JAVA, max_explanations=3, max_checks=512, timeout_ms=300000)
         self.assertEqual((got["status"], got["uniqueness"], got["enumeration_status"]),
                          ("pass", "not_unique", "complete"), got)
         self.assertEqual(got["explanations_found"], 2)

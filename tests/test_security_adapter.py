@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import pgfixture  # noqa: F401  (puts the scripts directory on sys.path)
+import pgfixture
 from semantic_crosscheck import cube_run, procutil
 
 NODE = procutil.which("node")
@@ -82,7 +82,7 @@ class AdapterLogTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("SXC_", "CUBEJS_", "NODE_OPTIONS"))}
         env.update({"CUBEJS_API_SECRET": "s" * 64, "SXC_PORT": "0", **extra})
         p = subprocess.run([NODE, "server.js"], cwd=str(self.dir), env=env, input="", capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=120)
+                           encoding="utf-8", errors="replace", timeout=pgfixture.limit(120))
         return p.returncode, (p.stdout + p.stderr).splitlines()
 
     def assert_no_values(self, lines: list[str]):

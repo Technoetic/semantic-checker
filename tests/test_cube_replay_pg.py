@@ -19,7 +19,7 @@ ENABLED = pgfixture.available() and shutil.which('node') and cube_run.installed(
 class CubeReplayPgTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.database = 'sxc_t_cube_replay_' + str(os.getpid())
+        cls.database = pgfixture.run_name('sxc_t_cube_replay')
         cls.fx = pgfixture.PgFixture(cls.database, owner='sxc_replay_owner', check='sxc_replay_check').setup()
         cls.addClassCleanup(cls.fx.teardown)
         # Test admin connection to this throw-away database only, no role/database writes by replay.

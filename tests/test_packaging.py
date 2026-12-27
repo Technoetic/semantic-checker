@@ -573,7 +573,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("actionlint_1.7.12_linux_amd64.tar.gz", workflow_jobs["hygiene"])
         self.assertIn("8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8", workflow_jobs["hygiene"])
         static = workflow_jobs["static"]
-        self.assertIn("-r requirements/core.txt", static)
+        self.assertIn("--require-hashes -r requirements/core.lock.txt", static)
         for pin in (
             "ruff==0.17.6",
             "ty==0.0.107",
@@ -589,7 +589,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn(pin, static)
         self.assertIn("sqruff lint --ignore-local-config --config .sqruff demo/gold", static)
         self.assertIn("zizmor --offline .github/workflows/tests.yml", static)
-        self.assertIn("pip_audit --no-deps --disable-pip", static)
+        self.assertIn("pip_audit --require-hashes --disable-pip", static)
         self.assertIn("cyclonedx-py", static)
         self.assertIn("npm", static)
         self.assertIn("sbom", static)

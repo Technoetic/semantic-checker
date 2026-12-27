@@ -1,0 +1,116 @@
+""".github/dependabot.yml: one pull request has to change a lock file and its generated copy under antigravity/ together.
+
+Dependabot itself runs on GitHub only. These tests read the file and check what a correct pull request needs: every
+folder with a lock or requirement file stands in one entry with its copy, and its commits pass the leak scan.
+"""
+
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import leak_scan  # noqa: E402
+
+CONFIG = ROOT / ".github" / "dependabot.yml"
+COPY = "/antigravity"
+FILES = {"npm": "package-lock.json", "pip": "core.lock.txt"}
+MESSAGE = """build(deps): bump the npm-packages group across 2 directories with 1 update
+
+Bumps [@example/parser](https://github.com/example/parser) from 3.0.7 to 3.0.11.
+- [Commits](https://github.com/example/parser/compare/v3.0.7...v3.0.11)
+
+---
+updated-dependencies:
+- dependency-name: "@example/parser"
+  dependency-version: 3.0.11
+  dependency-type: indirect
+  dependency-group: npm-packages
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>
+"""
+
+
+def entries() -> dict[str, dict]:
+    """Ecosystem -> directories, limit and groups; reads the plain layout this file uses, not YAML in general."""
+    out = {}
+    for block in re.split(r"(?m)^  - package-ecosystem: ", CONFIG.read_text(encoding="utf-8"))[1:]:
+        name, body = block.split("\n", 1)
+        groups = {}
+        for group in re.split(r"(?m)^      (?=[a-z-]+:$)", body.split("    groups:\n", 1)[1])[1:]:
+            key, rest = group.split(":\n", 1)
+            groups[key] = dict(re.findall(r"(?m)^        ([a-z-]+): (.+)$", rest))
+        out[name] = {"directories": re.findall(r"(?m)^      - (/\S+)$", body.split("    schedule:\n", 1)[0]),
+                     "limit": re.search(r"(?m)^    open-pull-requests-limit: (\d+)", body)[1], "groups": groups}
+    return out
+
+
+class WorkflowImageTest(unittest.TestCase):
+    def test_every_container_image_is_pinned_by_digest(self):
+        images = [(path.name, name) for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+                  for name in re.findall(r"(?m)^\s*(?:-\s+)?(?:image|container):[ \t]*(\S+)", path.read_text(encoding="utf-8"))]
+        self.assertEqual([path for path, name in images], ["tests.yml"])
+        for path, name in images:
+            with self.subTest(path):
+                self.assertRegex(name, r"^postgres:17@sha256:[0-9a-f]{64}$")
+
+
+class DependabotFileTest(unittest.TestCase):
+    def setUp(self):
+        self.entries = entries()
+
+    def test_every_folder_stands_in_one_entry_with_its_copy(self):
+        self.assertEqual(set(self.entries), set(FILES))
+        for ecosystem, name in FILES.items():
+            found = {"/" + path.parent.relative_to(ROOT).as_posix() for path in ROOT.rglob(name)
+                     if not {"node_modules", ".git"} & set(path.relative_to(ROOT).parts)}
+            roots = {folder for folder in found if not folder.startswith(COPY + "/")}
+            with self.subTest(ecosystem=ecosystem):
+                self.assertTrue(roots)
+                self.assertEqual(sorted(self.entries[ecosystem]["directories"]),
+                                 sorted(roots | {COPY + folder for folder in roots}))
+
+    def test_only_grouped_security_updates(self):
+        for ecosystem, entry in self.entries.items():
+            with self.subTest(ecosystem=ecosystem):
+                self.assertEqual(entry["limit"], "0")
+                self.assertTrue(entry["groups"])
+                for group in entry["groups"].values():
+                    self.assertEqual(group["applies-to"], "security-updates")
+                self.assertIn('["*"]', [group["patterns"] for group in entry["groups"].values()])
+
+    def test_the_cube_packages_have_a_pull_request_of_their_own(self):
+        groups = self.entries["npm"]["groups"]
+        self.assertEqual(groups["cube-packages"]["patterns"], '["@cubejs-backend/*"]')
+        self.assertEqual(groups["npm-packages"]["exclude-patterns"], groups["cube-packages"]["patterns"])
+        package = json.loads((ROOT / "skills/semantic-crosscheck/adapters/cube/package.json").read_text(encoding="utf-8"))
+        self.assertTrue(any(name.startswith("@cubejs-backend/") for name in package["dependencies"]))
+
+
+class DependabotCommitTest(unittest.TestCase):
+    def hits(self, allowed) -> list[tuple[str, list[str]]]:
+        rules = leak_scan.Rules(allow=allowed)
+        return [(line, rules.line_hits(line)) for line in MESSAGE.splitlines() if rules.line_hits(line)]
+
+    def test_the_sign_off_address_is_allowed_and_was_the_reason_of_the_refusal(self):
+        allowed = leak_scan.load_allowlist(ROOT / "tools" / "leak-allow.txt")
+        self.assertEqual(self.hits(allowed), [])
+        self.assertEqual(self.hits([entry for entry in allowed if entry != "support@github.com"]),
+                         [("Signed-off-by: dependabot[bot] <support@github.com>", ["email"])])
+
+
+class ContributorGuideTest(unittest.TestCase):
+    def test_the_commands_for_a_one_sided_pull_request_are_written_down(self):
+        text = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        section = text.split("## Dependency updates\n", 1)[1].split("\n## ", 1)[0]
+        for command in ("python tools/lock_requirements.py update", "python tools/check_npm_advisories.py",
+                        "python tools/build_antigravity_package.py build", "gh pr checkout"):
+            with self.subTest(command=command):
+                self.assertIn(command, section)
+
+
+if __name__ == "__main__":
+    unittest.main()

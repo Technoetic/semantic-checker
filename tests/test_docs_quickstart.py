@@ -41,8 +41,8 @@ README = ROOT / "README.md"
 WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
 SCRIPT = "skills/semantic-crosscheck/scripts/sxc.py"
 ORDER = ["demo", "doctor", "build", "reason", "cube", "verify", "report"]
-DATABASE = "sxc_f_docs_quick"
-LOADER, CHECK = "sxc_f_docs_q_loader", "sxc_f_docs_q_check"
+DATABASE = pgfixture.run_name("sxc_f_docs_quick")
+LOADER, CHECK = pgfixture.run_name("sxc_f_docs_q_loader"), pgfixture.run_name("sxc_f_docs_q_check")
 
 
 def read(path: Path) -> str:
@@ -263,7 +263,7 @@ class QuickStartRunTest(unittest.TestCase):
                    SXC_PG_DSN=pgfixture.dsn_for(CHECK, DATABASE))
         env.pop(pgfixture.ADMIN_ENV, None)
         p = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / SCRIPT), *argv], cwd=str(self.work), env=env,
-                           capture_output=True, text=True, encoding="utf-8", timeout=1800)
+                           capture_output=True, text=True, encoding="utf-8", timeout=pgfixture.limit(1800))
         return p.returncode, p.stdout + p.stderr
 
     def results(self) -> dict[str, dict]:

@@ -38,7 +38,7 @@ class MeasureOracleGroupPgTest(unittest.TestCase):
             config_path.write_text(cfg_text.replace('sxc_measure_oracle', 'sxc_demo'), encoding='utf-8')
             command = [sys.executable, str(pgfixture.SCRIPTS / 'sxc.py')]
             common = ['--config', str(config_path), '--out', str(directory), '--quiet']
-            built = subprocess.run([*command, 'cube', *common], capture_output=True, timeout=300)
+            built = subprocess.run([*command, 'cube', *common], capture_output=True, timeout=pgfixture.limit(300))
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             spec_path = EXAMPLE / 'item-window.json'
             wrong = json.loads(spec_path.read_text(encoding='utf-8'))
@@ -48,7 +48,7 @@ class MeasureOracleGroupPgTest(unittest.TestCase):
             for path, exit_code, count in [(spec_path, 0, 2), (changed, 1, 3)]:
                 with self.subTest(exit_code=exit_code):
                     ran = subprocess.run([*command, 'measure-oracle', *common, '--spec', str(path)],
-                                         capture_output=True, timeout=300)
+                                         capture_output=True, timeout=pgfixture.limit(300))
                     self.assertEqual(ran.returncode, exit_code, ran.stdout + ran.stderr)
                     receipt = json.loads((directory / 'measure_oracle/result.json').read_text(encoding='utf-8'))
                     self.assertEqual(receipt['status'], 'pass' if exit_code == 0 else 'fail')
