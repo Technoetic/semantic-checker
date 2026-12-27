@@ -1229,6 +1229,7 @@ class BuildViewsTest(StageCase):
     def test_build_creates_every_rule_view_under_the_lock_and_records_it(self):
         w = self.clean_room()
         res = self.build(w)
+        self.assertEqual(res.inputs, {"data_rules_sha256": w.spec.sha256}, "whose rules the views hold")
         ids = [r.id for r in w.spec.rules]
         self.assertEqual(len(ids), 15)
         got = statuses(res)
@@ -1370,6 +1371,7 @@ class BuildViewsTest(StageCase):
                        build=False)
         self.assertFalse(w.cfg.data_rules.views)
         res = self.build(w)
+        self.assertEqual(res.inputs, {}, "build read no rule file")
         self.assertFalse([c for c in res.checks if c.id.startswith("rule_")])
         self.assertFalse(any("v_rule" in s for s in w.conn.sql()))
         self.assertNotIn("data-rules", res.next_safe_action)

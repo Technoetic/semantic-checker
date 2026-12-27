@@ -1251,7 +1251,7 @@ def main(argv=None) -> int:
                 raise StageError("diagnostic input changed", EXIT_CONFIG)
         if stage not in {"cube-replay", "tlp", "shacl-corpus"} and not audit_mode and not diagnostic_mode:
             sources = res.inputs.get('spec_sources') if stage == 'expect' else None
-            rules_sha = res.inputs.get('data_rules_sha256') if stage == 'data-rules' else None
+            rules_sha = res.inputs.get('data_rules_sha256') if stage in ('build', 'data-rules') else None
             res.inputs = inputs
             if sources is not None:
                 res.inputs['spec_sources'] = sources

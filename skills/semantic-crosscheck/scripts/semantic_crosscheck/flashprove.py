@@ -34,9 +34,11 @@ Three pure-stdlib, offline contracts:
                         reference-only acceptance disclosed, never a failure.
 
 A receipt passes only for the run its commitment describes: the current files
-match the commitment, every required stage executed at least one check, every
-recorded stage ran with the committed configuration, gold SQL and engine, and
-verify and reason ran the committed scope. It then proves that the rules were
+match the commitment, every required stage among build, reason, cube and verify
+executed at least one check, every recorded stage ran with the committed files
+it depends on (configuration, engine and data revision query; for verify the
+gold SQL, for build with views = true the data-rules file), and verify and
+reason ran the committed scope. It then proves that the rules were
 executed as committed. It does not prove their effectiveness, the legitimacy of
 the safeguard policy, or that the commitment was written before the run.
 """
@@ -63,7 +65,9 @@ GUARDRAIL_STAGES = ("build", "reason", "cube", "verify")
 EXECUTED = ("pass", "fail")   # an error or a not_run check reached no verdict: its rule was not executed
 COMMITTED_FIELDS = {"config_sha256": "configuration", "engine_sha256": "plugin version", "gold_sha256": "gold SQL",
                     "rules_sha256": "rules", "safeguard_spec_sha256": "safeguard rules"}
-STAGE_INPUTS = ("config_sha256", "engine_sha256", "gold_sha256")   # what every stage result records of these
+STAGE_INPUTS = ("config_sha256", "engine_sha256", "gold_sha256")   # those that stage results record by the same name
+BOUND_BY_RULES = {"revision_query_sha256": "data revision query",  # files under rules_sha256 that stage results record
+                  "data_rules_sha256": "data rules"}
 SAFEGUARD_NOTE = ("guardrail: this receipt proves that the committed safeguard rules were executed on the recorded "
                   "results; it does not prove their effectiveness or the legitimacy of the safeguard policy")
 CLOSE_VARIANT_TEMPLATE = ("approximate pass: a close variant within tolerance can also pass; equivalence is not proven")
@@ -463,6 +467,17 @@ def _counts(recorded: dict) -> dict:
             "not_executed": sum(status not in EXECUTED and not cid.startswith("scope:") for cid, status in checks)}
 
 
+def _current_inputs(cfg) -> dict:
+    """What the stages record of the files they read, for the current files; the data-rules file only when build
+    evaluates its rules (views = true)."""
+    from . import stage_build
+    now = inputs_fingerprint(cfg)
+    rules = stage_build.rule_file(cfg, None)
+    if rules is not None:
+        now["data_rules_sha256"] = rules.sha256
+    return now
+
+
 def _changed(commit: dict, current: dict) -> list[str]:
     """The committed fields that differ from the current files; `commitment` when only its own hash does, as in an
     edited document."""
@@ -473,16 +488,19 @@ def _changed(commit: dict, current: dict) -> list[str]:
 def _run_problem(cfg, commit: dict, recorded: dict) -> dict:
     """{} when the recorded results are the run that the commitment describes, else the reason and what differs.
 
-    Results that are missing or reached no verdict, that another configuration, gold SQL or plugin version produced,
-    or that a run of another scope wrote, prove nothing about the committed rules: each of them fails the receipt."""
-    from .report import required_stages
+    Results that are missing or reached no verdict, that other files or another plugin version produced, or that a run
+    of another scope wrote, prove nothing about the committed rules: each of them fails the receipt. _changed() found
+    the current files equal to the committed ones, so the recorded inputs are compared with the current files. As in
+    report, a stage answers only for the files it depends on: an edited gold query asks for verify, not for build."""
+    from .report import INPUTS, required_stages
     executed = {stage for stage, r in recorded.items() if any(status in EXECUTED for _cid, status in r["checks"])}
     missing = [s for s in required_stages(cfg) if s in GUARDRAIL_STAGES and s not in executed]
     if missing:
         return {"reason": "stage_not_executed" if executed else "no_check_executed", "missing": ", ".join(missing)}
-    differs = []
+    differs, now, names = [], _current_inputs(cfg), {**COMMITTED_FIELDS, **BOUND_BY_RULES}
     for stage, r in recorded.items():
-        fields = [COMMITTED_FIELDS[name] for name in STAGE_INPUTS if r["inputs"].get(name) != commit[name]]
+        files = [name for name in names if name in INPUTS[stage] or (stage == "build" and name == "data_rules_sha256")]
+        fields = [names[name] for name in files if r["inputs"].get(name) != now.get(name)]
         if "universe" in r["inputs"]:   # a --universe run has another effective configuration under the same file
             fields.append("universe")
         if fields:
@@ -531,7 +549,8 @@ def receipt_action(detail: dict) -> str:
                                "every stage; then run guardrail receipt again",
         "no_check_executed": f"run {run} with the committed configuration and this --out, then guardrail receipt",
         "stage_not_executed": f"run {run} with the committed configuration and this --out, then guardrail receipt",
-        "stage_inputs_differ": "rerun the stages that differ with the committed configuration, then guardrail receipt",
+        "stage_inputs_differ": "rerun the stages that differ and the stages after them with the committed files, then "
+                               "guardrail receipt",
         "scope_differs": "rerun with the committed scope, or write a commitment for the scope you want and rerun every "
                          "stage; then run guardrail receipt again",
         "file_of_another_kind": "--receipt names a file that is not a receipt: name another one",
