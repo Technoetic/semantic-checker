@@ -39,7 +39,7 @@
 | pgvector_defaults | `pgvector:hnsw_iterative_scan`, `pgvector:ivfflat_probes`, `pgvector:distance_filter`, `pgvector:tail_recall`, `pgvector:boundary_invariants` | 0.59.0부터(0.60.0 확장): 캡처 fixture로 pgvector 1.0.0 기본값 변화 감지 + SQL 거리 필터(연산자·함수형·비물질화 CTE) 스캔 + 선택 `--recall` 꼬리 recall@k·벡터 경계 불변식 감사. 경고는 `--fail-on-warning`일 때 fail, 절단·중복 ID·차원 불일치·비유한 벡터는 무조건 fail |
 | self-audit | `self_audit:falsify`, `self_audit:ast_no_assert`, `self_audit:optimize_guard`, `self_audit:sql_anti_cheat`, `self_audit:seam_assembly`, `self_audit:shacl_preflight`, `self_audit:revisit_diff`, `self_audit:control_balance`, `self_audit:representation_provenance`, `self_audit:query_provenance` | 0.52.0부터(0.55.0·0.57.0·0.60.0 확장): 오프라인 음의 대조군 변조 거부, 런타임 패키지 bare `assert` 0건, 선택적 `python -O` 거부, 어휘 SQL 금지·제한 토큰 검사, 단계 간 심볼 경계 연속성, SHACL 정적 사전 점검, 세대별 재방문 diff, 공변량 대조군 균형·표현 출처·질의 프로비넌스 계약 감사 |
 | tlp | `eet:consistency`, `eet:engine`, `eet:execution` | 0.52.0부터, `--oracle eet`: 3값 논리(TRUE/FALSE/UNKNOWN) 보존 식 등가 변환의 행 다중집합·정확 집계 일치 |
-| reason | `owl:consistency`, `v5:closure:<h>`, `v5:defined:<name>` | OWL 일관성, OWL의 폐포·정의 클래스가 SQL과 일치 |
+| reason | `owl:consistency`, `v5:closure:<h>`, `v5:defined:<name>` | OWL 일관성, OWL의 폐포·정의 클래스가 SQL과 일치. 0.67.0부터 HermiT이 온톨로지 파일을 읽었다는 추론 결과가 없으면 `owl:consistency`가 `error`(`ontology_not_read`) |
 | reason | `v5:witness:<name>` | 선택한 합성 예제에서 HermiT·SQL이 독립 기대 결과와 일치; 실제 데이터의 공허성은 별도 유지 |
 | cube | `cube:model`, `cube:meta`, `cube:gold_members:<gold>` | 모델 생성, 공개 멤버 목록 정확(Cube 버전·SQL 플래너 기록), gold 질의 멤버 존재·공개 |
 | verify | `v1:<gold>`, `v2:<gold>:<stratum>` | Cube 타입에 맞춘 기준 SQL·Cube 행 일치. 양쪽 모두 0행인 비교도 통과하며 `evidence`의 0행 목록에 남음. 0.23.0부터 `verify.gold_observation = "require"`에서는 모든 비교가 0행인 gold 질의의 통과한 `v1:<gold>`가 `not_run`(`no_rows_compared`) |

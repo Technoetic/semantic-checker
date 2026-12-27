@@ -28,7 +28,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" reason 
 - OWL: an in-memory ontology (node class, one pairwise disjoint subclass per `ontology.classes`
   value, the edge property `<h>` and its transitive super-property `<h>_plus`, `no_children` axioms
   and the `ontology.defined` classes) is checked by HermiT in a private temporary directory. The
-  Pellet reasoner bundled with owlready2 is never called.
+  Pellet reasoner bundled with owlready2 is never called. Since v0.67.0 a run counts as an answer only when
+  HermiT returns two inferences from a few axioms the stage adds to the file for this purpose (they are in no
+  count, answer or export), and the temporary folder may have any name.
 - `--only shacl` (or `--only owl`) runs one part and adds the check `scope:owl` (or `scope:shacl`) as
   `not_run`, so a narrowed run exits 1 and is never a result. Without Java, `--only shacl` still
   compares the shapes; report the OWL checks as not run, not as passed.
@@ -114,6 +116,10 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
 - `owl:consistency` fails: the data contradicts an axiom, for example an item whose class is listed in
   `ontology.no_children` has a child. Fix the data or the `ontology` entry. While the ontology is
   inconsistent the V5 checks cannot prove anything and are `not_run` (`inconsistent`).
+- `owl:consistency` is `error`: `reasoner_error` means that Java is missing or failed (check it with
+  `sxc.py doctor --require reason`). `ontology_not_read` (since v0.67.0) means that HermiT ended normally but had
+  not read the file with the ontology, most likely because of the path of the temporary folder: set `TMPDIR` to a
+  folder whose path has only plain letters, digits, `-` and `_`, then rerun. The V5 checks are `not_run`.
 - `v5:closure:<h>` fails: the OWL transitive closure and the SQL closure table differ. Rerun
   [/xc-build](xc-build.md) and then this stage; if it persists, report it as a defect with the counts.
 - `v5:closure:<h>` or a `contains_class` definition is `not_run`: build's `closure:<h>` did not pass

@@ -18,6 +18,11 @@ HermiT runs through owlready2's sync_reasoner_hermit(world, infer_property_value
 at a private directory that is removed afterwards (owlready2 leaves its input file behind when the ontology is
 inconsistent). The Pellet reasoner bundled with owlready2 is never called.
 
+HermiT ends normally, with exit code 0 and no inference, when it cannot use the address of its input file; "no error"
+is therefore no answer. hermit() gives it a percent-encoded address (_InputAddress) and puts a few axioms of its own
+into the file (_Canary): a run without the two inferences they entail raises OntologyNotRead. They are gone from the
+world before hermit() returns, so no count, answer or export holds them.
+
 Answers: the OWL closure is the inferred <h>_plus values united with the asserted <h> edges (the inferred values omit
 pairs already asserted through the sub-property). Defined-class members are compared on node-table individuals only,
 like their SQL definitions (defined_sql): the range axiom makes an endpoint missing from the node table a node too, so
@@ -27,11 +32,13 @@ owlready2 is imported lazily: only the reason stage needs it.
 
 import contextlib
 import os
+import secrets
 import shutil
 import subprocess
 import tempfile
 import time
 import types
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,7 +61,13 @@ class TooManyIndividuals(Exception):
 
 class ReasonerError(Exception):
     """HermiT gave no answer (Java missing or failing). The message is the exception type only: Java's output is not
-    kept."""
+    kept. reason is the code the check carries."""
+    reason = "reasoner_error"
+
+
+class OntologyNotRead(ReasonerError):
+    """HermiT ended normally but without the inferences of _Canary: it did not read the file with the ontology."""
+    reason = "ontology_not_read"
 
 
 @dataclass
@@ -403,21 +416,90 @@ def build(cfg, graph: Graph, *, active_axioms: set[str] | None = None, _axiom_or
 HERMIT_TIMEOUT_S = 60
 
 
+class _InputAddress:
+    """What owlready2.reasoning sees as `subprocess` during one HermiT run: the real module, except that the address of
+    the input file is percent-encoded before the program starts.
+
+    owlready2 0.51 writes "file:///" and the bare path. HermiT rejects such an address when the path holds a space, %,
+    [, ], {, }, ^ or a backtick, and Java on Windows loses letters outside the system's code page. The file is found by
+    its own name, which needs no encoding, so an address that a later owlready2 encodes itself is not encoded twice.
+    """
+    def __init__(self, module, directory):
+        self._module, self._directory = module, Path(directory)
+
+    def __getattr__(self, name):
+        value = getattr(self._module, name)
+        if name not in ("check_output", "run", "Popen"):
+            return value
+        return lambda command, *args, **kwargs: value([self._encoded(a) for a in command], *args, **kwargs)
+
+    def _encoded(self, argument):
+        if not isinstance(argument, str) or not argument.startswith("file:"):
+            return argument
+        file = self._directory / argument.rsplit("/", 1)[-1]
+        if not file.is_file():
+            return argument
+        return "file:///" + urllib.parse.quote(os.fsencode(file.as_posix()), safe="/:")
+
+
+class _Canary:
+    """Axioms of one run's own, with two inferences that only a reasoner that read the file can return.
+
+    a step b, b step c, step below the transitive reach, and SxcCanaryReader equivalent to "step some Thing" entail
+    a reach c and a in SxcCanaryReader; the file states neither. They are the two kinds of inference the stage reads
+    (property values for the closure, class membership for the defined classes). The namespace has a random part, so
+    an answer kept from another run does not count, and shares no name with the ontology, so neither side entails
+    anything about the other.
+    """
+    def __init__(self, world):
+        from owlready2 import ObjectProperty, Thing, TransitiveProperty
+        self.onto = world.get_ontology(f"http://sxc-canary.invalid/{secrets.token_hex(8)}#")
+        with self.onto:
+            reach = types.new_class("sxc_canary_reach", (ObjectProperty, TransitiveProperty))
+            step = types.new_class("sxc_canary_step", (reach,))
+            self.reader = types.new_class("SxcCanaryReader", (Thing,))
+            self.reader.equivalent_to.append(step.some(Thing))
+            self.a, b, self.c = Thing("a"), Thing("b"), Thing("c")
+            self.a.sxc_canary_step.append(b)
+            b.sxc_canary_step.append(self.c)
+        self.entities = [self.a, b, self.c, self.reader, step, reach]
+
+    def answered(self) -> bool:
+        return self.c in self.a.sxc_canary_reach and self.reader in self.a.is_a
+
+    def remove(self) -> None:
+        from owlready2 import destroy_entity
+        for entity in self.entities:
+            destroy_entity(entity)       # inferred statements about it too, which are stored in another ontology
+        self.onto.destroy()
+
+
 def hermit(world, java: str) -> tuple[bool, int]:
-    """(consistent, milliseconds) of one HermiT run in a private temporary directory, removed afterwards."""
+    """(consistent, milliseconds) of one HermiT run in a private temporary directory, removed afterwards.
+
+    Raises ReasonerError when HermiT gives no answer and OntologyNotRead when it ends normally without the inferences
+    of _Canary. An inconsistent answer needs no such proof: a reasoner that read nothing finds nothing inconsistent.
+    Everything replaced in owlready2 and tempfile is put back, and the canary is taken out of the world, on every path.
+    """
     import owlready2
     import owlready2.reasoning as reasoning
     previous = owlready2.JAVA_EXE, tempfile.tempdir
     has_kargs = hasattr(reasoning, "_subprocess_kargs")
     prev_kargs = dict(getattr(reasoning, "_subprocess_kargs", {}))
+    prev_module = getattr(reasoning, "subprocess", None)
+    canary = _Canary(world)
     private = tempfile.mkdtemp(prefix="sxc_hermit_")
     owlready2.JAVA_EXE, tempfile.tempdir = java, private
     if has_kargs:
         reasoning._subprocess_kargs = {**prev_kargs, "timeout": HERMIT_TIMEOUT_S}
+    if prev_module is not None:
+        reasoning.subprocess = _InputAddress(prev_module, private)
     started = time.monotonic()
     try:
         owlready2.sync_reasoner_hermit(world, infer_property_values=True, debug=0)
-        consistent = True
+        consistent = canary.answered()
+        if not consistent:
+            raise OntologyNotRead()
     except owlready2.OwlReadyInconsistentOntologyError:
         consistent = False
     except (owlready2.OwlReadyJavaError, subprocess.TimeoutExpired, OSError) as e:
@@ -426,7 +508,10 @@ def hermit(world, java: str) -> tuple[bool, int]:
         owlready2.JAVA_EXE, tempfile.tempdir = previous
         if has_kargs:
             reasoning._subprocess_kargs = prev_kargs
+        if prev_module is not None:
+            reasoning.subprocess = prev_module
         shutil.rmtree(private, ignore_errors=True)
+        canary.remove()
     return consistent, int((time.monotonic() - started) * 1000)
 
 
@@ -444,7 +529,7 @@ def _members(model: _Model, cls) -> tuple[set, int]:
 
 def reason(cfg, graph: Graph, java: str) -> Reasoned:
     """Build the ontology, run HermiT and read its answers (closure pairs and defined-class members when consistent).
-    Raises ReasonerError when HermiT gives no answer."""
+    Raises ReasonerError when HermiT gives no answer (OntologyNotRead when it did not read the ontology)."""
     model = build(cfg, graph)
     try:
         consistent, ms = hermit(model.world, java)

@@ -131,9 +131,9 @@ def run(conn, cfg, java: str, res) -> None:
         try:
             answer = owl.reason(cfg, case.graph, java)
         except owl.ReasonerError as e:
-            res.add(cid, "error", ref, reason="reasoner_error", exception=type(e).__name__, kind=defined.kind,
+            res.add(cid, "error", ref, reason=e.reason, exception=type(e).__name__, kind=defined.kind,
                     synthetic=True)
-            res.not_proven.append(f"{cid}: membership was not compared (reasoner_error)")
+            res.not_proven.append(f"{cid}: membership was not compared ({e.reason})")
             continue
         if not answer.consistent:
             res.add(cid, "not_run", ref, reason="synthetic_inconsistent", kind=defined.kind, synthetic=True)

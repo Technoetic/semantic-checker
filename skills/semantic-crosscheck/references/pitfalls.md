@@ -170,6 +170,10 @@ gold SQL and `crosscheck.toml` avoid them too.
   of the `java` executable when it is not on `PATH`; Java 11 or later. The JVM heap is limited, so keep
   `verify.owl_max_individuals` bounded. HermiT runs in a private temporary directory that is removed
   afterwards.
+- **HermiT can end normally without having read anything.** owlready2 0.51 writes the bare path into the
+  `file:` address of its input. With a space, `%`, `[` or `]` in it, HermiT prints that the name is not valid, exits
+  with code 0 and infers nothing, and owlready2 raises no error, so "no exception" is not "consistent". Encode the
+  address and ask for an inference that only a reasoner that read the file can give, as `owl.hermit` does.
 - **Never call the bundled Pellet.** owlready2 also ships the Pellet reasoner (AGPL-3.0) with
   different defaults and reasoning behaviour. semantic-crosscheck only calls HermiT; do not switch the
   reasoner to make a check pass.
