@@ -11,6 +11,7 @@ type-checked here so a wrong type is a configuration error naming its entry, not
 import datetime
 import re
 import tomllib
+import urllib.parse
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PureWindowsPath
@@ -37,6 +38,7 @@ NULL_CELL = {"null": True}       # TOML has no NULL: an expected cell written { 
 _SCALARS = (str, int, float, datetime.date, datetime.time)   # bool is an int and datetime a date: both accepted
 _MEMBER = re.compile(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_IRI = re.compile(r"https?://[^\s\x00-\x1f\x7f<>\"{}|\\^`]+[#/]")
 
 
 def _err(ref: str, msg: str):
@@ -98,6 +100,21 @@ def _decimal(ref: str, v) -> Decimal:
         return Decimal(str(v))
     except InvalidOperation:
         _err(ref, f"bound must be a number, got {v!r}")
+
+
+def _iri(ref: str, v) -> str:
+    """A base IRI in ASCII. HermiT gives every other letter back as "?", so the names in its answers would match
+    nothing and correct rows would fail V5."""
+    if not isinstance(v, str):
+        _err(ref, 'write the address as text in quotes, such as "https://example.org/parts#"')
+    if not v.isascii():
+        encoded = urllib.parse.quote(v, safe="%:/?#[]@!$&'()*+,;=")       # a host name would need punycode instead
+        usable = all(part.isascii() for part in v.split("/")[:3]) and _IRI.fullmatch(encoded)
+        _err(ref, "only ASCII characters are possible here, because the reasoner of the reason stage loses other "
+                  f"letters. Write for example https://example.org/parts#{f' or {encoded}' if usable else ''}")
+    if not _IRI.fullmatch(v):
+        _err(ref, "iri must be an http(s) IRI ending with # or /, without spaces, quotes or any of <>{}|\\^`")
+    return v
 
 
 @dataclass
@@ -773,8 +790,7 @@ def _parse(text: str, p: Path) -> Config:
                        classes=dict(o.get("classes", {})), no_children=list(o.get("no_children", [])))
         if not ont.hierarchy or ont.hierarchy not in cfg.hierarchies:
             _err("ontology.hierarchy", f"unknown hierarchy {ont.hierarchy!r}")
-        if not re.match(r"^https?://[^\s<>\"{}|\\^`]+[#/]$", ont.iri):
-            _err("ontology.iri", "iri must be an http(s) IRI ending with # or /")
+        _iri("ontology.iri", ont.iri)
         if ont.class_column:
             ident.check(ont.class_column)
         for cname in ont.classes.values():

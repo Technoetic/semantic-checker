@@ -7,8 +7,11 @@ run in temporary folders whose names used to make HermiT end normally without re
 Unit tests need no database; those marked with HAVE_OWL need owlready2 and Java (SXC_JAVA or java on PATH).
 """
 
+import contextlib
 import copy
+import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,8 +23,9 @@ from pathlib import Path
 from unittest import mock
 
 import pgfixture
+import sxc
 from semantic_crosscheck import config, owl, owl_witness, stage_reason
-from semantic_crosscheck.result import Result
+from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
 
 try:
     import owlready2
@@ -32,6 +36,7 @@ except ImportError:
 JAVA = owl.java_executable()
 HAVE_OWL = bool(owlready2 and JAVA)
 HANGUL_NAME = chr(0xD64D) + " " + chr(0xAE38) + chr(0xB3D9)        # a Korean first and family name with a space
+HANGUL_WORD = chr(0xD488) + chr(0xBAA9)                              # "item" in Korean
 FOLDERS = ("plain", "John Smith", HANGUL_NAME, "100%", "x[1]")
 MORE_FOLDERS = ("a%20b", "a#b", "x{1}", "x^y", "x`y", "a+b&c;d=e,f", chr(0xE9) + chr(0x1F600))
 NODES = {"P": {"product"}, "A": {"assembly"}, "C": {"component"}, "R": {"raw"}, "S": {"raw"}}
@@ -49,6 +54,21 @@ def get_check(res, check_id: str):
     if len(found) != 1:
         raise AssertionError(f"{check_id}: {len(found)} checks")
     return found[0]
+
+
+def demo_folder(test) -> Path:
+    """A private copy of demo/ (the configuration names its gold SQL files relative to itself)."""
+    tmp = tempfile.TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    return Path(shutil.copytree(pgfixture.DEMO_CONFIG.parent, Path(tmp.name) / "demo"))
+
+
+def cli(*argv) -> tuple[int, str]:
+    """sxc.main with the console output captured."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        code = sxc.main(list(argv))
+    return code, buf.getvalue()
 
 
 def triples(world) -> set:
@@ -328,6 +348,87 @@ class HermitFolderTest(unittest.TestCase):
             got = owl_explain.explain(self.cfg, graph, JAVA, max_axioms=64, max_checks=64, timeout_ms=120000)
         self.assertEqual((got["status"], got["reason"], got["minimality"]), ("pass", "completed", "subset_minimal"))
         self.assertIn("ontology.no_children[0]", [x["config_ref"] for x in got["core"]])
+
+
+# ---- the address of the ontology ---------------------------------------------------------------------------------------
+class OntologyIriTest(unittest.TestCase):
+    """HermiT's answers do not keep a letter outside ASCII in an address (it comes back as "?"), so correct rows failed
+    V5 with no word about ontology.iri. config.load refuses such an address and says what to write instead."""
+
+    OLD = 'iri = "https://example.org/sxc-demo#"'
+
+    def setUp(self):
+        self.path = demo_folder(self) / "crosscheck.toml"
+        self.text = self.path.read_text(encoding="utf-8")
+        self.assertEqual(self.text.count(self.OLD), 1)
+
+    def load(self, value: str):
+        """config.load of the demo with the TOML value of ontology.iri replaced."""
+        self.path.write_text(self.text.replace(self.OLD, f"iri = {value}"), encoding="utf-8")
+        return config.load(self.path)
+
+    def refused(self, value: str) -> str:
+        with self.assertRaises(StageError) as e:
+            self.load(value)
+        self.assertEqual(e.exception.exit_code, EXIT_CONFIG)
+        self.assertTrue(str(e.exception).startswith("crosscheck.toml [ontology.iri]: "), str(e.exception))
+        return str(e.exception)
+
+    def test_letters_outside_ascii_are_refused_with_a_replacement_that_loads(self):
+        for iri, encoded in ((f"https://example.org/{HANGUL_WORD}#", "https://example.org/%ED%92%88%EB%AA%A9#"),
+                             ("http://example.org/a%20b/" + chr(0xE9) + "/", "http://example.org/a%20b/%C3%A9/"),
+                             ("https://example.org/a(b)?c=d&e;f@g:1/{x}/" + chr(0x1F600) + "#",
+                              "https://example.org/a(b)?c=d&e;f@g:1/%7Bx%7D/%F0%9F%98%80#")):
+            with self.subTest(iri=ascii(iri)):
+                message = self.refused(f'"{iri}"')
+                self.assertIn("https://example.org/parts#", message)
+                self.assertIn(encoded, message)
+                self.assertEqual(self.load(f'"{encoded}"').ontology.iri, encoded)
+
+    def test_a_host_outside_ascii_gets_the_general_advice_only(self):
+        message = self.refused(f'"https://{HANGUL_WORD}.example/parts#"')
+        self.assertIn("https://example.org/parts#", message)
+        self.assertNotIn("%ED", message, "a percent-encoded host is no host")
+
+    def test_other_addresses(self):
+        for value in ("5", "true", '["https://example.org/a#"]', "{ a = 1 }"):
+            with self.subTest(value=value):
+                self.assertIn("in quotes", self.refused(value))
+        for iri in ("", "https://example.org/parts", "ftp://example.org/parts#", "https://example.org/a b#",
+                    "https://example.org/parts#\\n", "https://example.org/a\\u0001b#", "https://example.org/a{b}#"):
+            with self.subTest(iri=iri):
+                self.assertIn("ending with # or /", self.refused(f'"{iri}"'))
+        for iri in ("https://example.org/sxc-demo#", "http://example.org/x/", "https://xn--9i1bk5t.example/parts#",
+                    "https://example.org/a-b_c~d.e/f(g)'h'!$&*+,;=:@%41[1]?q=1#"):
+            with self.subTest(iri=iri):
+                self.assertEqual(self.load(f'"{iri}"').ontology.iri, iri)
+
+    def test_the_command_ends_with_exit_2_and_writes_no_ontology_check(self):
+        self.path.write_text(self.text.replace(self.OLD, f'iri = "https://example.org/{HANGUL_WORD}#"'), encoding="utf-8")
+        out = self.path.parent / "out"
+        for stage in ("build", "reason", "report"):
+            with self.subTest(stage=stage):
+                code, text = cli(stage, "--config", str(self.path), "--out", str(out))
+                self.assertEqual(code, EXIT_CONFIG, text)
+                self.assertIn("ontology.iri", text)
+        self.assertEqual(list(out.rglob("shapes.ttl")), [])
+
+    @unittest.skipUnless(HAVE_OWL, "needs owlready2 and Java (SXC_JAVA or java on PATH)")
+    def test_a_real_run_keeps_the_recommended_forms(self):
+        for iri in ("https://example.org/parts#", "https://example.org/%ED%92%88%EB%AA%A9#", "https://xn--9i1bk5t.example/a%20b/"):
+            with self.subTest(iri=iri):
+                r = owl.reason(self.load(f'"{iri}"'), owl.Graph(NODES, EDGES), JAVA)
+                self.assertEqual((r.consistent, r.closure, r.members["Composite"]), (True, CLOSURE, set("PAC")))
+
+    @unittest.skipUnless(HAVE_OWL, "needs owlready2 and Java (SXC_JAVA or java on PATH)")
+    def test_a_real_run_loses_a_refused_address(self):
+        """Why the loader refuses it: HermiT read the file (the canary answers) and the rows are right, but the
+        inferred names come back changed."""
+        cfg = demo_config()
+        cfg.ontology.iri = f"https://example.org/{HANGUL_WORD}#"
+        r = owl.reason(cfg, owl.Graph(NODES, EDGES), JAVA)
+        self.assertTrue(r.consistent)
+        self.assertNotEqual(r.closure, CLOSURE)
 
 
 if __name__ == "__main__":
