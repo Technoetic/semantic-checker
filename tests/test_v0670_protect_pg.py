@@ -696,6 +696,8 @@ q = "m_q.value"
 
     @classmethod
     def drop_roles(cls):
+        if not cls.others:                                     # skipped: there is no database
+            return
         conn = pgfixture._admin()
         try:
             for role in cls.others:
