@@ -40,7 +40,8 @@ PG_SQL = ('SELECT current_setting(\'server_version_num\'), '
           + ', '.join(_PG_DATABASE_COLUMNS.get(name, "current_setting('" + name + "')") for name in PG_SETTINGS)
           + ', ' + ', '.join(PG_NULLABLE_METADATA) + ' '
             'FROM pg_catalog.pg_database WHERE datname = current_database()')
-PROBE_TIMEOUT_S = 5
+# Starting Node or Java alone can take more than five seconds on a busy PC, and that says nothing about the runtime.
+PROBE_TIMEOUT_S = 30
 MAX_OUTPUT_BYTES = 8192
 MAX_METADATA_BYTES = 16 << 20
 MAX_FILE_BYTES = 512 << 20

@@ -690,7 +690,7 @@ def _summary(res: Result, path, quiet: bool) -> str:
     return text if literal else expand(text)
 
 
-expand = console.expand
+PLUGIN_ROOT, expand = console.PLUGIN_ROOT, console.expand
 
 
 def _absolute_out(argv) -> list[str]:

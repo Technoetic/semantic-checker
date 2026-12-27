@@ -56,7 +56,7 @@ The other top-level keys are the tables `source`, `entities`, `hierarchies`, `sh
 | `dsn_env` | string | `"SXC_PG_DSN"` | Name of the environment variable holding the check role's DSN (`postgresql://user@host:port/database`). |
 | `owner_dsn_env` | string | `"SXC_PG_OWNER_DSN"` | Name of the environment variable holding the loader role's DSN; used only by `demo`. |
 | `schemas` | list of strings | required | Source schemas. Every entity table must be in one of them. |
-| `output_schema` | string | `"sxc_out"` | Schema owned by the check role, where closures, cycle examples and `v_shape_<id>` views are created. Must differ from every source schema. Build marks what it creates there with a comment; a table or view of yours that has one of these names without the mark stops build (exit 2) and stays as it is. `build --clean` drops the marked objects. |
+| `output_schema` | string | `"sxc_out"` | Schema owned by the check role, where closures, cycle examples and `v_shape_<id>` views are created. Must differ from every source schema. Give every configuration its own: two that share one replace each other's objects of the same name. Build marks what it creates there with a comment; a table or view of yours that has one of these names without the mark stops build (exit 2) and stays as it is. `build --clean` drops the marked objects. |
 | `statement_timeout_ms` | integer | `60000` | `statement_timeout` for the stages' database transactions; at least 1000. Until v0.66 a statement that ran longer than 30 seconds failed whatever the value was. A build waiting for another build of the same output schema counts against it. |
 | `data_fingerprint` | string | `"require"` | Since 0.67.0. What `report` does when source data changed after the checks, or could not be read to compare it: `"require"` does not pass, `"disclose"` passes with a NOT PROVEN line that names the changed entries, `"off"` does not read source data for this at all and says so. See "What a pass belongs to" below. |
 | `data_revision_sql_file` | string | `""` | Optional configuration-relative trusted SQL file returning exactly one nonempty text revision. Start/end probes and report freshness checks record only its hash. |
@@ -132,8 +132,8 @@ Only normalized versions, fixed identifiers, counts and hashes are retained; no 
 local paths, raw process output or database setting values are saved.
 
 The contract covers the **complete pipeline**, including a `build` run in this mode: all listed
-components must already be available. No dependency install or service startup occurs. Version probes
-have short deadlines and bounded output; artifact traversal has file/size limits and unsupported
+components must already be available. No dependency install or service startup occurs. A version probe
+waits at most 30 seconds and its output is bounded; artifact traversal has file/size limits and unsupported
 links fail closed. npm `.bin` launch conveniences are excluded because the adapter starts Node and
 `server.js` directly. Full installed-content hashing adds I/O at each stage boundary and report.
 In this mode, nonempty `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` or `_JAVA_OPTIONS` are rejected with
@@ -164,7 +164,7 @@ once, and a refusal is exit 3 and names the parameter, never its value.
 |---|---|
 | `sslmode`, `sslrootcert` | TLS, as above. |
 | `application_name`, `options` | As in libpq, for the Python stages and Cube: the name of the sessions (otherwise `semantic-crosscheck` in the Python stages) and settings such as `options=-c%20work_mem%3D64MB`. For Cube the tool's own read-only and time limit settings follow them and win. |
-| `connect_timeout` | Whole seconds for a connection attempt of the Python stages: 30 without it, no limit for 0 or less. How long a statement may run is `source.statement_timeout_ms`. |
+| `connect_timeout` | Whole seconds for a connection attempt of the Python stages: 30 without it, no limit for 0 or less. How long a statement may run is `source.statement_timeout_ms`. The probe of `source.runtime_evidence` has its own limit of 5 seconds for both. |
 | `client_encoding`, `fallback_application_name`, `keepalives`, `keepalives_idle`, `keepalives_interval`, `keepalives_count`, `tcp_user_timeout`, `load_balance_hosts`, `sslcompression`, `krbsrvname`, `gsslib`, `gssdelegation` | Accepted without effect: they tune the connection and change no answer. |
 | `user`, `password`, `host`, `hostaddr`, `port`, `dbname` | Refused: write them into the URL itself, the password also into `PGPASSWORD`. |
 | `passfile`, `service`, `servicefile`, `scram_client_key`, `scram_server_key`, `oauth_issuer`, `oauth_client_id`, `oauth_client_secret`, `oauth_scope` | Refused: these files, keys and logins are not used. |

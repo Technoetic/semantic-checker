@@ -166,5 +166,5 @@ class ForeignObjects(StageError):
         self.detail = {"reason": "unmarked_objects", "objects": n, "statements": self.lines}
         self.next_action = (
             "if semantic-crosscheck v0.66 or earlier made them (it left no mark, so this is needed once), run the DROP "
-            "statements above as the check role and rerun build; if they are yours, rename them or choose another "
-            "source.output_schema")
+            f"statements above as the check role in the database of {cfg.source.dsn_env} and rerun this stage; if they are "
+            "yours, rename them or choose another source.output_schema")

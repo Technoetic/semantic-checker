@@ -1,4 +1,5 @@
--- Run as the owner of the sxc_demo schema in a disposable database.
+-- Run as the owner of the sxc_demo schema in a disposable database. The check role may read these tables and views
+-- through the default privileges that docs/setup-roles.sql sets for the owner.
 CREATE TABLE sxc_demo.probe_facts (fact_id integer PRIMARY KEY, amount integer NOT NULL);
 CREATE TABLE sxc_demo.probe_lines (line_id integer PRIMARY KEY, fact_id integer NOT NULL);
 INSERT INTO sxc_demo.probe_facts VALUES (1, 10), (2, -10);
@@ -22,5 +23,3 @@ CREATE VIEW sxc_demo.probe_last_day AS
     SELECT * FROM sxc_demo.probe_history WHERE observed_on = (SELECT MAX(observed_on) FROM sxc_demo.probe_history);
 CREATE VIEW sxc_demo.probe_latest AS
     SELECT DISTINCT ON (item) * FROM sxc_demo.probe_history ORDER BY item, observed_on DESC;
-GRANT SELECT ON sxc_demo.probe_facts, sxc_demo.probe_lines, sxc_demo.probe_once, sxc_demo.probe_multiplied,
-    sxc_demo.probe_observations, sxc_demo.probe_history, sxc_demo.probe_last_day, sxc_demo.probe_latest TO xc_check;

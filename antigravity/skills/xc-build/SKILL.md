@@ -51,7 +51,7 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" build --config 
 - The stage connects with the check role and writes only to `source.output_schema` and to temporary
   tables: one `v_shape_<id>` view per shape, one `<h>_closure` table per hierarchy (applied with
   `MERGE`) and `<h>_cycles` with example cycle paths when cycles exist. It reads the source tables inside
-  these write transactions, so it relies on the check role's privileges, which doctor proves. The output
+  these write transactions, so it relies on the check role's privileges, which doctor checks. The output
   schema is created when missing and the check role may create it; otherwise the stage stops with exit
   code 3 and prints the statement an administrator should run.
 - Build replaces only what it made. Every table and view it creates carries a comment as its mark, for example
@@ -60,8 +60,9 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" build --config 
   stays as it is, and the message lists the `DROP` statement of each one. Objects made by v0.66 or earlier have
   no mark, so after the update this happens once: run the listed statements as the check role, then rerun
   `build`. A marked object of another definition (the entry in `crosscheck.toml` has changed) is replaced; a NOTE
-  line names it, and another one counts the rows that a rebuild deleted from a closure table. A generated object
-  that somebody renamed is no longer build's own.
+  line names it, and another one counts the rows that a rebuild deleted from a closure table. Give every
+  configuration an output schema of its own: two that share one replace each other's objects of the same name.
+  A generated object that somebody renamed is no longer build's own.
 - With `[data_rules]` and `views = true` (only then) build also loads the rule file before connecting (exit 2
   when it is invalid), checks the columns its rules read (exit 2 or 3) and renders every rule view from their
   catalog types (exit 2 on a type-incompatible rule) before the output schema is touched. After the shape

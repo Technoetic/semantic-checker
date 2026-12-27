@@ -47,7 +47,9 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" expect --config
 - `--allow-fixture-database` is required when the configuration has cases (exit 2 without it): it permits the stage
   to build the configured views and closure tables in that database's output schema, and to hold SHARE locks on the
   fixture's source and closure tables while the cases run, so writers to them wait. There is no scratch schema and
-  no cleanup: those objects stay in the fixture database and the next run rebuilds them.
+  no cleanup: those objects stay in the fixture database and the next run rebuilds them. Objects that v0.66 or
+  earlier left there have no mark: the first run after the update stops with exit 2, changes nothing and prints
+  the `DROP` statements for the fixture database.
 - Take the fixture DSN variable and `--allow-fixture-database` only from the user, for a database the user names as a
   dedicated fixture. Never select, guess or suggest an operational DSN for it.
 - `--out DIR` defaults to `.sxc` next to the configuration; the fixture's build and Cube files go to
