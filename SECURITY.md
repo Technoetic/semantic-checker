@@ -131,8 +131,11 @@ DSN query parameter keys are matched case-insensitively, and duplicate `sslmode`
   the scoped release jobs.
 - Independently download all three files and verify with
   `python tools/verify_release_bundle.py --tag v0.66.0 <directory>` and
-  compare the source commit and workflow links. Checksums alone do not
-  establish authorship. README's Codex command pins `--ref v0.66.0`.
+  compare the source commit and workflow links. The script builds the ZIP again
+  from the tag of your clone. Its result says `byte-identical`, or `same contents,
+  different compression` when your Python uses another zlib (Python 3.14 for
+  Windows does); any other difference fails and names the file. Checksums alone
+  do not establish authorship. README's Codex command pins `--ref v0.66.0`.
 - Enable the hooks in the publishing clone with `git config core.hooksPath .githooks`, and set
   `SXC_DENYLIST` to the private deny-list (or `none`).
 - Before the first push, run `python tools/leak_scan.py --worktree --history` with the private

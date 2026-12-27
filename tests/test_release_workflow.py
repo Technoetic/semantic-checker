@@ -1,7 +1,9 @@
 """Offline negative controls for repository-scoped release workflow evidence."""
 import argparse
 import copy
+import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -14,6 +16,9 @@ from unittest.mock import patch, Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import release_workflow as flow
 from tools import verify_release_bundle as bundle
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_release_bundle import rewrite
 
 COMMIT = "a" * 40
 PR_COMMIT = "b" * 40
@@ -258,6 +263,25 @@ class EvidenceTest(unittest.TestCase):
                 self.assertTrue(raw.endswith(b"\n"))
                 self.assertNotIn(b"\r", raw)
             self.assertEqual(bundle.verify(folder, TAG, repo)["commit"], commit)
+            # The recorded size is the one of the published ZIP, also where this Python compresses differently.
+            files = [folder / name for name in ("semantic-crosscheck-1.2.3.zip", "verification.json", "SHA256SUMS")]
+            saved = [path.read_bytes() for path in files]
+            rewrite(files[0], level=0)
+            published, rebuilt = files[0].stat().st_size, len(saved[0])
+            self.assertNotEqual(published, rebuilt)
+            doc = json.loads(saved[1])
+            for recorded in (published, rebuilt):
+                doc["archive"].update(sha256=hashlib.sha256(files[0].read_bytes()).hexdigest(), bytes=recorded)
+                files[1].write_bytes(json.dumps(doc).encode())
+                files[2].write_bytes("".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+                                             for path in files[:2]).encode())
+                if recorded == published:
+                    self.assertEqual(bundle.verify(folder, TAG, repo)["archive"], bundle.RECOMPRESSED)
+                else:
+                    with self.assertRaisesRegex(ValueError, "archive metadata"):
+                        bundle.verify(folder, TAG, repo)
+            for path, data in zip(files, saved):
+                path.write_bytes(data)
             git("tag", "-d", TAG)
             git("tag", TAG)
             with self.assertRaisesRegex(ValueError, "annotated"):
