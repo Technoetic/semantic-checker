@@ -12,7 +12,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" sql-str
 The optional pinned `${CLAUDE_PLUGIN_ROOT}/requirements/sql-structure.txt` dependency must be installed
 separately. Do not automatically install it or rewrite/generate SQL. No database,
 network, model or operational configuration is used by this command. A missing or
-incompatible parser is `not_run` (exit 3). Supported mismatches fail; unsupported
+incompatible parser is `not_run` (exit 3), and the `next:` line holds the command
+that installs it. Supported mismatches fail; unsupported
 SQL or missing expectation fields remain `not_run` and require clarification.
 
 Use [docs/sql-structure.md](../docs/sql-structure.md) for the exact narrow subset

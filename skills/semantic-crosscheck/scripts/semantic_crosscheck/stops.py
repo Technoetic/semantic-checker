@@ -15,6 +15,7 @@ from pathlib import Path
 from types import FunctionType
 
 from .config import TABLES
+from .console import expand
 from .result import EXIT_ENV, StageError
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -225,6 +226,9 @@ def stopped(stage: str, args, cause: BaseException, command, *, takes_config: bo
     if database is not None:
         return database
     if words:
+        what, _, command_line = words.partition(": <python> ")
+        if command_line:   # at the end of the line, so that it can be copied
+            return Stop(f"{what}. Run this command, {again}: <python> {command_line}", names)
         place = "" if names or environment or not given else f"{given}: "
         return Stop(f"{place}{words}. See {document(stage)}, {again}", names or ({"option": given} if place else {}))
     options = _join(name for name in _OPTION.findall(text) if name in own)
@@ -240,7 +244,7 @@ def console(stage: str, reason: str, stop: Stop, *, quiet: bool = False) -> str:
     """The console text of the stages that stop without a result: the summary line, then the next step."""
     names = "".join(f" {kind}={named}" for kind, named in stop.names.items())
     line = f"[sxc {stage.replace('-', '_')}] ERROR {reason}{names}" + (f"  [{stop.ref}]" if stop.ref else "")
-    return f"{line}\n" if quiet else f"{line}\n  next: {stop.next_step}\n"
+    return f"{line}\n" if quiet else f"{line}\n  next: {expand(stop.next_step)}\n"
 
 
 def after_run(stage: str, args, res, command, cfg=None) -> Stop | None:

@@ -69,7 +69,7 @@ using a more privileged role.
 | Check | What to do |
 |---|---|
 | `python` | Use Python 3.11 or later. `sxc.py` refuses older versions itself, with exit 3, before doctor runs. |
-| `pg8000` | Run the command on the `next:` line: it installs `${CLAUDE_PLUGIN_ROOT}/requirements/core.txt` into the interpreter that runs doctor, both by absolute path. |
+| `pg8000` | Run the command on the `next:` line as it stands, in cmd, PowerShell or another shell: it installs `${CLAUDE_PLUGIN_ROOT}/requirements/core.txt` into the interpreter that runs doctor, both by absolute path. When a required package of the reason stage is missing too, the line names `${CLAUDE_PLUGIN_ROOT}/requirements/reason.txt`, which includes `core.txt`. An interpreter whose path needs quotes is started through `cmd /c call` on Windows, which works in cmd and PowerShell but not in Git Bash. |
 | `dsn`, `connect` | Set `SXC_PG_DSN` to `postgresql://user@host:port/database` (TLS settings such as `?sslmode=verify-full` go in the DSN); the password goes in the URL (percent-encoded) or in `PGPASSWORD`. The detail `reason` is `bad_dsn` (malformed: percent-encode reserved characters such as `/ # ? @ : %` in the user name and password), `rejected` (the server refused it; see the SQLSTATE) or `unreachable`. Never put a DSN or password in `crosscheck.toml` (the configuration refuses credentials). |
 | `pg_version` | PostgreSQL 17 or later is required (`MERGE ... WHEN NOT MATCHED BY SOURCE`, `merge_action()`, `COPY ... ON_ERROR`). There is no fallback for older servers. |
 | `privileges:temporary` | Grant the check role `TEMPORARY` on the database (`GRANT TEMPORARY ON DATABASE <database> TO <check role>`; [docs/setup-roles.sql](../docs/setup-roles.sql) does). |
@@ -85,7 +85,8 @@ using a more privileged role.
   not exist: fix what the message names.
 - Read every NOT PROVEN line to the user. A component listed there is not verified, even when the
   stage passed.
-- The install hints are the only place where doctor writes local paths (the interpreter, the
-  requirements file, `sxc.py`). Leave them out when you quote the result in an issue or a commit.
+- doctor prints local paths in two places: at the end of the summary line (`result.json`) and in the install
+  hints (the interpreter, the requirements file, `sxc.py`). Leave them out when you quote the console in an
+  issue or a commit; the result file holds none.
 
 Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded). It needs a configuration: without one the stage stops with exit code 2 and names the option.

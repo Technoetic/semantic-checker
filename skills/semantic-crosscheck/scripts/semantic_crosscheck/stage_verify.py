@@ -92,7 +92,7 @@ from typing import Callable
 
 from . import (closure_oracle, compare, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, mutate, mutation_coverage, naming,
                next_step, shape_q, sweep)
-from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage, reset_append_log
+from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage
 from .parameter_pairs import PairAudit
 
 PARTS = ("v1", "v2", "v3", "v4")
@@ -525,7 +525,7 @@ class _Verify:
         if self._needs_cube(plans, tests):
             log = self.out / "verify" / "server.log"
             log.parent.mkdir(parents=True, exist_ok=True)
-            reset_append_log(log)
+            cube_run.start_log(log)
             serving = cube_run.serve(self.cfg, self.out / "cube", log)
         else:
             serving = contextlib.nullcontext(None)

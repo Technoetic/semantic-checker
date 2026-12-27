@@ -34,7 +34,7 @@ import test_docs_catalogue as catalogue
 import test_evidence_pg as evidence_pg
 from test_docs_setup_roles import Psql
 
-from semantic_crosscheck import config, cube_run, demo, owl, procutil, provenance, runtime_provenance
+from semantic_crosscheck import config, console, cube_run, demo, owl, procutil, provenance, runtime_provenance
 
 ROOT = pgfixture.ROOT
 README = ROOT / "README.md"
@@ -284,7 +284,7 @@ class QuickStartRunTest(unittest.TestCase):
         a demo row id is masked all the same."""
         lines = []
         for _rc, output in outputs.values():
-            text = output.replace(str(self.work), "...").replace(f'"{sys.executable}"', "<python>")
+            text = output.replace(str(self.work), "...").replace(console.expand("<python>"), "<python>")
             for line in text.replace(str(ROOT), "<plugin>").rstrip("\n").split("\n"):
                 if line.startswith("[sxc ") and "  -> " in line:
                     head, path = line.split("  -> ", 1)

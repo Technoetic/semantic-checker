@@ -1,12 +1,37 @@
-"""One-line forms of a check, shared by the console (sxc.py) and the report (report.py).
+"""One-line forms of a check, shared by the console (sxc.py) and the report (report.py), and the commands that are printed.
 
 A check's detail holds counts and ids. Its dicts and lists stay out of the line because most of them are long, except the
 few whose entries are names of columns or Cube members (NAMED): they say where a comparison differs, and they come from
 crosscheck.toml or from the model generated from it, never from a row.
 """
 
+import os
+import re
+import shlex
+import sys
+from pathlib import Path
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[4]
 LISTED = 5   # names in one line; the rest are counted
 NAMED = ("mismatched_columns", "mismatched", "missing_members", "hidden_members", "gold_columns_missing")
+
+
+def _python() -> str:
+    """The running interpreter as the first word of a command to paste. PowerShell takes a path in quotes for a text and
+    Git Bash drops single backslashes, while cmd, PowerShell and Git Bash all run a path with forward slashes. A path that
+    needs quotes goes through cmd, which cmd and PowerShell run."""
+    path = sys.executable or "python"
+    if os.name != "nt":
+        return shlex.quote(path)
+    if path == "python" or re.fullmatch(r"[A-Za-z]:[\\/][\w.~+@\\/-]*", path):
+        return path.replace("\\", "/")
+    return f'cmd /c call "{path}"'
+
+
+def expand(text: str) -> str:
+    """The path tokens that results use instead of local paths, replaced for the console: <python> is the running
+    interpreter and <plugin> the plugin root, so a printed command can be pasted while result.json stays path-free."""
+    return text.replace("<python>", _python()).replace("<plugin>", str(PLUGIN_ROOT))
 
 
 def listed(items: list, limit: int = LISTED) -> str:

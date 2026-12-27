@@ -58,7 +58,9 @@ Common options:
   error (exit 2); it was ignored there before.
 - `--out DIR` is the output directory. Default: `.sxc` next to the configuration, or `./.sxc` in the current
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone
-  synthetic stage).
+  synthetic stage). `sxc.py` makes a relative path absolute before a stage uses it, so `--out ../x` is the same folder in
+  every stage. The stages that write the log of Cube there (`cube`, `verify`, `expect`) refuse a path that leads through a
+  symbolic link or a junction with exit 2, and the message names `--out`.
 - `--quiet` prints only the summary line.
 
 A run goes through these steps:
@@ -87,9 +89,11 @@ what a file holds. Beside it stand the names of the place, never a value: `optio
 stands word for word in the engine's code (`stops.py`).
 
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
-result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did not pass with its `config_ref` and a short detail, a
-`WARN` line for every passed check of a rule with `severity = "warning"` that rows violate (`violations` above 0),
-every `NOT PROVEN` line and a `next:` line. `cube-install` also prints progress lines on stderr.
+result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did
+not pass with its `config_ref` and a short detail, a `WARN` line for every passed check of a rule with
+`severity = "warning"` that rows violate (`violations` above 0), every `NOT PROVEN` line and a `next:` line.
+`cube-install` also prints progress lines on stderr. A character that the encoding of a pipe lacks is printed as its code
+(`\u0141`), so the letters of a path never stop a stage.
 
 Exit codes:
 
@@ -113,8 +117,10 @@ exit 3, so one run lists everything to fix.
 - `detail` holds counts, ids of configuration entries and small enums only. **Never row values** (no keys,
   names, quantities from the database), never DSNs or secrets, never local paths. Messages of database errors
   are not stored (they can quote values); the SQLSTATE is. Install hints are stored with the placeholders
-  `<python>` and `<plugin>`, which `sxc.py` expands only when it prints, so a printed hint works from any
-  directory while result files stay path-free (a `--home` directory the user typed is repeated as typed).
+  `<python>` and `<plugin>`, which `sxc.py` expands only when it prints, so result files stay path-free (a `--home`
+  directory the user typed is repeated as typed) and a printed command runs from any directory. It runs as it stands in
+  cmd, PowerShell and Git Bash; only an interpreter whose path needs quotes is started through `cmd /c call`, which works
+  in cmd and PowerShell.
 - `res.not_proven` lists what the run could not prove (an empty stratum, an equivalent mutant, a shape compared
   only in SQL, a vacuous defined class, a SHACL or closure comparison of two empty sets, a pair test that compared
   no key, a sampled or chunked pair test, a join path additivity does not apply to, a component that is not

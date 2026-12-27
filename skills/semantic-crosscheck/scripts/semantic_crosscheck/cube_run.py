@@ -42,7 +42,8 @@ from pathlib import Path
 
 from . import db, procutil
 from .cube_client import CubeClient
-from .result import EXIT_ENV, MAX_APPEND_LINE_BYTES, StageError, append_line_durable, trim_partial_trailing_line
+from .result import (EXIT_CONFIG, EXIT_ENV, MAX_APPEND_LINE_BYTES, StageError, append_line_durable, reset_append_log,
+                     trim_partial_trailing_line)
 
 ADAPTER_DIR = Path(__file__).resolve().parents[2] / "adapters" / "cube"
 ADAPTER_FILES = ("server.js", "package.json", "package-lock.json")
@@ -337,6 +338,15 @@ def _truncate_utf8_bytes(text: str, limit: int = MAX_APPEND_LINE_BYTES) -> str:
     if len(raw) <= limit:
         return text
     return raw[:limit].decode("utf-8", errors="ignore")
+
+
+def start_log(path: Path) -> None:
+    """An empty server.log for a stage. The writer refuses a path that leads through a link: --out can be such a path."""
+    try:
+        reset_append_log(path)
+    except ValueError:
+        raise StageError("--out: server.log is not written through a symbolic link or a junction; give the real path of the "
+                         "folder", EXIT_CONFIG) from None
 
 
 def _log_label(log_path: Path | None) -> str:

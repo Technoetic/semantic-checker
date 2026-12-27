@@ -429,5 +429,7 @@ def run(args, out):
         for arm in ('declared', 'relaxed'):
             (directory / (arm + '-fixture.json')).unlink(missing_ok=True)
         result.add('counterexample:audit_publication', 'error', '', reason='artifact_publication_error')
-    result.next_safe_action = 'Review bounded diagnostics; replay a witness with the exact bound inputs and options.'
+    no_solver = any(detail.get('reason') == 'solver_unavailable' for _arm, _status, detail, _raw in outcomes)
+    result.next_safe_action = (witness.INSTALL if no_solver else
+                               'Review bounded diagnostics; replay a witness with the exact bound inputs and options.')
     return result

@@ -23,9 +23,9 @@ not which dates or timestamps belong in the business period.
 
 The exact optional pin is `pglast==7.22`, using PostgreSQL 17.7 locally. Runtime
 requires both that pglast version and PostgreSQL parser major 17. Missing,
-unloadable or incompatible bindings return `not_run`, with CLI exit 3; there is
-no fallback parser or automatic installation. The core dependency set remains
-unchanged. [Upstream v7 documentation](https://pglast.readthedocs.io/en/v7/development.html#version-7)
+unloadable or incompatible bindings return `not_run`, with CLI exit 3, and the
+`next:` line holds the command that installs the pin; there is no fallback
+parser or automatic installation. The core dependency set remains unchanged. [Upstream v7 documentation](https://pglast.readthedocs.io/en/v7/development.html#version-7)
 identifies its PostgreSQL 17 target, and [PyPI 7.22 files](https://pypi.org/project/pglast/7.22/#files)
 include Windows wheels for Python 3.11, 3.12 and 3.13, including win_amd64.
 Wheel availability does not establish that every platform has been tested here.

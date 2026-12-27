@@ -649,7 +649,7 @@ BRIEF = 300   # characters of a check's single values in its console line
 
 def _summary(res: Result, path, quiet: bool) -> str:
     """The console text of a result; `path` is its result.json, None when none was written. The texts of the stages below
-    are printed as they are, without the path tokens that expand() replaces."""
+    are printed as they are, without the path tokens that expand() replaces, except the next step: it can hold a command."""
     literal = (res.stage in {"cube_replay", "tlp", "shacl_corpus", "shacl_repair", "grain", "okf", "morph_kgc", "odcs",
                              "ossie", "pgvector_defaults", "knowledge_evolution", "boundary_schema", "contracts", "self_audit",
                              "decisions", "claims", "universes", "census", "impact", "error_report", "guardrail",
@@ -675,19 +675,29 @@ def _summary(res: Result, path, quiet: bool) -> str:
             from semantic_crosscheck import coverage_matrix
             lines.append(coverage_matrix.format_coverage_summary(coverage))
         if res.next_safe_action:
-            lines.append(f"  next: {res.next_safe_action}")
+            lines.append(f"  next: {expand(res.next_safe_action)}")
     text = "\n".join(lines)
     return text if literal else expand(text)
 
 
-PLUGIN_ROOT = Path(__file__).resolve().parents[3]
+expand = console.expand
 
 
-def expand(text: str) -> str:
-    """Console-only expansion of the path tokens that results use instead of local paths: <python> is the running
-    interpreter and <plugin> the plugin root, so a printed hint can be pasted while result.json stays path-free."""
-    python = f'"{sys.executable}"' if sys.executable else "python"
-    return text.replace("<python>", python).replace("<plugin>", str(PLUGIN_ROOT))
+def _absolute_out(argv) -> list[str]:
+    """argv with the folder of --out as an absolute path without `..`, so that every stage works in the same folder: some
+    refuse a path that holds `..`. --o and --ou are its short forms; argparse refuses them where they fit another option."""
+    argv, follows = list(argv), False
+    for i, token in enumerate(argv):
+        if token == "--":
+            break
+        name, equals, value = token.partition("=")
+        out = name in ("--o", "--ou", "--out")
+        if out and value:
+            argv[i] = f"{name}={os.path.abspath(value)}"
+        elif follows and token and not token.startswith("-"):
+            argv[i] = os.path.abspath(token)
+        follows = out and not equals
+    return argv
 
 
 def _db_error_code(e: BaseException) -> str:
@@ -1023,7 +1033,9 @@ def _expect_write(res, out, cfg, configuration_sha):
 
 
 def main(argv=None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
+    if hasattr(sys.stdout, "reconfigure"):   # a pipe's encoding can lack a character of a path: print its code instead
+        sys.stdout.reconfigure(errors="backslashreplace")
+    argv = _absolute_out(sys.argv[1:] if argv is None else argv)
     first_stage = next((token for token in argv if token in STAGES), None)
     if first_stage in {'measure-oracle', 'plan-compare'}:
         from semantic_crosscheck import bounded_diagnostics

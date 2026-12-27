@@ -216,11 +216,16 @@ def _parser():
         return None
 
 
+INSTALL = ('The parser pglast is missing or has another version. Run this command, then rerun sql-structure: '
+           '<python> -m pip install -r "<plugin>/requirements/sql-structure.txt"')
+
+
 def _result(status, reason):
     result = Result(STAGE)
     result.add('structure_admission', status, reason=reason)
     result.not_proven = ['Business meaning, SQL execution, catalog binding, types, parameter values and data correctness.']
-    result.next_safe_action = 'Review the authored expectations and unsupported syntax locally.'
+    result.next_safe_action = (INSTALL if reason == 'parser_unavailable' else
+                               'Review the authored expectations and unsupported syntax locally.')
     return result
 
 

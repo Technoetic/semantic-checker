@@ -343,7 +343,7 @@ def _shacl_gold(conn, cfg, ttl: str, planned: list, res: Result) -> None:
         for s in planned:
             res.add(pyshacl_gold.gold_check_id(s.id), "not_run", shapes.config_ref(cfg, s),
                     reason="gold_oracle_unavailable")
-        res.not_proven.append("shacl:gold did not run (pySHACL is not installed here)")
+        res.not_proven.append("shacl:gold did not run (pySHACL is not installed here: requirements/reason.txt)")
         return
     if conn is None:
         # No database to export graphs from (direct callers and tests pass
@@ -688,7 +688,7 @@ def _astrea(cfg, graph, sql_members: dict, res: Result) -> None:
     if importlib.util.find_spec("rdflib") is None or importlib.util.find_spec("pyshacl") is None:
         for d in described:
             res.add(f"shacl:astrea:{d['id']}", "not_run", d["ref"], reason="pyshacl_unavailable")
-        res.not_proven.append("shacl:astrea did not run (rdflib and pySHACL are not installed here)")
+        res.not_proven.append("shacl:astrea did not run (rdflib and pySHACL are not installed here: requirements/reason.txt)")
         return
     try:
         conforms, count = shacl_check.validate_generated_shapes(ttl)
@@ -771,7 +771,7 @@ def _owlrl_check(cfg, graph, res: Result) -> None:
         return
     if not owlrl.available():
         res.add("owl:owlrl", "not_run", "ontology", reason="owlrl_unavailable", profile="RL")
-        res.not_proven.append("owl:owlrl did not run (owlrl is not installed here: pip install owlrl rdflib)")
+        res.not_proven.append("owl:owlrl did not run (owlrl is not installed here: requirements/reason.txt)")
         return
     try:
         data = rdf_ontology.data_graph(cfg, graph)

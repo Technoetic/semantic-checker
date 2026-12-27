@@ -25,7 +25,7 @@ default.
   not set this variable; substitute the resolved path instead of requiring or exporting it.
 - The Python requirements are installed from the plugin root by absolute path:
   `python -m pip install -r "<plugin root>/requirements/reason.txt"`. When a package is missing, `doctor`
-  prints this command with the absolute paths filled in.
+  prints this command with the absolute paths filled in; run it as it is printed.
 - Do not copy the scripts into the user's project. If a file the stage needs is missing, report an
   incomplete installation and stop.
 

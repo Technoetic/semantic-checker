@@ -886,9 +886,11 @@ def _components(cfg, require: set, res: Result, hints: dict):
 
 
 def _next_action(cfg, res: Result, hints: dict) -> str:
-    for c in res.checks:
-        if c.status != "pass" and c.id in hints:
-            return hints[c.id]
+    wanted = [hints[c.id] for c in res.checks if c.status != "pass" and c.id in hints]
+    if wanted and wanted[0] == pip_hint("core") and pip_hint("reason") in wanted:
+        return pip_hint("reason")   # it includes core.txt: one command for the packages of both
+    if wanted:
+        return wanted[0]
     if res.status != "pass":
         return "fix the checks listed above, then rerun doctor"
     if cfg is None:

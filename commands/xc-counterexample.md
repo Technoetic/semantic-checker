@@ -20,7 +20,8 @@ argument. This tool is separate from the configured build/reason/cube/verify pip
 - `--shrink-strategy structured` opts into reverse-FK dependency group deletion and non-key value
   simplification; `rows` remains the default. One `--max-shrink-steps` budget covers all trials.
 - `--witness-schema FILE` replaces `--scenario` with a declared typed finite-domain schema. Install
-  `${CLAUDE_PLUGIN_ROOT}/requirements/witness.txt` first; `--constraints FILE` then refers to those declared columns.
+  `${CLAUDE_PLUGIN_ROOT}/requirements/witness.txt` first (without the solver the `next:` line holds the command);
+  `--constraints FILE` then refers to those declared columns.
   `--solver-timeout-ms` is the total solver generation budget, default 3000, range 1..60000.
   No database schema is inferred and SQL conditions are not encoded in Z3. Missing solver,
   exhaustion, UNSAT and timeout never establish equivalence or PASS.
