@@ -53,9 +53,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   no mark, so after the update this happens once: run the listed statements as the check role, then rerun
   `build`. A marked object of another definition (the entry in `crosscheck.toml` has changed) is replaced; a NOTE
   line names it, and another one counts the rows that a rebuild deleted from a closure table. Give every
-  configuration an output schema of its own: two that share one replace each other's objects of the same name,
-  and the reports of the first one do not notice. A generated object that somebody renamed is no longer build's
-  own.
+  configuration an output schema of its own: two that share one replace each other's objects of the same name.
+  A generated object that somebody renamed is no longer build's own.
 - With `[data_rules]` and `views = true` (only then) build also loads the rule file before connecting (exit 2
   when it is invalid), checks the columns its rules read (exit 2 or 3) and renders every rule view from their
   catalog types (exit 2 on a type-incompatible rule) before the output schema is touched. After the shape

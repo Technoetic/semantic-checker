@@ -121,7 +121,7 @@ once, and a refusal is exit 3 and names the parameter, never its value.
 |---|---|
 | `sslmode`, `sslrootcert` | TLS, as above. |
 | `application_name`, `options` | As in libpq, for the Python stages and Cube: the name of the sessions (otherwise `semantic-crosscheck` in the Python stages) and settings such as `options=-c%20work_mem%3D64MB`. For Cube the tool's own read-only and time limit settings follow them and win. |
-| `connect_timeout` | Whole seconds for a connection attempt of the Python stages: 30 without it, no limit for 0 or less. How long a statement may run is `source.statement_timeout_ms`. |
+| `connect_timeout` | Whole seconds for a connection attempt of the Python stages: 30 without it, no limit for 0 or less. How long a statement may run is `source.statement_timeout_ms`. The probe of `source.runtime_evidence` always takes 5 seconds for either. |
 | `client_encoding`, `fallback_application_name`, `keepalives`, `keepalives_idle`, `keepalives_interval`, `keepalives_count`, `tcp_user_timeout`, `load_balance_hosts`, `sslcompression`, `krbsrvname`, `gsslib`, `gssdelegation` | Accepted without effect: they tune the connection and change no answer. |
 | `user`, `password`, `host`, `hostaddr`, `port`, `dbname` | Refused: write them into the URL itself, the password also into `PGPASSWORD`. |
 | `passfile`, `service`, `servicefile`, `scram_client_key`, `scram_server_key`, `oauth_issuer`, `oauth_client_id`, `oauth_client_secret`, `oauth_scope` | Refused: these files, keys and logins are not used. |
