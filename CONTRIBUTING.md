@@ -73,9 +73,9 @@ after the build command. Whether GitHub opens such a pull request has to be seen
 
 ## Releases
 
-- At most one release a week. Collect changes on branches and publish them together, so that a user who pins a tag
-  does not have to follow several versions a day. A fix for a vulnerability or for a false pass may be published at
-  once; its release note says which of the two it is.
+- After v0.68.0, at most one release a week. Collect changes on branches and publish them together, so that a user who
+  pins a tag does not have to follow several versions a day. A fix for a vulnerability or for a false pass may be
+  published at once; its release note says which of the two it is.
 - A release is one pull request: the version in `semantic_crosscheck/__init__.py` and the plugin manifests, the
   entry in `CHANGELOG.md`, `docs/releases/v<version>.md`, and the copy for Antigravity
   (`python tools/build_antigravity_package.py build`). Merge it when its branch is up to date and `Tests` passed.

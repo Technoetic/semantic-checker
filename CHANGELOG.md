@@ -1,5 +1,72 @@
 # Changelog
 
+## [0.67.0] - 2026-12-28
+
+An outside review of v0.66.0 planted mistakes in configurations, data and databases and looked for runs that still
+ended in PASS. This release closes what it found. It has no new stage and no new runtime dependency; PostgreSQL 17 and
+Cube 1.8.47 are unchanged. The first `build` stops once and `cube-install` is needed again: see "Before you update" in
+the [release notes](docs/releases/v0.67.0.md).
+
+- **A pass belongs to the database and the rows it was made on.** `build`, `reason`, `cube` and `verify` store digests
+  of the database, the source rows, the generated tables and views and the generated files (`origin`). `report` reads
+  them again; when something differs, the stage is stale and `why` says what (`database_changed`, `data_changed`,
+  `generated_tables_changed`, `generated_files_changed`, `database_unreachable`, `data_unverified`). New setting
+  `source.data_fingerprint`: `"require"` (default), `"disclose"` for a database that never rests, `"off"`.
+- **A run that compared nothing is not a pass.** `build` does not pass over a source table without rows (`source:rows`;
+  `allow_empty = true` accepts one), `verify` does not pass when a measure had no value in any gold comparison
+  (`gold_values`), and a check that a run left out is an error (`expected_check_missing`). An empty
+  `verify.mutation_operators` is refused; operators that are left out are named.
+- **`build` changes only what it made.** Its tables and views carry a mark with the digest of their definition. A
+  relation of the same name without it stops the stage with exit 2 before the first change, and the console prints the
+  `DROP` statement for it. `build --clean` takes back what `build` made, so that columns of the source tables can be
+  changed; `--clean=views` keeps the closure tables. The number of lines without a quantity is reported.
+- **More mistakes are found before anything is compared.** `build` checks that the key column of a node table holds one
+  row per node (`node_key:<entity>`) and that the columns of the measures exist. Rows that break a rule with
+  `severity = "warning"` are printed as `WARN` lines, also in `report`.
+- **A failed comparison names the entry to look at first.** The next step names the measure, hierarchy or shape of
+  `crosscheck.toml`, its filters and the period of the gold query, instead of the gold query alone. A stage that stops
+  names the option, the table of `crosscheck.toml`, the file or the variable, and lists the keys that are allowed.
+- **`doctor` follows every way from the check role to a write** that the catalogs show: `SET ROLE`, `ADMIN OPTION`,
+  partitions, inheritance, the tables under a view, `SECURITY DEFINER` functions, ownership of the database,
+  `CREATEROLE`, and the tables that only gold SQL reads (`privileges:no_write_gold:<gold>`). One line says what it does
+  not follow.
+- **Reasoner.** A folder name with a space, a percent sign, brackets or letters outside ASCII no longer keeps HermiT
+  from reading the ontology: `reason` counts only a run in which HermiT shows that it read the file
+  (`ontology_not_read`), and SQL counts the same contradictions beside it (`sql_disagrees`). Letters outside ASCII in
+  `ontology.iri` are refused with the form to write instead.
+- **Connection strings.** `connect_timeout`, `application_name` and `options` work as in libpq; parameters without an
+  effect are refused by name. A missing password is reported as that. `source.statement_timeout_ms` above 30 seconds
+  has an effect now.
+- **Filter values.** A value with a backslash or a brace is refused, because Cube reads it as an escape or a template;
+  line separators are kept.
+- **Optional stages.** `cube-replay` ends with exit 3 when its database or Cube is missing. A `guardrail` receipt
+  passes only for the run that its commitment describes. `error-report` says where its input is wrong, and
+  `examples/error-report/` holds a working one. `--universe` is refused where it had no effect. Every stage prints the
+  path of the `result.json` it wrote.
+- **Supply chain.** The npm lock files go from 33 known advisories (25 high) to 7, which `tools/npm-advisories.json`
+  lists with reasons and CI compares. Every requirements file has a lock file with hashes, and CI installs from it. The
+  PostgreSQL image of the integration job is pinned by digest. One Dependabot pull request can change a lock file and
+  its generated copy.
+- **Releases.** Links in the release notes carry the tag and are requested after publishing.
+  `tools/verify_release_bundle.py` accepts an archive that another zlib compressed and says why a check fails.
+  `SECURITY.md` names `gh release verify` and `gh release verify-asset`.
+- **Documents.** The README and the references were compared with the code and wrong or outdated statements corrected.
+  The papers behind ROBOT, Astrea and DDLCheck are credited to their authors.
+- **Tests.** Each run of the test suite has its own databases and roles, so several runs can share a server.
+  `SXC_TEST_TIME_SCALE` multiplies the time limits on a slow computer.
+- **Corrections to earlier releases.** The notes of five versions promise files that their release pages lack, and
+  published releases cannot be changed. The SHA-256 of an archive built from the tag with `tools/build_release_zip.py`:
+
+  | Version | What the release page has | SHA-256 of the archive built from the tag |
+  | --- | --- | --- |
+  | v0.45.0 | archive and `.zip.sha256`; no `SHA256SUMS`, no `verification.json` | `0391f83263642a71b858b0e2f00029f36deb31d9cffbc498cd45bef65836578d`, the same as the published file |
+  | v0.46.0 | archive and `SHA256SUMS`; no `verification.json` | `5302aabcdc680aea599d89b80582b92a01bc5e7a4323a68a6a46cbcd89393d75`; the published file holds the same 897 files with another time stamp (`d64ae91f…`) |
+  | v0.48.0 | no release page, only the tag | `6a64d9101749d1aaba3cba77e8f1648c218b1596c050076e0c2a0a9d334c37a6` |
+  | v0.50.0 | no file | `4fec014aa5810f5a742a79c4cc65548e8ae3f9a129486bb0d5e23205871464b4` |
+  | v0.63.0 | no file; the hash of the archive stands on the page | `4a2fe63492bb11ccc8dbed4f5cbbec2c0e380aa86adb94ec2d0db2745302c046`, the same as on the page |
+
+- [Release notes and verification](docs/releases/v0.67.0.md)
+
 ## [0.66.0] - 2026-12-26
 
 - **SSSOM exchange (P0, experimental):** preserve the supported mapping-set metadata, source versions and negative assertions, resolve declared namespaces before assessing strong predicates, and distinguish identical records from different evidence and competing positive/negative assertions. Refuse unsupported metadata and suppress new exports when the audit fails. The legacy table-only subset still reports unresolved prefixes.
@@ -1587,4 +1654,5 @@ First release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md)
 [0.65.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.65.0
 [0.64.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.64.0
 
+[0.67.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.67.0
 [0.66.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.66.0

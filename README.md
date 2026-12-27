@@ -1,6 +1,6 @@
 # semantic-crosscheck
 
-[![Release](https://img.shields.io/badge/Release-v0.66.0-0D9488?style=flat)](docs/releases/v0.66.0.md)
+[![Release](https://img.shields.io/badge/Release-v0.67.0-0D9488?style=flat)](docs/releases/v0.67.0.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-crosscheck/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-crosscheck/actions/workflows/tests.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-8B5CF6?style=flat)](LICENSE)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%2B-4169E1?style=flat&logo=postgresql&logoColor=white)](#requirements)
@@ -324,7 +324,7 @@ Cube는 항상 Tesseract SQL 플래너(`CUBEJS_TESSERACT_SQL_PLANNER=true`)로 �
 기본 브랜치를 따라가는 설치입니다. 특정 릴리스 태그로 고정하려면 해당 태그를 복제한 뒤 로컬 경로를 등록합니다.
 
 ```bash
-git clone --branch v0.66.0 --depth 1 https://github.com/Technoetic/semantic-crosscheck.git
+git clone --branch v0.67.0 --depth 1 https://github.com/Technoetic/semantic-crosscheck.git
 ```
 
 ```text
@@ -349,7 +349,7 @@ git clone --branch v0.66.0 --depth 1 https://github.com/Technoetic/semantic-cros
 릴리스 태그를 고정해 등록합니다.
 
 ```text
-codex plugin marketplace add Technoetic/semantic-crosscheck --ref v0.66.0
+codex plugin marketplace add Technoetic/semantic-crosscheck --ref v0.67.0
 codex plugin add semantic-crosscheck@semantic-crosscheck-local
 ```
 
@@ -369,7 +369,7 @@ Codex는 등록할 때 태그를 고정하므로 `codex plugin marketplace upgra
 
 ```text
 codex plugin marketplace remove semantic-crosscheck-local
-codex plugin marketplace add Technoetic/semantic-crosscheck --ref v0.66.0
+codex plugin marketplace add Technoetic/semantic-crosscheck --ref v0.67.0
 codex plugin add semantic-crosscheck@semantic-crosscheck-local
 codex plugin list
 ```
@@ -382,7 +382,7 @@ Antigravity CLI의 갱신 절차는 [Antigravity CLI 사용 안내](docs/antigra
 릴리스 태그의 `antigravity` 하위 폴더를 지정해 설치합니다. 저장소 루트는 Claude Code 형식으로 변환되므로 반드시 `/antigravity` 경로를 사용합니다.
 
 ```text
-agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v0.66.0/antigravity
+agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v0.67.0/antigravity
 ```
 
 공용 스킬 `semantic-crosscheck`와 36개 `/xc-*` 명령 스킬, Python 엔진, Cube 1.8.47 어댑터, 고정 `requirements/`, `demo/`, `examples/`가 함께 설치됩니다. 설치 확인·한계·갱신 절차는 [Antigravity CLI 사용 안내](docs/antigravity.md)를 참고합니다.
@@ -398,7 +398,7 @@ agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v0.66.
    python -m pip install -r "<plugin root>/requirements/reason.txt"
    ```
 
-   `<plugin root>` 예: `~/.claude/plugins/cache/semantic-crosscheck/semantic-crosscheck/0.66.0`, `~/.codex/plugins/cache/semantic-crosscheck-local/semantic-crosscheck/0.66.0`, `~/.gemini/config/plugins/semantic-crosscheck`. 패키지가 없으면 `/xc-doctor`가 실제 경로에 맞는 설치 명령을 안내합니다.
+   `<plugin root>` 예: `~/.claude/plugins/cache/semantic-crosscheck/semantic-crosscheck/0.67.0`, `~/.codex/plugins/cache/semantic-crosscheck-local/semantic-crosscheck/0.67.0`, `~/.gemini/config/plugins/semantic-crosscheck`. 패키지가 없으면 `/xc-doctor`가 실제 경로에 맞는 설치 명령을 안내합니다.
 2. psql을 사용하는 superuser가 `docs/setup-roles.sql`로 **loader·check 역할**을 만듭니다.
 3. Java를 `PATH`에 추가하거나 `SXC_JAVA`를 지정하고, Node.js와 npm을 준비해 `/xc-install` 또는 `sxc.py cube-install`로 **Cube 어댑터**를 한 번 설치합니다.
 4. `/xc-doctor`를 실행하고, 데모에서는 [빠른 시작](#quick-start-with-the-demo) 순서를 따릅니다. 저장소를 clone하지 않았다면 `<plugin root>/demo` 폴더를 작업 폴더에 `sxc-demo`라는 이름으로 복사하고, 빠른 시작 명령의 `skills/semantic-crosscheck/scripts/sxc.py`와 `docs/setup-roles.sql` 앞에 `<plugin root>/`를 붙이고 `demo/crosscheck.toml`을 `sxc-demo/crosscheck.toml`로 바꿉니다.
@@ -632,20 +632,20 @@ Cube의 기본 오류 로그에는 오류 클래스·코드·대략적인 범주
 <a id="development"></a>
 ## 검증 근거와 개발
 
-| v0.66.0의 확인 근거 | 범위 |
+| v0.67.0의 확인 근거 | 범위 |
 |---|---|
-| [릴리스 검증 JSON](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.66.0/verification.json) | 공개 커밋과 CI 실행 기록을 대조하고 실행·건너뜀·실패 건수를 확인합니다. |
+| [릴리스 검증 JSON](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.67.0/verification.json) | 공개 커밋과 CI 실행 기록을 대조하고 실행·건너뜀·실패 건수를 확인합니다. |
 | [GitHub Actions](https://github.com/Technoetic/semantic-crosscheck/actions/workflows/tests.yml) | 운영체제·Python 버전별 단위 검사, PostgreSQL·HermiT·Cube 통합, 정적 검사와 배포 파일 검사를 실행합니다. |
 | 통합 검사 | 정상 데모와 오류 데모가 예상한 종료 코드를 반환하는지 확인합니다. 통합 테스트가 비어 있거나 건너뛴 검사·실패·오류가 있으면 작업이 실패합니다. |
 | 데이터 규칙 | PostgreSQL에서 실행한 SQL 결과를 독립 Python 평가 및 직접 작성한 기대 결과와 대조합니다. SQL을 의도적으로 바꿔 `rule_xcheck:<id>`가 차이를 잡는지도 확인합니다. |
-| 배포 파일 | [소스 ZIP](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.66.0/semantic-crosscheck-0.66.0.zip) · [SHA256SUMS](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.66.0/SHA256SUMS) |
+| 배포 파일 | [소스 ZIP](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.67.0/semantic-crosscheck-0.67.0.zip) · [SHA256SUMS](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.67.0/SHA256SUMS) |
 
-검증할 때는 위 ZIP과 같은 버전의 `SHA256SUMS`를 받아 ZIP의 SHA-256을 대조합니다. GitHub가 자동 생성하는 **Source code** 압축 파일에는 이 체크섬을 적용할 수 없습니다. [GitHub CLI](https://cli.github.com/)가 있으면 `gh release verify v0.66.0 --repo Technoetic/semantic-crosscheck`로 GitHub가 서명한 릴리스 기록을, `gh release verify-asset v0.66.0 <받은 파일> --repo Technoetic/semantic-crosscheck`로 받은 파일이 그 기록에 있는지를 확인합니다. 릴리스의 실행 기록은 태그와 커밋을 확인하고 읽으세요. 이전 버전의 검증 결과는 해당 버전에만 적용됩니다.
+검증할 때는 위 ZIP과 같은 버전의 `SHA256SUMS`를 받아 ZIP의 SHA-256을 대조합니다. GitHub가 자동 생성하는 **Source code** 압축 파일에는 이 체크섬을 적용할 수 없습니다. [GitHub CLI](https://cli.github.com/)가 있으면 `gh release verify v0.67.0 --repo Technoetic/semantic-crosscheck`로 GitHub가 서명한 릴리스 기록을, `gh release verify-asset v0.67.0 <받은 파일> --repo Technoetic/semantic-crosscheck`로 받은 파일이 그 기록에 있는지를 확인합니다. 릴리스의 실행 기록은 태그와 커밋을 확인하고 읽으세요. 이전 버전의 검증 결과는 해당 버전에만 적용됩니다.
 
 v0.31.1부터 릴리스 ZIP은 커밋 시각(`SOURCE_DATE_EPOCH`)의 UTC 시각, 정렬된 POSIX 경로, 고정 Unix 메타데이터(`create_system = 3`), deflate `-9`를 쓰는 `tools/build_release_zip.py`로 만듭니다. 명령에 적힌 태그가 있는 clone에서 아래 명령을 실행하면 `TZ=KST-9`, `TZ=UTC0`, `TZ=EST5` 등 시간대와 무관하게 같은 SHA-256의 ZIP이 생성됩니다. 다른 Python·zlib 버전에서의 바이트 동일성은 주장하지 않습니다(v0.31.0 이하 과거 릴리스는 `TZ=KST-9 git archive --format=zip -9`로 생성).
 
 ```bash
-python tools/build_release_zip.py --ref v0.66.0 -o semantic-crosscheck-0.66.0.zip
+python tools/build_release_zip.py --ref v0.67.0 -o semantic-crosscheck-0.67.0.zip
 ```
 
 확인 기록(2026-11-11, v0.22.0 자산): git 2.55.0(Windows), 시간대 UTC+9에서 버전이 0.22.0인 당시 `git archive` 명령의 결과는 게시된 `semantic-crosscheck-0.22.0.zip`과 바이트 단위로 같았고, SHA-256이 같은 릴리스의 SHA256SUMS 값과 일치했습니다. 이 기록은 그 자산 하나에 대한 것이며, 위 명령의 버전을 바꿀 때 함께 바꾸지 않습니다.
@@ -724,7 +724,7 @@ CI는 전체 이력을 가진 clone의 작업 트리·이력을 일반 패턴과
 | Antigravity CLI | `agy plugin uninstall semantic-crosscheck` |
 | Cube 어댑터 | `SXC_CUBE_HOME`에 지정한 디렉터리 삭제. 기본값은 Windows `%LOCALAPPDATA%\semantic-crosscheck\cube-1.8.47`, 그 외 `$XDG_CACHE_HOME/semantic-crosscheck/cube-1.8.47` 또는 `~/.cache/semantic-crosscheck/cube-1.8.47` |
 | 결과 | 설정 옆 `.sxc`, 설정 없이 doctor·cube-install을 실행한 위치의 `./.sxc` 삭제 |
-| DB 객체 | 전용 DB 삭제 또는 생성 객체만 `DROP SCHEMA sxc_out CASCADE`로 정리 |
+| DB 객체 | `sxc.py build --clean --config <설정>`이 `build`가 만든 테이블과 뷰만 지움. 전용 DB라면 DB를 삭제하거나 `DROP SCHEMA sxc_out CASCADE` |
 | DB 역할 | 소유 객체가 남아 있지 않을 때 `DROP ROLE sxc_loader, sxc_check`; 필요하면 각 DB의 `DROP OWNED BY`로 정리. DB 삭제만으로 역할은 없어지지 않음 |
 | Python 패키지 | 사용한 가상환경 삭제 |
 
@@ -735,19 +735,21 @@ CI는 전체 이력을 가진 clone의 작업 트리·이력을 일반 패턴과
 
 **MIT** · [LICENSE](LICENSE). 런타임 의존성을 저장소에 포함하지 않으며 의존성 라이선스는 [THIRD_PARTY.md](THIRD_PARTY.md)에 정리했습니다.
 
-[설계 문서](docs/design.md) · [설정 레퍼런스](skills/semantic-crosscheck/references/config.md) · [데이터 규칙](docs/data-rules.md) · [인식론 감사](docs/epistemic-audit.md) · [신뢰 게이트](docs/trust-gates.md) · [Antigravity CLI 안내](docs/antigravity.md) · [문제와 함정](skills/semantic-crosscheck/references/pitfalls.md) · [변경 이력](CHANGELOG.md) · [v0.66.0 릴리스 노트](docs/releases/v0.66.0.md) · [GitHub 릴리스](https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.66.0)
+[설계 문서](docs/design.md) · [설정 레퍼런스](skills/semantic-crosscheck/references/config.md) · [데이터 규칙](docs/data-rules.md) · [인식론 감사](docs/epistemic-audit.md) · [신뢰 게이트](docs/trust-gates.md) · [Antigravity CLI 안내](docs/antigravity.md) · [문제와 함정](skills/semantic-crosscheck/references/pitfalls.md) · [변경 이력](CHANGELOG.md) · [v0.67.0 릴리스 노트](docs/releases/v0.67.0.md) · [GitHub 릴리스](https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.67.0)
 
 ---
 
 <a id="recent-changes"></a>
 ## 최근 변경
 
-**[v0.66.0 릴리스 노트](docs/releases/v0.66.0.md)** · [전체 변경 이력](CHANGELOG.md)
+**[v0.67.0 릴리스 노트](docs/releases/v0.67.0.md)** · [전체 변경 이력](CHANGELOG.md)
 
-v0.66.0에서는 [SSSOM 매핑 감사](commands/xc-sssom.md)가 메타데이터·출처 버전·긍정/부정 관계를 보존하고 판정 불가 입력의 내보내기를 거부합니다. [매핑 근거 감사](commands/xc-mapping-evidence.md)는 네임스페이스와 버전 범위에서 동일성을 검토하고, 모호·부재·미실행·공통 출처를 구분하며 선언된 대상의 검증 커버리지와 실제 관측 일치를 별도로 집계합니다. 두 진단 모두 기본 판정에는 포함되지 않으며, 실제 온톨로지의 정확성은 증명하지 않습니다.
+v0.67.0은 외부 검토에서 찾은 거짓 통과를 막은 릴리스입니다. 통과는 검사한 데이터베이스·원본 행·생성물에 묶이고, 그 뒤에 달라진 것은 `report`가 이유와 함께 통과로 세지 않습니다([통과한 뒤에 바뀐 것](docs/reference/results.md#changed-after-the-check)). 빈 테이블이나 값이 없는 지표처럼 아무것도 비교하지 않은 실행도 통과가 아닙니다. `build`는 자기가 만든 테이블·뷰만 바꾸고, gold 비교가 어긋나면 먼저 볼 `crosscheck.toml` 항목을 알려 줍니다. **v0.66.0 이하에서 올리면** 첫 `build`가 한 번 멈추고 지울 옛 객체의 `DROP` 문장을 보여 주며, `cube-install`을 다시 실행해야 합니다. 바뀐 판정과 대응은 릴리스 노트의 표에 있습니다.
 
 <details>
-<summary>v0.63.0~v0.65.0 주요 변경 사항 펼치기</summary>
+<summary>v0.63.0~v0.66.0 주요 변경 사항 펼치기</summary>
+
+v0.66.0에서는 [SSSOM 매핑 감사](commands/xc-sssom.md)가 메타데이터·출처 버전·긍정/부정 관계를 보존하고 판정 불가 입력의 내보내기를 거부합니다. [매핑 근거 감사](commands/xc-mapping-evidence.md)는 네임스페이스와 버전 범위에서 동일성을 검토하고, 모호·부재·미실행·공통 출처를 구분하며 선언된 대상의 검증 커버리지와 실제 관측 일치를 별도로 집계합니다. 두 진단 모두 기본 판정에는 포함되지 않으며, 실제 온톨로지의 정확성은 증명하지 않습니다.
 
 같은 재고 열을 쓰는 보유분과 위탁분 지표를 각각 내보냅니다. 데모에서 [ODCS](commands/xc-odcs.md)는 지표 4개와 숫자 규칙 2개를 보존하며, v0.63.0부터 [Apache Ossie (OSI)](commands/xc-ossie.md)도 데이터셋·관계·지표와 명시적 손실 공시(`loss_disclosure`)를 표준 라이브러리만으로 내보냅니다. 필터 값과 사용자 SQL을 생략했다는 사실은 검사 결과에서 확인할 수 있습니다. 모든 선언을 온전히 표현할 수 있어야 하는 경우 `--require-full-coverage`를 사용합니다. v0.64.0부터 [오라클 실행 기록](commands/xc-oracle-ledger.md)은 재시도 체인과 품질 게이트 판정을 기록하고 엔진 실패를 findings·거부와 분리하며, `doctor --maturity`는 단계 성숙도(stable/beta/experimental) 레지스트리를 보고합니다. v0.65.0부터 [SHACL 1.2 선언 감사](commands/xc-shacl12-profile.md)(실험, Working Draft 규율이며 적합성 주장이 아님)와 [SSSOM provenance 감사](commands/xc-sssom.md)(실험)가 추가되고, Cube 핀은 1.8.47로 올라가며 macOS Intel native 모듈은 더 이상 고정되지 않습니다(Cube가 1.8.42에서 Intel 빌드를 제거).
 
@@ -777,4 +779,4 @@ v0.66.0에서는 [SSSOM 매핑 감사](commands/xc-sssom.md)가 메타데이터�
 
 설정 하나로 PostgreSQL의 계층·규칙, SHACL, OWL·HermiT, Cube 모델을 만들고 서로와 gold SQL을 비교합니다. `not_run`은 통과가 아니며, 전체 판정은 `report`와 `not_proven`을 함께 읽습니다. 원본 조회와 생성 스키마 기록을 분리하고, 데모 적재는 별도의 loader 역할을 사용합니다. 0.22.0부터 선택 단계 `data-rules`가 별도 규칙 파일의 데이터 규칙을 PostgreSQL과 독립 Python으로 두 번 평가해 둘이 같을 때만 판정하며, 찾은 키는 출력 스키마의 뷰에서 사용자와 함께 조회합니다.
 
-요구 환경은 **Python 3.11 이상 · PostgreSQL 17 이상 · Java 11 이상 · Node.js 22 이상**입니다. Linux Cube에는 **glibc 2.34** 이상(x64), 2.30 이상(arm64)이 필요합니다. 최소 버전 가운데 상류 지원이 가장 먼저 끝나는 것은 Node.js 22(2027-04-30)입니다. Claude Code · Codex · Antigravity CLI 설치 태그는 **v0.66.0**, 라이선스는 MIT입니다.
+요구 환경은 **Python 3.11 이상 · PostgreSQL 17 이상 · Java 11 이상 · Node.js 22 이상**입니다. Linux Cube에는 **glibc 2.34** 이상(x64), 2.30 이상(arm64)이 필요합니다. 최소 버전 가운데 상류 지원이 가장 먼저 끝나는 것은 Node.js 22(2027-04-30)입니다. Claude Code · Codex · Antigravity CLI 설치 태그는 **v0.67.0**, 라이선스는 MIT입니다.
