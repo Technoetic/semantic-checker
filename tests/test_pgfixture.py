@@ -4,6 +4,7 @@ and names of databases and roles that belong to one test run.
 
 import ast
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -116,6 +117,14 @@ class RunNameTest(unittest.TestCase):
             for base in ("s" * 56, "Sxc_t", "sxc t", "sxc-t", 'sxc"t', "1sxc"):
                 with self.subTest(base), self.assertRaisesRegex(ValueError, "use lower-case letters, digits and _, at most 55"):
                     pgfixture.run_name(base)
+
+    def test_no_example_names_a_role(self):
+        """A reader has the roles of docs/setup-roles.sql and a test run has its own: a role named here fails for both."""
+        naming = re.compile(r"\b(?:GRANT|REVOKE|OWNER\s+TO|SET\s+ROLE|AUTHORIZATION)\b", re.IGNORECASE)
+        named = [path.relative_to(TESTS.parent).as_posix() for folder in ("demo", "examples")
+                 for path in sorted((TESTS.parent / folder).rglob("*.sql"))
+                 if naming.search(re.sub(r"--.*", "", path.read_text(encoding="utf-8")))]
+        self.assertEqual(named, [])
 
 
 @unittest.skipUnless(pgfixture.available(), "SXC_TEST_ADMIN_DSN is not set")

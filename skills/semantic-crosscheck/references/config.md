@@ -132,8 +132,8 @@ Only normalized versions, fixed identifiers, counts and hashes are retained; no 
 local paths, raw process output or database setting values are saved.
 
 The contract covers the **complete pipeline**, including a `build` run in this mode: all listed
-components must already be available. No dependency install or service startup occurs. Version probes
-have short deadlines and bounded output; artifact traversal has file/size limits and unsupported
+components must already be available. No dependency install or service startup occurs. A version probe
+waits at most 30 seconds and its output is bounded; artifact traversal has file/size limits and unsupported
 links fail closed. npm `.bin` launch conveniences are excluded because the adapter starts Node and
 `server.js` directly. Full installed-content hashing adds I/O at each stage boundary and report.
 In this mode, nonempty `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` or `_JAVA_OPTIONS` are rejected with

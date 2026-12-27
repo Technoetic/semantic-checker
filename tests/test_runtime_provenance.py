@@ -5,6 +5,7 @@ import contextlib
 import copy
 import hashlib
 import importlib.util
+import itertools
 import json
 import io
 import os
@@ -26,6 +27,7 @@ if importlib.util.find_spec('semantic_crosscheck.runtime_provenance'):
     from semantic_crosscheck import runtime_provenance as runtime
 else:
     runtime = None
+SHIPPED_LIMIT = runtime.PROBE_TIMEOUT_S if runtime else None
 
 
 class RuntimeTests(unittest.TestCase):
@@ -37,7 +39,7 @@ class RuntimeTests(unittest.TestCase):
         self.path.write_text('version=1\n[source]\nschemas=["src"]\n', encoding='utf-8')
         self.cfg = config.load(self.path)
         if runtime:
-            scaled = mock.patch.object(runtime, 'PROBE_TIMEOUT_S', pgfixture.limit(30))
+            scaled = mock.patch.object(runtime, 'PROBE_TIMEOUT_S', pgfixture.limit(SHIPPED_LIMIT))
             scaled.start()
             self.addCleanup(scaled.stop)
 
@@ -384,6 +386,27 @@ class RuntimeTests(unittest.TestCase):
             runtime._capture_version(['safe-node', '--version'])
         if os.name == 'nt':
             job.return_value.close.assert_called_once()
+
+    def test_a_program_that_starts_slowly_is_waited_for(self):
+        # A busy PC needs longer than five seconds to start Node or Java; the clock here jumps instead of waiting.
+        self.need_runtime()
+        for seconds, answered in ((20, True), (SHIPPED_LIMIT + 1, False)):
+            process = mock.Mock()
+            process.wait.return_value = process.poll.return_value = 0
+            clock = itertools.chain([0.0], itertools.repeat(float(seconds)))
+            with self.subTest(seconds=seconds), \
+                 mock.patch.object(runtime, 'PROBE_TIMEOUT_S', SHIPPED_LIMIT), \
+                 mock.patch.object(runtime.subprocess, 'Popen', return_value=process), \
+                 mock.patch.object(runtime, '_WindowsProbeJob'), \
+                 mock.patch.object(runtime.os, 'killpg', create=True), \
+                 mock.patch.object(runtime, '_available_pipe_chunk', side_effect=[b'v22.13.1\n', b'']), \
+                 mock.patch.object(runtime.time, 'monotonic', side_effect=clock):
+                if answered:
+                    self.assertEqual(runtime._capture_version(['safe-node', '--version']), b'v22.13.1\n')
+                else:
+                    with self.assertRaises(runtime.RuntimeEvidenceError) as raised:
+                        runtime._capture_version(['safe-node', '--version'])
+                    self.assertEqual(raised.exception.reason, 'version_probe_failed')
 
     def test_actual_inherited_pipe_grandchild_cannot_extend_probe_deadline(self):
         self.need_runtime()
