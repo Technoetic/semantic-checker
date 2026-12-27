@@ -66,7 +66,8 @@ class CheckModel(unittest.TestCase):
         self.assertIn("measures were never compared: parts.part_count", open_points)
         self.assertIn("came from the model itself", open_points)
         self.assertIn("security context", open_points)
-        self.assertFalse((self.out / "check-model" / "run").exists())
+        self.assertEqual(sorted(path.name for path in (self.out / "check-model").iterdir()),
+                         [".sxc-check-model", "result.json", "server.log", "summary.md"])
         summary = (self.out / "check-model" / "summary.md").read_text(encoding="utf-8")
         self.assertIn("| 01_on_hand_by_part | pass |", summary)
         self.assertNotIn(str(self.root), summary + json.dumps(self.result))
@@ -134,6 +135,29 @@ class CheckModel(unittest.TestCase):
         self.assertEqual((code, checks["model:compile"][0]), (1, "fail"), text)
         self.assertIn("stck", text)
         self.assertNotIn(str(self.root), text.split("\n", 1)[1])
+
+    def test_a_javascript_model_may_use_the_modules_of_node(self):
+        self.change("model/orders.js", "cube(`orders`, {", """const path = require('path');
+const table = path.basename('x/sales_order');
+
+asyncModule(async () => {
+  const { readFile } = require('fs/promises');
+  cube(typeof readFile === 'function' ? 'extra' : 'none', { sql: `SELECT 1 AS x`, dimensions: { x: { sql: `x`, type: `number`, primary_key: true } } });
+});
+
+cube(`orders`, {""")
+        self.change("model/orders.js", "`sxc_demo.sales_order`", "`sxc_demo.${table}`")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["model:key:extra"][0], checks["gold:02_firm_open_by_month"][0]), (0, "pass", "pass"), text)
+
+    def test_a_model_that_needs_a_package_is_not_called_wrong(self):
+        self.change("model/orders.js", "cube(`orders`, {", "const pad = require('left-pad-of-nobody');\n\ncube(`orders`, {")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["model:compile"][0]), (1, "error"), text)
+        self.assertIn("left-pad-of-nobody", text)
+        self.assertIn("no mistake of the model", text)
+        self.assertNotIn("Require stack", text)
+        self.assertNotIn(str(cube_run.cube_home()), text)
 
     def test_a_refused_mapping_leaves_no_earlier_verdict(self):
         self.assertEqual(self.run_stage("--config", str(self.config))[0], 0)

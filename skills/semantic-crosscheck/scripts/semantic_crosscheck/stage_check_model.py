@@ -8,6 +8,8 @@ are only read. docs/check-model.md describes the checks and what a pass does not
 import hashlib
 import math
 import os
+import re
+import secrets
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +25,8 @@ STARTUP_TIMEOUT_S = 120
 OLDEST_SERVER = 130000
 CUBE_ROW_LIMIT = 50000                      # Cube refuses a larger limit unless its environment raises it
 MAX_RESPONSE_BYTES = 128 * 1024 * 1024
+MARKER = ".sxc-check-model"                 # stands in the folder that this stage made, and names its copy of the model
+_COPY_NAME = re.compile(r"run-[0-9a-f]{12}")
 
 
 # ---- what is checked ----------------------------------------------------------------------------------------------
@@ -86,11 +90,12 @@ def runner_config(cfg: ModelConfig) -> SimpleNamespace:
 class Run:
     """One run of the stage. check() fills `res`; the attributes below it are what the report of the coverage needs."""
 
-    def __init__(self, cfg: ModelConfig, out: Path, res: Result, structure_only: bool, draft: Path | None = None):
-        self.cfg, self.out, self.res, self.structure_only, self.draft = cfg, out, res, structure_only, draft
-        self.folder = out / STAGE / "run"
+    def __init__(self, cfg: ModelConfig, folder: Path, res: Result, structure_only: bool, draft: Path | None = None):
+        """folder: the empty folder for the copy of the model, inside the stage's own output folder."""
+        self.cfg, self.folder, self.res, self.structure_only, self.draft = cfg, folder, res, structure_only, draft
         self.gold = gold_files(cfg)
-        self.files = model_facts.model_files(cfg.model, out)
+        self.output = _output_in_model(folder.parent.parent)
+        self.files = model_facts.model_files(cfg.model, self.output)
         self.extra_env = model_environment(cfg)
         self.runner = runner_config(cfg)
         self.compared: dict[str, model_compare.Tally] = {}
@@ -118,7 +123,9 @@ class Run:
             self._check_server()
             self.facts = model_facts.read_facts(self.runner, self.folder, self.extra_env)
             if "compile_error" in self.facts:
-                self.res.add("model:compile", "fail", "", cube=self.facts["compile_error"])
+                more = self.facts["needs_more"]
+                self.res.add("model:compile", "error" if more else "fail", "", cube=self.facts["compile_error"],
+                             **({"reason": "needs_more_than_the_model_folder"} if more else {}))
             else:
                 self._check_compiled()
         finally:
@@ -180,7 +187,7 @@ class Run:
 
     def _compare(self, statements: dict) -> None:
         limit = {"CUBEJS_DB_QUERY_LIMIT": str(max(CUBE_ROW_LIMIT, self.cfg.max_rows))}
-        with cube_run.serve(self.runner, self.folder, self.out / STAGE / "server.log", entry=model_facts.SCRIPT,
+        with cube_run.serve(self.runner, self.folder, self.folder.parent / "server.log", entry=model_facts.SCRIPT,
                             extra_env={**self.extra_env, **limit}) as client:
             client.max_response_bytes = MAX_RESPONSE_BYTES
             self.client = client
@@ -274,7 +281,7 @@ class Run:
     def _check_unchanged(self) -> None:
         inputs = self.res.inputs["check_model"]
         try:
-            same = (model_facts.digest(model_facts.model_files(self.cfg.model, self.out)) == inputs["model_sha256"]
+            same = (model_facts.digest(model_facts.model_files(self.cfg.model, self.output)) == inputs["model_sha256"]
                     and model_facts.digest(self._read_gold()) == inputs["gold_sha256"])
         except (OSError, StageError):
             same = False
@@ -291,30 +298,79 @@ def output_folder(args) -> Path:
     return (Path(args.config).resolve().parent if args.config else Path.cwd()) / ".sxc"
 
 
-def _prepare_output(out: Path, cfg: ModelConfig, ensure_out) -> None:
-    """Remove the previous answer and copy, so that no earlier verdict outlives this run."""
-    for path in (out, out / STAGE, out / STAGE / "run"):
+def _output_in_model(out: Path) -> Path:
+    """What to leave out when the output folder lies in the model folder: all of it when sxc made it (ensure_out), and
+    otherwise only this stage's own folder, because the rest can be part of the model."""
+    try:
+        made_by_sxc = (out / ".gitignore").read_bytes().strip() == b"*"
+    except OSError:
+        made_by_sxc = False
+    return out if made_by_sxc else out / STAGE
+
+
+def _is_own(folder: Path) -> bool:
+    """Whether this stage made the folder. Only then may it replace or remove its files there."""
+    return not _is_linked(folder) and not _is_linked(folder / MARKER) and (folder / MARKER).is_file()
+
+
+def _check_output(out: Path, cfg: ModelConfig, config: Path) -> None:
+    """Refuse an output folder in which this run could touch a file that the stage did not make."""
+    folder, label = out / STAGE, f"--out {out.resolve().name}"
+    for path in (out, folder):
         if _is_linked(path):
             raise StageError(f"--out {path.name}: is a symbolic link; choose a real folder", EXIT_CONFIG)
-    if any(folder is not None and out.resolve() == folder.resolve() for folder in (cfg.model, cfg.gold)):
-        raise StageError("--out: is the model or the gold folder itself; choose another folder", EXIT_CONFIG)
+        if path.exists() and not path.is_dir():
+            raise StageError(f"--out {path.name}: is a file; choose a folder", EXIT_CONFIG)
+    for name, used in (("model", cfg.model), ("gold SQL", cfg.gold), ("mapping", config)):
+        if used is None:
+            continue
+        place = used.resolve()
+        if out.resolve() == place:
+            raise StageError(f"{label}: is the folder of the {name} itself; choose another folder", EXIT_CONFIG)
+        if folder.resolve() in (place, *place.parents):
+            raise StageError(f"{label}: this stage writes to its folder {STAGE}, which holds the {name}; choose another "
+                             "folder", EXIT_CONFIG)
+    if folder.exists() and any(folder.iterdir()) and not _is_own(folder):
+        raise StageError(f"{label}: its folder {STAGE} was not made by this stage and stays as it is; choose another "
+                         "folder", EXIT_CONFIG)
+
+
+def _prepare_output(out: Path, ensure_out) -> Path:
+    """Remove the previous answer, so that no earlier verdict outlives this run, and the copy that a stopped run left
+    behind. Returns a new empty folder for the copy of the model."""
     ensure_out(out)
+    folder = out / STAGE
+    folder.mkdir(exist_ok=True)
+    marker, left = folder / MARKER, []
+    if marker.is_file():
+        for name in marker.read_text(encoding="utf-8", errors="replace").split():
+            if _COPY_NAME.fullmatch(name) and not _is_linked(folder / name):
+                shutil.rmtree(folder / name, ignore_errors=True)
+                left += [name] if (folder / name).exists() else []
+    name = f"run-{secrets.token_hex(6)}"
+    marker.write_text("\n".join([*left, name, ""]), encoding="utf-8", newline="\n")
     discard(out, STAGE)
-    for name in ("summary.md", "server.log"):
-        (out / STAGE / name).unlink(missing_ok=True)
-    shutil.rmtree(out / STAGE / "run", ignore_errors=True)
-    (out / STAGE / "run").mkdir(parents=True)
+    for old in ("summary.md", "server.log"):
+        (folder / old).unlink(missing_ok=True)
+    (folder / name).mkdir()
+    return folder / name
+
+
+def discard_previous(out: Path | None, **protected) -> None:
+    """An earlier verdict must not outlive a refused run. A folder that this stage did not make is left alone."""
+    if out and _is_own(out / STAGE) and discard_own_verdict(out, STAGE, **protected):
+        (out / STAGE / "summary.md").unlink(missing_ok=True)
 
 
 def cli(args, ensure_out, crash_note) -> int:
     """Run the stage for parsed arguments; writes result.json and summary.md and returns the exit code."""
-    out, res, code, prepared = output_folder(args), Result(STAGE), None, False
+    out, res, code, copy = output_folder(args), Result(STAGE), None, None
+    config_file = Path(args.config or DEFAULT_CONFIG)
     try:
         cfg = configuration(args)
-        _prepare_output(out, cfg, ensure_out)
-        prepared = True
-        run = Run(cfg, out, res, args.structure_only, Path(args.config or DEFAULT_CONFIG) if args.init else None)
-        config_file = Path(args.config or DEFAULT_CONFIG)
+        _check_output(out, cfg, config_file)
+        copy = _prepare_output(out, ensure_out)
+        run = Run(cfg, copy, res, args.structure_only, config_file if args.init else None)
         if config_file.is_file():
             res.inputs["check_model"]["config_sha256"] = hashlib.sha256(config_file.read_bytes()).hexdigest()
         run.check()
@@ -329,12 +385,12 @@ def cli(args, ensure_out, crash_note) -> int:
         crash_note(e)
         code = EXIT_FAIL
     path = None
-    if prepared:
-        shutil.rmtree(out / STAGE / "run", ignore_errors=True)
+    if copy:
+        shutil.rmtree(copy, ignore_errors=True)
         res.next_safe_action = model_report.first_step(res)
         path = res.write(out)
         (out / STAGE / "summary.md").write_text(model_report.summary(res), encoding="utf-8", newline="\n")
-    elif discard_own_verdict(out, STAGE):            # an earlier verdict must not outlive a refused configuration
-        (out / STAGE / "summary.md").unlink(missing_ok=True)
+    else:
+        discard_previous(out)
     model_report.show(res, path, args.quiet, failed_early=code is not None)
     return res.exit_code() if code is None else code

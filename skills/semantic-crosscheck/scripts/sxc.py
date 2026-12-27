@@ -1074,9 +1074,11 @@ def main(argv=None) -> int:
                     cand = Path.cwd() / ".sxc"
                 if known == "report":
                     discard_own_report(cand, protected_paths=argv, config_hint=cfg_hint)
+                elif known == "check-model":
+                    from semantic_crosscheck import stage_check_model
+                    stage_check_model.discard_previous(cand, protected_paths=argv, config_hint=cfg_hint)
                 else:
-                    folder = known if known == "check-model" else known.replace("-", "_")
-                    discard_own_verdict(cand, folder, protected_paths=argv, config_hint=cfg_hint)
+                    discard_own_verdict(cand, known.replace("-", "_"), protected_paths=argv, config_hint=cfg_hint)
         raise
     stage = args.stage
     if stage == "check-model":                    # its own configuration file (cube-check.toml) and its own output

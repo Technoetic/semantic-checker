@@ -98,11 +98,19 @@ def read_facts(cfg, run_dir: Path, extra_env: dict) -> dict:
                          f"{own[-1][:300] if own else 'no message of the adapter'}", EXIT_ENV) from None
     if "compile_error" in facts:
         facts["compile_error"] = _short(facts["compile_error"], run_dir)
+        facts["needs_more"] = bool(_MISSING.search(facts["compile_error"]))
     return facts
 
 
+# Node's words for a require() or a file access that finds nothing: the copy holds the model folder only, without the
+# packages and the other files of the user's Cube project.
+_MISSING = re.compile(r"\bCannot find (?:module|package) |\bENOENT\b")
+
+
 def _short(text: str, run_dir: Path) -> str:
-    """Cube's compile error without stack frames and without the path of the copy."""
+    """Cube's compile error without stack frames, without the files that asked for a module and without the path of the
+    copy: a result names no local path."""
+    text = re.sub(r"\r?\nRequire stack:(?:\r?\n- [^\n]*)*", "", text)
     text = re.split(r"\r?\n\s+at\s", text, maxsplit=1)[0]
     for path in {str(run_dir.resolve()), run_dir.resolve().as_posix()}:
         text = text.replace(path, "")

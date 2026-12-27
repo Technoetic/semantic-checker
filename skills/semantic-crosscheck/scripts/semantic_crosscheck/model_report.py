@@ -56,8 +56,19 @@ def _gold_step(name: str, status: str, detail: dict) -> str:
     return f"compare the rows that {name}.sql and the mapped cubes return{joins}; one of the two is wrong"
 
 
+def _compile_step(detail: dict) -> str:
+    if "reason" in detail:
+        return ("this stage copies only the .yml, .yaml, .js and .jinja files of the model folder, and the model needs a "
+                "package or a file beside them; it cannot be checked here, and that is no mistake of the model")
+    if "module is not defined" in detail["cube"]:
+        return "--model must name the folder that holds only the cubes, not the project folder with cube.js"
+    return NEXT["model:compile"]
+
+
 def next_step(check) -> str:
     """What to do about a check that did not pass."""
+    if check.id == "model:compile":
+        return _compile_step(check.detail)
     if check.id.startswith("gold:"):
         return _gold_step(check.id[5:], check.status, check.detail)
     if check.id.startswith("model:key:"):

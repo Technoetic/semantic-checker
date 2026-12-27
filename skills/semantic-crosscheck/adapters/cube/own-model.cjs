@@ -56,7 +56,8 @@ async function facts() {
   const { prepareCompiler, createQuery } = installed('@cubejs-backend/schema-compiler');
   const { FileRepository } = installed('@cubejs-backend/shared');
   const compilers = prepareCompiler(new FileRepository('model'),
-    { adapter: 'postgres', standalone: true });        // as the server compiles it: no COMPILE_CONTEXT
+    // as the server compiles it: require() of Node's modules is allowed, COMPILE_CONTEXT is not
+    { adapter: 'postgres', standalone: true, allowNodeRequire: true });
   await compilers.compile();
   const { cubeEvaluator, joinGraph, metaTransformer } = compilers;
   const newQuery = (options) => createQuery(compilers, 'postgres', { timezone: 'UTC', ...options });

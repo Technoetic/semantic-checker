@@ -1,6 +1,10 @@
 """Stage check-model without a database and without Cube: the mapping file, the gold SQL text and the comparison."""
+import contextlib
 import datetime as dt
+import io
+import os
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -10,6 +14,7 @@ from decimal import Decimal
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills" / "semantic-crosscheck" / "scripts"))
 
+import sxc  # noqa: E402
 from semantic_crosscheck import model_compare as compare  # noqa: E402
 from semantic_crosscheck import model_config as mc  # noqa: E402
 from semantic_crosscheck import model_facts, stage_check_model  # noqa: E402
@@ -397,6 +402,17 @@ cube('orders', { measures: { later: { type: `count` } } });
         self.assertEqual(model_facts.place(files, "a.js", "stock.on_hand", "measure"), "a.js:3")
         self.assertEqual(model_facts.place(files, "a.js", "stock.later", "measure"), "a.js")
 
+    def test_a_compile_error_names_no_local_path(self):
+        run = pathlib.Path("base").resolve() / "run-1"
+        error = (f"Compile errors:\nA Errors:\nCannot find module 'left-pad'\nRequire stack:\n- {run.parent / 'cube' / 'a.js'}\n"
+                 f"- {run.parent / 'cube' / 'package.json'}\nB Errors:\nENOENT: no such file or directory, open "
+                 f"'{run / 'model' / 'x.json'}'\n    at Object.open ({run.parent / 'cube' / 'a.js'}:1:2)\n    at b")
+        text = model_facts._short(error, run)
+        self.assertNotIn(str(run.parent), text)
+        self.assertNotIn("Require stack", text)
+        for part in ("Cannot find module 'left-pad'", "B Errors:", "ENOENT"):
+            self.assertIn(part, text)
+
     def test_what_is_copied_and_what_is_refused(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder).resolve()
@@ -417,6 +433,122 @@ cube('orders', { measures: { later: { type: `count` } } });
                 model_facts.copy_model({"notes.txt": b""}, root / "run3")
             with self.assertRaisesRegex(StageError, "is no folder"):
                 model_facts.model_files(root / "none", out)
+
+
+class OutputFolder(unittest.TestCase):
+    """The stage replaces and removes only what it made itself. No server is needed: the runs end at the connection."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name).resolve()
+        self.stage = self.root / ".sxc" / "check-model"
+        self.write("model/a.yml", "cubes: []\n")
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return path
+
+    def files(self):
+        return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    def run_stage(self, *args, out=".sxc", model="model"):
+        text = io.StringIO()
+        named = [] if model is None else ["--model", str(self.root / model)]
+        with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text), mock.patch.dict(os.environ):
+            os.environ.pop("SXC_PG_DSN", None)
+            code = sxc.main(["check-model", *named, "--out", str(self.root / out), *args])
+        return code, text.getvalue()
+
+    def refused(self, *parts, **where):
+        before = self.files()
+        code, text = self.run_stage(**where)
+        self.assertEqual(code, 2, text)
+        self.assertEqual(self.files(), before)
+        for part in parts:
+            self.assertIn(part, text)
+        self.assertNotIn(str(self.root), text)
+
+    def test_a_folder_that_the_stage_did_not_make_stays_as_it_is(self):
+        for name in ("summary.md", "server.log", "run/notes.txt", "result.json"):
+            with self.subTest(name=name):
+                path = self.write(f"check-model/{name}", "mine\n")
+                self.refused("check-model", "was not made by this stage", out=".")
+                shutil.rmtree(self.root / "check-model")
+                self.assertFalse(path.exists())
+        self.write("check-model", "a file\n")
+        self.refused("is a file", out=".")
+        self.write("out.txt", "a file\n")
+        self.refused("is a file", out="out.txt")
+
+    def test_an_output_folder_that_holds_the_model_the_gold_or_the_mapping_is_refused(self):
+        for folder in ("check-model/run", "check-model", "check-model/deep/er"):
+            with self.subTest(folder=folder):
+                self.write(f"{folder}/b.yml", "cubes: []\n")
+                # also when the stage made the folder in an earlier run
+                self.write("check-model/.sxc-check-model", "run-0123456789ab\n")
+                self.refused("holds the model", out=".", model=folder)
+                shutil.rmtree(self.root / "check-model")
+        self.refused("is the folder of the model itself", out="model")
+        self.write(".sxc/check-model/.sxc-check-model", "run-0123456789ab\n")
+        self.write(".sxc/check-model/run-0123456789ab/a.sql", "SELECT 1\n")
+        self.write("cube-check.toml", "version = 1\n[model]\npath = 'model'\ngold = '.sxc/check-model/run-0123456789ab'\n")
+        before = self.files()
+        code, text = self.run_stage("--config", str(self.root / "cube-check.toml"), model=None)
+        self.assertEqual((code, self.files()), (2, before), text)
+        self.assertIn("holds the gold SQL", text)
+        config = self.write(".sxc/check-model/summary.md", "version = 1\n")
+        code, text = self.run_stage("--config", str(config))
+        self.assertEqual((code, config.read_text(encoding="utf-8")), (2, "version = 1\n"), text)
+        self.assertIn("holds the mapping", text)
+
+    def test_its_own_folder_is_used_again_and_only_its_own_files_go(self):
+        self.stage.mkdir(parents=True)                                  # an empty folder belongs to nobody
+        self.assertEqual(self.run_stage()[0], 3)
+        self.assertEqual(sorted(p.name for p in self.stage.iterdir()), [".sxc-check-model", "result.json", "summary.md"])
+        # A run that was killed leaves its copy, and a user can put a file beside it.
+        copy = (self.stage / ".sxc-check-model").read_text(encoding="utf-8").split()[0]
+        self.write(f".sxc/check-model/{copy}/model/a.yml", "cubes: []\n")
+        self.write(".sxc/check-model/server.log", "old\n")
+        (self.stage / "result.json").unlink()
+        mine = [self.write(f".sxc/check-model/{name}", "mine\n") for name in ("notes.txt", "run/notes.txt", "run-of-may/a.txt")]
+        self.assertEqual(self.run_stage()[0], 3)
+        self.assertEqual({p.read_text(encoding="utf-8") for p in mine}, {"mine\n"})
+        self.assertFalse((self.stage / copy).exists())
+        self.assertFalse((self.stage / "server.log").exists())
+        self.assertIn("SXC_PG_DSN", (self.stage / "summary.md").read_text(encoding="utf-8"))
+
+    def test_a_marker_that_names_something_else_removes_nothing(self):
+        mine = self.write(".sxc/check-model/keep/a.txt", "mine\n"), self.write("model2/a.yml", "mine\n")
+        self.write(".sxc/check-model/.sxc-check-model", "keep ../../model2 run-0123456789ab/../keep\n")
+        self.assertEqual(self.run_stage()[0], 3)
+        self.assertEqual({p.read_text(encoding="utf-8") for p in mine}, {"mine\n"})
+
+    def test_a_refused_command_leaves_no_earlier_verdict(self):
+        self.assertEqual(self.run_stage()[0], 3)
+        with self.assertRaises(SystemExit):
+            self.run_stage("--no-such-option")
+        self.assertEqual([p.name for p in self.stage.iterdir()], [".sxc-check-model"])
+        self.assertEqual(self.run_stage()[0], 3)
+        self.write("cube-check.toml", "version = 2\n")
+        self.assertEqual(self.run_stage("--config", str(self.root / "cube-check.toml"))[0], 2)
+        self.assertEqual([p.name for p in self.stage.iterdir()], [".sxc-check-model"])
+
+    def test_an_output_folder_inside_the_model_hides_no_model_file(self):
+        # A folder made by sxc is left out; any other folder can hold cubes, so only the stage's own part is left out.
+        cubes = self.write("model/cubes/b.yml", "cubes: []\n").parent
+        self.write("model/cubes/check-model/run-0123456789ab/model/b.yml", "cubes: []\n")
+        self.write("model/.sxc/.gitignore", "*\n")
+        self.write("model/.sxc/cube/model/c.yml", "cubes: []\n")
+        left_out = stage_check_model._output_in_model
+        read = model_facts.model_files(self.root / "model", left_out(cubes))
+        self.assertIn("cubes/b.yml", read)
+        self.assertNotIn("cubes/check-model/run-0123456789ab/model/b.yml", read)
+        read = model_facts.model_files(self.root / "model", left_out(self.root / "model" / ".sxc"))
+        self.assertNotIn(".sxc/cube/model/c.yml", read)
+        self.assertIn("cubes/b.yml", read)
 
 
 if __name__ == "__main__":
