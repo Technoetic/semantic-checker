@@ -86,8 +86,8 @@ def run(args, out):
     schema = spec.schema if spec else ce.SCHEMA
     profile_path = getattr(args, 'constraints', None)
     profile = constraints.load(profile_path, schema) if profile_path is not None else None
-    reference, reference_sha = ce._read_sql(args.reference_sql)
-    candidate, candidate_sha = ce._read_sql(args.candidate_sql)
+    reference, reference_sha = ce.fixture_sql('--reference-sql', args.reference_sql, schema)
+    candidate, candidate_sha = ce.fixture_sql('--candidate-sql', args.candidate_sql, schema)
     digests = {'reference': reference_sha, 'candidate': candidate_sha}
     replay = _load_replay(args.replay, scenario, seed, digests, profile, spec, strategy, schema) if args.replay else None
     directory = Path(out) / 'counterexample'
@@ -95,7 +95,7 @@ def run(args, out):
     artifact = directory / 'fixture.json'
     artifact.unlink(missing_ok=True)
     result = Result('counterexample')
-    result.not_proven.append('Trusted SQL can explicitly read real relations; synthetic CTEs are not a SQL sandbox.')
+    result.not_proven.append(ce.NO_SANDBOX)
     result.not_proven.append('Only declared finite domains, row bounds and integrity rules are searched; SQL query conditions are not encoded in Z3. No SQL equivalence is proved.')
     if spec is not None or profile is not None:
         result.not_proven.append('Declared text uses exact equality and C collation; unsupported types, collation and arbitrary PostgreSQL DDL are outside this scope.')

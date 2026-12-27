@@ -297,6 +297,7 @@ and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 | `config` | `load(path) -> Config` (dataclasses; see the module); `cfg.hierarchy(name='')`, `cfg.entity(name, ref)`, `cfg.cube_dsn_env()` |
 | `db` | `connect(env_name, require_pg17=True)` (doctor passes `False`), `parse_dsn`, `redact`, `rows(conn, sql, **params) -> list[dict]`, `scalar`, `read_only(conn, ms, isolation=None)` (`None` or `"repeatable read"`), `write_tx(conn, ms)`, `server_version_num` |
 | `procutil` | `which(name)`: absolute path of a program on `PATH`, never the current directory |
+| `fixture_relations` | `relations(sql) -> [(schema, table), ...] \| None`: the relations of one query that none of its WITH items covers, read from the text with PostgreSQL's rules (`None`: not one readable SELECT); `refuse(option, path, sql, tables)` raises `OutsideFixture` (exit 2) unless the query reads only `tables` and has no parameter |
 | `naming` | every generated name: closure/cycles tables, shape views, cube and member names, RDF IRIs, OWL property names |
 | `marks` | the comment that build puts on every table and view it creates: `planned(cfg, kind, name, *definition)`, `check(conn, cfg, objects)` (raises `ForeignObjects`, exit 2, for objects without it), `in_schema(conn, cfg)`, `kind_of(cfg, obj)`, `dependencies(conn, cfg)` |
 | `write_access` | what doctor's `no_write` checks follow: `role_attributes(conn, version)`, `to_tables(conn, version, {key: OIDs}) -> {key: Access}`, `gold_tables(conn, cfg) -> (OIDs per gold query, SQLSTATE per query that cannot be prepared)`, `findings(attributes, access)`, `hint(place, found)` |
@@ -413,7 +414,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | counterexample | `counterexample:audit_` | composition prefix only, never emitted as a standalone result check | Appending the fixed arm name produces the arm-family IDs above; this prefix has no independent status. Audit errors dominate declared failures, diagnostics and no-witness outcomes; no audit outcome is `pass` |
 | counterexample | `counterexample:mutation:search` | never proves equivalence or a real-data V4 verdict | `fail` when supplied original/mutant SQL differ on an admissible operator-directed synthetic fixture; `not_run` when no difference is found within the bound |
 | counterexample | `counterexample:mutation:gold_agreement` | supplied original and independent gold SQL agree on the saved synthetic fixture | `fail` on disagreement; this does not establish correspondence to an actual Cube model |
-| counterexample | `counterexample:mutation:query`, `counterexample:mutation:recheck`, `counterexample:mutation:inputs` | no synthetic detection is established by an error | `error` on execution failure, unstable witness or changed inputs; unsupported SQL relation/column schema is `not_run` |
+| counterexample | `counterexample:mutation:query`, `counterexample:mutation:recheck`, `counterexample:mutation:inputs` | no synthetic detection is established by an error | `error` on execution failure, unstable witness or changed inputs; an unknown column is `not_run` (a relation outside the fixture is refused before the run, exit 2) |
 | counterexample | `counterexample:metamorphic:<relation>` | `--metamorphic-sql` only (`<relation>`: `mr1_unfold`, `mr2_scale`, `mr3_disjoint`, `mr4_unit_node`): every admissible case with a non-vacuous transform agrees exactly with the relation's expected path-product answer | `fail` on a violated relation (replay fixture saved); `not_run` when vacuous in every case (`not_run_reasons`); with `bom_exhaustive` also `not_run` after a resource bound (`resource_bound`), an early stop (`stopped_at_first_failure`) or in a replay (`replay_covers_one_case`) |
 | counterexample | `counterexample:metamorphic:oracle` | `--metamorphic-sql --scenario bom_exhaustive` only: every admissible case of the whole bounded enumeration (1,743 structures under 2 label placements) agrees exactly with the independent closure-oracle fold (qty only) | `fail` at the first disagreeing case (replay fixture saved); `not_run` when a case was not compared (`enumeration_incomplete`, e.g. `size_bound`), the run stopped at another check's failure, in a replay (`replay_covers_one_case`) or with no admissible case |
 | counterexample | `counterexample:metamorphic:shape` | error check only | `error` when the SQL answer is not closure-shaped (`reason`: missing or duplicate columns, duplicate pair, NULL, non-text id, non-exact qty) |
@@ -712,8 +713,9 @@ When `--gold-sql` is supplied, gold observation also requires original/gold agre
 mutant/gold disagreement. The same condition is preserved while shrinking; query errors and
 invalid fixtures are not detections. SQL, operator, generator, seed and exact integrity-profile
 bytes are bound in replay. This command neither verifies that supplied queries came from the
-selected Cube operator nor changes the real-data V4 verdict. Qualified external references in
-trusted SQL can still read real relations; use a dedicated test database.
+selected Cube operator nor changes the real-data V4 verdict. SQL that names a relation outside this
+schema is refused before it runs; a function that it calls can still read real data, so use a dedicated
+test database.
 
 **V1/V2 compare.** Gold rows come from the gold SQL (read as UTF-8 with or without a BOM, one prepared
 statement, bound parameters, read-only transaction; the parameter names `stream` and `types` are reserved). Cube
@@ -1717,7 +1719,11 @@ this registry; the only recorded kind report reads is `gold[].kind`, lowered as 
 
 The optional `counterexample` command is independent of the configured pipeline. It always ignores
 the working-directory config and rejects an explicit `--config`. Two trusted SQL files run against
-generated CTE fixtures using bound values in PostgreSQL read-only transactions. NULLs, duplicate join
+generated CTE fixtures using bound values in PostgreSQL read-only transactions. Since v0.68.0 every mode refuses a query
+that names a schema, another relation than the generated tables or a parameter, or that is not one readable SELECT
+(`fixture_relations`; exit 2 with the option, the file and the names, before a connection is opened): PostgreSQL would
+read the real table, and the answer would say nothing about the generated rows. What a called function reads is not
+seen. NULLs, duplicate join
 keys, BOM diamond paths and date boundaries have deterministic generators. Successful unequal exact
 row multisets are witnesses; query errors cannot be witnesses. Bounded agreement is `not_run` and
 never proves equivalence. The shrinker preserves a mismatch while deleting rows and reports whether

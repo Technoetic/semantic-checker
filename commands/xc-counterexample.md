@@ -35,6 +35,10 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" counter
 
 - `--reference-sql` and `--candidate-sql` are required trusted SELECT files over the synthetic CTE
   tables. Both SQL files must also be supplied for `--replay`. Review SQL as code.
+- In every mode a query may read only the generated tables: `part`, `bom_line`, `sales_order` and `stock`, or those of
+  `--witness-schema`. A name with a schema, another relation, or a parameter such as `:date_from` is refused (exit 2) with
+  the option, the file and the names, before anything runs. To compare a gold query here, copy it, remove the schema from
+  its table names and write a value in place of each parameter.
 - `--metamorphic-sql FILE` instead checks one trusted closure SELECT returning `ancestor`, `descendant`
   and `qty` against four BOM metamorphic relations, without gold; it cannot be combined with the two files
   above and supports only `--scenario bom_diamond` (its default) and `bom_exhaustive`. `--max-shrink-steps` is not used.
@@ -85,7 +89,7 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" counter
 
 Result and console output contain counts, IDs and hashes only. Generated synthetic row values are
 saved separately in `counterexample/fixture.json`, never operational query rows. Synthetic CTEs do
-not make arbitrary SQL safe: explicit qualified table names/functions remain trusted code. Use a
+not make arbitrary SQL safe: what a called function reads is not checked, and it can read real tables. Use a
 dedicated test database and least-privilege role. No Cube, SHACL or OWL proof is implied.
 
 See [counterexample reference](../skills/semantic-crosscheck/references/counterexamples.md).

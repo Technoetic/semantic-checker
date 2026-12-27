@@ -535,7 +535,7 @@ def _replay(raw, scenario, seed, digest, profile):
 
 
 def _not_proven(result, profile, exhaustive):
-    result.not_proven.append('Trusted SQL may explicitly reference real tables; CTE fixtures are not a SQL sandbox or proof of source-independent execution.')
+    result.not_proven.append(ce.NO_SANDBOX)
     if profile is None:
         result.not_proven.append('Synthetic fixture scope is unconstrained: no declared PK, UNIQUE, NOT NULL, foreign key or CHECK domain is enforced.')
     else:
@@ -625,7 +625,7 @@ def run(cfg, args, out):
         raise StageError('counterexample: --dsn-env takes the name of an environment variable', EXIT_CONFIG)
     profile_path = getattr(args, 'constraints', None)
     profile = constraints.load(profile_path, ce.SCHEMA) if profile_path is not None else None
-    sql, sql_sha = ce._read_sql(args.metamorphic_sql)
+    sql, sql_sha = ce.fixture_sql('--metamorphic-sql', args.metamorphic_sql)
     replay = None
     if args.replay:
         try:
