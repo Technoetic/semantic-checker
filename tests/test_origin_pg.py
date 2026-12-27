@@ -477,7 +477,8 @@ class SettingAndLimits(OriginCase):
 
     def test_off_reads_no_source_data_and_says_so(self):
         off = 'source data is not compared (source.data_fingerprint = "off"), so a later change of it is not seen'
-        with mock.patch.object(origin._Reads, "__init__", side_effect=AssertionError("source data was read")):
+        # counted, because a reading never raises: an exception inside it would only become its reason
+        with mock.patch.object(origin, "_Reads", side_effect=AssertionError("source data was read")) as reads:
             config, out, consoles = self.run_all("off", data_fingerprint="off")
             self.assertEqual([lines(c) for c in consoles.values()], [[off]] * 4)
             for stage in STAGES:
@@ -490,6 +491,7 @@ class SettingAndLimits(OriginCase):
                         f"UPDATE sxc_out.has_component_closure SET qty = qty - 1 WHERE (ancestor, descendant) = {pair}", env=ENV)
             self.assert_stale("generated_tables_changed", "closure:has_component", stages=("build", "reason", "verify"), out=out,
                               config=config)
+        reads.assert_not_called()
 
     def test_a_reading_that_takes_too_long_is_no_pass_and_names_the_remedy(self):
         self.owner("CREATE OR REPLACE VIEW sxc_demo.v_plant AS SELECT plant_id, lower(city) || left(pg_sleep(1)::text, 0) AS city "
