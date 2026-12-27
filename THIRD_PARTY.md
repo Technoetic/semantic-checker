@@ -4,7 +4,8 @@ semantic-crosscheck vendors no third-party code. Its dependencies are installed 
 
 - Python packages from PyPI through `requirements/core.txt`, `requirements/reason.txt`, and the optional
   `requirements/witness.txt` and `requirements/sql-structure.txt` (direct
-  dependencies pinned to exact versions; their own dependencies are resolved by pip);
+  dependencies pinned to exact versions; their own dependencies are resolved by pip, or taken with their
+  hashes from the lock files `requirements/*.lock.txt`);
 - the Cube adapter's npm packages, installed by `sxc.py cube-install` into a per-user directory with
   `npm ci --ignore-scripts` from the committed `package-lock.json`;
 - the Cube native module, downloaded by `cube-install` from the Cube GitHub release and accepted only
@@ -109,6 +110,7 @@ background. See [fixture scope](docs/provenance-fixtures.md).
 | owlready2 | 0.51 | LGPL-3.0-or-later | OWL ontology and the HermiT reasoner (`reason`) |
 | pySHACL | 0.40.2 | Apache-2.0 | SHACL validation (`reason`) |
 | rdflib | 7.6.0 | BSD-3-Clause | RDF graphs for SHACL (`reason`) |
+| owlrl | 7.6.2 | W3C-20150513 | OWL 2 RL reasoning (`reason --owlrl`) |
 | pyoxigraph | 0.5.14 | MIT OR Apache-2.0 | Embedded Oxigraph SPARQL oracle and RDFC-1.0 canonicalization (`contracts` graph digest) |
 | shacl | 0.35.0 | MIT OR Apache-2.0 | SemOps Rust SHACL engine, SHACL 1.2 positive-control oracle (`shacl-corpus --shacl12`, `--shacl12-suite`) |
 | purrdf | 5.1.1 | MIT OR Apache-2.0 OR MulanPSL-2.0 | PurRDF SHACL 1.2 EvalNodeExpr/Infer oracle (`shacl-corpus --shacl12-suite`, Python 3.13+ only) |
@@ -122,23 +124,23 @@ constraint-model principle of [Qex](https://www.microsoft.com/en-us/research/pub
 and uses the separately installed [MIT Z3 implementation](https://github.com/Z3Prover/z3).
 Qex is a research reference, not a bundled tool. Z3 does not supply PostgreSQL query semantics.
 
-Their dependencies, as resolved by pip in the environment the licences were read from:
+Their dependencies, as named in the lock files `requirements/*.lock.txt`; the licences come from the metadata of
+the locked versions:
 
 | Package | Pulled in by | Licence |
 |---|---|---|
-| scramp | pg8000 | MIT-0 |
 | asn1crypto | scramp | MIT |
-| python-dateutil | pg8000 | Dual License: Apache-2.0 and BSD-3-Clause (for different contributions) |
-| six | python-dateutil | MIT |
-| owlrl | 7.6.2 | W3C-20150513 | OWL 2 RL reasoning (`reason --owlrl`) |
+| html5rdf | rdflib (html extra, required by pySHACL) | MIT |
+| importlib-metadata | pySHACL, on Python 3.11 only | Apache-2.0 |
+| lazy-importer | importlib-metadata, on Python 3.11 only | Apache-2.0 |
 | packaging | pySHACL | Apache-2.0 OR BSD-2-Clause |
 | prettytable | pySHACL | BSD-3-Clause |
-| wcwidth | prettytable | MIT |
-| html5rdf | rdflib (html extra, required by pySHACL) | MIT |
 | pyparsing | rdflib | MIT |
-
-On Python 3.11 pySHACL also requires importlib-metadata (and its dependency zipp); their licences were not
-read from local metadata.
+| python-dateutil | pg8000 | BSD-3-Clause |
+| scramp | pg8000 | MIT-0 |
+| tzdata | python-dateutil | Apache-2.0 |
+| wcwidth | prettytable | MIT |
+| zipp | importlib-metadata, on Python 3.11 only | MIT |
 
 ### Components bundled inside owlready2
 
@@ -320,8 +322,8 @@ CI-only workflow, supply-chain, SBOM and code hygiene checks in `.github/workflo
 
 - [rhysd/actionlint](https://github.com/rhysd/actionlint) `v1.7.12` (MIT, official `linux_amd64` tarball verified by SHA-256) for GitHub Actions workflow syntax and expression linting;
 - [zizmorcore/zizmor](https://github.com/zizmorcore/zizmor) `1.32.0` (MIT) for offline GitHub Actions security static analysis;
-- [pypa/pip-audit](https://github.com/pypa/pip-audit) `2.10.1` (Apache-2.0) for auditing pinned `requirements/*.txt` against PyPI vulnerability advisories;
-- [CycloneDX/cyclonedx-python](https://github.com/CycloneDX/cyclonedx-python) (`cyclonedx-bom==9.0.0`, Apache-2.0) for reproducible CycloneDX JSON SBOM checks on `requirements/*.txt`;
+- [pypa/pip-audit](https://github.com/pypa/pip-audit) `2.10.1` (Apache-2.0) for auditing the lock files `requirements/*.lock.txt` against PyPI vulnerability advisories;
+- [CycloneDX/cyclonedx-python](https://github.com/CycloneDX/cyclonedx-python) (`cyclonedx-bom==9.0.0`, Apache-2.0) for reproducible CycloneDX JSON SBOM checks on `requirements/*.lock.txt`;
 - [rohaquinlop/complexipy](https://github.com/rohaquinlop/complexipy) `9.0.0` (MIT) for cognitive complexity ceilings on `tools/` and top-10 hotspot visibility on package scripts;
 - [jendrikseipp/vulture](https://github.com/jendrikseipp/vulture) `2.16` (MIT) for high-confidence (`>= 80%`) dead-code hygiene checks;
 - [osprey-oss/deptry](https://github.com/osprey-oss/deptry) `0.25.1` (MIT) for checking Python package imports against `requirements/*.txt`.
