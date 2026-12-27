@@ -1,15 +1,21 @@
 # 빠른 시작
 
-**가상 부품·BOM·주문·재고 데이터**를 전용 PostgreSQL 17 DB에 적재하고 정상(`clean`)·오류(`dirty`) 데이터를 끝까지 검증합니다. 저장소를 clone한 루트에서 실행합니다.
+가상의 부품·자재 명세서(BOM)·주문·재고 데이터를 전용 PostgreSQL 17 데이터베이스에 넣고 끝까지 검사합니다. 먼저 정상 데이터(`clean`)로, 그다음 일부러 오류를 넣은 데이터(`dirty`)로 실행합니다. 처음 보는 말은 [용어](concepts.md#terms)에 있습니다.
+
+필요한 것은 Python 3.11 이상, PostgreSQL 17 이상과 psql, Java 11 이상, Node.js 22 이상과 npm입니다([실행 환경](install.md#requirements)).
 
 > [!CAUTION]
-> `demo`는 loader 역할로 데모 테이블을 적재·재적재합니다. 이 예제는 버려도 되는 전용 DB에서 실행합니다.
+> `demo`는 loader 역할로 데모 테이블을 적재하고, 다시 실행하면 새로 적재합니다. 버려도 되는 전용 DB에서 실행합니다.
 
 ## 1. Python 패키지 · 전용 DB · 두 역할 준비
 
-`requirements/core.txt`로 `doctor`, `demo`, `build`, `cube`, `verify`, `report`를 실행할 수 있고, `reason`에는 [OWL·SHACL 패키지](install.md#requirements)를 추가하는 `requirements/reason.txt`가 필요합니다. DB 역할 생성에는 psql과 superuser 권한이 필요하며, 접속할 서버에 맞게 `-h`·`-p`를 추가합니다.
+`requirements/reason.txt`는 모든 단계의 패키지를 설치합니다. `reason`을 쓰지 않으면 `requirements/core.txt`로 충분합니다.
+
+역할을 만들려면 psql과 superuser 권한이 필요합니다. 서버에 맞게 `-h`와 `-p`를 덧붙입니다.
 
 ```bash
+git clone https://github.com/Technoetic/semantic-crosscheck
+cd semantic-crosscheck
 python -m venv .venv
 . .venv/bin/activate              # Windows: .venv\Scripts\activate
 python -m pip install -r requirements/reason.txt
@@ -18,11 +24,14 @@ createdb -U postgres sxc_demo_db
 psql -U postgres -d sxc_demo_db -v loader_role=sxc_loader -v check_role=sxc_check -v source_schema=sxc_demo -v output_schema=sxc_out -f docs/setup-roles.sql
 ```
 
-암호 인증을 사용하면 psql 안에서 `\password sxc_loader`, `\password sxc_check`로 암호를 입력하고 파일이나 셸 이력에 남기지 않습니다([역할 템플릿](setup-roles.sql)).
+암호 인증을 쓰면 psql 안에서 `\password sxc_loader`와 `\password sxc_check`로 암호를 입력합니다. 이렇게 하면 암호가 파일이나 셸 이력에 남지 않습니다([역할 템플릿](setup-roles.sql)).
 
 ## 2. 접속 환경 지정 · Cube 어댑터 설치
 
-loader는 `demo`에서만, check는 나머지 DB 단계에서 사용합니다. 암호 없는 DSN은 `PGPASSWORD`를 사용하며([두 역할의 암호 설정](troubleshooting.md)), Java 11 이상을 `PATH`에 추가하거나 `SXC_JAVA`를 지정합니다. Cube 어댑터는 Node.js 22 이상과 npm으로 고정된 패키지와 SHA-256 검증 대상 네이티브 모듈을 내려받으며 설치 후 디스크 사용량은 약 355 MB입니다.
+- loader 역할은 `demo`에서만 씁니다. 나머지 DB 단계는 check 역할을 씁니다.
+- DSN에 암호가 없으면 `PGPASSWORD`를 씁니다([두 역할의 암호](troubleshooting.md#database)).
+- Java를 `PATH`에 넣거나 `SXC_JAVA`로 지정합니다.
+- `cube-install`은 npm으로 고정된 패키지를, 그다음 SHA-256을 확인하는 네이티브 모듈을 내려받습니다. 설치한 뒤에는 약 355 MB를 씁니다.
 
 ```bash
 export SXC_PG_OWNER_DSN=postgresql://sxc_loader@localhost:5432/sxc_demo_db
@@ -30,11 +39,11 @@ export SXC_PG_DSN=postgresql://sxc_check@localhost:5432/sxc_demo_db
 python skills/semantic-crosscheck/scripts/sxc.py cube-install
 ```
 
-적재 전에 `python skills/semantic-crosscheck/scripts/sxc.py doctor --require core,reason,cube`로 환경을 미리 확인할 수 있으며, 이때 `./.sxc/doctor`가 생성됩니다. 원본 테이블의 검사 역할 권한은 데모 테이블을 만든 뒤 확인합니다.
+PowerShell에서는 `export` 대신 `$env:SXC_PG_DSN = "postgresql://..."`처럼 지정합니다.
+
+데이터를 넣기 전에 `python skills/semantic-crosscheck/scripts/sxc.py doctor --require core,reason,cube`로 환경을 미리 확인할 수 있습니다. 결과는 `./.sxc/doctor`에 남습니다. 원본 테이블에 대한 권한은 데모 테이블을 만든 뒤 3단계의 `doctor`가 확인합니다.
 
 ## 3. 정상 데이터(clean) 7단계 검증
-
-아래는 데모를 순서대로 실행하는 절차이며, 실제 의존성·최신성 계약은 [결과 읽기](reference/results.md)에서 설명합니다.
 
 ```bash
 python skills/semantic-crosscheck/scripts/sxc.py demo --config demo/crosscheck.toml --variant clean
@@ -46,12 +55,14 @@ python skills/semantic-crosscheck/scripts/sxc.py verify --config demo/crosscheck
 python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck.toml
 ```
 
-모든 명령의 기대 종료 코드는 **0**입니다. 결과는 `demo/.sxc/`에 단계별 `result.json`으로 남고, 마지막에 `report.md`·`report.json`이 만들어집니다.
+모든 명령의 기대 종료 코드는 **0**입니다. 결과는 `demo/.sxc/`에 단계별 `result.json`으로 남습니다. 마지막에 `report.md`와 `report.json`이 생깁니다. 순서를 지켜야 하는 까닭과 결과를 읽는 법은 [결과 읽기](reference/results.md)에 있습니다.
+
+`verify`가 가장 오래 걸립니다. 모델을 하나 망가뜨릴 때마다 Cube를 새로 시작하기 때문입니다. 걸리는 시간은 환경에 따라 다릅니다. 약 43초로 잰 적이 있고, 다른 작업이 많은 PC에서는 4분 30초가 걸렸습니다.
 
 <a id="expected-output"></a>
 ## 정상 데모의 기대 출력과 NOT PROVEN 20줄
 
-CLI 출력 원문을 유지했고 `next:` 줄만 생략했습니다. 아래 검사 수, `NOT PROVEN` 문장과 report의 `EVIDENCE` 줄은 문서 통합 테스트에서도 대조합니다. `reason` 출력은 0.10.0부터 구문 사전 검사를 포함합니다.
+실제 출력에서 `next:` 줄만 뺐습니다. 검사 수와 `NOT PROVEN`·`EVIDENCE` 줄은 통합 테스트가 실제 실행과 대조합니다.
 
 ```text
 [sxc demo] PASS  checks: 5 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/demo/result.json
@@ -90,7 +101,33 @@ CLI 출력 원문을 유지했고 `next:` 줄만 생략했습니다. 아래 검�
   EVIDENCE  rules without independent evidence: 5 (shapes[0] child_exists, shapes[1] qty_positive, shapes[2] stock_nonnegative, shapes[3] open_le_total, ontology.no_children[0]); every check of a rule reads the same entry, so a rule that is too weak or missing passes
 ```
 
-`NOT PROVEN` 20줄은 정상 데모에서도 나옵니다. 기본 데모에는 revision 조회가 없어 build·reason·cube·verify·report 각각에 데이터 버전 미확인 안내가 나옵니다(5줄). 실제 실행 환경을 결과에 묶는 `runtime_evidence` 설정도 기본값대로 꺼져 있어 build·reason·cube·verify 각각에 실행 환경 미확인 안내가 나옵니다(4줄). 나머지 11줄은 doctor의 1줄, reason의 4줄, verify의 6줄입니다. doctor의 1줄은 검사 역할이 원본 테이블에 쓸 수 있는 길 가운데 어디까지는 따라가 보지 않았는지 적은 것입니다. reason에서는 생성한 SHACL의 사전 검사가 구문 규칙의 일부만 확인한다는 안내가 나오고, `open_le_total`은 SQL 전용 규칙입니다. 정상 데이터라 나머지 세 규칙(`child_exists`·`qty_positive`·`stock_nonnegative`)은 pySHACL도 SQL 뷰도 위반 키를 찾지 않은 채 통과하므로, 두 엔진이 같은 위반 행을 찾는다는 것까지는 보이지 않습니다(`empty: true`). 부품으로 쓰인 제품의 정의 클래스는 양쪽 모두 비어 있습니다. verify에서는 위치 코드의 공백·대소문자 변형이 없는 데이터라서 정규화를 제거한 두 변이가 원래 결과와 같습니다(2줄). 집계를 `max`로 바꾼 세 변이(`v4:measure_agg_to_max:firm_open`, `v4:measure_agg_to_max:on_hand`, `v4:measure_agg_to_max:consigned`)는 생성 계층끼리의 검사 `v3:total:*`만 검출했습니다(3줄). 지표 cube가 키마다 미리 집계한 한 행을 두므로, 키마다 한 행을 돌려주는 gold 질의로는 이 변화를 볼 수 없습니다. 마지막 1줄은 부품 cube와 `firm_open` 지표의 조인 `part+m_firm_open`을 비교하는 gold 질의가 없어 사람이 쓴 근거가 없다는 안내입니다. 세 검사는 기본 모드에서 통과하며, 이 줄들은 판정을 바꾸지 않습니다. build의 `NOTE` 줄은 판정과 상관없는 안내입니다. build가 만든 뷰가 원본 테이블을 읽고 있어서, 테이블 구조를 바꾸려면 먼저 `build --clean=views`로 뷰를 걷어야 한다고 알려 줍니다. report의 `EVIDENCE` 6줄도 `NOT PROVEN` 줄이 아닙니다. 종류별 검사 수, 변이 분류(사람이 쓴 항목이 검출 9, 생성 계층끼리의 검사만 검출 3, 이 데이터에서 동등 2), facet(17개 중 15개를 값이 있는 행으로 비교, 1개는 사람이 쓴 항목의 변이 검출, 1개는 근거 없음), 0행 비교(`v2:q02_where_used:top`, 이름이 `empty`인 층의 `v2:q01_explosion:empty`), 업무 명세에서 옮겨 쓴 기대 행이 있는 gold 질의 수(데모는 0개), 독립 근거가 없는 규칙 5개의 이름을 보여 줍니다. `verify`는 변이마다 Cube를 시작하므로 느립니다. 기존 문서화된 측정 환경에서는 약 43초였으며 실행 환경에 따라 달라집니다.
+`NOT PROVEN` 20줄은 정상 데모에서도 나옵니다. 통과한 검사가 확인하지 못한 것을 알려 주며, 판정을 바꾸지 않습니다.
+
+- 기본 데모에는 데이터 버전을 알려 주는 조회가 없습니다. 그래서 build·reason·cube·verify·report 각각에 데이터 버전 미확인 안내가 나옵니다(5줄).
+- 실제 실행 환경을 결과에 묶는 `runtime_evidence` 설정은 기본값이 꺼짐입니다. 그래서 build·reason·cube·verify 각각에 실행 환경 미확인 안내가 나옵니다(4줄).
+- 나머지 11줄은 doctor의 1줄, reason의 4줄, verify의 6줄입니다.
+
+| 나머지 줄 | 뜻 |
+|---|---|
+| doctor의 `privileges:no_write` | 검사 역할이 원본 테이블에 쓸 수 있는 길 가운데 확인하지 않은 것을 적습니다. |
+| reason의 SHACL preflight | 생성한 SHACL의 사전 검사는 구문 규칙의 일부만 확인합니다. |
+| reason의 `shacl:open_le_total` | 이 규칙은 SQL로만 검사합니다. |
+| reason의 `shacl:child_exists` 등 세 규칙 | 정상 데이터라서 pySHACL도 SQL 뷰도 위반을 찾지 않은 채 통과합니다(`empty: true`). 두 엔진이 같은 위반 행을 찾는다는 것까지는 보여 주지 않습니다. |
+| reason의 `v5:defined:ProductUsedAsPart` | 부품으로 쓰인 제품이라는 분류가 양쪽 모두 비어 있습니다. |
+| verify의 `v4:measure_normalization_drop:on_hand`, `v4:measure_normalization_drop:consigned` | 위치 코드에 공백이나 대소문자 변형이 없는 데이터입니다. 그래서 정규화를 뺀 두 변이가 원래 결과와 같습니다. |
+| verify의 `v4:measure_agg_to_max:firm_open`, `v4:measure_agg_to_max:on_hand`, `v4:measure_agg_to_max:consigned` | 집계를 `max`로 바꾼 세 변이는 생성 계층끼리의 검사 `v3:total:*`만 검출했습니다. 지표 cube는 키마다 미리 집계한 한 행을 둡니다. 키마다 한 행을 돌려주는 gold 질의로는 이 변화를 볼 수 없습니다. |
+| verify의 `measures.firm_open` | 부품 cube와 `firm_open` 지표의 조인(`part+m_firm_open`)을 비교하는 gold 질의가 없습니다. 사람이 쓴 근거가 없다는 뜻입니다. |
+
+build의 `NOTE` 줄은 판정과 상관없는 안내입니다. build가 만든 뷰가 원본 테이블을 읽고 있으므로, 테이블 구조를 바꾸기 전에 `build --clean=views`로 뷰를 지우라고 알려 줍니다.
+
+report의 `EVIDENCE` 6줄도 `NOT PROVEN` 줄이 아닙니다. 차례로 다음을 보여 줍니다.
+
+1. 근거의 종류별 검사 수
+2. 변이 분류: 사람이 쓴 항목이 검출 9, 생성 계층끼리의 검사만 검출 3, 이 데이터에서 동등 2
+3. facet(gold 질의가 비교할 수 있는 지표·계층의 한 부분): 17개 중 15개를 값이 있는 행으로 비교, 1개는 사람이 쓴 항목의 변이 검출, 1개는 근거 없음
+4. 0행을 비교한 검사: `v2:q02_where_used:top`과, 이름이 `empty`인 층의 `v2:q01_explosion:empty`
+5. 업무 명세에서 옮겨 쓴 기대 행이 있는 gold 질의 수. 데모는 0개입니다.
+6. 독립 근거가 없는 규칙 5개의 이름
 
 <a id="dirty-run"></a>
 ## 4. 오류 데이터(dirty)를 넣어 검출 확인
@@ -104,12 +141,12 @@ python skills/semantic-crosscheck/scripts/sxc.py verify --config demo/crosscheck
 python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck.toml
 ```
 
-이 순서에서는 `demo`는 0, `build`는 1, `reason`은 1, `cube`는 0, `verify`는 1, `report`는 1로 종료합니다. 오류 데이터를 적재하는 명령 자체는 성공하지만, 뒤의 검사가 심어 둔 결함을 찾아냅니다. 실패한 검사의 화면 예시는 [실패한 실행 읽기](reference/results.md#reading-a-failure)에 있습니다.
+이 순서에서는 `demo`는 0, `build`는 1, `reason`은 1, `cube`는 0, `verify`는 1, `report`는 1로 종료합니다. 데이터를 넣는 명령은 성공하고, 뒤의 검사가 심어 둔 오류를 찾습니다. 실패한 검사의 화면은 [실패한 실행 읽기](reference/results.md#reading-a-failure)에 있습니다.
 
 <a id="planted-errors"></a>
 ## 심어 둔 오류 9종과 실제 검사 결과
 
-표의 `pass`·`fail`은 CLI 상태 값입니다. `warning`은 건수를 보고하면서 통과한다는 점도 확인합니다.
+표의 `pass`와 `fail`은 검사의 상태입니다. severity가 `warning`인 규칙은 건수를 보고하면서 통과합니다.
 
 | 심어 둔 상황 | 검사 | dirty 결과 |
 |---|---|---|
@@ -123,6 +160,14 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 | 위치 코드의 공백·대소문자 변형 | 없음 | q03이 Cube와 같이 정규화해 `v1:q03_stock` 통과; `v4:measure_normalization_drop:on_hand` 변이는 q03의 V2 항목이 검출(`detection`은 `authored`) |
 | 날짜 범위를 벗어난 확정 주문 2건 | 없음 | q05가 양쪽에서 같은 범위를 적용하므로 `v1:q05_firm_window` 통과 |
 
-정상 데모 뒤에는 이전 폐포 테이블이 남습니다. 순환 때문에 `build`가 새 폐포를 적용하지 않아 이 순서의 `cube`는 0으로 종료하지만, `verify`는 그 폐포를 신뢰하지 않습니다. **이전 정상 폐포가 없는 새 DB에서 dirty부터 시작하면 `cube`도 1로 종료**하며, 폐포 관련 세 gold 질의의 `cube:gold_members` 검사에서 실패합니다.
+정상 데모 뒤에는 이전 폐포 테이블(부모·자식 관계를 끝까지 펼친 표)이 남습니다. 순환 때문에 `build`가 새 폐포를 적용하지 않으므로, 이 순서에서 `cube`는 0으로 끝납니다. `verify`는 남아 있는 폐포를 신뢰하지 않습니다.
 
-`demo`는 같은 구조의 테이블을 재적재하며 테이블을 삭제하지 않습니다. 독립 Python 계산의 기준 수치와 대조할 검사 이름은 `demo/.sxc/demo/expected.json`에 기록됩니다.
+**이전 폐포가 없는 새 DB에서 dirty부터 시작하면 `cube`도 1로 끝납니다.** 폐포를 쓰는 세 gold 질의의 `cube:gold_members` 검사가 실패합니다.
+
+`demo`는 같은 구조의 테이블에 데이터를 다시 넣으며, 테이블을 삭제하지 않습니다. 독립 Python 계산의 기준 수치와, 그 수치에 맞춰 볼 검사 이름은 `demo/.sxc/demo/expected.json`에 있습니다.
+
+## 다음에 할 일
+
+- 내 데이터로 바꾸기: [설정 레퍼런스](../skills/semantic-crosscheck/references/config.md)
+- 이미 있는 Cube 모델 검사하기: [check-model](check-model.md)
+- 데모 DB와 역할 지우기: [제거](install.md#uninstall)
