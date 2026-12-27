@@ -18,18 +18,23 @@ Three pure-stdlib, offline contracts:
                         ``epistemic_audit`` routes such passes to
                         ``needs_confirmation`` (``close_variant_pass``).
   guardrail receipts    ``sxc.py guardrail commit --config FILE --receipt FILE``
-                        pre-commits config/engine/rules/safeguard-spec/scope
-                        hashes. ``sxc.py guardrail receipt --out DIR --commit FILE``
-                        binds the executed check id set and outcome counts of
-                        the stage results to that commitment, and
-                        ``report --guardrail-check FILE`` verifies the
+                        writes down the hashes of the configuration, gold SQL,
+                        engine, rules and safeguard rules and the scope of the
+                        run that will follow. ``sxc.py guardrail receipt --out
+                        DIR --commit FILE`` binds the executed check ids and
+                        outcome counts of the stage results to that commitment,
+                        and ``report --guardrail-check FILE`` verifies the
                         commit <-> receipt <-> results three-way match. Fast
                         engine subset acceptance (``reason --subset-acceptance``)
                         is ``fast_accepts_not_in_reference == 0`` with
                         reference-only acceptance disclosed, never a failure.
 
-A receipt proves a rule set was executed as committed; it does not prove the
-safeguard's effectiveness or the legitimacy of the safeguard policy.
+A receipt passes only for the run its commitment describes: the current files
+match the commitment, every required stage executed at least one check, every
+recorded stage ran with the committed configuration, gold SQL and engine, and
+verify and reason ran the committed scope. It then proves that the rules were
+executed as committed. It does not prove their effectiveness, the legitimacy of
+the safeguard policy, or that the commitment was written before the run.
 """
 
 from __future__ import annotations
@@ -40,6 +45,7 @@ import math
 import re
 from pathlib import Path
 
+from .evidence import _cut
 from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 from .result_contract import ResultContractError, validate_result
 
@@ -48,10 +54,15 @@ GUARDRAIL_RECEIPT_FORMAT = "sxc-guardrail-receipt/v1"
 TOLERANCE_BASES = ("exact", "bounded_error", "threshold")
 ERROR_VERDICTS = ("within_self_drift", "exceeds_self_drift", "undetermined_no_baseline", "invalid_input")
 GUARDRAIL_STAGES = ("build", "reason", "cube", "verify")
+EXECUTED = ("pass", "fail")   # an error or a not_run check reached no verdict: its rule was not executed
+COMMITTED_FIELDS = {"config_sha256": "configuration", "engine_sha256": "plugin version", "gold_sha256": "gold SQL",
+                    "rules_sha256": "rules", "safeguard_spec_sha256": "safeguard rules"}
+STAGE_INPUTS = ("config_sha256", "engine_sha256", "gold_sha256")   # what every stage result records of these
 SAFEGUARD_NOTE = ("guardrail: this receipt proves that the committed safeguard rules were executed on the recorded "
                   "results; it does not prove their effectiveness or the legitimacy of the safeguard policy")
 CLOSE_VARIANT_TEMPLATE = ("approximate pass: a close variant within tolerance can also pass; equivalence is not proven")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_SCOPE_NAME = re.compile(r"[A-Za-z0-9_]{1,63}")
 FILE_LIMIT = 4 * 1024 * 1024
 
 
@@ -270,55 +281,88 @@ def _rules_and_safeguard(cfg) -> tuple[str, str]:
 
 
 def _scope(args) -> dict:
+    """The scope the verify run will have. An empty list means no option: every part and gold query, and the
+    operators of verify.mutation_operators."""
     def _list(name):
         value = getattr(args, name, None)
-        if value is None:
-            return []
         if isinstance(value, str):
-            return [v.strip() for v in value.split(",") if v.strip()]
-        return sorted(str(v) for v in value)
+            value = value.split(",")
+        return sorted({str(v).strip() for v in value or ()} - {""})
     return {"only": _list("only"), "gold": _list("gold"), "operators": _list("operators")}
 
 
-def _commitment(config_sha: str, engine_sha: str, rules_sha: str, safeguard_sha: str, scope: dict,
-                challenge_sha: str = "") -> str:
-    payload = {"config_sha256": config_sha, "engine_sha256": engine_sha, "rules_sha256": rules_sha,
-               "safeguard_spec_sha256": safeguard_sha, "scope": scope}
+def _scopes(cfg, left_out: dict, committed: dict | None = None) -> dict:
+    """{what: names} of a run: everything the configuration runs without the scope:* checks in `left_out` (names per
+    stage), or with `committed` the scope a commitment stands for."""
+    from . import mutate, stage_reason, stage_verify
+    verify = left_out.get("verify", ())
+    full = {"verify parts": [p for p in stage_verify.PARTS if p not in verify],
+            "gold queries": [g.id for g in cfg.gold if f"gold:{g.id}" not in verify],
+            "mutation operators": list(mutate.selected(cfg)),
+            "reason parts": [p for p in stage_reason.PARTS if p not in left_out.get("reason", ())]}
+    if committed is None:
+        return full
+    named = {"verify parts": committed["only"], "gold queries": committed["gold"],
+             "mutation operators": committed["operators"]}
+    return {what: ([n for n in names if n in named[what]] + [n for n in named[what] if n not in names])
+            if named.get(what) else names for what, names in full.items()}
+
+
+def _names(names: list) -> str:
+    return _cut(names) or "none"
+
+
+def _scope_problem(cfg, scope: dict) -> dict:
+    """{} when a verify run of this configuration can have the scope, else which option names something else."""
+    full = _scopes(cfg, {})
+    for option, name, allowed in (("--only", "only", full["verify parts"]), ("--gold", "gold", full["gold queries"])):
+        if set(scope[name]) - set(allowed):
+            return {"reason": "scope_unknown", "option": option, "allowed": _names(allowed)}
+    if scope["operators"] and set(scope["operators"]) != set(full["mutation operators"]):
+        return {"reason": "operators_not_configured", "option": "--operators",
+                "configured": _names(full["mutation operators"])}
+    return {}
+
+
+def _commit_document(cfg, scope: dict, challenge_sha: str = "") -> dict:
+    """The commitment of the current files for one scope."""
+    rules_sha, safeguard_sha = _rules_and_safeguard(cfg)
+    inputs = inputs_fingerprint(cfg)
+    bound = {**{name: inputs[name] for name in STAGE_INPUTS}, "rules_sha256": rules_sha,
+             "safeguard_spec_sha256": safeguard_sha, "scope": scope}
     if challenge_sha:
-        payload["challenge_sha256"] = challenge_sha
-    return _sha(payload)
+        bound["challenge_sha256"] = challenge_sha
+    return {"format": GUARDRAIL_COMMIT_FORMAT, "schema_version": 1, **bound, "commitment": _sha(bound)}
+
+
+def _is_commit(doc) -> bool:
+    """True for a document with exactly the fields of _commit_document, each of its type."""
+    if not isinstance(doc, dict) or doc.get("format") != GUARDRAIL_COMMIT_FORMAT or doc.get("schema_version") != 1:
+        return False
+    hashes = {*COMMITTED_FIELDS, "commitment"}
+    if set(doc) - {"challenge_sha256"} != hashes | {"format", "schema_version", "scope"}:
+        return False
+    hashes |= set(doc) & {"challenge_sha256"}
+    if not all(isinstance(doc[name], str) and _SHA256.fullmatch(doc[name]) for name in hashes):
+        return False
+    scope = doc["scope"]
+    return (isinstance(scope, dict) and set(scope) == {"only", "gold", "operators"}
+            and all(isinstance(names, list) and all(isinstance(n, str) and _SCOPE_NAME.fullmatch(n) for n in names)
+                    for names in scope.values()))
 
 
 def guardrail_commit(cfg, args) -> dict:
-    rules_sha, safeguard_sha = _rules_and_safeguard(cfg)
-    inputs = inputs_fingerprint(cfg)
-    scope = _scope(args)
     challenge_sha = ""
     challenge_path = getattr(args, "challenge", None)
     if challenge_path:
         raw = _read_bounded(Path(challenge_path), "guardrail challenge")
         challenge_sha = hashlib.sha256(raw).hexdigest()
-    body = {
-        "format": GUARDRAIL_COMMIT_FORMAT,
-        "schema_version": 1,
-        "config_sha256": inputs["config_sha256"],
-        "engine_sha256": inputs["engine_sha256"],
-        "rules_sha256": rules_sha,
-        "safeguard_spec_sha256": safeguard_sha,
-        "scope": scope,
-    }
-    if challenge_sha:
-        body["challenge_sha256"] = challenge_sha
-    return {**body, "commitment": _commitment(body["config_sha256"], body["engine_sha256"], rules_sha,
-                                               safeguard_sha, scope, challenge_sha)}
+    return _commit_document(cfg, _scope(args), challenge_sha)
 
 
-def _results_executed(out: Path) -> tuple[list[str], dict, dict]:
-    """Executed check ids, outcome counts and per-stage inputs fingerprints from stage results under out."""
-    ids = []
-    outcomes = {"pass": 0, "fail": 0, "error": 0, "not_run": 0}
-    stages = {}
-    inputs = {}
+def _recorded(out: Path) -> dict:
+    """{stage: {"inputs": what it recorded, "checks": [(id, status), ...]}} of the readable stage results under out."""
+    recorded = {}
     for stage in GUARDRAIL_STAGES:
         path = out / stage / "result.json"
         if not path.is_file():
@@ -328,17 +372,108 @@ def _results_executed(out: Path) -> tuple[list[str], dict, dict]:
             checks = validate_result(doc)["checks"]
         except (OSError, ValueError, ResultContractError):
             continue
-        stages[stage] = len(checks)
-        rec = doc.get("inputs") if isinstance(doc.get("inputs"), dict) else {}
-        inputs[stage] = {k: rec.get(k, "") for k in ("config_sha256", "engine_sha256", "gold_sha256")}
-        for check in checks:
-            cid = check.get("id")
-            if isinstance(cid, str):
-                ids.append(cid)
-            status = check.get("status")
-            if status in outcomes:
-                outcomes[status] += 1
-    return sorted(ids), outcomes, {"stages": stages, "inputs": inputs}
+        recorded[stage] = {"inputs": doc.get("inputs") if isinstance(doc.get("inputs"), dict) else {},
+                           "checks": [(str(c.get("id")), c.get("status")) for c in checks]}
+    return recorded
+
+
+def _checks(recorded: dict) -> list[tuple]:
+    return [check for r in recorded.values() for check in r["checks"]]
+
+
+def _bound(recorded: dict) -> dict:
+    """What a receipt binds of the recorded results: hashes and counts only."""
+    ids = sorted(cid for cid, status in _checks(recorded) if status in EXECUTED)
+    outcomes = {s: sum(status == s for _cid, status in _checks(recorded)) for s in ("pass", "fail", "error", "not_run")}
+    return {"executed_check_ids_sha256": _sha(ids), "executed_check_count": len(ids),
+            "outcome_counts_sha256": _sha(outcomes), "outcome_counts": outcomes,
+            "stages": {stage: len(r["checks"]) for stage, r in recorded.items()},
+            "stage_inputs_fingerprint": _sha({stage: {k: r["inputs"].get(k, "") for k in STAGE_INPUTS}
+                                              for stage, r in recorded.items()})}
+
+
+def _counts(recorded: dict) -> dict:
+    """The counts next to a verdict. not_executed leaves out the scope:* checks: they are the committed scope."""
+    checks = _checks(recorded)
+    return {"executed_checks": sum(status in EXECUTED for _cid, status in checks),
+            "failed": sum(status == "fail" for _cid, status in checks),
+            "not_executed": sum(status not in EXECUTED and not cid.startswith("scope:") for cid, status in checks)}
+
+
+def _changed(commit: dict, current: dict) -> list[str]:
+    """The committed fields that differ from the current files; `commitment` when only its own hash does, as in an
+    edited document."""
+    fields = [name for name in COMMITTED_FIELDS if commit[name] != current[name]]
+    return fields or (["commitment"] if commit["commitment"] != current["commitment"] else [])
+
+
+def _run_problem(cfg, commit: dict, recorded: dict) -> dict:
+    """{} when the recorded results are the run that the commitment describes, else the reason and what differs.
+
+    Results that are missing or reached no verdict, that another configuration, gold SQL or plugin version produced,
+    or that a run of another scope wrote, prove nothing about the committed rules: each of them fails the receipt."""
+    from .report import required_stages
+    executed = {stage for stage, r in recorded.items() if any(status in EXECUTED for _cid, status in r["checks"])}
+    missing = [s for s in required_stages(cfg) if s in GUARDRAIL_STAGES and s not in executed]
+    if missing:
+        return {"reason": "stage_not_executed" if executed else "no_check_executed", "missing": ", ".join(missing)}
+    differs = []
+    for stage, r in recorded.items():
+        fields = [COMMITTED_FIELDS[name] for name in STAGE_INPUTS if r["inputs"].get(name) != commit[name]]
+        if "universe" in r["inputs"]:   # a --universe run has another effective configuration under the same file
+            fields.append("universe")
+        if fields:
+            differs.append(f"{stage}: {', '.join(fields)}")
+    if differs:
+        return {"reason": "stage_inputs_differ", "differs": "; ".join(differs)}
+    left_out = {stage: {cid.removeprefix("scope:") for cid, _status in r["checks"] if cid.startswith("scope:")}
+                for stage, r in recorded.items()}
+    committed, ran = _scopes(cfg, {}, commit["scope"]), _scopes(cfg, left_out)
+    differs = [f"{what}: committed {_names(committed[what])}, ran {_names(ran[what])}" for what in ran
+               if committed[what] != ran[what]]
+    return {"reason": "scope_differs", "differs": "; ".join(differs)} if differs else {}
+
+
+def _judge(cfg, commit: dict, recorded: dict) -> tuple[dict, list[str]]:
+    """(problem, changed fields) of a commitment, the current files and the recorded results; both are empty when the
+    results are the committed run."""
+    changed = _changed(commit, _commit_document(cfg, commit["scope"], commit.get("challenge_sha256", "")))
+    if changed:
+        return {"reason": "commitment_mismatch",
+                "differs": ", ".join(COMMITTED_FIELDS.get(name, name) for name in changed)}, changed
+    return _run_problem(cfg, commit, recorded), []
+
+
+def safeguard_notes(counts: dict) -> list[str]:
+    """What a passing receipt proves and what it does not. A receipt that fails proves nothing and gets no line."""
+    executed, failed, left = counts["executed_checks"], counts["failed"], counts["not_executed"]
+    notes = [SAFEGUARD_NOTE if not left else
+             f"guardrail: this receipt proves that {executed} of the {executed + left} recorded checks were executed as "
+             f"committed; the other {left} did not run or stopped with an error. It does not prove the effectiveness of "
+             "the committed safeguard rules or the legitimacy of the safeguard policy"]
+    if failed:
+        notes.append(f"guardrail: {failed} of the executed checks failed; the receipt says that they were executed, not "
+                     "that they passed")
+    return notes
+
+
+def receipt_action(detail: dict) -> str:
+    """The next step for a guardrail:receipt check that did not pass."""
+    run, differs = detail.get("missing"), detail.get("differs")
+    return {
+        "commit_unreadable": "name the file that guardrail commit wrote with --commit",
+        "commit_format_invalid": "write a new commitment with this version of the plugin (guardrail commit), rerun every "
+                                 "stage, then run guardrail receipt again",
+        "commitment_mismatch": f"changed after the commitment: {differs}. Restore it, or write a new commitment and rerun "
+                               "every stage; then run guardrail receipt again",
+        "no_check_executed": f"run {run} with the committed configuration and this --out, then guardrail receipt",
+        "stage_not_executed": f"run {run} with the committed configuration and this --out, then guardrail receipt",
+        "stage_inputs_differ": "rerun the stages that differ with the committed configuration, then guardrail receipt",
+        "scope_differs": "rerun with the committed scope, or write a commitment for the scope you want and rerun every "
+                         "stage; then run guardrail receipt again",
+        "file_of_another_kind": "--receipt names a file that is not a receipt: name another one",
+        "receipt_unwritable": "name a file that can be written with --receipt",
+    }.get(detail.get("reason"), "run guardrail receipt again for the current results, then report")
 
 
 def prepare_guardrail(args, out):
@@ -355,88 +490,87 @@ def prepare_guardrail(args, out):
             raise StageError("guardrail receipt: --commit FILE is required and must name a file", EXIT_CONFIG)
 
 
+def _write_document(path: Path, document: dict) -> str:
+    """"" when the document was written, else the reason. A file of another kind is never replaced: --receipt names
+    the commitment in `commit` and the receipt in `receipt`, and a mix-up must not cost a file."""
+    try:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            return "unwritable"
+        if path.exists():
+            try:
+                old = _strict_json(_read_bounded(path, "guardrail"), "guardrail")
+            except StageError:
+                old = None
+            if not isinstance(old, dict) or old.get("format") != document["format"]:
+                return "file_of_another_kind"
+        path.write_text(json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8", newline="\n")
+    except OSError:
+        return "unwritable"
+    return ""
+
+
 def run_guardrail_commit(cfg, args, out) -> Result:
     res = Result("guardrail")
+    problem = _scope_problem(cfg, _scope(args))
+    if problem:   # verify never runs such a scope, so no result could ever match the commitment
+        res.add("guardrail:commit", "error", "", **problem)
+        res.next_safe_action = (f"name with {problem['option']} what verify runs with this configuration, or leave the "
+                                "option out")
+        return res
     commit = guardrail_commit(cfg, args)
-    target = Path(args.receipt)
-    try:
-        if target.is_symlink() or (target.exists() and not target.is_file()):
-            raise OSError("unsafe")
-        target.write_text(json.dumps(commit, sort_keys=True, indent=2, ensure_ascii=False) + "\n",
-                          encoding="utf-8", newline="\n")
-    except OSError:
-        res.add("guardrail:commit", "error", "", reason="commit_unwritable")
+    failed = _write_document(Path(args.receipt), commit)
+    if failed:
+        res.add("guardrail:commit", "error", "", reason="commit_unwritable" if failed == "unwritable" else failed)
+        res.next_safe_action = "name a new file for the commitment with --receipt"
         return res
     res.inputs = {"guardrail": {"action": "commit", "commitment": commit["commitment"]}}
     res.add("guardrail:commit", "pass", "", commitment=commit["commitment"],
-            config_sha256=commit["config_sha256"], engine_sha256=commit["engine_sha256"],
-            rules_sha256=commit["rules_sha256"], safeguard_spec_sha256=commit["safeguard_spec_sha256"],
+            **{name: commit[name] for name in COMMITTED_FIELDS},
             scope_entries=sum(len(v) for v in commit["scope"].values()))
     return res
 
 
 def run_guardrail_receipt(cfg, args, out) -> Result:
     res = Result("guardrail")
-    commit_path = Path(args.commit)
     try:
-        commit = _strict_json(_read_bounded(commit_path, "guardrail"), "guardrail commit")
+        commit = _strict_json(_read_bounded(Path(args.commit), "guardrail"), "guardrail commit")
     except StageError:
-        res.add("guardrail:receipt", "error", "", reason="commit_unreadable")
+        check = res.add("guardrail:receipt", "error", "", reason="commit_unreadable")
+        res.next_safe_action = receipt_action(check.detail)
         return res
-    if not isinstance(commit, dict) or commit.get("format") != GUARDRAIL_COMMIT_FORMAT:
-        res.add("guardrail:receipt", "fail", "", reason="commit_format_invalid")
+    if not _is_commit(commit):
+        check = res.add("guardrail:receipt", "fail", "", reason="commit_format_invalid")
+        res.next_safe_action = receipt_action(check.detail)
         return res
-    rules_sha, safeguard_sha = _rules_and_safeguard(cfg)
-    inputs = inputs_fingerprint(cfg)
-    scope = commit.get("scope") if isinstance(commit.get("scope"), dict) else {}
-    challenge_sha = commit.get("challenge_sha256", "") if isinstance(commit.get("challenge_sha256", ""), str) else ""
-    commitment_now = _commitment(inputs["config_sha256"], inputs["engine_sha256"], rules_sha, safeguard_sha, scope,
-                                 challenge_sha)
-    mismatch_fields = []
-    if commit.get("config_sha256") != inputs["config_sha256"]:
-        mismatch_fields.append("config_sha256")
-    if commit.get("engine_sha256") != inputs["engine_sha256"]:
-        mismatch_fields.append("engine_sha256")
-    if commit.get("rules_sha256") != rules_sha:
-        mismatch_fields.append("rules_sha256")
-    if commit.get("safeguard_spec_sha256") != safeguard_sha:
-        mismatch_fields.append("safeguard_spec_sha256")
-    committed = commit.get("commitment")
-    commit_ok = (not mismatch_fields) and committed == commitment_now == _commitment(
-        commit.get("config_sha256"), commit.get("engine_sha256"), commit.get("rules_sha256"),
-        commit.get("safeguard_spec_sha256"), scope, challenge_sha)
-    ids, outcomes, stage_info = _results_executed(Path(out))
-    receipt = {
-        "format": GUARDRAIL_RECEIPT_FORMAT,
-        "schema_version": 1,
-        "commitment": committed,
-        "commit": commit,
-        "executed_check_ids_sha256": _sha(ids),
-        "executed_check_count": len(ids),
-        "outcome_counts_sha256": _sha(outcomes),
-        "outcome_counts": outcomes,
-        "stages": stage_info["stages"],
-        "stage_inputs_fingerprint": _sha(stage_info["inputs"]),
-    }
-    receipt_path = Path(getattr(args, "receipt", None) or (Path(out) / "guardrail" / "receipt.json"))
+    recorded = _recorded(Path(out))
+    problem, changed = _judge(cfg, commit, recorded)
+    counts = _counts(recorded)
+    receipt = {"format": GUARDRAIL_RECEIPT_FORMAT, "schema_version": 1, "status": "fail" if problem else "pass",
+               "reason": problem.get("reason", ""), "commitment": commit["commitment"], "commit": commit,
+               **_bound(recorded)}
+    path = Path(getattr(args, "receipt", None) or (Path(out) / "guardrail" / "receipt.json"))
     try:
-        receipt_path.parent.mkdir(parents=True, exist_ok=True)
-        receipt_path.write_text(json.dumps(receipt, sort_keys=True, indent=2, ensure_ascii=False) + "\n",
-                                encoding="utf-8", newline="\n")
-        written = True
+        path.parent.mkdir(parents=True, exist_ok=True)
+        failed = _write_document(path, receipt)
     except OSError:
-        written = False
-    res.inputs = {"guardrail": {"action": "receipt", "commitment": committed,
-                                "receipt_sha256": _sha(receipt) if written else ""}}
-    res.add("guardrail:receipt", "pass" if (commit_ok and written) else "fail", "",
-            commitment_match=commit_ok, mismatch_fields=mismatch_fields, executed_checks=len(ids),
-            stages=sorted(stage_info["stages"]), receipt_written=written)
-    res.not_proven.append(SAFEGUARD_NOTE)
+        failed = "unwritable"
+    if failed and not problem:
+        problem = {"reason": "receipt_unwritable" if failed == "unwritable" else failed}
+    res.inputs = {"guardrail": {"action": "receipt", "commitment": commit["commitment"],
+                                "receipt_sha256": "" if failed else _sha(receipt)}}
+    check = res.add("guardrail:receipt", "fail" if problem else "pass", "", **problem, commitment_match=not changed,
+                    mismatch_fields=changed, **counts, stages=sorted(recorded), receipt_written=not failed)
+    if problem:
+        res.next_safe_action = receipt_action(check.detail)
+    else:
+        res.not_proven.extend(safeguard_notes(counts))
     return res
 
 
 def report_guardrail_check(receipt_path: Path, cfg, out: Path, results: dict) -> dict:
-    """Three-way check of commit <-> receipt <-> current stage results under out (for report --guardrail-check)."""
+    """Three-way check of commit <-> receipt <-> current stage results under out (for report --guardrail-check). The
+    results are judged again by the rules of `guardrail receipt`, so a receipt file cannot say more than they do."""
     try:
         receipt = _strict_json(_read_bounded(receipt_path, "guardrail"), "guardrail receipt")
     except StageError:
@@ -444,35 +578,24 @@ def report_guardrail_check(receipt_path: Path, cfg, out: Path, results: dict) ->
     if not isinstance(receipt, dict) or receipt.get("format") != GUARDRAIL_RECEIPT_FORMAT or receipt.get("schema_version") != 1:
         return {"status": "fail", "reason": "receipt_format_invalid"}
     commit = receipt.get("commit")
-    if not isinstance(commit, dict) or commit.get("format") != GUARDRAIL_COMMIT_FORMAT:
+    if not _is_commit(commit):
         return {"status": "fail", "reason": "commit_format_invalid"}
+    recorded = _recorded(Path(out))
     try:
-        rules_sha, safeguard_sha = _rules_and_safeguard(cfg)
-        inputs = inputs_fingerprint(cfg)
+        problem, changed = _judge(cfg, commit, recorded)
     except StageError:
         return {"status": "fail", "reason": "current_rules_unavailable"}
-    scope = commit.get("scope") if isinstance(commit.get("scope"), dict) else {}
-    challenge_sha = commit.get("challenge_sha256", "") if isinstance(commit.get("challenge_sha256", ""), str) else ""
-    commitment_now = _commitment(inputs["config_sha256"], inputs["engine_sha256"], rules_sha, safeguard_sha, scope,
-                                 challenge_sha)
-    fields = {}
-    if commit.get("config_sha256") != inputs["config_sha256"]:
-        fields["config_sha256"] = "changed"
-    if commit.get("engine_sha256") != inputs["engine_sha256"]:
-        fields["engine_sha256"] = "changed"
-    if commit.get("rules_sha256") != rules_sha:
-        fields["rules_sha256"] = "changed"
-    if commit.get("safeguard_spec_sha256") != safeguard_sha:
-        fields["safeguard_spec_sha256"] = "changed"
-    commitment_ok = (not fields and receipt.get("commitment") == commit.get("commitment") == commitment_now)
-    ids, outcomes, stage_info = _results_executed(out)
-    executed_ok = receipt.get("executed_check_ids_sha256") == _sha(ids)
-    outcomes_ok = receipt.get("outcome_counts_sha256") == _sha(outcomes)
-    stages_ok = receipt.get("stages") == stage_info["stages"]
-    ok = commitment_ok and executed_ok and outcomes_ok and stages_ok
-    return {"status": "pass" if ok else "fail", "commitment_match": commitment_ok, "executed_ids_match": executed_ok,
-            "outcome_counts_match": outcomes_ok, "stages_match": stages_ok,
-            "mismatch_fields": sorted(fields), "executed_checks": len(ids)}
+    now = _bound(recorded)
+    match = {"executed_ids_match": receipt.get("executed_check_ids_sha256") == now["executed_check_ids_sha256"],
+             "outcome_counts_match": receipt.get("outcome_counts_sha256") == now["outcome_counts_sha256"],
+             "stages_match": (receipt.get("stages") == now["stages"]
+                              and receipt.get("stage_inputs_fingerprint") == now["stage_inputs_fingerprint"])}
+    if not problem and not all(match.values()):
+        problem = {"reason": "results_changed"}
+    if not problem and (receipt.get("status") != "pass" or receipt.get("commitment") != commit["commitment"]):
+        problem = {"reason": "receipt_not_passed"}
+    return {"status": "fail" if problem else "pass", **problem, "commitment_match": not changed, **match,
+            "mismatch_fields": changed, **_counts(recorded)}
 
 
 # ---- fast engine subset acceptance ----------------------------------------------------------------

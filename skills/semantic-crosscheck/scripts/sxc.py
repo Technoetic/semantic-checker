@@ -538,9 +538,12 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                    help="commit: FILE to write the commitment; receipt: FILE to write the receipt "
                         "(default: <out>/guardrail/receipt.json)")
     s.add_argument("--commit", default=None, metavar="FILE", help="receipt: commit FILE written by guardrail commit")
-    s.add_argument("--only", default=None, metavar="LIST", help="commit scope: comma-separated verify --only stages")
-    s.add_argument("--gold", action="append", default=None, metavar="ID", help="commit scope: gold id (repeatable)")
-    s.add_argument("--operators", default=None, metavar="LIST", help="commit scope: comma-separated mutation operators")
+    s.add_argument("--only", default=None, metavar="LIST",
+                   help="commit scope: the --only list of the verify run that follows (default: every part)")
+    s.add_argument("--gold", action="append", default=None, metavar="ID",
+                   help="commit scope: a --gold id of the verify run that follows (repeatable; default: every gold query)")
+    s.add_argument("--operators", default=None, metavar="LIST",
+                   help="commit scope: comma-separated mutation operators; they must be those of verify.mutation_operators")
     s.add_argument("--challenge", default=None, metavar="FILE",
                    help="commit: bind the sha256 of challenge FILE into the commitment")
 

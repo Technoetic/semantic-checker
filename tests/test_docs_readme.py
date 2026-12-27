@@ -95,9 +95,9 @@ class FailureExampleTest(unittest.TestCase):
         self.assertEqual(blocks, goldens)
         checks = json.loads(read(GOLDEN / "build_fail" / "result.json"))["checks"]
         statuses = [c["status"] for c in checks]
-        self.assertEqual((statuses.count("fail"), statuses.count("pass"), len(checks)), (2, 4, 6))
+        self.assertEqual((statuses.count("fail"), statuses.count("pass"), len(checks)), (2, 5, 7))
         self.assertIn("검사 두 개가 실패", section)
-        self.assertIn("통과한 검사 4개", section)
+        self.assertIn("통과한 검사 5개", section)
         warning = next(c for c in checks if c["id"] == "shape:stock_nonnegative")
         self.assertEqual((warning["status"], warning["detail"]["severity"], warning["detail"]["violations"]),
                          ("pass", "warning", 1))

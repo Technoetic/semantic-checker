@@ -174,7 +174,7 @@ class ChallengeContractTest(unittest.TestCase):
             self.assertEqual(receipt.status, "pass")
             check = flashprove.report_guardrail_check(out / "guardrail" / "receipt.json", cfg, out, {})
             self.assertEqual(check["status"], "pass")
-            # without --challenge the v0.61.0 commitment bytes are unchanged
+            # without --challenge the commitment names no challenge
             plain_path = base / "plain.json"
             flashprove.run_guardrail_commit(cfg, SimpleNamespace(receipt=str(plain_path), only=None, gold=None,
                                                                   operators=None, challenge=None), out)

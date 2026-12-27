@@ -805,8 +805,11 @@ def run(cfg, args, out: Path) -> Result:
                 res.add("guardrail:receipt", "not_run", "", reason="config_required")
             else:
                 gr = flashprove.report_guardrail_check(Path(guardrail_check_path), cfg, out, results)
-                res.add("guardrail:receipt", gr.pop("status"), "", **gr)
-                res.not_proven.append(flashprove.SAFEGUARD_NOTE)
+                receipt = res.add("guardrail:receipt", gr.pop("status"), "", **gr)
+                if receipt.status == "pass":   # what a receipt proves is said only when it proves something
+                    res.not_proven.extend(flashprove.safeguard_notes(gr))
+                elif not any(c.status != "pass" for c in res.checks if c is not receipt):
+                    res.next_safe_action = summary["next_safe_action"] = flashprove.receipt_action(gr)
             summary["status"] = res.status
         if blast_radius_path:
             if cfg is None or blast_radius_old is None:
