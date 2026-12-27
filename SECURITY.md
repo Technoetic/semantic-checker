@@ -112,7 +112,8 @@ DSN query parameter keys are matched case-insensitively, and duplicate `sslmode`
 ## Maintainer checklist for a public release
 
 - Turn on private vulnerability reporting, `main` branch protection, Dependabot security updates and the
-  `refs/tags/v*` immutable tag ruleset in repository settings.
+  `refs/tags/v*` immutable tag ruleset in repository settings. `.github/dependabot.yml` groups the security
+  updates; CONTRIBUTING.md ("Dependency updates") says how to complete such a pull request.
 - Prefer the repository-owned manual **Prepare Release Tag** workflow on
   `main`: provide `tag`, the exact merged `commit`, `pr_number`, successful
   `pr_run` (Tests PR head) and `main_run` (exact main push). The job uses

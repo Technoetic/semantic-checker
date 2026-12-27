@@ -32,6 +32,25 @@ that it still catches what it should.
   `tests/test_packaging.py` and the docs tests check part of that.
 - Use synthetic data only (the demo vocabulary: part, bom_line, sales_order, stock).
 
+## Dependency updates
+
+- Python: change the version in `requirements/<name>.txt` and in the table of `THIRD_PARTY.md`, then run
+  `python tools/lock_requirements.py update`. It needs uv in the version that the tool names and rewrites the lock
+  files `requirements/<name>.lock.txt`, from which CI installs with `pip install --require-hashes`.
+- npm: run `npm update <package> --package-lock-only --ignore-scripts` in the adapter folder, then
+  `python tools/check_npm_advisories.py`. It compares the advisories known for both lock files with the reviewed
+  list `tools/npm-advisories.json`: write a reason for a new one and delete an entry that no longer applies. A
+  changed Cube lock file makes an installed adapter outdated, so run `sxc.py cube-install` before the Cube tests.
+- `antigravity/` holds a copy of these files, and a required check compares both sides. Run
+  `python tools/build_antigravity_package.py build` after every change and commit the result with it.
+- Dependabot opens security pull requests only. `.github/dependabot.yml` names each folder together with its copy,
+  so that one pull request changes both. When a pull request changed one side only, repair it on its own branch:
+  `gh pr checkout <number>`, `python tools/build_antigravity_package.py build`, commit and push.
+
+The Dependabot part was tested in a local clone on 2026-12-27, not on GitHub. The same npm update in both folders
+passed the package comparison and the leak scan. An update of the root folder alone failed the comparison and passed
+after the build command. Whether GitHub opens such a pull request has to be seen at the next security update.
+
 ## Before you push
 
 - Enable the hooks: `git config core.hooksPath .githooks`. pre-commit scans staged files and pre-push scans

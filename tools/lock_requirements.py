@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--upgrade needs update")
     try:
         if args.action == "update":
-            uv = shutil.which(args.uv)
+            uv = shutil.which(str(args.uv))
             if uv is None:
                 print(f"lock files: uv is not on PATH. Run `python -m pip install uv=={UV_VERSION}`.", file=sys.stderr)
                 return 2
