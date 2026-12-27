@@ -310,7 +310,7 @@ def connect(env_name: str, require_pg17: bool = True):
     except Exception as e:  # noqa: BLE001 - surface connection problems as environment errors without the DSN
         why, cause = _failure(e, kwargs["password"])
         raise StageError(f"cannot connect to {redact(dsn)} ({env_name}): {why}", EXIT_ENV) from cause
-    conn.opened_by_connect = True
+    setattr(conn, "opened_by_connect", True)
     _limit_reads(conn, CONNECT_TIMEOUT_S)
     if "application_name" not in kwargs:
         conn.run(f"SET application_name = '{APPLICATION_NAME}'")
