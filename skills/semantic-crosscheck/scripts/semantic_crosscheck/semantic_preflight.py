@@ -141,7 +141,7 @@ def _protect(inputs, out):
             raise _Invalid()
 
 
-def _decode(raw):
+def _decode(raw, depth_limit=DEPTH_LIMIT):
     def pairs(items):
         result = {}
         for key, value in items:
@@ -156,7 +156,7 @@ def _decode(raw):
     while stack:
         value, depth = stack.pop()
         count += 1
-        if count > NODE_LIMIT or depth > DEPTH_LIMIT:
+        if count > NODE_LIMIT or depth > depth_limit:
             raise _Invalid()
         if isinstance(value, dict):
             count += len(value)  # keys also consume the budget

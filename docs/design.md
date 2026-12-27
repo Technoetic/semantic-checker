@@ -1955,7 +1955,9 @@ recomputed checks and observed late-change validation prevent missing, stale or
 different-sidecar evidence from satisfying that gate. Legacy configurations keep
 their report behavior. [SQL structure](sql-structure.md) is a separate bounded
 PostgreSQL17 parser diagnostic with explicit authored expectations and optional
-pglast; it has no operational report authority. [Bag/provenance fixtures](provenance-fixtures.md)
+pglast; it has no operational report authority. Since v0.68.0 it also reads output names (`as` in the expectation),
+`:name` parameters and casts of parameters (`cast`); an output name without `as` is listed as not compared, a cast
+without `cast` fails with `cast_mismatch`. [Bag/provenance fixtures](provenance-fixtures.md)
 use original finite reference operations and literal expectations with separate
 PostgreSQL companion tests, not a production provenance engine or universal proof.
 No common cross-engine snapshot is introduced.

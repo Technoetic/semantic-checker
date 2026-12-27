@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 from . import semantic_preflight as guarded, stops
@@ -14,9 +15,12 @@ from .result import EXIT_CONFIG, EXIT_ENV, Result
 
 STAGE = 'sql_structure'
 SQL_LIMIT = 64 * 1024
+AST_DEPTH = 24   # a cast of a bound of BETWEEN stands at depth 19
 PGLAST_VERSION = 'v7.22'
 AGGREGATES = {'sum', 'count', 'avg', 'min', 'max'}
 OPERATORS = {'=', '<>', '<', '<=', '>', '>='}
+_PARAMETER = re.compile(r'[^\W\d]\w*')
+_TYPE = re.compile(r'[\w ."]{1,200}')
 
 
 class _Unsupported(Exception):
@@ -42,13 +46,18 @@ def _identifier(value):
 
 
 def _operand(value):
+    """(type, literal), or ("parameter", number or name, text of its cast or None)."""
+    if isinstance(value, dict) and 'parameter' in value:
+        _keys(value, {'parameter'}, {'cast'})
+        which, cast = value['parameter'], value.get('cast')
+        numbered = type(which) is int and 1 <= which <= 65535
+        if not numbered and not _PARAMETER.fullmatch(_identifier(which)):
+            raise guarded._Invalid()
+        if 'cast' in value and (not isinstance(cast, str) or not _TYPE.fullmatch(cast)):
+            raise guarded._Invalid()
+        return ('parameter', which, cast)
     if not isinstance(value, dict) or len(value) != 1:
         raise guarded._Invalid()
-    if 'parameter' in value:
-        number = value['parameter']
-        if type(number) is not int or not 1 <= number <= 65535:
-            raise guarded._Invalid()
-        return ('parameter', number)
     if 'literal' in value:
         scalar = value['literal']
         if type(scalar) is bool:
@@ -76,16 +85,16 @@ def _expect(doc):
         raise guarded._Invalid()
     selected = []
     for item in doc['select']:
-        _keys(item, {'column'}, {'aggregate'})
-        column = _identifier(item['column'])
+        _keys(item, {'column'}, {'aggregate', 'as'})
+        column, name = _identifier(item['column']), _identifier(item['as']) if 'as' in item else None
         if 'aggregate' in item:
             if item['aggregate'] not in AGGREGATES or (column == '*' and item['aggregate'] != 'count'):
                 raise guarded._Invalid()
-            selected.append(('aggregate', item['aggregate'], column))
+            selected.append((('aggregate', item['aggregate'], column), name))
         else:
             if column == '*':
                 raise guarded._Invalid()
-            selected.append(('column', column))
+            selected.append((('column', column), name))
     grouping = sorted(_identifier(item) for item in doc['group_by'])
     predicates = []
     for item in doc['where']:
@@ -100,7 +109,7 @@ def _expect(doc):
             if operator not in OPERATORS:
                 raise guarded._Invalid()
             predicates.append((_identifier(item['column']), operator, _operand(item['value'])))
-    return relation, selected, grouping, sorted(predicates, key=repr)
+    return relation, selected, grouping, predicates
 
 
 def _node(value, tag, required=(), optional=()):
@@ -122,10 +131,55 @@ def _column(value):
     return _identifier(fields[0])
 
 
-def _ast_operand(value):
+def _numbered(scan, sql):
+    """The statement with $1, $2 ... for its :name parameters, and their names. The scanner of PostgreSQL finds them: a
+    colon in a string, a comment, a quoted name or a cast begins none."""
+    names, parts, at, tokens = [], [], 0, scan(sql)
+    for colon, word in zip(tokens, tokens[1:]):
+        name = sql[word.start:word.end + 1]
+        if colon.name != 'ASCII_58' or word.start != colon.end + 1 or not _PARAMETER.fullmatch(name):
+            continue
+        if name not in names:
+            names.append(name)
+        parts += [sql[at:colon.start], f'${names.index(name) + 1}']
+        at = word.end + 1
+    if names and any(token.name == 'PARAM' for token in tokens):
+        raise _Unsupported()   # which value $1 gets beside :name depends on the driver
+    return ''.join(parts) + sql[at:], names
+
+
+def _type(value):
+    """The name of a type as the parser writes it, without pg_catalog: PostgreSQL looks there first."""
+    node = _keys(value, {'names', 'typemod'}, {'location'}, exception=_Unsupported)
+    names = _strings(node['names'])
+    if node['typemod'] != -1 or not names:
+        raise _Unsupported()
+    return tuple(names[1:] if names[0] == 'pg_catalog' and len(names) == 2 else names)
+
+
+def _expected_types(parse, predicates):
+    """The expected predicates with the parsed names of their casts, so that timestamptz and timestamp with time zone are
+    one type."""
+    def typed(value):
+        if value[0] != 'parameter' or value[2] is None:
+            return value
+        doc = guarded._decode(parse(f'SELECT CAST(NULL AS {value[2]})').encode('utf-8'), AST_DEPTH)
+        target, = doc['stmts'][0]['stmt']['SelectStmt']['targetList']
+        cast = _node(_node(target, 'ResTarget', {'val'}, {'location'})['val'], 'TypeCast', {'arg', 'typeName'}, {'location'})
+        return (*value[:2], _type(cast['typeName']))
+    return sorted(((column, operator, *map(typed, values)) for column, operator, *values in predicates), key=repr)
+
+
+def _ast_operand(value, names):
+    cast = None
+    if isinstance(value, dict) and 'TypeCast' in value:
+        node = _node(value, 'TypeCast', {'arg', 'typeName'}, {'location'})
+        value, cast = node['arg'], _type(node['typeName'])
+        if not isinstance(value, dict) or 'ParamRef' not in value:
+            raise _Unsupported()   # only a parameter can have a cast here
     if isinstance(value, dict) and 'ParamRef' in value:
-        node = _node(value, 'ParamRef', {'number'}, {'location'})
-        return _operand({'parameter': node['number']})
+        number = _node(value, 'ParamRef', {'number'}, {'location'})['number']
+        return (*_operand({'parameter': names[number - 1] if names else number})[:2], cast)
     node = _node(value, 'A_Const', (), {'ival', 'sval', 'boolval', 'location'})
     fields = set(node) - {'location'}
     if fields == {'ival'}:
@@ -140,8 +194,13 @@ def _ast_operand(value):
 
 
 def _selection(value):
-    target = _node(value, 'ResTarget', {'val'}, {'location'})
-    value = target['val']
+    """(item, name of its column in the answer): without AS, PostgreSQL takes the name of the column or the function."""
+    target = _node(value, 'ResTarget', {'val'}, {'name', 'location'})
+    item = _selected(target['val'])
+    return item, _identifier(target.get('name', item[1]))
+
+
+def _selected(value):
     if isinstance(value, dict) and 'ColumnRef' in value:
         return ('column', _column(value))
     call = _node(value, 'FuncCall', {'funcname', 'funcformat'}, {'args', 'agg_star', 'location'})
@@ -158,12 +217,12 @@ def _selection(value):
     return ('aggregate', names[0], _column(args[0]))
 
 
-def _predicates(value):
+def _predicates(value, params):
     if isinstance(value, dict) and 'BoolExpr' in value:
         node = _node(value, 'BoolExpr', {'boolop', 'args'}, {'location'})
         if node['boolop'] != 'AND_EXPR' or not isinstance(node['args'], list) or len(node['args']) < 2:
             raise _Unsupported()
-        return [item for child in node['args'] for item in _predicates(child)]
+        return [item for child in node['args'] for item in _predicates(child, params)]
     node = _node(value, 'A_Expr', {'kind', 'name', 'lexpr', 'rexpr'}, {'location'})
     column = _column(node['lexpr'])
     names = _strings(node['name'])
@@ -171,13 +230,13 @@ def _predicates(value):
         bounds = _node(node['rexpr'], 'List', {'items'})['items']
         if not isinstance(bounds, list) or len(bounds) != 2:
             raise _Unsupported()
-        return [(column, 'between', _ast_operand(bounds[0]), _ast_operand(bounds[1]))]
+        return [(column, 'between', _ast_operand(bounds[0], params), _ast_operand(bounds[1], params))]
     if node['kind'] != 'AEXPR_OP' or len(names) != 1 or names[0] not in OPERATORS:
         raise _Unsupported()
-    return [(column, names[0], _ast_operand(node['rexpr']))]
+    return [(column, names[0], _ast_operand(node['rexpr'], params))]
 
 
-def _structure(doc):
+def _structure(doc, params):
     _keys(doc, {'version', 'stmts'}, exception=_Unsupported)
     if type(doc['version']) is not int or doc['version'] // 10000 != 17:
         raise _Unsupported()
@@ -200,7 +259,9 @@ def _structure(doc):
         raise _Unsupported()
     selected = [_selection(item) for item in select['targetList']]
     grouping = sorted(_column(item) for item in select.get('groupClause', []))
-    predicates = _predicates(select['whereClause']) if 'whereClause' in select else []
+    if any(name in grouping and item != ('column', name) for item, name in selected):
+        raise _Unsupported()   # GROUP BY can mean this column of the answer or one of the table: only the catalog tells
+    predicates = _predicates(select['whereClause'], params) if 'whereClause' in select else []
     return relation, selected, grouping, sorted(predicates, key=repr)
 
 
@@ -218,14 +279,18 @@ def _parser():
 
 INSTALL = ('The parser pglast is missing or has another version. Run this command, then rerun sql-structure: '
            '<python> -m pip install -r "<plugin>/requirements/sql-structure.txt"')
+NEXT = {'parser_unavailable': INSTALL,
+        'unsupported_or_invalid_sql': ('The first paragraph of docs/sql-structure.md lists what this stage does not read, for example WITH, '
+                                       'JOIN and table aliases. Write the query without them, or check it with verify only.')}
+CAST = ('Compare the casts of the parameters. Where a cast in the SQL is intended, write "cast": "<type>" beside that parameter '
+        'in the expectation.')
 
 
 def _result(status, reason):
     result = Result(STAGE)
     result.add('structure_admission', status, reason=reason)
     result.not_proven = ['Business meaning, SQL execution, catalog binding, types, parameter values and data correctness.']
-    result.next_safe_action = (INSTALL if reason == 'parser_unavailable' else
-                               'Review the authored expectations and unsupported syntax locally.')
+    result.next_safe_action = NEXT.get(reason, 'Correct the expectation: docs/sql-structure.md lists its entries.')
     return result
 
 
@@ -243,16 +308,42 @@ def evaluate(sql, expected):
     if parse is None:
         return _result('not_run', 'parser_unavailable')
     try:
-        actual = _structure(guarded._decode(parse(sql).encode('utf-8')))
+        wanted = (*wanted[:3], _expected_types(parse, wanted[3]))
+    except Exception:
+        return _result('error', 'invalid_expectation_or_sql')
+    try:
+        from pglast.parser import scan   # _parser() has loaded it
+        text, params = _numbered(scan, sql)
+        actual = _structure(guarded._decode(parse(text).encode('utf-8'), AST_DEPTH), params)
     except Exception:
         return _result('not_run', 'unsupported_or_invalid_sql')
+    return _compared(actual, wanted)
+
+
+def _compared(actual, wanted):
+    relation, selected, grouping, predicates = actual
+    columns = list(zip(selected, wanted[1]))
+    matches = {'relation': relation == wanted[0],
+               'selection': len(selected) == len(wanted[1]) and all(
+                   item == expected and name in (None, own) for (item, own), (expected, name) in columns),
+               'grouping': grouping == wanted[2], 'predicates': predicates == wanted[3]}
+    casts_differ = not matches['predicates'] and _without_casts(predicates) == _without_casts(wanted[3])
     result = Result(STAGE)
-    for check_id, observed, required in zip(('relation', 'selection', 'grouping', 'predicates'), actual, wanted):
-        result.add(check_id, 'pass' if observed == required else 'fail',
-                   reason='structure_matches' if observed == required else 'structure_mismatch')
+    for check_id, same in matches.items():
+        result.add(check_id, 'pass' if same else 'fail', reason='structure_matches' if same else
+                   'cast_mismatch' if check_id == 'predicates' and casts_differ else 'structure_mismatch')
     result.not_proven = ['Business meaning, SQL execution, catalog binding, aggregate resolution, types, parameter values and data correctness.']
-    result.next_safe_action = 'Review mismatches locally; independently verify business meaning and runtime behavior.'
+    unnamed = [str(n) for n, ((item, own), (_, name)) in enumerate(columns, 1) if name is None and own != item[1]]
+    if unnamed:
+        result.not_proven.append('The names of these columns of the answer were not compared, because the expectation gives them no "as": '
+                                 + ', '.join(unnamed) + '.')
+    result.next_safe_action = (CAST if casts_differ else
+                               'Review mismatches locally; independently verify business meaning and runtime behavior.')
     return result
+
+
+def _without_casts(predicates):
+    return sorted(((column, operator, *(value[:2] for value in values)) for column, operator, *values in predicates), key=repr)
 
 
 def _options():
