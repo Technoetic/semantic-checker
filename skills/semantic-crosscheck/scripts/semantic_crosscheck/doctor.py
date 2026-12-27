@@ -22,6 +22,8 @@ With a configuration it also checks the privileges of the check role (design sec
   privileges:no_write_gold:<gold> the same for tables that this gold query reads and no entity names; only such queries
                                   have this check
   output_schema                   the output schema exists with CREATE and USAGE, or the role may create it
+It also counts the lines and nodes of every hierarchy it can read and looks at the types of its keys. A hierarchy that
+verify will not be able to re-calculate gets a WARN line (closure_limits.py), which changes no status.
 Privileges are read by OID from the catalogs inside a read-only transaction, so a missing schema or table is
 reported, never raised. A missing table gets its own hint: run the demo stage first (demo schema) or check
 entities.<name>.table, instead of a grant the role may already hold.
@@ -47,7 +49,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import (config, coverage_matrix, cube_install, cube_run, db, demo, ident, procutil, stage_maturity,
+from . import (closure_limits, config, coverage_matrix, cube_install, cube_run, db, demo, ident, procutil, stage_maturity,
                write_access)
 from .result import EXIT_CONFIG, Result, StageError
 
@@ -855,6 +857,15 @@ def _output_schema(conn, cfg, res: Result, hints: dict):
                                   f"<check role>) or grant it CREATE and USAGE on {schema}, then rerun doctor")
 
 
+def _hierarchies(conn, cfg, res: Result):
+    """One WARN line per hierarchy that verify will not be able to re-calculate. A table that the check role cannot read
+    has a failed check already."""
+    readable = {c.id.rpartition(":")[2] for c in res.checks if c.id.startswith("privileges:select:") and c.status == "pass"}
+    texts, found = closure_limits.ahead(conn, cfg, [h for h in cfg.hierarchies.values() if h.edge in readable], built=False)
+    setattr(res, "_note_lines", [f"WARN    {text}" for text in texts])
+    setattr(res, "_stops_verify", found)
+
+
 def _refusal(cause) -> tuple[str, dict]:
     """(reason, detail) of a failed connection attempt; never the text of the exception."""
     state = _sqlstate(cause)
@@ -922,6 +933,8 @@ def _database(cfg, res: Result, hints: dict, have_pg8000: bool):
             if cfg:
                 _privileges(conn, cfg, res, hints, num)
                 _output_schema(conn, cfg, res, hints)
+        if cfg:
+            _hierarchies(conn, cfg, res)
     except (DatabaseError, InterfaceError) as e:
         res.add("database", "error", ref, exception=type(e).__name__, sqlstate=_sqlstate(e))
         hints["database"] = "a catalog query failed; check the server log, then rerun doctor"
@@ -961,6 +974,9 @@ def _next_action(cfg, res: Result, hints: dict) -> str:
     if cfg is None:
         return ("rerun doctor with --config crosscheck.toml to check the check role's privileges and the output schema "
                 "(for the demo, run `sxc.py demo` first: it creates the tables)")
+    if getattr(res, "_stops_verify", False):
+        return ("ready, but verify cannot pass as things stand: do what the WARN line about the hierarchy says, then run "
+                "`sxc.py build`")
     return "ready: run `sxc.py build`"
 
 

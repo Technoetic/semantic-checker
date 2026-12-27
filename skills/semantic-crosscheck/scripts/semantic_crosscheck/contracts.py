@@ -23,7 +23,7 @@ from decimal import Decimal
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from . import sql_anti_cheat
+from . import config, sql_anti_cheat
 
 SCHEMA_VERSION = 1
 FORMAT = "sxc-contracts-lock/v1"
@@ -188,7 +188,7 @@ def _collect_source_and_verify_policies(cfg: Any, out: dict[str, str]) -> None:
             ddl_text = _read_sql_file_text(cfg.base_dir() / ddl_file, "gold lineage DDL")
             lineage_copy["ddl_sha256"] = normalize_sql_digest(ddl_text)
         lineage_payload = _scalar_token(lineage_copy)
-    out["policy:verify"] = _sha256_json({
+    verify_policy = {
         "sweep_k": ver.sweep_k,
         "seed": ver.seed,
         "mutation_operators": _scalar_token(ver.mutation_operators),
@@ -204,7 +204,12 @@ def _collect_source_and_verify_policies(cfg: Any, out: dict[str, str]) -> None:
         "gold_observation": ver.gold_observation,
         "doctor_observation": ver.doctor_observation,
         "gold_lineage": lineage_payload,
-    })
+    }
+    # Limits that came later, only where they differ from the default, for the same reason.
+    for name, default in {**config.CLOSURE_LIMITS, "hermit_timeout_s": config.Verify.hermit_timeout_s}.items():
+        if getattr(ver, name, default) != default:
+            verify_policy[name] = getattr(ver, name)
+    out["policy:verify"] = _sha256_json(verify_policy)
 
     dr = getattr(cfg, "data_rules", None)
     if dr is not None:

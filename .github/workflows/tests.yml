@@ -426,6 +426,7 @@ jobs:
             skills/semantic-crosscheck/scripts/semantic_crosscheck/business_contracts.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/canon.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/closure.py \
+            skills/semantic-crosscheck/scripts/semantic_crosscheck/closure_limits.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/closure_oracle.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/compare.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/contract_evidence.py \

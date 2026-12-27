@@ -945,7 +945,7 @@ def _oops_scan(cfg, graph, res: Result) -> None:
 
 
 # ---- next action ------------------------------------------------------------------------------------------
-def _error_action(c) -> str:
+def _error_action(c, cfg) -> str:
     code = c.detail.get("sqlstate")
     if code:
         hint = ("raise source.statement_timeout_ms" if code == "57014"
@@ -956,6 +956,10 @@ def _error_action(c) -> str:
                 else f"{c.config_ref or '--only'}: the run left out the check {c.id}")
         return (f"{lost}. That is a defect in semantic-crosscheck, not in your data: reinstall the plugin and rerun reason, "
                 "and report it if it stays")
+    if c.detail.get("reason") == "reasoner_error" and c.detail.get("exception") == "TimeoutExpired":
+        return (f"{c.id}: HermiT did not answer within verify.hermit_timeout_s = {cfg.verify.hermit_timeout_s} seconds: raise it in "
+                "crosscheck.toml, or take [ontology] out, which leaves its class rules, its defined classes and the comparison "
+                "of the closure with OWL unchecked; then rerun reason")
     if c.detail.get("reason") == "reasoner_error":
         return ("HermiT did not run: check Java with `sxc.py doctor --require reason` (SXC_JAVA or java on PATH, Java 11 "
                 "or later), then rerun reason")
@@ -1005,7 +1009,7 @@ def next_action(cfg, res: Result) -> str:
     """One sentence for the agent: the first error, else every disagreement to look at, else what blocks a check."""
     errors = [c for c in res.checks if c.status == "error"]
     if errors:
-        return _error_action(errors[0])
+        return _error_action(errors[0], cfg)
     checks = [c for c in res.checks if not c.id.startswith("scope:")]
     narrowed = len(checks) < len(res.checks)
     if not checks:

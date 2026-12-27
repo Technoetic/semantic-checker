@@ -43,7 +43,7 @@ violating keys stay in the views and example cycles in naming.cycles_table.
 
 from pathlib import Path
 
-from . import closure, config, db, evidence, ident, marks, naming, node_keys, shapes
+from . import closure, closure_limits, config, db, evidence, ident, marks, naming, node_keys, shapes
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 
 BUILD_SQL_HEADER = """\
@@ -87,7 +87,8 @@ def source_columns(cfg, hierarchies) -> list[tuple[str, str, list[str]]]:
         if shape.class_:
             needed.append((ref, cfg.entities[shape.class_].table, cfg.entities[shape.class_].key[:1]))
     for h in hierarchies:
-        needed.append((f"hierarchies.{h.name}", cfg.entities[h.edge].table, [h.parent, h.child, h.quantity]))
+        needed.append((f"hierarchies.{h.name}", cfg.entities[h.edge].table,
+                       [h.parent, h.child, *([h.quantity] if h.quantity else [])]))
     return needed + [(f"entities.{e.name}", e.table, e.key) for e in cfg.entities.values()]
 
 
@@ -134,6 +135,11 @@ def planned_objects(cfg, hierarchies, rules=None, plan=None) -> list:
 def note(res: Result, text: str) -> None:
     """One more line for the console (names and counts only); the result file has the numbers in the checks' details."""
     setattr(res, "_note_lines", [*getattr(res, "_note_lines", ()), f"NOTE  {text}"])
+
+
+def warn(res: Result, texts: list[str]) -> None:
+    """Lines before the notes about something that changes no status here but stops a later stage."""
+    setattr(res, "_note_lines", [*(f"WARN    {text}" for text in texts), *getattr(res, "_note_lines", ())])
 
 
 def note_replaced(cfg, res: Result) -> None:
@@ -664,11 +670,17 @@ def run(cfg, args, out: Path) -> Result:
         for h in hierarchies:
             build_closure(conn, cfg, h, res, executed)
         views, sources = marks.dependencies(conn, cfg)
+        applied = {c.id.partition(":")[2] for c in res.checks if c.detail.get("closure_applied")}
+        ahead, stops_verify = closure_limits.ahead(conn, cfg, [h for h in hierarchies if h.name in applied], built=True)
     finally:
         conn.close()
     exclude_hierarchies(cfg, hierarchies, res)
     note_replaced(cfg, res)
     note_dependencies(cfg, res, views, sources)
+    warn(res, ahead)
     write_files(out, executed, ttl, fk_sql)
     res.next_safe_action = next_action(cfg, res)
+    if stops_verify and res.status == "pass":
+        res.next_safe_action = ("do what the WARN line about the hierarchy says and rerun build, because verify cannot pass "
+                                "before that; or " + res.next_safe_action)
     return res

@@ -25,6 +25,11 @@ DEFINED_KINDS = ("has_child", "has_parent", "contains_class", "class_with_child"
 STRATA = ("top", "mid", "leaf", "leaf_parent", "deep", "shared", "empty")
 CUBE_VERSION = "1.8.47"           # the adapter's package-lock and native hashes are pinned to this release
 PAIR_KEY_CAP = 2000              # keys per V3 pair query (shape_q: the sample and chunk size); the least budget
+# How large a hierarchy verify re-calculates (closure_oracle.Limits, whose defaults these are). references/config.md gives
+# the time and the memory that were measured at these numbers.
+CLOSURE_LIMITS = {"closure_max_lines": 1_000_000, "closure_max_nodes": 200_000, "closure_max_pairs": 2_000_000,
+                  "closure_max_operations": 30_000_000}
+CLOSURE_LIMIT_FACTOR = 10        # a limit can be raised to this many times its default
 TABLES = ("version", "source", "entities", "hierarchies", "shapes", "measures", "ontology", "cube", "verify", "gold",
           "semantic_preflight", "data_rules", "decisions", "prior_insights", "findings", "claims", "universes", "census",
           "challenge", "pairs")
@@ -288,7 +293,12 @@ class Verify:
     mutant_observation: str = "first"  # "all": observe later items without changing the first non-pass verdict
     shacl_max_rows: int = 200000
     owl_max_individuals: int = 50000
+    hermit_timeout_s: int = 600           # seconds that reason waits for HermiT
     pair_key_budget: int = PAIR_KEY_CAP   # keys a V3 pair test may compare in full, in chunks of PAIR_KEY_CAP
+    closure_max_lines: int = CLOSURE_LIMITS["closure_max_lines"]            # lines of the edge table
+    closure_max_nodes: int = CLOSURE_LIMITS["closure_max_nodes"]            # different keys in these lines
+    closure_max_pairs: int = CLOSURE_LIMITS["closure_max_pairs"]            # rows of the closure table
+    closure_max_operations: int = CLOSURE_LIMITS["closure_max_operations"]  # steps of the re-calculation
     shacl_pairs: bool = False      # opt-in: compare sql_violation t.<a> <op> t.<b> with SHACL property pairs
     existence_witness: bool = False       # opt-in v3w:pair_witness checks of sampled and chunked pair tests
     accepted_gaps: list = field(default_factory=list)   # elements, facets or V4 check ids with known gaps (evidence)
@@ -668,7 +678,10 @@ def _parse(text: str, p: Path) -> Config:
         _err("verify.mutant_observation", 'use "first" or "all"')
     _int("verify.shacl_max_rows", verify.shacl_max_rows, 1)
     _int("verify.owl_max_individuals", verify.owl_max_individuals, 1)
+    _int("verify.hermit_timeout_s", verify.hermit_timeout_s, 1, 6000)
     _int("verify.pair_key_budget", verify.pair_key_budget, PAIR_KEY_CAP)
+    for name, default in CLOSURE_LIMITS.items():
+        _int(f"verify.{name}", getattr(verify, name), 1, CLOSURE_LIMIT_FACTOR * default)
     if type(verify.shacl_pairs) is not bool:
         _err("verify.shacl_pairs", "must be a boolean (true or false)")
     if type(verify.existence_witness) is not bool:
