@@ -1,9 +1,11 @@
 """Unit tests of origin.py: what counts of an SQL text, how two records are compared, and what report says about it.
 tests/test_origin_pg.py runs the same code against a database."""
 
+import contextlib
 import copy
 import dataclasses
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -14,8 +16,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pgfixture
+import sxc
 from semantic_crosscheck import config, contracts, origin, report, report_audit, spanner_cg
-from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
+from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 from semantic_crosscheck.result_contract import ResultContractError, validate_result
 
 STAGES = origin.DATA_STAGES
@@ -274,6 +277,13 @@ class NextStepAndSummary(unittest.TestCase):
                          "the check role may not read the generated tables: grant the check role SELECT on it. Then run every stage from "
                          "build on again and rerun report")
         self.assertIn("start the server or correct the variable", step("database_unreachable", names=(ENV,)))
+        other = {"after": "database", "why": "database_changed", "names": [ENV]}
+        self.assertEqual(origin.next_action({s: other for s in STAGES}, "rerun it"),
+                         f"{ENV} names another database than the one that was checked: correct the variable and rerun report. If you mean "
+                         "this database, rerun it")
+        for stale in ({"build": other, "verify": {"after": "build", "why": "stale_dependency"}}, {"verify": other},
+                      {s: {**other, "names": ["cube"]} for s in ("build", "reason", "verify")}):      # two databases were checked
+            self.assertEqual(origin.next_action(stale, "rerun it"), "rerun it")
 
     def test_long_lists_are_cut(self):
         self.assertEqual(origin.listed(["a", "b"]), "a, b")
@@ -392,6 +402,28 @@ class AroundAStage(unittest.TestCase):
         for bad in ([], "x", 1, None):
             with self.assertRaises(ResultContractError):
                 validate_result({**doc, "origin": bad})
+
+
+class ResultsOfAnEarlierVersion(unittest.TestCase):
+    def test_they_are_stale_as_before_and_no_database_is_contacted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / ".sxc"
+            for stage in STAGES:
+                res = Result(stage)
+                res.add("x", "pass")
+                res.inputs = {**inputs_fingerprint(config.load(pgfixture.DEMO_CONFIG)), "engine_sha256": A}     # v0.66: no `origin`
+                res.write(out)
+            argv = ["--config", str(pgfixture.DEMO_CONFIG), "--out", str(out)]
+            console = io.StringIO()
+            with (mock.patch.dict(os.environ, {ENV: "postgresql://nobody@127.0.0.1:1/none"}), mock.patch.object(origin, "connect") as connect,
+                  contextlib.redirect_stdout(console), contextlib.redirect_stderr(console)):
+                self.assertEqual((sxc.main(["report", *argv]), sxc.main(["report-audit", *argv])), (1, 0), console.getvalue())
+            connect.assert_not_called()
+            found = json.loads((out / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual({(s["stage"], s["after"], s["why"]) for s in found["stale"]},
+                         {(stage, "verification engine", "inputs_changed") for stage in STAGES})
+        self.assertEqual((found["status"], "origin" in found, origin.NOT_RECORDED in console.getvalue()), ("not_run", False, False))
+        self.assertIn("rerun the stale stages (build, reason, cube, verify)", found["next_safe_action"])
 
 
 class Setting(unittest.TestCase):

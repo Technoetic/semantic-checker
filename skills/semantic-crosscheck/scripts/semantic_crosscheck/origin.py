@@ -20,7 +20,7 @@ the identifiers of the database, so that a guess about a small table cannot be c
 
 Which relations: the table or view of every entity; relations that only a sql_violation predicate reads (shapes.<n>);
 for verify also relations that only gold SQL reads (gold.<n>). The last two come from EXPLAIN, which shows tables, and
-from the names in the text, which show views: a view is read as it is, so that a new definition of it counts.
+from the names in the text, which show views: a view is read as a view, so that a definition with other rows is seen.
 Which columns: of an entity those that the configuration names or that occur as a word in a sql_violation predicate, for
 verify also those that occur in gold SQL (another gold.<n>, because the other stages do not read them); every readable
 column where such a text has a column `*`, and of relations that only SQL texts read. A new or renamed column that
@@ -763,6 +763,10 @@ def notes(results: dict, now: dict, stale: dict, say_not_contacted: bool = True)
 
 def next_action(stale: dict, then: str) -> str:
     """The next step of report: `then` (which stages to run again), with what has to be done before it."""
+    checked = [stale.get(stage, {"why": ""}) for stage in ("build", "verify")]
+    if all(info["why"] == "database_changed" and info["names"][0] not in DATA_STAGES for info in checked):
+        return (f"{checked[0]['names'][0]} names another database than the one that was checked: correct the variable and rerun "
+                f"report. If you mean this database, {then}")
     for info in stale.values():
         names, reason = listed(info.get("names", [])), info.get("reason", "")
         if info["why"] == "database_unreachable":

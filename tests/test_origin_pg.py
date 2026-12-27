@@ -148,7 +148,8 @@ class OriginCase(unittest.TestCase):
             self.assertEqual((stale[stage]["why"], stale[stage]["names"]), (why, list(names)), found["stale"])
             check = next(c for c in json.loads(((out or self.out) / "report" / "result.json").read_text(encoding="utf-8"))["checks"]
                          if c["id"] == f"stage:{stage}")
-            self.assertEqual((check["status"], check["detail"]["why"], check["detail"]["last_status"]), ("not_run", why, "pass"))
+            self.assertEqual((check["status"], check["detail"]["why"], check["detail"]["names"], check["detail"]["last_status"]),
+                             ("not_run", why, origin.listed(list(names)), "pass"))
         return found
 
     def assert_pass(self, *extra, out=None, config=None) -> dict:
@@ -380,7 +381,8 @@ class PassBelongsToItsDatabase(OriginCase):
 
     def test_a_run_on_one_database_is_no_pass_for_another(self):
         self.on(self.other)
-        self.assert_stale("database_changed", ENV)
+        self.assertIn(f"{ENV} names another database than the one that was checked: correct the variable",
+                      self.assert_stale("database_changed", ENV)["next_safe_action"])
 
     def test_without_the_variable_the_saved_results_are_judged_alone(self):
         self.on(None)

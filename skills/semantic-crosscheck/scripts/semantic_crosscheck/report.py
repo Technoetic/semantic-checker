@@ -320,7 +320,7 @@ def _add_stage_checks(res: Result, results: dict, statuses: dict, required: list
         if stage in stale:
             detail.update(reason="stale", after=stale[stage]["after"], why=stale[stage]["why"], last_status=statuses[stage])
             if stale[stage].get("names"):
-                detail["changed"] = origin.listed(stale[stage]["names"])
+                detail["names"] = origin.listed(stale[stage]["names"])
         res.add(f"stage:{stage}", counted[stage], str(first_bad.get("config_ref", "")), **detail)
 
 
