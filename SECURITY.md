@@ -143,6 +143,15 @@ DSN query parameter keys are matched case-insensitively, and duplicate `sslmode`
   different compression` when your Python uses another zlib (Python 3.14 for
   Windows does); any other difference fails and names the file. Checksums alone
   do not establish authorship. README's Codex command pins `--ref v0.66.0`.
+- GitHub signs a record of every published release.
+  `gh release verify v0.66.0 --repo Technoetic/semantic-crosscheck` checks that
+  signature and lists the three files with their SHA-256;
+  `gh release verify-asset v0.66.0 <file> --repo Technoetic/semantic-crosscheck`
+  checks one downloaded file against the record and ends with exit code 1 when it
+  is not the published file. The record shows what GitHub published under this
+  tag, not who built the ZIP or how, and the tag itself is not signed. Use GitHub
+  CLI 2.93.0 or later: earlier versions could send the token of your login to the
+  server that distributes the signing keys.
 - Enable the hooks in the publishing clone with `git config core.hooksPath .githooks`, and set
   `SXC_DENYLIST` to the private deny-list (or `none`).
 - Before the first push, run `python tools/leak_scan.py --worktree --history` with the private

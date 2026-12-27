@@ -166,6 +166,30 @@ class DocSecurityParityAndAuditReportTest(unittest.TestCase):
         self.assertGreaterEqual(report["fenced_cli_parity"]["invocations_checked"], 40)
         self.assertTrue(report["security_claims_parity"]["ok"])
         self.assertGreaterEqual(report["security_claims_parity"]["checked_paths"], 8)
+        self.assertTrue(report["release_commands"]["ok"], report["release_commands"])
+
+    def test_release_commands_need_both_documents_and_the_current_tag(self) -> None:
+        module = "skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py"
+        both = "`gh release verify v1.2.3 --repo o/r` and `gh release\n  verify-asset v1.2.3 <file> --repo o/r`\n"
+        for label, files, missing, stale in (
+            ("complete", {}, [], []),
+            ("one command missing", {"SECURITY.md": "`gh release verify v1.2.3 --repo o/r`\n"},
+             ["SECURITY.md: gh release verify-asset v1.2.3"], []),
+            ("old tag", {"docs/paired-release.md": both.replace("v1.2.3", "v1.2.2")},
+             ["docs/paired-release.md: gh release verify v1.2.3", "docs/paired-release.md: gh release verify-asset v1.2.3"],
+             ["docs/paired-release.md: gh release verify v1.2.2", "docs/paired-release.md: gh release verify-asset v1.2.2"]),
+            ("old tag in another command", {"SECURITY.md": both + "`python tools/verify_release_bundle.py --tag v1.2.2 <directory>`"},
+             [], ["SECURITY.md: verify_release_bundle.py --tag v1.2.2"]),
+            ("old tag in the README", {"README.md": "`gh release download v1.0.0`"}, [],
+             ["README.md: gh release download v1.0.0"]),
+        ):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(label):
+                for rel, text in {module: 'VERSION = "1.2.3"\n', "SECURITY.md": both, "docs/paired-release.md": both, **files}.items():
+                    (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(tmp) / rel).write_text(text, encoding="utf-8")
+                res = doc_parity.check_release_commands(Path(tmp))
+                self.assertEqual((res["missing_commands"], res["other_tags"]), (missing, stale))
+                self.assertEqual(res["ok"], label == "complete")
 
     def test_detects_phantom_sxc_flag_in_fenced_doc(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

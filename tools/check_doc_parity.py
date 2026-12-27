@@ -11,7 +11,9 @@ Adapted from ``shirudo-dev/shirudo`` (``.github/scripts/check-docs.sh`` and
    exists on disk, documented TLS/env-allowlist/limit/exit-code constants match
    live code (``db.py``, ``cube_run.py``, ``cube_client.py``, ``result.py``),
    and core security modules are backed by security tests.
-3. Fail-closed ``semantic-crosscheck/security-audit-report/v1`` validation:
+3. Release commands: the documents that explain how to check a published release
+   name the GitHub commands, and every such command carries the current tag.
+4. Fail-closed ``semantic-crosscheck/security-audit-report/v1`` validation:
    five-element finding contract, mandatory self-refutation, sibling-path
    variant hunt, bidirectional claim flags, and pairwise-disjoint three-state
    coverage matrix (``read_clean`` / ``not_read`` / ``out_of_scope``).
@@ -45,6 +47,9 @@ _FINDING_FIVE_ELEMENTS = (
     "broken_goal",
     "observed_result",
 )
+_VERSION_RE = re.compile(r'^VERSION\s*=\s*"([^"]+)"', re.M)
+_RELEASE_TAG_RE = re.compile(r"(gh release (?:verify-asset|verify|download)|(?:verify_release_bundle|release_notes)\.py --tag)"
+                             r" (v\d[^\s`]*)")
 _VALID_SEVERITIES = frozenset({"blocking", "major", "minor"})
 _VALID_STATUSES = frozenset({"open", "fixed"})
 _VALID_VERDICTS = frozenset({"PASS", "FAIL"})
@@ -280,6 +285,24 @@ def check_security_claims_parity(repo_root: Path) -> dict[str, Any]:
     }
 
 
+def check_release_commands(repo_root: Path) -> dict[str, Any]:
+    """Both GitHub commands stand in the two documents, and no command names the tag of another version."""
+    module = repo_root / "skills" / "semantic-crosscheck" / "scripts" / "semantic_crosscheck" / "__init__.py"
+    match = _VERSION_RE.search(module.read_text(encoding="utf-8"))
+    tag = f"v{match[1]}" if match else ""
+    missing: list[str] = []
+    stale: list[str] = []
+    for rel in ("SECURITY.md", "docs/paired-release.md", "README.md"):
+        path = repo_root / rel
+        text = " ".join(path.read_text(encoding="utf-8").split()) if path.is_file() else ""
+        found = _RELEASE_TAG_RE.findall(text)
+        stale.extend(f"{rel}: {command} {named}" for command, named in found if named != tag)
+        if rel != "README.md":
+            missing.extend(f"{rel}: {command} {tag}" for command in ("gh release verify", "gh release verify-asset")
+                           if (command, tag) not in found)
+    return {"ok": bool(tag) and not (missing or stale), "tag": tag, "missing_commands": missing, "other_tags": stale}
+
+
 def _nonempty_str(val: Any) -> bool:
     return isinstance(val, str) and bool(val.strip())
 
@@ -405,6 +428,7 @@ def _loads_strict_json(raw: str) -> Any:
 def run_parity_gate(repo_root: Path, *, audit_report_path: Path | None = None) -> dict[str, Any]:
     cli_res = check_fenced_cli_flags(repo_root)
     sec_res = check_security_claims_parity(repo_root)
+    release_res = check_release_commands(repo_root)
     audit_res = None
     if audit_report_path is not None:
         try:
@@ -418,6 +442,7 @@ def run_parity_gate(repo_root: Path, *, audit_report_path: Path | None = None) -
     ok = (
         cli_res["ok"]
         and sec_res["ok"]
+        and release_res["ok"]
         and (audit_res is None or (audit_res["ok"] and audit_res.get("verdict") == "PASS"))
     )
     return {
@@ -425,6 +450,7 @@ def run_parity_gate(repo_root: Path, *, audit_report_path: Path | None = None) -
         "status": "pass" if ok else "fail",
         "fenced_cli_parity": cli_res,
         "security_claims_parity": sec_res,
+        "release_commands": release_res,
         "audit_report": audit_res,
     }
 
@@ -457,11 +483,13 @@ def main(argv: list[str] | None = None) -> int:
     else:
         cli = report["fenced_cli_parity"]
         sec = report["security_claims_parity"]
+        release = report["release_commands"]
         print(
             f"[{report['status'].upper()}] fenced_cli(invocations={cli['invocations_checked']}, "
             f"phantom={len(cli['phantom_doc_flags'])}) "
             f"security(paths={sec['checked_paths']}, broken={len(sec['broken_security_paths'])}, "
-            f"missing_constants={len(sec['missing_constants'])})"
+            f"missing_constants={len(sec['missing_constants'])}) "
+            f"release(missing={len(release['missing_commands'])}, other_tags={len(release['other_tags'])})"
         )
     return 0 if report["status"] == "pass" else 1
 
