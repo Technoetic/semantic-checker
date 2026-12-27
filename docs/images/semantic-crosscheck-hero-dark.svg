@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="440" viewBox="0 0 640 440" role="img" font-size="18" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Malgun Gothic', sans-serif">
+<!-- md-viz svg dark -->
+  <title>semantic-crosscheck가 dirty BOM 데모 4건의 오류와 변형을 4계층으로 교차 검증해 report로 판정하는 예시</title>
+  <desc>sxc_demo dirty 입력 4건을 네 계층으로 교차 검증한 실제 결과. 없는 부품 2건과 순환 1건은 SQL shape와 폐포 검사가 FAIL이고 pySHACL은 위반 2건으로 일치(PASS), 음수 재고 2건은 warning 2건을 보고하고 SQL·SHACL 모두 PASS, 원자재 하위 부품 1건은 OWL HermiT 일관성 실패로 FAIL과 V5 not_run, 위치 공백과 대소문자 변형 3건은 Cube와 gold SQL이 정규화 일치로 PASS하고 V4 변이를 검출한다. 최종 report는 FAIL exit 1이다.</desc>
+  <rect width="640" height="440" rx="12" fill="#0d1117"/>
+  <g fill="#9198a1">
+    <text x="18" y="28">sxc_demo 입력 (dirty)</text>
+    <text x="342" y="28">4계층 교차 검증 결과</text>
+  </g>
+  <rect x="16" y="44" width="268" height="76" rx="8" fill="#172840" stroke="#4493f8" stroke-width="1.5"/>
+  <rect x="16" y="132" width="268" height="76" rx="8" fill="#0a2f2e" stroke="#00a888" stroke-width="1.5"/>
+  <rect x="16" y="220" width="268" height="76" rx="8" fill="#292942" stroke="#9887ef" stroke-width="1.5"/>
+  <rect x="16" y="308" width="268" height="76" rx="8" fill="#39221a" stroke="#e76624" stroke-width="1.5"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#f0f6fc">
+    <text x="30" y="74">bom_line: P-ORPHAN</text>
+    <text x="30" y="162">stock: qty &lt; 0</text>
+    <text x="30" y="250">raw -&gt; component</text>
+    <text x="30" y="338">stock: ' main'</text>
+  </g>
+  <g fill="#9198a1">
+    <text x="30" y="102">없는 부품 2건 · 순환 1건</text>
+    <text x="30" y="190">음수 재고 2건 (경고)</text>
+    <text x="30" y="278">원자재 하위 부품 1건</text>
+    <text x="30" y="366">위치 공백·대소문자 3건</text>
+  </g>
+  <g fill="none" stroke-width="2.5">
+    <path d="M286 82H330" stroke="#4493f8"/>
+    <path d="M286 170H330" stroke="#00a888"/>
+    <path d="M286 258H330" stroke="#9887ef"/>
+    <path d="M286 346H330" stroke="#e76624"/>
+  </g>
+  <polygon points="328,76 340,82 328,88" fill="#4493f8"/>
+  <polygon points="328,164 340,170 328,176" fill="#00a888"/>
+  <polygon points="328,252 340,258 328,264" fill="#9887ef"/>
+  <polygon points="328,340 340,346 328,352" fill="#e76624"/>
+  <g fill="#151b23" stroke="#3d444d">
+    <rect x="342" y="44" width="282" height="76" rx="8"/>
+    <rect x="342" y="132" width="282" height="76" rx="8"/>
+    <rect x="342" y="220" width="282" height="76" rx="8"/>
+    <rect x="342" y="308" width="282" height="76" rx="8"/>
+  </g>
+  <rect x="342" y="44" width="6" height="76" rx="3" fill="#4493f8"/>
+  <rect x="342" y="132" width="6" height="76" rx="3" fill="#00a888"/>
+  <rect x="342" y="220" width="6" height="76" rx="3" fill="#9887ef"/>
+  <rect x="342" y="308" width="6" height="76" rx="3" fill="#e76624"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600">
+    <text x="358" y="74" fill="#f85149">SQL: FAIL · SHACL 일치</text>
+    <text x="358" y="162" fill="#d29922">SQL · SHACL: PASS</text>
+    <text x="358" y="250" fill="#f85149">OWL HermiT: FAIL</text>
+    <text x="358" y="338" fill="#3fb950">Cube · gold: PASS</text>
+  </g>
+  <g fill="#9198a1">
+    <text x="358" y="102">위반 2건 일치 · 폐포 거부</text>
+    <text x="358" y="190">warning 2건 보고 후 통과</text>
+    <text x="358" y="278">일관성 실패 · V5 not_run</text>
+    <text x="358" y="366">정규화 일치 · V4 변이 검출</text>
+  </g>
+  <rect x="16" y="396" width="608" height="34" rx="6" fill="#151b23" stroke="#3d444d"/>
+  <text x="30" y="419" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#f85149">report: FAIL (exit 1)</text>
+  <text x="610" y="419" text-anchor="end" fill="#9198a1">데모 dirty · 4계층 교차 판정</text>
+</svg>
