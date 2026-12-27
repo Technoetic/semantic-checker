@@ -88,4 +88,4 @@ using a more privileged role.
 - The install hints are the only place where doctor writes local paths (the interpreter, the
   requirements file, `sxc.py`). Leave them out when you quote the result in an issue or a commit.
 
-Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded).
+Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded). It needs a configuration: without one the stage stops with exit code 2 and names the option.

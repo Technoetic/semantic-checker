@@ -3,14 +3,13 @@
 This is a structural diagnostic, not a catalog/type checker or a semantic oracle.
 The optional GPL pglast binding is installed separately, never vendored.
 """
-import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import sys
 
-from . import semantic_preflight as guarded
+from . import semantic_preflight as guarded, stops
 from .result import EXIT_CONFIG, EXIT_ENV, Result
 
 STAGE = 'sql_structure'
@@ -251,21 +250,20 @@ def evaluate(sql, expected):
     return result
 
 
-class _Parser(argparse.ArgumentParser):
-    def error(self, _message):
-        raise guarded._Invalid()
-
-
-def _arguments(argv):
-    if not argv or argv[0] != 'sql-structure':
-        raise guarded._Invalid()
-    parser = _Parser(prog='sxc.py sql-structure', allow_abbrev=False,
+def _options():
+    parser = guarded._Parser(prog='sxc.py sql-structure', allow_abbrev=False,
                      description='Compare PostgreSQL 17 syntax with explicit structural expectations offline.')
     for name in ('sql', 'expect'):
         parser.add_argument('--' + name, action='append', required=True, metavar='FILE')
     parser.add_argument('--out', action='append', metavar='DIR')
     parser.add_argument('--quiet', action='count', default=0)
-    args = parser.parse_args(argv[1:])
+    return parser
+
+
+def _arguments(argv):
+    if not argv or argv[0] != 'sql-structure':
+        raise guarded._Invalid()
+    args = _options().parse_args(argv[1:])
     for name in ('sql', 'expect', 'out'):
         values = getattr(args, name)
         if values is not None:
@@ -338,9 +336,10 @@ def cli(argv, _parser_factory, summary):
         if exc.code:
             discard_own_verdict(_candidate_out(argv), STAGE, protected_paths=argv)
         return exc.code
-    except Exception:
+    except Exception as refusal:
         discard_own_verdict(_candidate_out(argv), STAGE, protected_paths=argv)
-        sys.stderr.write('[sxc sql_structure] ERROR invalid_arguments\n')
+        stop = stops.refused('sql-structure', str(refusal), _options(), argv, takes_config=False)
+        sys.stderr.write(stops.console(STAGE, 'invalid_arguments', stop, quiet='--quiet' in argv))
         return EXIT_CONFIG
     try:
         inputs = [guarded._Captured.read(getattr(args, name)) for name in ('sql', 'expect')]
@@ -360,13 +359,14 @@ def cli(argv, _parser_factory, summary):
         result.runtime_evidence = {'schema_version': 1, 'binding': 'not_applicable'}
         result._suppress_paths = True
         _publish(result, inputs, out)
-    except Exception:
+    except Exception as cause:
         if not cleared_prior:
             cand = Path(args.out) if getattr(args, 'out', None) else _candidate_out(argv)
             discard_own_verdict(cand, STAGE, protected_paths=argv)
-        sys.stderr.write('[sxc sql_structure] ERROR invalid_input\n')
+        stop = stops.stopped('sql-structure', args, cause, _options(), takes_config=False)
+        sys.stderr.write(stops.console(STAGE, 'invalid_input', stop, quiet=bool(args.quiet)))
         return EXIT_CONFIG
-    print(summary(result, None, bool(args.quiet)))
+    print(summary(result, out / STAGE / 'result.json', bool(args.quiet)))
     if any(check.detail.get('reason') == 'parser_unavailable' for check in result.checks):
         return EXIT_ENV
     return EXIT_CONFIG if result.status == 'error' else result.exit_code()

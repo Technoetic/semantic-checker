@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import config
+from . import config, stops
 from .result import EXIT_CONFIG, EXIT_FAIL, Result, StageError, discard_own_verdict, inputs_fingerprint
 
 STAGES = {'measure-oracle': 'measure_oracle', 'plan-compare': 'plan_compare'}
@@ -24,8 +24,8 @@ class _Invalid(Exception):
 
 
 class _Parser(argparse.ArgumentParser):
-    def error(self, _message):
-        raise _Invalid()
+    def error(self, message):
+        raise _Invalid(message)   # it quotes what was typed: only stops.refused reads it
 
 
 def _raw_options(argv, name):
@@ -46,9 +46,7 @@ def _raw_options(argv, name):
     return values
 
 
-def _arguments(argv, stage):
-    if not argv or argv[0] != stage:
-        raise _Invalid()
+def _options(stage):
     parser = _Parser(prog='sxc.py ' + stage, allow_abbrev=False,
                      description='Optional bounded diagnostic; a pass does not establish global or business correctness.')
     parser.add_argument('--spec', action='append', required=True, metavar='FILE',
@@ -69,7 +67,13 @@ def _arguments(argv, stage):
                             help='opt-in EPSC check comparing force_generic_plan vs force_custom_plan on prepared execution')
         parser.add_argument('--raw-metadata', action='count', default=0,
                             help='opt-in Radar check comparing indexed/analyzed table vs metadata-stripped raw copy')
-    args = parser.parse_args(argv[1:])
+    return parser
+
+
+def _arguments(argv, stage):
+    if not argv or argv[0] != stage:
+        raise _Invalid()
+    args = _options(stage).parse_args(argv[1:])
     args.stage = stage
     setattr(args, '_' + STAGES[stage] + '_inputs',
             [value for option in ('--spec', '--config') for value in _raw_options(argv, option) if value])
@@ -244,22 +248,25 @@ def _publish(result, module, args, out, captures, paths, ensure_out):
         raise
 
 
-def _error(stage, reason):
+def _error(stage, reason, stop=None):
     result = Result(STAGES[stage])
     result._suppress_paths = True
-    result.add('diagnostic', 'error', reason=reason)
+    result.add('diagnostic', 'error', stop.ref if stop else '', reason=reason, **(stop.names if stop else {}))
+    result.next_safe_action = stop.next_step if stop else ''
     return result
 
 
 def cli(argv, summary, ensure_out):
     stage = next((token for token in argv if token in STAGES), None)
+    takes_config = stage == 'measure-oracle'
     try:
         args = _arguments(argv, stage)
     except SystemExit as error:
         return error.code
-    except Exception:
+    except Exception as refusal:
         _clear_prior(argv, stage)
-        sys.stderr.write('[sxc ' + STAGES[stage] + '] ERROR invalid_arguments\n')
+        stop = stops.refused(stage, str(refusal), _options(stage), argv, takes_config=takes_config)
+        sys.stderr.write(stops.console(stage, 'invalid_arguments', stop, quiet='--quiet' in argv))
         return EXIT_CONFIG
     module = importlib.import_module('semantic_crosscheck.' + STAGES[stage])
     if stage == 'measure-oracle' and args.config is None:
@@ -267,14 +274,13 @@ def cli(argv, summary, ensure_out):
     out = Path(args.out) if args.out else (Path(args.config).parent if args.config else Path.cwd()) / '.sxc'
     captures, paths = [], []
     ready = False
-    result = None
+    result = cfg = None
     exit_code = None
     try:
         # This guard also sees every raw --spec/--config occurrence before any
         # configuration read, output creation, or old-receipt cleanup.
         module.prepare_run(args, out)
         captures.append(_Capture.read(args.spec, module._inspect, required=True))
-        cfg = None
         if stage == 'measure-oracle':
             captured_config = _Capture.read(args.config, module._inspect, required=True)
             captures.append(captured_config)
@@ -294,18 +300,23 @@ def cli(argv, summary, ensure_out):
             if not isinstance(result, Result) or result.stage != STAGES[stage]:
                 raise _Invalid()
         except StageError as error:
-            result, exit_code = _error(stage, 'invalid_or_unavailable_inputs'), error.exit_code
+            stop = stops.stopped(stage, args, error, _options(stage), takes_config=takes_config, cfg=cfg)
+            result, exit_code = _error(stage, 'invalid_or_unavailable_inputs', stop), error.exit_code
         except Exception:
             result, exit_code = _error(stage, 'execution_failed'), EXIT_FAIL
+        stop = stops.after_run(stage, args, result, _options(stage), cfg)
+        if stop is not None:
+            result.next_safe_action = stop.next_step
         result.inputs = {**common_inputs, **result.inputs}
         result._suppress_paths = True
         result.provenance = {'schema_version': 1, 'binding': 'not_applicable'}
         result.runtime_evidence = {'schema_version': 1, 'binding': 'not_applicable'}
         _publish(result, module, args, out, captures, paths, ensure_out)
-    except Exception:
+    except Exception as cause:
         if not ready:
             _clear_prior(argv, stage, out, paths)
-        sys.stderr.write('[sxc ' + STAGES[stage] + '] ERROR invalid_or_changed_inputs\n')
+        stop = stops.stopped(stage, args, cause, _options(stage), takes_config=takes_config, cfg=cfg)
+        sys.stderr.write(stops.console(stage, 'invalid_or_changed_inputs', stop, quiet=bool(args.quiet)))
         return EXIT_CONFIG
-    print(summary(result, None, bool(args.quiet)))
+    print(summary(result, out / result.stage / 'result.json', bool(args.quiet)))
     return exit_code if exit_code is not None else (EXIT_CONFIG if result.status == 'error' else result.exit_code())

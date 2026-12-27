@@ -113,8 +113,9 @@ or a compromised native parser.
 Results go to `<out>/sql_structure/result.json`, defaulting to `.sxc` next to
 the SQL input. Results contain fixed check/reason IDs, hashes and fixed explanatory
 text, with provenance and runtime bindings `not_applicable`. SQL text, identifiers,
-literal values, input/output paths and parser exception messages are suppressed,
-including when `SXC_DEBUG=1`. Hashes bind captured bytes; they are neither encryption
+literal values, input paths and parser exception messages are suppressed,
+including when `SXC_DEBUG=1`; the console names the result file and, when the command
+stops, the option to correct. Hashes bind captured bytes; they are neither encryption
 nor authentication. Input aliases of output files and link/reparse paths are
 rejected before cleanup, and inputs are checked again before writing. As with
 preflight, an unsafe capture cannot authorize deleting a pre-existing output;

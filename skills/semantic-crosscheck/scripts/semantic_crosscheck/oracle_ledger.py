@@ -175,7 +175,7 @@ def prepare_run(args, out):
         target = Path(out) / "oracle_ledger" / "result.json"
         if source.resolve() == target.resolve() or (source.exists() and target.exists()
                                                      and source.samefile(target)):
-            raise StageError("diagnostic output aliases an input", EXIT_CONFIG)
+            raise StageError("--out: the stage would write over its input file", EXIT_CONFIG)
 
 
 def run(cfg, args, out):

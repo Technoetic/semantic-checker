@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pgfixture  # noqa: F401
 import sxc
+from consoletext import without_result_path
 from semantic_crosscheck import constraints, counterexample as ce, witness
 
 
@@ -182,8 +183,8 @@ class ConstraintAuditTest(AuditInputs):
                 entry['source'] = source
             self.write_json('audit.json', self.manifest)
             result = self.run_fake()
-            summary = json.dumps(result.to_dict()) + sxc._summary(result, self.root / 'SECRET-PATH', False)
-            for forbidden in ('/tables/', 'SECRET-PATH', str(self.root), 'SELECT', 'qty', 'items'):
+            summary = json.dumps(result.to_dict()) + sxc._summary(result, None, False)
+            for forbidden in ('/tables/', str(self.root), 'SELECT', 'qty', 'items'):
                 self.assertNotIn(forbidden, summary)
             self.assertIn('r0001', summary)
 
@@ -283,7 +284,7 @@ class ConstraintAuditTest(AuditInputs):
             ce.run(None, self.args(replay=str(self.artifact())), self.root)
         connect.assert_not_called()
 
-    def test_cli_preserves_binding_and_suppresses_paths_on_success_and_error(self):
+    def test_cli_preserves_binding_and_shows_only_the_result_path_on_success_and_error(self):
         argv = ['counterexample', '--constraint-audit', str(self.root / 'audit.json'), '--constraints', str(self.root / 'constraints.json'),
                 '--witness-schema', str(self.root / 'schema.json'), '--reference-sql', str(self.root / 'reference.sql'),
                 '--candidate-sql', str(self.root / 'candidate.sql'), '--out', str(self.root), '--max-examples', '24']
@@ -295,7 +296,9 @@ class ConstraintAuditTest(AuditInputs):
                     patch.object(ce, 'evaluate', return_value={'equal': True}), \
                     contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 self.assertEqual(sxc.main(argv), 2 if bad else 1)
-            self.assertNotIn(str(self.root), output.getvalue())
+            shown = without_result_path(output.getvalue(), self.root, 'counterexample')
+            self.assertNotEqual(shown, output.getvalue())
+            self.assertNotIn(str(self.root), shown)
             result = json.loads((self.root / 'counterexample/result.json').read_text())
             self.assertIn('constraint_audit', result['inputs'])
 
@@ -454,7 +457,7 @@ class ConstraintAuditTest(AuditInputs):
                             code = error.code
                     self.assertEqual(code, 2)
                     self.assertNotIn(sentinel, output.getvalue())
-                    self.assertNotIn(str(self.root), output.getvalue())
+                    self.assertNotIn(str(self.root), without_result_path(output.getvalue(), self.root, 'counterexample'))
 
     def test_ordinary_parser_errors_keep_their_existing_output_and_system_exit(self):
         output = io.StringIO()

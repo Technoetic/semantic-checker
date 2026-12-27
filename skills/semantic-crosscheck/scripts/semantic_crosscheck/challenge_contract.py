@@ -57,17 +57,17 @@ def _sha_bytes(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _read_spec_bytes(path: Path, label: str = "challenge spec") -> bytes:
+def _read_spec_bytes(path: Path) -> bytes:
     try:
         st = path.lstat()
     except OSError:
-        raise StageError(f"challenge: {label} unreadable", EXIT_CONFIG)
+        raise StageError("challenge: challenge spec unreadable", EXIT_CONFIG)
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_size > CHALLENGE_LIMIT:
-        raise StageError(f"challenge: {label} must be a plain regular file within the size limit", EXIT_CONFIG)
+        raise StageError("challenge: challenge spec must be a plain regular file within the size limit", EXIT_CONFIG)
     try:
         return path.read_bytes()
     except OSError:
-        raise StageError(f"challenge: {label} unreadable", EXIT_CONFIG)
+        raise StageError("challenge: challenge spec unreadable", EXIT_CONFIG)
 
 
 def parse_challenge(raw: bytes, cfg=None) -> dict:
@@ -150,6 +150,8 @@ def load_challenge(cfg) -> tuple[bytes, dict]:
     if cfg is None or getattr(cfg, "challenge", None) is None:
         raise StageError("challenge: [challenge] (spec and sha256) is not configured in crosscheck.toml", EXIT_CONFIG)
     path = cfg.base_dir() / cfg.challenge.spec
+    if not path.exists() and not path.is_symlink():
+        _err("spec names a file that does not exist")
     raw = _read_spec_bytes(path)
     if _sha_bytes(raw) != cfg.challenge.sha256:
         raise StageError("challenge: challenge spec sha256 does not match [challenge] sha256", EXIT_CONFIG)

@@ -93,7 +93,8 @@ answer. No reduction or minimality is supplied. See
 Both diagnostics are explicit opt-ins outside default report authority. They
 write independent counts-and-hashes results and do not certify business truth,
 global equivalence or shared source/Cube snapshots. `--quiet` prints only the
-summary line; `SXC_DEBUG` does not enable traceback output for either command.
+summary line; `SXC_DEBUG` does not enable traceback output for either command. When one
+of them stops, its `next:` line names the option or the variable to correct.
 
 `cube-replay`, `tlp` and `shacl-corpus` are optional standalone synthetic checks. They reject `--config`, ignore any
 working-directory configuration and preserve independent Result stages; their success does not change

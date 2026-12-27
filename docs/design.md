@@ -19,7 +19,7 @@ follow; the configuration keys are in `skills/semantic-crosscheck/references/con
 ## 1. Stages and command line
 
 ```
-python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out DIR] [--quiet] [stage options]
+python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--universe ID] [--out DIR] [--quiet] [stage options]
 python skills/semantic-crosscheck/scripts/sxc.py --version
 ```
 
@@ -48,9 +48,14 @@ Common options:
   exist, `doctor` and `cube-install` included: `--config <name>: no such file (check the path; nothing was run)`,
   exit 2. Without it, operational stages use `./crosscheck.toml`; `doctor` and `cube-install` may run without
   one, and other operational stages stop with exit 2 (`no crosscheck.toml in the current directory: pass
-  --config PATH`). Standalone `counterexample`, `cube-replay`, `tlp` and `shacl-corpus` reject explicit
-  `--config` and never load a configuration from the working directory. `expect` needs
+  --config PATH`). The sixteen stages that work on their own inputs (`boundary-schema`, `counterexample`,
+  `cube-replay`, `error-report`, `knowledge-evolution`, `mapping-evidence`, `morph-kgc`, `oracle-ledger`,
+  `pgvector-defaults`, `plan-compare`, `shacl-corpus`, `shacl-repair`, `shacl12-profile`, `sql-structure`, `sssom`,
+  `tlp`) reject `--config` with exit 2 and never load a configuration from the working directory. `expect` needs
   the operational configuration like `build`, but connects only to its fixture database.
+- `--universe ID` runs a stage for one `[universes.<id>]` table of the configuration. Without a configuration, and in
+  every stage that does not apply it (the sixteen above, `okf`, `measure-oracle`, `semantic-preflight`), it is a usage
+  error (exit 2); it was ignored there before.
 - `--out DIR` is the output directory. Default: `.sxc` next to the configuration, or `./.sxc` in the current
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone
   synthetic stage).
@@ -76,9 +81,13 @@ When the stage cannot produce its own checks, the result holds a single `stage` 
 `message` for a `StageError` (exit 2 or 3), `reason=interrupted` for Ctrl-C (exit 1), or `exception` (the type)
 and `sqlstate` for an unexpected exception (exit 1). An unexpected exception prints only its type and location on
 stderr; `SXC_DEBUG=1` prints the full traceback for local debugging (its messages can quote row values).
+The optional diagnostics hold a fixed `reason` instead of the message, because an error text can quote what was typed or
+what a file holds. Beside it stand the names of the place, never a value: `option`, `table` or `variable`, or the entry of
+`crosscheck.toml` as `config_ref`. The `next:` line says what to do there; it repeats an error text only when that text
+stands word for word in the engine's code (`stops.py`).
 
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
-result.json>`, then, unless `--quiet`, every check that did not pass with its `config_ref` and a short detail, a
+result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did not pass with its `config_ref` and a short detail, a
 `WARN` line for every passed check of a rule with `severity = "warning"` that rows violate (`violations` above 0),
 every `NOT PROVEN` line and a `next:` line. `cube-install` also prints progress lines on stderr.
 
@@ -1851,7 +1860,7 @@ locks and reports byte-identically to v0.60.0 (compat goldens unchanged).
   (`measures.<m>.agg|closure_join`, `hierarchies.<h>.on_cycle|max_depth`, `shapes.<id>.severity`,
   `verify.seed|sweep_k|mutant_bindings|mutant_max_items|shacl_pairs|existence_witness`). Diagnostics: `decisions`,
   `claims`, `universes` (see section 6). `contracts.build_lock` adds `astra.decisions`, `astra.claims`,
-  `astra.universes` tokens only when those tables are present. Stages accept `--universe ID` to run with the
+  `astra.universes` tokens only when those tables are present. Stages that load a configuration accept `--universe ID` to run with the
   universe's effective configuration and record `inputs.universe = {id, derived_from, selection_sha256, delta_sha256}`.
 - **FlashProve (2026-12-17)**: `error-report --spec FILE` reports L-inf worst-case error beside a self-drift
   baseline (`error_report:*`); threshold/tolerance passes carry `tolerance_basis`/`tolerance_kind`/

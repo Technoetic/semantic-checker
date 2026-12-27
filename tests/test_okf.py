@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import pgfixture
 import sxc
+from consoletext import without_result_path
 from semantic_crosscheck import config
 from test_expect import BASE, GOLD, CASE
 
@@ -488,7 +489,8 @@ class OKFTests(unittest.TestCase):
         self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
         missing = subprocess.run([sys.executable, str(script), 'okf', '--import-preview', str(self.bundle)], capture_output=True, text=True)
         self.assertEqual(missing.returncode, 2)
-        self.assertNotIn(str(self.root), exported.stdout + preview.stdout + missing.stdout + missing.stderr)
+        console = without_result_path(exported.stdout + preview.stdout, self.out, 'okf')
+        self.assertNotIn(str(self.root), console + missing.stdout + missing.stderr)
 
     def test_publication_mutation_cannot_produce_current_bundle_verdict(self):
         mod = self.module()
