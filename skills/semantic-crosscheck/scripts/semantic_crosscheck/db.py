@@ -70,6 +70,7 @@ APPLICATION_NAME = "semantic-crosscheck"
 MIN_SERVER_VERSION = 170000   # MERGE ... RETURNING merge_action(), WHEN NOT MATCHED BY SOURCE, COPY ON_ERROR
 _BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})|%00")
 _PLAIN_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
+_NOT_IN_A_HOST = re.compile(r"[^\w.\x80-\U0010ffff-]")      # an ASCII character that no host name has
 _MALFORMED = ("holds a malformed DSN: use postgresql://user[:password]@host[:port]/database and percent-encode "
               "reserved characters (such as / # ? @ : %) in the user name and password")
 
@@ -115,13 +116,17 @@ def _scheme_ok(dsn: str) -> bool:
 
 def _split(dsn: str) -> dict | None:
     """The parts of a structurally sound DSN, or None. An '@' after the host part or any '#' means the parser cut a
-    password short (the rest of it would be read as the port, database or parameters), so those are refused too."""
+    password short (the rest of it would be read as the port, database or parameters), so those are refused too. So is a
+    host that no host can be: with an encoded '@' (user%3Apassword%40host) the password is a part of it, and looking it
+    up would send it to the name servers. Only an IPv6 address, which stood in brackets, has a colon there."""
     if not _scheme_ok(dsn):
         return None
     try:
         u = urllib.parse.urlsplit(dsn)
         port, host = u.port, u.hostname
         if "#" in dsn or "@" in u.path or "@" in u.query or port == 0:
+            return None
+        if host and ":" not in host and _NOT_IN_A_HOST.search(host):
             return None
         return {"scheme": u.scheme, "path": u.path[:1], "user": _decode(u.username), "password": _decode(u.password),
                 "host": host, "port": port, "database": _decode(u.path[1:]), "params": _params(u.query)}

@@ -164,6 +164,18 @@ class ForeignObjectTest(ProtectCase):
         self.assertEqual(self.scalar(f"SELECT count(*) FROM {CYCLES}"), 50)
         self.assertEqual(self.relations(), ["has_component_cycles"])
 
+    def test_expect_names_the_fixture_database(self):
+        """expect builds in the database of --dsn-env: there, and not in the operational one, the statements belong."""
+        self.as_check(*self.OWN_CYCLES)
+        env = {"SXC_EXPECT_DSN": os.environ["SXC_PG_DSN"], "SXC_PG_DSN": "", "SXC_PG_OWNER_DSN": ""}
+        with mock.patch.dict(os.environ, env):
+            code, console = cli("expect", "--config", str(pgfixture.ROOT / "examples" / "expect" / "crosscheck.toml"),
+                                "--allow-fixture-database", "--out", str(Path(tempfile.mkdtemp(dir=self.tmp)) / "out"))
+        self.assertEqual(code, EXIT_CONFIG, console)
+        self.assertIn(f"\n  DROP TABLE {CYCLES};\n", console)
+        self.assertIn("in the database of SXC_EXPECT_DSN and rerun this stage", console)
+        self.assertEqual((self.scalar(f"SELECT count(*) FROM {CYCLES}"), self.relations()), (50, ["has_component_cycles"]))
+
     def test_every_kind_of_relation_gets_the_statement_that_removes_it(self):
         self.as_check(f"CREATE VIEW {CLOSURE} AS SELECT 1 AS a", f"CREATE SEQUENCE {CYCLES}",
                       f"CREATE TABLE {VIEWS[0]} (a int)", f"CREATE MATERIALIZED VIEW {VIEWS[1]} AS SELECT 1 AS a",
