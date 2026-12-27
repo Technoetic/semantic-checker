@@ -363,14 +363,14 @@ def _kind(column: str, entry: GoldFile, members: Members, gold: list[dict]) -> s
 
 def canonical_rows(rows: list[dict], names: dict, kinds: dict, entry: GoldFile, tz: _dt.tzinfo,
                    clock: dict | None = None) -> list[dict]:
-    """The mapped columns of one side; names gives the field of each column in these rows."""
+    """The mapped columns of one side; names gives the key of each column in these rows."""
     result = []
     for row in rows:
-        if any(field not in row for field in names.values()):
+        if any(key not in row for key in names.values()):
             raise MissingMember("a row lacks a mapped column")
         out = {}
-        for column, field in names.items():
-            value = row[field]
+        for column, key in names.items():
+            value = row[key]
             if entry.map[column].granularity:
                 value = period_start(value, entry.map[column].granularity, tz, clock)
             elif kinds[column] == LOCAL_TIME:
