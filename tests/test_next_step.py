@@ -191,8 +191,25 @@ class NextStepTest(VerifyRun):
 
     def test_the_date_column_is_what_is_left_of_a_dated_measure(self):
         text = self.step(date="placed")
-        self.assertEqual(self.named(text), {"measures.firm_open_dated"})
-        self.assertIn("Other gold queries confirm the rest of the entry: compare its date_column (due_date)", text)
+        self.assertEqual(self.named(text), {"measures.firm_open_dated", "gold[4]"})
+        self.assertIn("Other gold queries confirm the rest of the entry: compare its date_column (due_date), then the "
+                      "timeDimensions of gold[4], with the gold SQL of q05_firm_window first", text)
+
+    def test_the_period_of_the_gold_query_is_the_other_half_of_the_date_filter(self):
+        self.gold_of("q05_firm_window").cube_query["timeDimensions"][0]["dateRange"] = [":date_from", ":date_from"]
+        text = self.step()
+        self.assertTrue(text.startswith("measures.firm_open_dated: "), text)
+        self.assertIn("then the timeDimensions of gold[4], with the gold SQL of q05_firm_window first", text)
+
+    def test_the_filters_of_the_gold_query_decide_about_its_rows(self):
+        """With one gold query nothing confirms the node table, and the wrong class stands in the query itself."""
+        self.cfg.gold = [self.gold_of("q03_stock")]
+        self.cfg.gold[0].cube_query["filters"][0]["values"] = ["raw"]
+        text = self.step()
+        self.assertEqual(self.named(text), {"entities.part", "gold[0]"})
+        self.assertIn("key (part_id), then the filters of gold[0], with the gold SQL of q03_stock first", text)
+        self.cfg.gold[0].cube_query["filters"][0]["values"] = [":part_class"]
+        self.assertNotIn("filters", self.step(on_hand=(max, ("MAIN", "SUB"))), "the rows agree")
 
     def test_the_quantity_of_a_hierarchy(self):
         text = self.step(edges=[(p, c, 1) for p, c, _q in EDGES])
@@ -210,8 +227,8 @@ class NextStepTest(VerifyRun):
 
     def test_missing_edges_point_at_edge_parent_and_child(self):
         text = self.step(edges=EDGES[:-1])
-        self.assertEqual(self.named(text), {"hierarchies.has_component", "entities.bom_line"})
-        self.assertIn("edge (entities.bom_line), parent (parent_id) and child (child_id)", text)
+        self.assertEqual(self.named(text), {"hierarchies.has_component", "entities.bom_line", "gold[1]"})
+        self.assertIn("edge (entities.bom_line), parent (parent_id) and child (child_id), then the filters of gold[1], with", text)
         self.assertNotIn("swapped", text)
 
     def test_a_swapped_parent_and_child_is_called_that(self):
@@ -251,6 +268,36 @@ class NextStepTest(VerifyRun):
                                                "of this run confirm the entries it uses."))
         self.cfg.gold = [x for x in self.cfg.gold if x.id != "q01_explosion"]   # one end alone confirms nothing
         self.assertTrue(self.step().startswith("entities.part: Cube lacks rows and has extra ones in q03_stock; either"))
+
+    def test_a_query_without_the_class_does_not_confirm_the_classes(self):
+        """Its rows and keys agree, which says nothing about a column that it never reads."""
+        q03, rows = self.gold_of("q03_stock"), self.gold_rows
+        listed = replace(q03, id="stock_list", zero_if_null=["on_hand"], map={"part_id": "part.part_id", "on_hand": "m_on_hand.value"},
+                         cube_query={"dimensions": ["part.part_id"], "measures": ["m_on_hand.value"]})
+        self.cfg.gold.append(listed)
+        self.bindings["stock_list"] = [("all", {})] * 3
+        self.gold_rows = lambda gid, params: [{"part_id": p, "on_hand": Side().stocked(p, Side().on_hand) or 0} for p in CLASSES] \
+            if gid == "stock_list" else rows(gid, params)
+        text = self.step(classes={p: c.upper() for p, c in CLASSES.items()})
+        self.assertEqual(self.named(text), {"entities.part"})
+        self.assertTrue(text.startswith("entities.part: Cube lacks rows and column part_class differs in q01_explosion, "
+                                        "q02_where_used and q03_stock;"), text)
+        self.assertNotIn("also look at", text)
+
+    def test_an_entry_found_in_the_end_explains_what_was_left_before(self):
+        """The quantities differ in two gold queries that others contradict. One of the two lacks a row as well."""
+        ones = [(p, c, 1) for p, c, _q in EDGES]
+        self.gold_side = {"q01_explosion": Side(edges=[*ones, (E, G, 1)]), "q02_where_used": Side(edges=ones)}
+        rows, again = self.gold_rows, {"q01_again": "q01_explosion", "q02_again": "q02_where_used"}
+        for gid, first in again.items():
+            self.cfg.gold.append(replace(self.gold_of(first), id=gid))
+            self.bindings[gid] = self.BINDINGS[first] * 9
+        self.gold_rows = lambda gid, params: NextStepTest.gold_rows(mock.Mock(gold_side={}), again[gid], params) \
+            if gid in again else rows(gid, params)
+        text = self.step()
+        self.assertTrue(text.startswith("hierarchies.has_component: Cube lacks rows and column qty differs in q01_explosion and "
+                                        "q02_where_used;"), text)
+        self.assertNotIn("also look at", text)
 
     def test_an_old_node_table_without_a_new_part_that_is_in_no_hierarchy(self):
         """No query through the closure can see that G is missing, so they confirm nothing here."""
