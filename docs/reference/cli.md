@@ -70,7 +70,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 - 설정을 읽지 않는 16개 단계 `boundary-schema`·`counterexample`·`cube-replay`·`error-report`·`knowledge-evolution`·`mapping-evidence`·`morph-kgc`·`oracle-ledger`·`pgvector-defaults`·`plan-compare`·`shacl-corpus`·`shacl-repair`·`shacl12-profile`·`sql-structure`·`sssom`·`tlp`는 `--config`를 거부합니다. exit 2로 끝나고 `next:` 줄에 옵션 이름이 나옵니다.
 - `--universe ID`: 설정의 `[universes.<id>]` 선택 하나로 단계를 실행합니다. 설정이 필요합니다. 설정을 읽지 않는 16개 단계와 `okf`·`measure-oracle`·`semantic-preflight`는 이 옵션을 거부합니다(v0.66.0까지는 대부분 조용히 무시했습니다).
 - `--out DIR`: 기본 출력 위치는 설정 옆 `.sxc`입니다. 설정 없이 실행하면 `./.sxc`이며, 새 출력 디렉터리에는 내용 `*`의 `.gitignore`를 만듭니다. 상대 경로는 단계가 쓰기 전에 절대 경로로 바꾸므로 `--out ../x`는 모든 단계에서 같은 폴더입니다. `cube`·`verify`·`expect`는 심볼릭 링크나 정션을 지나는 경로를 거부합니다(exit 2).
-- `--quiet`: 요약 한 줄만 출력합니다. `sxc.py --version`은 버전을 표시합니다.
+- `--quiet`: 요약 한 줄만 출력합니다. `verify`가 변이마다 stderr에 쓰는 진행 줄(`V4 12/47 measure_agg_to_max:on_hand`)과 `cube-install`의 진행 줄도 나오지 않습니다. `sxc.py --version`은 버전을 표시합니다.
 
 요약 줄은 `result.json`을 쓴 단계라면 모두 그 경로로 끝납니다. 검사를 시작하기 전에 멈춘 단계는 `next:` 줄에 확인할 옵션·`crosscheck.toml` 항목·파일 인자·환경 변수의 이름을 적습니다. 선택 진단은 고정 사유 코드(`reason=`)와 이름만 표시하고, 입력한 값이나 파일 내용은 되풀이하지 않습니다. 화면에 나온 설치 명령은 cmd와 PowerShell에 그대로 붙여 넣을 수 있습니다. 파이프의 인코딩에 없는 글자는 코드(`\u0141`)로 나오며, 단계의 종료 코드는 바뀌지 않습니다.
 

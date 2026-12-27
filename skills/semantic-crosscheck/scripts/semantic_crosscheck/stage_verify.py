@@ -86,6 +86,7 @@ import contextlib
 import hashlib
 import json
 import re
+import sys
 import uuid
 from pathlib import Path
 from typing import Callable
@@ -219,7 +220,8 @@ def run(cfg, args, out: Path) -> Result:
     require_stage(out, "cube")
     model = _model(out)
     v = _Verify(cfg, out, model, only, golds, lineage_snapshot=getattr(args, "_lineage_snapshot", None),
-                force_require=force_require, force_deployed=force_deployed)
+                force_require=force_require, force_deployed=force_deployed,
+                progress=None if getattr(args, "quiet", True) else _progress)
     conn = db.connect(cfg.source.dsn_env)
     try:
         v.run(conn)
@@ -239,6 +241,13 @@ def run(cfg, args, out: Path) -> Result:
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
     v.res.next_safe_action = _next_action(v.res, cfg, v.tried)
     return v.res
+
+
+def _progress(number: int, count: int, cid: str) -> None:
+    """The line of a V4 mutant on stderr, before it is judged: V4 is the slowest part of verify."""
+    with contextlib.suppress(AttributeError, OSError, ValueError):   # no stderr, or nobody reads it: the run goes on
+        sys.stderr.write(f"V4 {number}/{count} {cid.removeprefix('v4:')}\n")
+        sys.stderr.flush()
 
 
 def _only(args) -> list[str]:
@@ -370,8 +379,9 @@ class _Sweep:
 
 class _Verify:
     def __init__(self, cfg, out: Path, model: dict, only: list[str], golds: list | None = None, *,
-                 lineage_snapshot=None, force_require: bool = False, force_deployed: bool = False):
+                 lineage_snapshot=None, force_require: bool = False, force_deployed: bool = False, progress=None):
         self.cfg, self.out, self.model, self.only = cfg, out, model, only
+        self.progress = {} if progress is None else {"progress": progress}
         self.golds = list(enumerate(cfg.gold)) if golds is None else golds
         self.res = Result("verify")
         self.known = cube_gen.members(model)
@@ -719,7 +729,7 @@ class _Verify:
             mutation_coverage.Suite(evidence.order_suite(expanded, self.gold_kinds),
                                     max_items=self.cfg.verify.mutant_max_items,
                                     observation=self.cfg.verify.mutant_observation),
-            closure=self.closure, sampled_items=sampled, coverage=ledger)
+            closure=self.closure, sampled_items=sampled, coverage=ledger, **self.progress)
         self.ledger = ledger
         summaries = next((dict(detail["summary"]) for _cid, _st, _ref, detail in checks
                           if detail and "summary" in detail), None)

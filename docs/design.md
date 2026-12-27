@@ -92,8 +92,9 @@ Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail
 result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did
 not pass with its `config_ref` and a short detail, a `WARN` line for every passed check of a rule with
 `severity = "warning"` that rows violate (`violations` above 0), every `NOT PROVEN` line and a `next:` line.
-`cube-install` also prints progress lines on stderr. A character that the encoding of a pipe lacks is printed as its code
-(`\u0141`), so the letters of a path never stop a stage.
+`cube-install` prints its progress on stderr, and so does `verify`, with one line before each mutant of V4
+(`V4 12/47 measure_agg_to_max:on_hand`); `--quiet` turns both off. A character that the encoding of a pipe lacks is
+printed as its code (`\u0141`), so the letters of a path never stop a stage.
 
 Exit codes:
 

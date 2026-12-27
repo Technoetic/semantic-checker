@@ -280,12 +280,14 @@ class QuickStartRunTest(unittest.TestCase):
 
     def readme_block(self, outputs: dict[str, tuple[int, str]]) -> str:
         """The whole console output of every clean stage, as the README block writes it: the work directory as `...`,
-        the checkout as <plugin>, this interpreter as <python>. Results hold ids and counts only; anything shaped like
-        a demo row id is masked all the same."""
+        the checkout as <plugin>, this interpreter as <python>, without the progress lines of V4 on stderr. Results hold
+        ids and counts only; anything shaped like a demo row id is masked all the same."""
         lines = []
         for _rc, output in outputs.values():
             text = output.replace(str(self.work), "...").replace(console.expand("<python>"), "<python>")
             for line in text.replace(str(ROOT), "<plugin>").rstrip("\n").split("\n"):
+                if re.match(r"V4 \d+/\d+ ", line):
+                    continue
                 if line.startswith("[sxc ") and "  -> " in line:
                     head, path = line.split("  -> ", 1)
                     line = f"{head}  -> {path.replace(chr(92), '/')}"

@@ -372,7 +372,7 @@ class RunMutantsTest(unittest.TestCase):
     """run_mutants control flow with a stubbed witness, Cube runner and suite."""
 
     def run_with(self, model, witnesses: dict, fail_startup: str = "", suite_error: str = "", item_error: str = "",
-                 survivors: tuple = (), closure=BUILT, build_status: str = ""):
+                 survivors: tuple = (), closure=BUILT, build_status: str = "", progress=None):
         cfg = config.load(pgfixture.DEMO_CONFIG)
         self.served = []
 
@@ -409,7 +409,7 @@ class RunMutantsTest(unittest.TestCase):
             build.add("closure:has_component", build_status, "hierarchies.has_component")
             build.write(out)
         with mock.patch.object(mutate, "witness", fake_witness), mock.patch.object(cube_run, "serve", fake_serve):
-            checks, not_proven = mutate.run_mutants(cfg, out, None, model, suite, closure=closure)
+            checks, not_proven = mutate.run_mutants(cfg, out, None, model, suite, closure=closure, progress=progress)
         return out, {cid: (st, ref, det) for cid, st, ref, det in checks}, checks, not_proven
 
     def test_outcomes_details_and_summary(self):
@@ -442,6 +442,24 @@ class RunMutantsTest(unittest.TestCase):
         yml = out / "verify" / "mutants" / "closure_depth_shift__has_component" / "model" / f"{CLOSURE}.yml"
         self.assertIn('"({CUBE}.min_depth) + 1"', yml.read_text(encoding="utf-8"))
         self.assertTrue((yml.parents[1] / "model.json").is_file())
+
+    def test_progress_counts_every_selected_mutant_before_it_is_served(self):
+        _cfg, model = demo_model()
+        planned = [f"v4:{operator}:{target}" for operator, target in EXPECTED]
+        closures = [name for name in planned if name.split(":")[1].startswith("closure_")]
+        for case, witnesses, built, served in (
+                ("all are judged", {}, "pass", planned),
+                ("two change no row", {"measure_normalization_drop": 0}, "pass",
+                 [name for name in planned if ":measure_normalization_drop:" not in name]),
+                ("the closure did not pass in build", {}, "fail", [name for name in planned if name not in closures])):
+            with self.subTest(case=case):
+                seen = []
+                self.run_with(model, witnesses, closure={"has_component": built},
+                              progress=lambda *call: seen.append((*call, len(self.served))))
+                self.assertEqual([call[:3] for call in seen], [(i, len(planned), cid) for i, cid in enumerate(planned, 1)])
+                self.assertEqual([f"v4:{name.replace('__', ':')}" for name in self.served], served)
+                before = [sum(planned.index(name) < i for name in served) for i in range(len(planned))]
+                self.assertEqual([call[3] for call in seen], before, "a line comes before its mutant is served")
 
     def test_an_item_error_leaves_the_mutant_unjudged_never_killed(self):
         _cfg, model = demo_model()

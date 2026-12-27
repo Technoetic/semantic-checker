@@ -69,7 +69,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   mutant; an item that still errors after one retry leaves the mutant unjudged (`error`,
   `reason=suite_error`). A witness query first counts the rows the mutation would change on the current
   data; a witness of 0 means the mutant is equivalent here and goes to not proven. V4 is the slowest
-  part.
+  part: before each mutant it prints a line such as `V4 12/47 measure_agg_to_max:on_hand` on stderr,
+  unless `--quiet`.
 - Since 0.23.0 the suite runs the items of authored gold queries first, then the items of gold queries whose SQL
   contains generated text, then V3, and each V4 check with `killed_by` also records `detection`, `facet` and
   `gold_comparing`. A passing `v4:<operator>:<target>` means a replayed suite item failed against the mutant, and

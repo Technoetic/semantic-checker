@@ -3,7 +3,8 @@
 - a character that the encoding of a pipe lacks is printed as its code, and the exit code stays that of the stage;
 - the command that installs missing packages runs in cmd and PowerShell (elsewhere in sh) as it stands on the console, and
   it names the requirements file that holds every missing package;
-- --out ../x is the same folder as its absolute path in every stage, and a folder behind a link stops with the option's name.
+- --out ../x is the same folder as its absolute path in every stage, and a folder behind a link stops with the option's name;
+- verify says on stderr which mutant of V4 comes next, unless --quiet, and never on stdout.
 """
 import base64
 import contextlib
@@ -23,9 +24,12 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, console, cube_run, doctor, owl_profile, owlrl, pyshacl_gold, stage_reason, witness
+from semantic_crosscheck import (config, console, cube_run, doctor, mutate, owl_profile, owlrl, pyshacl_gold,
+                                  stage_reason, witness)
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, Result, StageError
+from test_verify_evidence import VerifyRun
 
+RUN_MUTANTS = mutate.run_mutants
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "skills" / "semantic-crosscheck" / "scripts" / "sxc.py"
 EXAMPLES = ROOT / "examples"
@@ -66,6 +70,8 @@ measures = ["m_on_hand.value"]
 [gold.map]
 part_id = "m_on_hand.key"
 on_hand = "m_on_hand.value"
+[verify]
+mutation_operators = ["measure_agg_to_max"]
 """
 STOCK_SQL = "SELECT part_id, sum(qty) AS on_hand FROM sxc_demo.stock GROUP BY part_id"
 
@@ -336,10 +342,44 @@ class OneFolderTest(ConsoleCase):
         self.assertRegex(str(refused.exception), "^--out: ")
 
 
+class ProgressTest(VerifyRun):
+    """V4 starts Cube once per mutant and is the slowest part of verify."""
+
+    def _run_mutants(self, *args, **kwargs):
+        with mock.patch.object(mutate, "witness", return_value=1):
+            return RUN_MUTANTS(*args, **kwargs)
+
+    def run_verify(self, stderr=None, **options):
+        """(stdout, stderr, the ids of the V4 checks) of one run."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(sys, "stderr", stderr or err):
+            result = self.verify(**options)
+        return out.getvalue(), err.getvalue(), [c.id for c in result.checks if c.id.startswith("v4:")]
+
+    def test_every_mutant_has_a_line_on_stderr_and_none_with_quiet(self):
+        stdout, stderr, checks = self.run_verify(quiet=False)
+        self.assertEqual(len(checks), 14)
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr.splitlines(), [f"V4 {i}/14 {cid.removeprefix('v4:')}" for i, cid in enumerate(checks, 1)])
+        self.assertEqual(stderr.splitlines()[9], "V4 10/14 measure_agg_to_max:on_hand")
+        for options in ({"quiet": True}, {}, {"quiet": False, "only": ["v1", "v2", "v3"]}):
+            with self.subTest(options=options):
+                self.assertEqual(self.run_verify(**options)[:2], ("", ""))
+
+    def test_a_run_whose_stderr_nobody_reads_judges_the_same_mutants(self):
+        checks = self.run_verify(quiet=False)[2]
+        closed = io.StringIO()
+        closed.close()
+        for name, stderr in (("the reader is gone", mock.Mock(write=mock.Mock(side_effect=BrokenPipeError))), ("closed", closed),
+                             ("none", mock.Mock(spec=[]))):
+            with self.subTest(stderr=name):
+                self.assertEqual(self.run_verify(stderr, quiet=False), ("", "", checks))
+
+
 @unittest.skipUnless(pgfixture.available() and shutil.which("node") and cube_run.installed(cube_run.cube_home()),
                      "needs SXC_TEST_ADMIN_DSN, node on PATH and an installed Cube adapter (SXC_CUBE_HOME)")
-class OneFolderPgTest(ConsoleCase):
-    """The stages that write the log of Cube."""
+class RealStagesPgTest(ConsoleCase):
+    """The stages that start Cube."""
 
     @classmethod
     def setUpClass(cls):
@@ -367,6 +407,25 @@ class OneFolderPgTest(ConsoleCase):
             self.assertEqual(code, EXIT_CONFIG, text)
             self.assertIn("message=--out: server.log is not written through", text)
             self.assertNotIn("unexpected", text)
+
+    def test_verify_writes_its_progress_line_while_the_mutant_is_judged(self):
+        (self.work / "crosscheck.toml").write_text(CONFIG, encoding="utf-8", newline="\n")
+        (self.work / "stock.sql").write_text(STOCK_SQL, encoding="utf-8", newline="\n")
+        for argv in (["build"], ["cube"]):
+            code, text = self.sxc(*argv, "--out", "out", **self.environment)
+            self.assertEqual(code, 0, text)
+        result = self.work / "out" / "verify" / "result.json"
+        with subprocess.Popen([sys.executable, str(SCRIPT), "verify", "--only", "v4", "--out", "out"], cwd=self.work, text=True,
+                              encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.PIPE) as run:
+            self.addCleanup(run.kill)
+            line = run.stderr.readline()
+            finished = run.poll(), result.exists()
+            stdout, _stderr = run.communicate(timeout=300)
+        self.assertEqual((line, finished), ("V4 1/1 measure_agg_to_max:on_hand\n", (None, False)), stdout)
+        self.assertTrue(result.is_file())
+        self.assertNotIn("V4 1/1", stdout)
+        code, text = self.sxc("verify", "--only", "v4", "--out", "out", "--quiet", **self.environment)
+        self.assertEqual((code, text.count("\n")), (run.returncode, 1), text)
 
 
 if __name__ == "__main__":
