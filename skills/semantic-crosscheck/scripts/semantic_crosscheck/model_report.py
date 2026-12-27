@@ -1,0 +1,203 @@
+"""What check-model tells a person: the lines on the console, summary.md, the next steps and what is not proven.
+
+Everything here is made of counts, names and SQLSTATE codes; row values never reach this module.
+"""
+
+import sys
+
+from .model_config import DEFAULT_CONFIG
+
+NAMES_SHOWN = 20
+TESTED_SERVERS = (17, 18)
+NEXT = {
+    "stage": "correct what the message names, then rerun",
+    "model:compile": "repair the place that Cube names, then rerun",
+    "model:members": "compare the SQL of these members with the tables of the database",
+    "model:values": "choose cases for which the gold SQL returns values, or set allow_empty = true for the file",
+    "model:coverage": f"map a gold file in {DEFAULT_CONFIG} (check-model --init writes a draft)",
+    "model:unchanged": "rerun while nobody edits the model or the gold files",
+}
+NEXT_GOLD = {
+    "data_changed": "the data changed while the check ran; repeat it on a quiet copy of the database",
+    "no_join_path": "no join of the model connects these cubes; map members that one query can use together",
+    "no_parameter_values": "the model returned no value for the parameter; add cases",
+}
+VERDICT = {
+    "pass": "Every check passed. Read what is not proven before you rely on it.",
+    "fail": "The model contradicts the gold SQL or the data.",
+    "error": "At least one check could not be finished, so this run proves nothing about it.",
+    "not_run": "Something that has to be compared was not compared, so this is no pass.",
+}
+
+
+def names(items) -> str:
+    items = list(items)
+    more = f" and {len(items) - NAMES_SHOWN} more" if len(items) > NAMES_SHOWN else ""
+    return ", ".join(items[:NAMES_SHOWN]) + more
+
+
+# ---- what to do ---------------------------------------------------------------------------------------------------
+def _gold_step(name: str, status: str, detail: dict) -> str:
+    if detail.get("reason") in NEXT_GOLD:
+        return NEXT_GOLD[detail["reason"]]
+    if status == "error":
+        if "row_limit" in (detail.get("gold"), detail.get("cube")):
+            return "the result reached max_rows; raise max_rows under [model] or choose smaller cases"
+        if detail.get("side") == "gold":
+            return f"run {name}.sql by itself with the values of this case"
+        return "Cube could not answer; look first at the members that model:members names"
+    if detail.get("joins_without_rows"):
+        return f"correct the condition of the join {names(detail['joins_without_rows'])}, which connects no rows at all"
+    members = detail.get("members")
+    if members:
+        return f"compare the definition of {names(members)} with {name}.sql; one of the two is wrong"
+    joins = f", first the condition of the join {names(detail['joins'])}" if detail.get("joins") else ""
+    return f"compare the rows that {name}.sql and the mapped cubes return{joins}; one of the two is wrong"
+
+
+def next_step(check) -> str:
+    """What to do about a check that did not pass."""
+    if check.id.startswith("gold:"):
+        return _gold_step(check.id[5:], check.status, check.detail)
+    if check.id.startswith("model:key:"):
+        return ("declare the columns that make a row unique as the primary key; until then a query with a join can count "
+                "rows wrongly")
+    if check.id.startswith("model:join:"):
+        return "correct the relationship or the sql of this join; until then a query across it multiplies measures"
+    if "draft" in check.detail:
+        return f"read {check.detail['draft']} line by line, correct it, then run check-model with it"
+    return NEXT.get(check.id, "")
+
+
+def first_step(res) -> str:
+    return next((f"{check.id}: {next_step(check)}" for check in res.checks if check.status != "pass"), "")
+
+
+# ---- what is not proven -------------------------------------------------------------------------------------------
+def _never_compared(run) -> list[str]:
+    """Public measures of which no value was compared. A measure seen through a view counts, not the other way round."""
+    seen = set()
+    for tally in run.compared.values():
+        for column, count in tally.with_value.items():
+            if count:
+                member = tally.entry.map[column].member
+                seen |= {member, run.members.origin(member)}
+    return [name for name in run.members.public("measure") if name not in seen]
+
+
+def _gold_coverage(run):
+    if run.structure_only:
+        yield "no number was compared: --structure-only leaves every measure and every gold file out"
+        return
+    if run.draft:
+        yield f"no number was compared: {run.draft.name} is a draft made from names only, and nobody has read it yet"
+        return
+    entries = run.cfg.files
+    missing = [name for name in run.gold if name not in entries]
+    if missing:
+        yield f"{len(missing)} gold files have no entry in {DEFAULT_CONFIG}: {names(missing)}"
+    skipped = [f"{name} ({entry.skip})" for name, entry in entries.items() if entry.skip]
+    if skipped:
+        yield f"{len(skipped)} gold files are skipped: {names(skipped)}"
+    for name, columns in run.unmapped.items():
+        if columns:
+            yield f"{name}: these columns are not mapped: {names(columns)}"
+    never = _never_compared(run)
+    if never:
+        yield f"{len(never)} measures were never compared: {names(never)}"
+    if run.from_model:
+        yield ("these parameter values came from the model itself, so a value that the model lost was not asked: "
+               f"{names(run.from_model)}")
+    uses_time = any(tally.entry.dates or any(target.granularity for target in tally.entry.map.values())
+                    for tally in run.compared.values())
+    if uses_time and run.server_zone != run.cfg.timezone:
+        yield (f"gold SQL ran in the time zone of the server ({run.server_zone}), Cube in {run.cfg.timezone}; the two "
+               "differ for columns of type timestamptz")
+
+
+def not_proven(run) -> list[str]:
+    """What a pass of this run leaves open."""
+    lines, cubes = list(_gold_coverage(run)), run.facts["cubes"]
+    if run.cfg.gold is not None and any(run.cfg.gold.glob("*/**/*.sql")):
+        lines.append("gold files in subfolders were not read")
+    if run.without_key:
+        lines.append(f"cubes without a primary key, where repeated rows go unseen: {names(run.without_key)}")
+    if run.empty_joins:
+        lines.append(f"joins that connect no rows, so their relationship was not tested: {names(run.empty_joins)}")
+    aliased = [cube["name"] for cube in cubes if cube["joins_left_out"]]
+    if aliased:
+        lines.append(f"joins that do not carry the name of a cube were not checked: {names(aliased)}")
+    other = [cube["name"] for cube in cubes if cube["data_source"] != "default"]
+    if other:
+        lines.append(f"cubes of another data source were not checked: {names(other)}")
+    rollups = sum(cube["pre_aggregations"] for cube in cubes)
+    if rollups:
+        lines.append(f"{rollups} pre-aggregations are not checked: every query ran on the source tables")
+    if run.python_files:
+        lines.append(f"{run.python_files} Python files of the model were left out, because the installed Cube cannot run "
+                     "them")
+    lines.append("settings of cube.js or cube.py, access policies and the security context were not used")
+    if run.server not in TESTED_SERVERS:
+        lines.append(f"this stage is tested with PostgreSQL 17 and 18 only; the server has version {run.server}")
+    lines.append("the answer holds for the data of this moment; other data can show other differences")
+    return lines
+
+
+# ---- console and summary.md ---------------------------------------------------------------------------------------
+def block(check) -> list[str]:
+    """The lines about one check that did not pass."""
+    detail = check.detail
+    counts = " ".join(f"{name}={value}" for name, value in detail.items()
+                      if not isinstance(value, (dict, list)) and name not in ("cube", "message"))
+    lines = [f"{check.status.upper().replace('_', ' ')} {check.id}  {counts}".rstrip()]
+    for text in (detail.get("message"), detail.get("cube") if check.id.startswith("model:") else None):
+        lines += [f"  {line}" for line in str(text or "").splitlines()]
+    for problem in detail.get("problems", []):
+        code = f" [{problem['sqlstate']}]" if "sqlstate" in problem else ""
+        lines.append(f"  {problem['member']}{code}: {problem.get('message') or problem.get('cube') or problem['error']}")
+    if detail.get("columns"):
+        lines.append(f"  no gold value other than NULL and 0: {', '.join(detail['columns'])}")
+    lines += [f"  {line}" for line in detail.get("differences", [])]
+    step = next_step(check)
+    return lines + ([f"next: {check.id}: {step}"] if step else [])
+
+
+def console(res, path, quiet: bool) -> str:
+    counts = {status: sum(check.status == status for check in res.checks) for status in ("pass", "fail", "error", "not_run")}
+    lines = [f"[sxc {res.stage}] {res.status.upper()}  checks: " + ", ".join(f"{n} {name}" for name, n in counts.items())
+             + (f"  -> {path}" if path else "")]
+    if not quiet:
+        for check in res.checks:
+            if check.status != "pass":
+                lines += block(check)
+        lines += [f"NOT PROVEN  {line}" for line in res.not_proven]
+    return "\n".join(lines)
+
+
+def show(res, path, quiet: bool, *, failed_early: bool) -> None:
+    stream = sys.stderr if failed_early else sys.stdout
+    encoding = stream.encoding or "utf-8"                 # a console that cannot show a name must not end the run
+    print(console(res, path, quiet).encode(encoding, "backslashreplace").decode(encoding), file=stream)
+
+
+def summary(res) -> str:
+    """summary.md: the same content as a page to read, without local paths."""
+    lines = [f"# {res.stage}", "", f"**{res.status.upper().replace('_', ' ')}.** {VERDICT[res.status]}", ""]
+    gold = [check for check in res.checks if check.id.startswith("gold:")]
+    other = [check for check in res.checks if check not in gold]
+    if gold:
+        lines += ["| Gold file | Result | Cases | Cases that differ | Rows compared |", "|---|---|---|---|---|"]
+        for check in gold:
+            numbers = " | ".join(str(check.detail.get(name, 0)) for name in ("cases", "failed", "rows"))
+            lines.append(f"| {check.id[5:]} | {check.status.replace('_', ' ')} | {numbers} |")
+        lines.append("")
+    for title, checks in (("Gold SQL and Cube", gold), ("Structure and coverage", other)):
+        texts = ["\n".join(block(check)) for check in checks if check.status != "pass"]
+        if texts:
+            lines += [f"## {title}", "", "```text", "\n\n".join(texts), "```", ""]
+    passed = [check.id for check in other if check.status == "pass"]
+    if passed:
+        lines += ["## Passed", "", *(f"- {name}" for name in passed), ""]
+    if res.not_proven:
+        lines += ["## Not proven", "", *(f"- {line}" for line in res.not_proven), ""]
+    return "\n".join(lines)

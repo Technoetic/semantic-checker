@@ -55,7 +55,8 @@ const isPublic = (member) => member.public !== false && member.isVisible !== fal
 async function facts() {
   const { prepareCompiler, createQuery } = installed('@cubejs-backend/schema-compiler');
   const { FileRepository } = installed('@cubejs-backend/shared');
-  const compilers = prepareCompiler(new FileRepository('model'), { adapter: 'postgres' });
+  const compilers = prepareCompiler(new FileRepository('model'),
+    { adapter: 'postgres', compileContext: { securityContext: {} } });
   await compilers.compile();
   const { cubeEvaluator, joinGraph, metaTransformer } = compilers;
   const newQuery = (options) => createQuery(compilers, 'postgres', { timezone: 'UTC', ...options });

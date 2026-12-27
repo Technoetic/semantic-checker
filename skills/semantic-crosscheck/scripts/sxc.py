@@ -8,7 +8,7 @@ cube-replay, tlp, shacl-corpus, expect, shacl-repair, grain, okf, boundary-schem
 sql-structure, knowledge-evolution, data-rules, measure-oracle, plan-compare, ontop, robot, rdfunit,
 contracts, self-audit, morph-kgc, odcs, ossie, pgvector-defaults, decisions, claims, universes, census, impact,
 error-report, guardrail, constant-sensitivity, report-audit, challenge, signature, pairs, oracle-ledger,
-shacl12-profile, sssom, mapping-evidence.
+shacl12-profile, sssom, mapping-evidence, check-model.
 Each stage writes <out>/<stage>/result.json (counts and check ids only, never row values) and exits with
 0 pass, 1 a check failed or could not run, 2 configuration or usage error, 3 environment missing.
 
@@ -101,6 +101,7 @@ STAGES = {
     "shacl12-profile": "shacl12_profile",
     "sssom": "sssom",
     "mapping-evidence": "mapping_evidence",
+    "check-model": "stage_check_model",
 }
 NEEDS_CONFIG = {"demo", "build", "reason", "cube", "verify", "report", "expect", "grain", "semantic-preflight",
                 "data-rules", "measure-oracle", "ontop", "robot", "rdfunit", "contracts", "odcs", "ossie",
@@ -595,6 +596,17 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                        help="audit scoped mapping identity, provenance and declared evaluation coverage (experimental)")
     s.add_argument("--spec", required=True, metavar="FILE",
                    help="strict version 1 JSON with cases, expected slots and observations")
+    s = sub.add_parser("check-model", help="check a Cube model that already exists against PostgreSQL and gold SQL")
+    s.add_argument("--config", default=None, help="path to cube-check.toml; it must exist when given (default: "
+                                                  "./cube-check.toml when it is there)")
+    s.add_argument("--out", default=None, help="output directory (default: .sxc next to the configuration)")
+    s.add_argument("--quiet", action="store_true", help="print only the summary line")
+    s.add_argument("--model", default=None, metavar="FOLDER", help="folder of the Cube model (.yml, .yaml, .js)")
+    s.add_argument("--gold", default=None, metavar="FOLDER", help="folder of the gold SQL files, one SELECT per file")
+    s.add_argument("--init", action="store_true",
+                   help="also write a draft of cube-check.toml from the names of columns and members (never over a file)")
+    s.add_argument("--structure-only", action="store_true",
+                   help="check only that the model compiles and that its members, primary keys and joins fit the database")
     return p
 
 
@@ -1063,9 +1075,13 @@ def main(argv=None) -> int:
                 if known == "report":
                     discard_own_report(cand, protected_paths=argv, config_hint=cfg_hint)
                 else:
-                    discard_own_verdict(cand, known.replace("-", "_"), protected_paths=argv, config_hint=cfg_hint)
+                    folder = known if known == "check-model" else known.replace("-", "_")
+                    discard_own_verdict(cand, folder, protected_paths=argv, config_hint=cfg_hint)
         raise
     stage = args.stage
+    if stage == "check-model":                    # its own configuration file (cube-check.toml) and its own output
+        from semantic_crosscheck import stage_check_model
+        return stage_check_model.cli(args, ensure_out, _crash_note)
     if stage == 'boundary-schema':
         args._boundary_inputs = diagnostic_inputs._boundary_inputs
     elif stage in {'mapping-evidence', 'sssom'}:
