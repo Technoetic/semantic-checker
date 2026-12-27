@@ -39,6 +39,8 @@ the [release notes](docs/releases/v0.67.0.md).
   has an effect now.
 - **Filter values.** A value with a backslash or a brace is refused, because Cube reads it as an escape or a template;
   line separators are kept.
+- **Comments in SQL files.** A `/* */` comment with a colon, an apostrophe or a quotation mark in a gold query no longer
+  ends in an error about a parameter: the driver read parameters and strings inside such comments, also in v0.66.0.
 - **Optional stages.** `cube-replay` ends with exit 3 when its database or Cube is missing. A `guardrail` receipt
   passes only for the run that its commitment describes. `error-report` says where its input is wrong, and
   `examples/error-report/` holds a working one. `--universe` is refused where it had no effect. Every stage prints the

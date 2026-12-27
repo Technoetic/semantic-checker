@@ -107,7 +107,7 @@ def gold_rows(conn, cfg, gold, params: dict, *, max_rows: int | None = None) -> 
     reserved = sorted(RESERVED_PARAMS & set(params))
     if reserved:
         raise ValueError(f"gold {gold.id}: parameter names {reserved} are reserved by pg8000; rename them")
-    sql = gold.sql_path(cfg).read_text(encoding="utf-8-sig")
+    sql = db.without_comments(gold.sql_path(cfg).read_text(encoding="utf-8-sig"))
     with db.read_only(conn, cfg.source.statement_timeout_ms):
         ps = conn.prepare(sql)
         try:

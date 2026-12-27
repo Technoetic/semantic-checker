@@ -91,7 +91,7 @@ def _read_revision(env_name: str, sql: str, timeout_ms: int) -> str:
         conn = db.connect(env_name)
         with db.read_only(conn, timeout_ms):
             # Extended-query preparation rejects multiple statements, as it does for gold SQL.
-            prepared = conn.prepare(sql)
+            prepared = conn.prepare(db.without_comments(sql))
             rows = prepared.run()
             if (len(prepared.columns or []) != 1 or not isinstance(rows, (list, tuple)) or len(rows) != 1
                     or not isinstance(rows[0], (list, tuple)) or len(rows[0]) != 1

@@ -322,6 +322,34 @@ def connect(env_name: str, require_pg17: bool = True):
     return conn
 
 
+# ---- SQL texts of the user --------------------------------------------------------------------------------
+# One step through an SQL text: what may hold a "/*" that begins no comment, the beginning of a comment, anything else.
+_STEP = re.compile(r"""--[^\n]* | (?<![\w$])[eE]'(?:[^'\\]|\\.|'')*' | '(?:[^']|'')*' | "(?:[^"]|"")*"
+    | (?<![\w$])\$(?P<tag>(?:[^\W\d]\w*)?)\$.*?\$(?P=tag)\$ | /\* | [^-/'"$eE]+ | .""", re.VERBOSE | re.DOTALL)
+
+
+def without_comments(sql: str) -> str:
+    """The text with blanks in place of its /* */ comments, as pg8000 needs it. pg8000 looks for :name parameters in these
+    comments and takes an apostrophe in them for the beginning of a string: `/* Report: stock */` would ask for a
+    parameter, and after `/* don't */` no parameter would be found any more. Length and line ends stay, so that a
+    position in an error message still fits. A comment without an end stays as it is: PostgreSQL then says so."""
+    if "/*" not in sql:
+        return sql
+    out, i = [], 0
+    while i < len(sql):
+        step = _STEP.match(sql, i)
+        if step[0] != "/*":
+            out.append(step[0])
+            i = step.end()
+            continue
+        start, depth, i = i, 1, i + 2
+        while i < len(sql) and depth:                              # PostgreSQL nests them
+            change = {"/*": 1, "*/": -1}.get(sql[i:i + 2], 0)
+            depth, i = depth + change, i + (2 if change else 1)
+        out.append(sql[start:] if depth else re.sub(r"[^\n]", " ", sql[start:i]))
+    return "".join(out)
+
+
 def rows(conn, sql: str, **params) -> list[dict]:
     """Run SQL with :named parameters and return a list of dicts."""
     data = conn.run(sql, **params)

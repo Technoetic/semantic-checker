@@ -155,7 +155,7 @@ class _Text:
 
     def __init__(self, label: str, sql: str, statement: str):
         toks = tokens(sql)
-        self.label, self.statement = label, statement
+        self.label, self.statement = label, db.without_comments(statement)
         self.words = {text for kind, text in toks if kind in ("word", "quoted")}
         self.pairs = {(toks[i][1], toks[i + 2][1]) for i in range(len(toks) - 2) if toks[i + 1] == ("symbol", ".")
                       and toks[i][0] in ("word", "quoted") and toks[i + 2][0] in ("word", "quoted")}

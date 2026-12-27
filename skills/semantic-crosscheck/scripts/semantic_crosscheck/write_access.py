@@ -21,6 +21,8 @@ the name of a table, function or role: commands/xc-doctor.md has the statements 
 
 from dataclasses import dataclass
 
+from . import db
+
 MIN_PG_MEMBERSHIP_OPTIONS = 160000        # pg_auth_members.inherit_option and set_option
 COLUMN_PRIVILEGES, TABLE_PRIVILEGES = ("INSERT", "UPDATE"), ("DELETE", "TRUNCATE", "TRIGGER")
 OWNER, SCHEMA_OWNER, SCHEMA_CREATE = "owner", "schema_owner", "schema_create"
@@ -184,7 +186,7 @@ def gold_tables(conn, cfg) -> tuple[dict, dict]:
     for gold in cfg.gold:
         conn.run(f"SAVEPOINT {_SAVEPOINT}")
         try:
-            statement = conn.prepare(gold.sql_path(cfg).read_text(encoding="utf-8-sig"))
+            statement = conn.prepare(db.without_comments(gold.sql_path(cfg).read_text(encoding="utf-8-sig")))
             try:
                 found[gold.id] = [int(row[0]) for row in conn.run(LOCKED_SQL, s=cfg.source.output_schema)]
             finally:
