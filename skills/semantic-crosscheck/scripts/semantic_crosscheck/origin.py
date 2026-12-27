@@ -6,8 +6,8 @@ whose origin differs (staleness). All values are counts, names of configuration 
 files, and SHA-256 digests:
 
   database_sha256  system identifier of the server (pg_control_system()), oid of the database and output schema. Where
-                   the role may not execute that function: name and oid of the database and the output schema
-                   (database_form says which). The identifiers themselves are never written.
+                   the role may not execute that function or the service does not offer it: name and oid of the database
+                   and the output schema (database_form says which). The identifiers themselves are never written.
   source           one digest per relation the stage relies on (relations), read when the stage starts and again when
                    it ends: status stable, changed (with the names) or unavailable (with a reason).
   generated        digests of the closure tables and of the definitions of the generated views: after build, and as
@@ -166,17 +166,14 @@ class _Text:
         """Relations in the plan of the statement. A text of several statements is refused by prepare(), as verify
         refuses it; one that PostgreSQL cannot explain is left to the names in it."""
         from pg8000.native import to_statement
-        conn.run("SAVEPOINT sxc_origin")
-        try:
+
+        def ask():
             conn.prepare(self.statement).close()
-            plan = conn.run("EXPLAIN (GENERIC_PLAN, VERBOSE, FORMAT JSON) " + to_statement(self.statement)[0])[0][0]
-        except Exception as e:
-            if not _sqlstate(e):
-                raise
-            conn.run("ROLLBACK TO SAVEPOINT sxc_origin")
+            return conn.run("EXPLAIN (GENERIC_PLAN, VERBOSE, FORMAT JSON) " + to_statement(self.statement)[0])
+        answer = _attempt(conn, ask)
+        if answer is None:
             return
-        conn.run("RELEASE SAVEPOINT sxc_origin")
-        self.complete = True
+        self.complete, plan = True, answer[0][0]
         stack = [json.loads(plan) if isinstance(plan, str) else plan]
         while stack:
             node = stack.pop()
@@ -292,11 +289,26 @@ def _contents(conn, salt: list, schema: str, name: str, lists: list) -> list[dic
             for columns, total in zip(lists, row[1:])]
 
 
+def _attempt(conn, action):
+    """action() behind a savepoint; None when PostgreSQL refuses it. A statement that was cancelled (class 57) says nothing
+    about what the server allows: that ends the reading."""
+    conn.run("SAVEPOINT sxc_origin")
+    try:
+        found = action()
+    except Exception as e:
+        if _sqlstate(e)[:2] in ("", "57"):
+            raise
+        conn.run("ROLLBACK TO SAVEPOINT sxc_origin")
+        return None
+    conn.run("RELEASE SAVEPOINT sxc_origin")
+    return found
+
+
 def _identity(conn, cfg) -> tuple[list, str]:
     oid, name, control = conn.run(_IDENTITY_SQL)[0]
-    if control:
-        number = conn.run("SELECT system_identifier::text FROM pg_catalog.pg_control_system()")[0][0]
-        return [number, oid, cfg.source.output_schema], "control"
+    number = _attempt(conn, lambda: conn.run("SELECT system_identifier::text FROM pg_catalog.pg_control_system()")) if control else None
+    if number:
+        return [number[0][0], oid, cfg.source.output_schema], "control"
     return ["catalog", name, oid, cfg.source.output_schema], "catalog"
 
 

@@ -357,6 +357,30 @@ class AroundAStage(unittest.TestCase):
                 res = origin.finish(self.cfg, Result("verify"), origin.begin(self.cfg, "verify", self.out), self.out)
             self.assertEqual((res.origin["source"]["reason"], "secret" in json.dumps(res.to_dict())), (reason, False))
 
+    def test_a_service_without_the_control_function(self):
+        class Refused(Exception):
+            pass
+
+        class Conn:
+            def __init__(self, error):
+                self.error, self.sent = error, []
+
+            def run(self, sql, **_params):
+                self.sent.append(sql)
+                if "datname" in sql:
+                    return [[5, "db", True]]
+                if "pg_control_system" in sql:
+                    if self.error:
+                        raise self.error
+                    return [["7001"]]
+        self.assertEqual(origin._identity(Conn(None), self.cfg), (["7001", 5, "sxc_out"], "control"))
+        conn = Conn(Refused({"C": "0A000", "M": "not supported"}))
+        self.assertEqual(origin._identity(conn, self.cfg), (["catalog", "db", 5, "sxc_out"], "catalog"))
+        self.assertEqual(conn.sent[-1], "ROLLBACK TO SAVEPOINT sxc_origin")
+        for error in (OSError("gone"), Refused({"C": "57014", "M": "canceling statement due to statement timeout"})):
+            with self.assertRaises(type(error)):        # neither says that the service lacks the function
+                origin._identity(Conn(error), self.cfg)
+
     def test_the_result_file_keeps_its_keys_without_a_record(self):
         res = Result("build")
         plain = list(res.to_dict())
