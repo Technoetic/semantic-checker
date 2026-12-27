@@ -17,8 +17,8 @@ sys.path.insert(0, str(ROOT / "skills" / "semantic-crosscheck" / "scripts"))
 import sxc  # noqa: E402
 from semantic_crosscheck import model_compare as compare  # noqa: E402
 from semantic_crosscheck import model_config as mc  # noqa: E402
-from semantic_crosscheck import model_facts, stage_check_model  # noqa: E402
-from semantic_crosscheck.result import StageError  # noqa: E402
+from semantic_crosscheck import model_facts, model_report, stage_check_model  # noqa: E402
+from semantic_crosscheck.result import Result, StageError  # noqa: E402
 
 
 def member(name, kind="dimension", type_="string", **more):
@@ -31,13 +31,13 @@ def cube(name, view=False, source="default"):
 
 
 FACTS = {
-    "cubes": [cube("stock"), cube("orders"), cube("overview", view=True), cube("remote", source="lake")],
+    "cubes": [cube("stock"), cube("orders"), cube("overview", view=True), cube("remote", source="lake"), cube("private")],
     "members": [
-        member("stock.item_id"), member("stock.secret", public=False), member("stock.counted_on", type_="time"),
+        member("stock.id", public=False), member("stock.item_id"), member("stock.secret", public=False), member("stock.counted_on", type_="time"),
         member("stock.on_hand", "measure", "number", agg="sum"), member("stock.main_only", "segment", None),
         member("orders.item_id"), member("orders.count", "measure", "number", agg="count"),
         member("overview.on_hand", "measure", "number", agg="sum", alias="stock.on_hand"),
-        member("remote.item_id"),
+        member("remote.item_id"), member("private.id", public=False),
     ],
 }
 MAP = '[gold.a]\nmap = { item_id = "stock.item_id", on_hand = "stock.on_hand" }\n'
@@ -131,6 +131,8 @@ skip = "a list, no measure"
         self.assertEqual((entry.key, entry.measures), (["item_id"], ["on_hand"]))
         self.refused("[gold.a]\nmap = { x = 'stock.on_hnd' }\n", "map.x", "stock.on_hnd", "near: stock.on_hand", model=True)
         self.refused("[gold.a]\nmap = { x = 'stock.secret' }\n", "not public", model=True)
+        self.refused("[gold.a]\nmap = { x = 'stock.id' }\n", "is a primary key", "public: true", model=True)
+        self.refused("[gold.a]\nmap = { x = 'private.id' }\n", "is not public", model=True)
         self.refused("[gold.a]\nmap = { x = 'stock.main_only' }\n", "is a segment", model=True)
         self.refused("[gold.a]\nmap = { x = 'stock.item_id.day' }\n", "no time dimension", model=True)
         self.refused("[gold.a]\nmap = { x = 'remote.item_id' }\n", "data source 'lake'", model=True)
@@ -385,6 +387,17 @@ class Values(unittest.TestCase):
         self.assertIn("factor of 1/60", self.pattern([(60, 1), (120, 2), (30, 0.5)]))
         self.assertIn("multiplied by a join", self.pattern([(5, 10), (7, 21), (9, 36)]))
         self.assertIn("rounding", self.pattern([(1000.01, 1000.0100001), (7000.02, 7000.0200003), (900, 900.0000001)]))
+        self.assertIn("decimals = { on_hand = 1 }", self.pattern([(2.5, 2.4583), (3.1, 3.1333), (4, 4.0412)]))
+        # Whole numbers are never rounded: here one row is missing in every large sum.
+        large = [(190000001, 190000000), (190000200, 190000187), (190000300, 190000292)]
+        self.assertIn("leaves rows out", self.pattern(large))
+        self.assertIn("leaves rows out", self.pattern([(g + Decimal("0.25"), c + Decimal("0.05")) for g, c in large]))
+        # A factor also shows through a gold value that is rounded as `decimals` says, but not in values near the tolerance.
+        hours = [(Decimal("150.3"), "2.50512"), (Decimal("98.7"), "1.6449"), (Decimal("201.2"), "3.353999")]
+        one = MAP + "decimals = { on_hand = 1 }\n"
+        self.assertIn("factor of 1/60", self.pattern(hours, one))
+        self.assertEqual(self.pattern(hours), "looks like: the measure leaves rows out (compare its filter with the gold SQL)")
+        self.assertNotIn("factor", self.pattern([(Decimal("0.3"), "0.06"), (Decimal("0.4"), "0.05"), (Decimal("0.2"), "0.07")], one))
         # No guess: too few rows, no common direction, or one row in five that does not fit.
         self.assertEqual(self.pattern([(5, 4), (7, 3)]), "")
         self.assertEqual(self.pattern([(5, 4), (7, 9), (9, 2)]), "")
@@ -398,11 +411,94 @@ class Values(unittest.TestCase):
         self.assertIn("stock.counted_on puts the rows into another period", self.tally(body, (gold, moved))[1][1])
         self.assertIn("leaves rows out", self.tally(body, (gold, lost))[1][1])
 
+    BODY = """[gold.a]
+map = { m = "stock.counted_on.month", item_id = "stock.item_id", on_hand = "stock.on_hand" }
+filter = { "orders.item_id" = "x" }
+segments = ["stock.main_only"]
+"""
+
+    def step(self, total, **more):
+        detail = {**total.details(), "key_members": compare.key_suspects(total),
+                  "also_used": [name for _, name in compare.also_used(total.entry)], **more}
+        return model_report._gold_step("a", "fail", detail)
+
+    def test_the_other_members_of_the_query_are_named(self):
+        gold = [("2026-01", "a", 1), ("2026-02", "a", 2)]
+        same = [("2026-01-01T00:00:00.000", "a", 1), ("2026-02-01T00:00:00.000", "a", 3)]
+        total, lines = self.tally(self.BODY, (gold, same))
+        self.assertIn("also used in this query: segment stock.main_only (cubes/x.yml:1), filter orders.item_id (cubes/x.yml:1)", lines)
+        self.assertEqual(self.step(total), "compare the definition of stock.on_hand with a.sql, then the other members that this "
+                                           "query uses; one of the two is wrong")
+        self.assertFalse([line for line in lines if line.startswith("key ")])          # every key has its partner
+        # A row that only one side has: the members of the key come first.
+        total, lines = self.tally(self.BODY, (gold, [same[0], ("2026-02-01T00:00:00.000", "b", 2)]))
+        self.assertIn("key m <- stock.counted_on.month (cubes/x.yml:1)", lines)
+        self.assertIn("key item_id <- stock.item_id (cubes/x.yml:1)", lines)
+        self.assertTrue(self.step(total, joins=["stock.orders"]).startswith(
+            "compare the definition of stock.counted_on, stock.item_id with a.sql, then the condition of the join stock.orders, "))
+
+    def test_the_step_for_rows_in_another_period_begins_with_the_time_member(self):
+        body = "[gold.a]\nmap = { m = 'stock.counted_on.month', on_hand = 'stock.on_hand' }\n"
+        total, _ = self.tally(body, ([("2026-01", 10), ("2026-02", 20), ("2026-03", 30)],
+                                     [("2026-01-01T00:00:00.000", 12), ("2026-02-01T00:00:00.000", 23), ("2026-03-01T00:00:00.000", 25)]))
+        self.assertIn("the definition of stock.counted_on, stock.on_hand", self.step(total))
+
+    def test_the_step_for_rows_of_zeros_accuses_nobody(self):
+        total, _ = self.tally(MAP, ([("a", 5), ("b", 0)], [("a", 5)]))
+        self.assertIn("set ignore_zero_rows = true", self.step(total, joins=["stock.orders"]))
+        total, _ = self.tally(MAP, ([("a", 5), ("b", 0), ("c", 1)], [("a", 5)]))
+        self.assertNotIn("ignore_zero_rows", self.step(total))
+
+    def test_a_key_that_is_too_narrow_names_the_column_to_add(self):
+        body = "[gold.a]\nmap = { item_id = 'stock.item_id', at = 'stock.counted_on', on_hand = 'stock.on_hand' }\nkey = ['item_id']\n"
+        rows = [("a", dt.datetime(2026, 1, 1), 1), ("a", dt.datetime(2026, 1, 2), 1)]
+        total, lines = self.tally(body, (rows, [("a", "2026-01-01T00:00:00.000", 1), ("a", "2026-01-02T00:00:00.000", 1)]))
+        self.assertIn("add at to key", lines[0])
+        self.assertIn("complete the key", self.step(total))
+        self.assertIn("add the missing column to map", self.tally(MAP, ([("a", 1), ("a", 1)], [("a", 1)]))[1][0])
+
     def test_no_line_holds_a_row_value(self):
         _, lines = self.tally(MAP, ([("SECRET-KEY", 734291), ("x", 1)], [("OTHER-KEY", "918273"), ("x", "555666")]))
         text = " ".join(lines)
         for value in ("SECRET", "OTHER", "734291", "918273", "555666"):
             self.assertNotIn(value, text)
+
+
+class Joins(unittest.TestCase):
+    def test_the_joins_of_a_query_go_through_the_cubes_in_between(self):
+        def between(cubes, *joins):
+            return compare.joins_between(set(cubes), [dict(zip(("from", "to"), join.split("."))) for join in joins])
+        chain = ("pay.visit", "visit.garage", "visit.driver", "garage.fines")
+        self.assertEqual(between(["pay", "garage"], *chain), ["pay.visit", "visit.garage"])
+        self.assertEqual(between(["driver", "garage"], *chain, "garage.driver"), ["garage.driver"])
+        self.assertEqual(between(["pay", "driver", "garage"], *chain), ["pay.visit", "visit.driver", "visit.garage"])
+        self.assertEqual(between(["pay"], *chain), [])
+        self.assertEqual(between(["driver", "fines"], *chain), [])          # visit reaches both, but no cube of the query does
+        self.assertEqual(between(["a", "b"], "a.b", "b.a"), ["a.b"])
+
+
+class NextSteps(unittest.TestCase):
+    """What to do has to fit the reason: a check that could not run says nothing about a key or a relationship."""
+
+    def step(self, name, status, **detail):
+        res = Result("check-model")
+        res.add(name, status, "", **detail)
+        return model_report.next_step(res.checks[0])
+
+    def test_a_check_that_could_not_run_accuses_neither_the_key_nor_the_relationship(self):
+        for name in ("model:key:stock", "model:join:items.stock"):
+            self.assertIn("could not run", self.step(name, "error", sqlstate="42P01"))
+        self.assertIn("primary key", self.step("model:key:stock", "fail", repeated_keys=2))
+        self.assertIn("relationship", self.step("model:join:items.stock", "fail", relationship="one_to_one"))
+        self.assertIn("statement_timeout_ms", self.step("model:join:items.stock", "error", sqlstate="57014"))
+
+    def test_the_reason_decides_what_to_do(self):
+        self.assertEqual(self.step("stage", "error", reason="interrupted"), "run it again")
+        self.assertIn("what the message names", self.step("stage", "error", message="--config x: no such file"))
+        self.assertIn("folder that holds only the cubes", self.step("model:compile", "fail", cube="module is not defined"))
+        self.assertIn("place that Cube names", self.step("model:compile", "fail", cube="a cube: x"))
+        self.assertNotIn("where", self.step("gold:a", "error", side="gold", case=1))
+        self.assertIn("check where in the mapping", self.step("gold:a", "error", side="gold", case=1, condition="where"))
 
 
 class ChangedData(unittest.TestCase):

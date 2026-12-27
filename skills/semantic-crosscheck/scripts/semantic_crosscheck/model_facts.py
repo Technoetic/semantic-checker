@@ -126,21 +126,22 @@ def pg_error(e: BaseException) -> dict:
     return detail
 
 
-def check_members(res, conn, facts: dict, usable) -> None:
-    """PostgreSQL parses and plans the types of the SQL of every public member; nothing is executed."""
+def check_members(res, conn, facts: dict, usable, place) -> None:
+    """PostgreSQL parses and plans the types of the SQL of every public member; nothing is executed. place(member) gives
+    the file and line of a definition."""
     broken, checked, errors = [], 0, expected_errors()
     for member in facts["members"]:
         if not member["public"] or not usable(member["name"]):
             continue
         checked += 1
         if "error" in member:
-            broken.append({"member": member["name"], "cube": member["error"]})
+            broken.append({"member": member["name"], "place": place(member["name"]), "cube": member["error"]})
             continue
         try:
             name, _, _ = conn.prepare_statement(member["sql"], ())
             conn.close_prepared_statement(name)
         except errors as e:
-            broken.append({"member": member["name"], **pg_error(e)})
+            broken.append({"member": member["name"], "place": place(member["name"]), **pg_error(e)})
     if broken:
         res.add("model:members", "fail", "", members=checked, broken=len(broken), problems=broken[:50])
     elif checked:
@@ -196,10 +197,11 @@ def _side(side: dict, own: str) -> tuple[str, str]:
             f"{side['alias']}.{own}")
 
 
-def check_joins(res, conn, timeout_ms: int, facts: dict, usable) -> list[str]:
+def check_joins(res, conn, timeout_ms: int, facts: dict, usable) -> dict[str, bool]:
     """model:join:<from>.<to>: no row has more partners than the relationship allows. Returns the joins that connect no
-    rows at all: their relationship holds, but only because nothing was joined."""
-    empty, errors = [], expected_errors()
+    rows at all, because their relationship holds only for lack of a pair; True when both cubes have rows, so that the
+    condition of the join is the reason and not an empty table."""
+    empty, errors = {}, expected_errors()
     files = {cube["name"]: cube["file"] for cube in facts["cubes"]}
     for join in facts["joins"]:
         if not usable(join["from"]) or not usable(join["to"]):
@@ -215,9 +217,10 @@ def check_joins(res, conn, timeout_ms: int, facts: dict, usable) -> list[str]:
         from_many = many.format("a", "b") if declared in ("one_to_one", "many_to_one") else "0"
         to_many = many.format("b", "a") if declared in ("one_to_one", "one_to_many") else "0"
         sql = (f"WITH sxc_pairs AS MATERIALIZED (SELECT {a} AS a, {b} AS b FROM {left} JOIN {right} ON {join['on']}) "
-               f"SELECT {from_many}, {to_many}, EXISTS (SELECT 1 FROM sxc_pairs)")
+               f"SELECT {from_many}, {to_many}, EXISTS (SELECT 1 FROM sxc_pairs), "
+               f"EXISTS (SELECT 1 FROM {left}) AND EXISTS (SELECT 1 FROM {right})")
         try:
-            many_from, many_to, any_pair = _counts(conn, timeout_ms, sql)
+            many_from, many_to, any_pair, both_have_rows = _counts(conn, timeout_ms, sql)
         except errors as e:
             res.add(check, "error", files[join["from"]], relationship=declared, **pg_error(e))
             continue
@@ -228,7 +231,7 @@ def check_joins(res, conn, timeout_ms: int, facts: dict, usable) -> list[str]:
         else:
             res.add(check, "pass", relationship=declared)
             if not any_pair:
-                empty.append(name)
+                empty[name] = both_have_rows
     return empty
 
 

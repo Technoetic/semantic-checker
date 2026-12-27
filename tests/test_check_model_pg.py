@@ -86,7 +86,7 @@ class CheckModel(unittest.TestCase):
                                   "gold:02_firm_open_by_month"}, text)
         self.assertGreater(checks["model:key:stock"][1]["repeated_keys"], 0)
         self.assertEqual(checks["model:join:parts.orders"][1]["relationship"], "one_to_one")
-        self.assertIn("orders.gone [42703]", text)
+        self.assertIn("orders.gone (orders.js:17) [42703]", text)
         self.assertIn("on_hand <- part_overview.on_hand -> stock.on_hand (parts.yml:45)", text)
         self.assertIn("Cube is lower in all of them", text)
         self.assertIn("parts <- orders.ordered_parts (orders.js:18)", text)
@@ -109,6 +109,27 @@ class CheckModel(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertNotIn("model:coverage", checks)
         self.assertIn("no number was compared", text)
+
+    def test_structure_only_does_not_read_the_entries_of_a_mapping(self):
+        self.change("cube-check.toml", "part_overview.on_hand", "part_overview.onhand")
+        self.change("cube-check.toml", "[gold.02_firm_open_by_month]", "[gold.02_gone]")
+        self.assertEqual(self.run_stage("--config", str(self.config))[0], 2)
+        code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
+        self.assertEqual((code, checks["model:join:parts.stock"][0]), (0, "pass"), text)
+
+    def test_an_empty_table_does_not_make_a_join_wrong(self):
+        self.change("model/orders.js", "sql_table: `sxc_demo.sales_order`", "sql: `SELECT * FROM sxc_demo.sales_order WHERE false`")
+        self.change("model/parts.yml", "\"{CUBE.part_id} = {stock.part_id}\"", "\"{CUBE.part_id} = {stock.location}\"")
+        self.change("cube-check.toml", "{ part_id = \"part_overview.part_id\", on_hand = \"part_overview.on_hand\" }",
+                    "{ part_id = \"parts.part_id\", on_hand = \"orders.firm_open\" }")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(code, 1, text)
+        self.assertIn("joins that connect no rows, so their relationship was not tested: parts.stock, parts.orders", text)
+        self.assertEqual(checks["gold:01_on_hand_by_part"][1]["joins"], ["parts.orders"])
+        self.assertNotIn("connects no rows at all", text)
+        self.change("cube-check.toml", "orders.firm_open\" }\nfilter", "stock.on_hand\" }\nfilter")
+        self.assertIn("correct the condition of the join parts.stock, which connects no rows at all",
+                      self.run_stage("--config", str(self.config))[2])
 
     def test_without_a_mapping_there_is_no_pass(self):
         code, checks, _ = self.run_stage("--model", str(self.root / "model"), "--gold", str(self.root / "reports"),

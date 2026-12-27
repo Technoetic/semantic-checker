@@ -437,6 +437,7 @@ class Tally:
         self.with_value = dict.fromkeys(entry.measures, 0)
         self.totals = {column: [Decimal(0), Decimal(0)] for column in entry.measures}
         self.first_failed: tuple[dict, list] | None = None        # the case and its canonical gold rows
+        self.moved = False                                        # describe(): rows went into another period
 
     def add(self, case: dict, gold: list[dict], cube: list[dict], left_out: int = 0) -> None:
         entry, text = self.entry, dict.fromkeys(self.entry.key, "string")
@@ -508,6 +509,10 @@ class Tally:
             return [] if self.gold_rows else [self.entry.name]
         return [f"{self.entry.name}.{column}" for column, count in self.with_value.items() if not count]
 
+    def only_zero_rows(self) -> bool:
+        """Whether the only differences are rows of zeros that one side does not have."""
+        return bool(self.zero_only) and self._differences() == self.zero_only
+
     def details(self) -> dict:
         counts = {"cases": self.cases, "failed": self.failed, "rows": self.rows}
         extra = {"rows_only_in_gold": self.only_gold, "rows_only_in_cube": self.only_cube,
@@ -517,6 +522,8 @@ class Tally:
                  "gold_rows_left_out_by_where": self.left_out,
                  "zero_rows_ignored": self.zero_only if self.entry.ignore_zero_rows else 0}
         counts.update({name: count for name, count in extra.items() if count})
+        if self.only_zero_rows():
+            counts["only_zero_rows"] = True
         differing = {column: len(pairs) for column, pairs in self.differing.items() if pairs}
         if differing:
             counts["differing_rows"] = differing
@@ -530,8 +537,11 @@ FACTORS = {Decimal(100): "100", Decimal("0.01"): "0.01", Decimal(1000): "1000", 
 ADDITIVE = ("sum", "count", "countDistinct", "count_distinct", "countDistinctApprox", "count_distinct_approx")
 
 
-def _nearly(a: Decimal, b: Decimal) -> bool:
-    return abs(a - b) <= abs(b) * Decimal("1e-9")
+def _is_factor(gold: Decimal, cube: Decimal, factor: Decimal, tolerance: Decimal) -> bool:
+    """Whether Cube is the gold value times the factor. A gold value that `decimals` calls rounded may be off by its
+    tolerance; then only a value far above the tolerance can show a factor."""
+    exact = gold * factor
+    return abs(gold) > 20 * tolerance and abs(cube - exact) <= abs(factor) * tolerance + abs(exact) * Decimal("1e-9")
 
 
 def looks_like(tally: Tally, column: str, agg: str | None, two_cubes: bool) -> str:
@@ -549,13 +559,17 @@ def looks_like(tally: Tally, column: str, agg: str | None, two_cubes: bool) -> s
         return "NULL on one side and 0 on the other (set null_is_zero = true when both mean the same)"
     numbers = [(g, c) for g, c in ((number(g), number(c)) for g, c in pairs) if g is not None and c is not None]
     pairs = numbers
-    if fits(lambda g, c: g and abs(c - g) <= abs(g) * Decimal("1e-6")):
-        return f"rounding (give the decimals of the gold value: decimals = {{ {column} = 2 }})"
+    shown = max((_shown_decimals(g) for g, _ in pairs), default=0)
+    if fits(lambda g, c: g and (_shown_decimals(g) or _shown_decimals(c))          # whole numbers are never rounding
+            and abs(c - g) <= max(_half_unit(shown), abs(g) * Decimal("1e-12"))):
+        return f"rounding (give the decimals of the gold value: decimals = {{ {column} = {min(shown, 6)} }})"
     both_ways = any(c < g for g, c in pairs) and any(c > g for g, c in pairs)
     if both_ways and _by_period(entry) and _moved(*tally.totals[column], bool(entry.dates)):
+        tally.moved = True
         return _other_period(entry)
+    tolerance = _half_unit(entry.decimals[column]) if column in entry.decimals else Decimal(0)
     for factor, name in FACTORS.items():
-        if fits(lambda g, c: g and _nearly(c, g * factor)):
+        if fits(lambda g, c: _is_factor(g, c, factor, tolerance)):
             return f"one constant factor of {name} (a unit or a sign)"
     multiples = {c / g for g, c in pairs if g and c / g == (c / g).to_integral_value() and c / g >= 2}
     if (len(multiples) > 1 or two_cubes) and sum(1 for g, _ in pairs if abs(g) > 1) >= 3 and fits(
@@ -602,6 +616,43 @@ def cubes_of(entry: GoldFile, members: Members) -> set[str]:
     return {members.origin(name).split(".")[0] for name in used}
 
 
+def joins_between(cubes: set[str], joins: list[dict]) -> list[str]:
+    """The joins of a query on these cubes, also through cubes in between: the shortest ways from one cube to all others,
+    which is how Cube looks for them. Nothing when no cube reaches the others."""
+    steps: dict[str, list[str]] = {}
+    for join in joins:
+        steps.setdefault(join["from"], []).append(join["to"])
+    ways = []
+    for root in sorted(cubes):
+        came, queue = {root: ""}, [root]
+        for cube in queue:
+            for following in steps.get(cube, []):
+                if following not in came:
+                    came[following] = cube
+                    queue.append(following)
+        used = set()
+        for cube in cubes if cubes <= came.keys() else ():
+            while came[cube]:
+                used.add(f"{came[cube]}.{cube}")
+                cube = came[cube]
+        ways += [sorted(used)] if used else []
+    return min(ways, key=len, default=[])
+
+
+def key_suspects(tally: Tally) -> list[str]:
+    """The members of the key to look at before the measures: rows stand on one side only, or went into another period."""
+    entry = tally.entry
+    alone = (tally.only_gold or tally.only_cube) and not tally.only_zero_rows()
+    columns = [column for column in entry.key if alone or (tally.moved and entry.map[column].granularity)]
+    return list(dict.fromkeys(entry.map[column].member for column in columns))
+
+
+def also_used(entry: GoldFile) -> list[tuple[str, str]]:
+    """(role, member) of what a query uses besides the mapped columns."""
+    return [(role, name) for role, names in (("segment", entry.segments), ("filter", entry.filter), ("dates", entry.dates))
+            for name in names]
+
+
 def describe(tally: Tally, members: Members, place, joins: list[str]) -> list[str]:
     """The lines below "FAIL gold:<file>". place(member) gives the file and line of a member's definition; joins are the
     joins between the cubes of the query."""
@@ -618,23 +669,31 @@ def describe(tally: Tally, members: Members, place, joins: list[str]) -> list[st
         if cause:
             lines.append(f"looks like: {cause}")
     keys = ", ".join(entry.key) or "no key: one row expected"
+    beside = [column for column in entry.map if column not in entry.measures and column not in entry.key]
+    cure = f"add {', '.join(beside)} to key" if beside else "add the missing column to map"
     for count, side in ((tally.repeated_gold, "gold"), (tally.repeated_cube, "Cube")):
         if count:
-            lines.append(f"{count} keys stand in more than one {side} row (key: {keys}); add the missing column to map")
+            lines.append(f"{count} keys stand in more than one {side} row (key: {keys}); {cure}")
     for count, side in ((tally.only_gold, "the gold result"), (tally.only_cube, "Cube")):
         if count:
             lines.append(f"{count} rows are only in {side} (key: {keys})")
+    if tally.only_gold or tally.only_cube:
+        lines += [f"key {column} <- {entry.map[column].key} ({place(entry.map[column].member)})" for column in entry.key]
     if joins:
         lines.append(f"joins in this query: {', '.join(joins)}")
+    others = [f"{role} {name} ({place(name)})" for role, name in also_used(entry)]
+    if others:
+        lines.append(f"also used in this query: {', '.join(others)}")
     if tally.only_gold or tally.only_cube:
         if not tally.rows and tally.gold_rows and tally.cube_rows and not (tally.repeated_gold or tally.repeated_cube):
             lines.append(f"looks like: the key holds another form of the value ({keys}: spaces, upper and lower case, "
                          "leading zeros, a date without its granularity such as .day, a moment in another time zone); no "
                          "key is in both results")
-        elif tally.zero_only == tally.only_gold + tally.only_cube:
+        elif tally.only_zero_rows():
             lines.append("looks like: only rows of zeros (set ignore_zero_rows = true when a missing row means 0)")
         elif _by_period(entry) and not any(tally.differing.values()) and all(
                 _moved(*totals, bool(entry.dates)) for totals in tally.totals.values()):
+            tally.moved = True
             lines.append(f"looks like: {_other_period(entry)}")
     return lines
 

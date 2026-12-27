@@ -45,16 +45,25 @@ def _gold_step(name: str, status: str, detail: dict) -> str:
         if "row_limit" in (detail.get("gold"), detail.get("cube")):
             return "the result reached max_rows; raise max_rows under [model] or choose smaller cases"
         if detail.get("side") == "gold":
-            return f"run {name}.sql by itself with the values of this case"
+            also = "check where in the mapping, and " if "condition" in detail else ""
+            return f"{also}run {name}.sql by itself with the values of this case"
         return ("Cube could not answer; look first at the members that model:members names, then rerun with SXC_CUBE_DEBUG=1 "
                 "and read check-model/server.log (it can then hold row values)")
     if detail.get("joins_without_rows"):
         return f"correct the condition of the join {names(detail['joins_without_rows'])}, which connects no rows at all"
-    members = detail.get("members")
-    if members:
-        return f"compare the definition of {names(members)} with {name}.sql; one of the two is wrong"
-    joins = f", first the condition of the join {names(detail['joins'])}" if detail.get("joins") else ""
-    return f"compare the rows that {name}.sql and the mapped cubes return{joins}; one of the two is wrong"
+    if detail.get("only_zero_rows"):
+        return "set ignore_zero_rows = true for this file when a missing row means 0; otherwise one of the two loses rows"
+    first = detail.get("key_members", [])
+    members = [*first, *(member for member in detail.get("members", []) if member not in first)]
+    if not members and (detail.get("repeated_keys_in_gold") or detail.get("repeated_keys_in_cube")):
+        return "complete the key, so that it names one row on both sides; until then nothing can be compared"
+    parts = [f"the definition of {names(members)} with {name}.sql" if members else
+             f"the rows that {name}.sql and the mapped cubes return"]
+    if detail.get("joins") and (first or not members):
+        parts.append(f"the condition of the join {names(detail['joins'])}")
+    if detail.get("also_used"):
+        parts.append("the other members that this query uses")
+    return f"compare {', then '.join(parts)}; one of the two is wrong"
 
 
 def _compile_step(detail: dict) -> str:
@@ -70,8 +79,14 @@ def next_step(check) -> str:
     """What to do about a check that did not pass."""
     if check.id == "model:compile":
         return _compile_step(check.detail)
+    if check.detail.get("sqlstate") == "57014":
+        return "the query was stopped after statement_timeout_ms; raise it under [model]"
     if check.id.startswith("gold:"):
         return _gold_step(check.id[5:], check.status, check.detail)
+    if check.detail.get("reason") == "interrupted":
+        return "run it again"
+    if check.id.startswith(("model:key:", "model:join:")) and (check.status == "error" or "cube" in check.detail):
+        return "this check could not run; correct first what model:members or this message names, then rerun"
     if check.id.startswith("model:key:"):
         return ("declare the columns that make a row unique as the primary key; until then a query with a join can count "
                 "rows wrongly")
@@ -149,7 +164,7 @@ def _gold_coverage(run):
 def not_proven(run) -> list[str]:
     """What a pass of this run leaves open."""
     lines, cubes = list(_gold_coverage(run)), run.facts["cubes"]
-    if run.cfg.gold is not None and any(run.cfg.gold.glob("*/**/*.sql")):
+    if run.cfg.gold is not None and not run.structure_only and any(run.cfg.gold.glob("*/**/*.sql")):
         lines.append("gold files in subfolders were not read")
     if run.without_key:
         lines.append(f"cubes without a primary key, where repeated rows go unseen: {names(run.without_key)}")
@@ -185,7 +200,8 @@ def block(check) -> list[str]:
         lines += [f"  {line}" for line in str(text or "").splitlines()]
     for problem in detail.get("problems", []):
         code = f" [{problem['sqlstate']}]" if "sqlstate" in problem else ""
-        lines.append(f"  {problem['member']}{code}: {problem.get('message') or problem.get('cube') or problem['error']}")
+        where = f" ({problem['place']})" if "place" in problem else ""
+        lines.append(f"  {problem['member']}{where}{code}: {problem.get('message') or problem.get('cube') or problem['error']}")
     if detail.get("columns"):
         lines.append("  no gold value that can be told from NULL and 0 (with the decimals of the mapping): "
                      f"{', '.join(detail['columns'])}")

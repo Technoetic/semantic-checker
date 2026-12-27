@@ -24,9 +24,10 @@ changes the model or the SQL files.
 3. Without these options the stage reads `./cube-check.toml` (or `--config FILE`) and compares every mapped gold SQL
    file with Cube. `--model FOLDER` and `--gold FOLDER` override the two folders of the file.
 
-`--out DIR` selects the output directory (default: `.sxc` next to the configuration) and `--quiet` prints only the
-summary line. Read `<out>/check-model/summary.md` first; `<out>/check-model/result.json` holds the same for programs.
-Both hold counts and names, never row values.
+`--out DIR` selects the output directory (default: `.sxc` next to the configuration); a folder `check-model` in it that
+this stage did not make is refused and stays as it is. `--quiet` prints only the summary line. Read
+`<out>/check-model/summary.md` first; `<out>/check-model/result.json` holds the same for programs. Both hold counts and
+names, never row values.
 
 When a gold file differs, compare the named member with the SQL file and ask the user which one is right. The tool cannot
 know it. Never change the gold SQL only to make the check pass. Report the `NOT PROVEN` lines together with a PASS.

@@ -93,7 +93,7 @@ class Run:
     def __init__(self, cfg: ModelConfig, folder: Path, res: Result, structure_only: bool, draft: Path | None = None):
         """folder: the empty folder for the copy of the model, inside the stage's own output folder."""
         self.cfg, self.folder, self.res, self.structure_only, self.draft = cfg, folder, res, structure_only, draft
-        self.gold = gold_files(cfg)
+        self.gold = {} if structure_only else gold_files(cfg)         # the structure needs no gold SQL and no mapping
         self.output = _output_in_model(folder.parent.parent)
         self.files = model_facts.model_files(cfg.model, self.output)
         self.extra_env = model_environment(cfg)
@@ -145,12 +145,13 @@ class Run:
     def _check_compiled(self) -> None:
         cfg, res, facts = self.cfg, self.res, self.facts
         self.members = Members(facts)
-        model_config.resolve(cfg, self.members)
+        if not self.structure_only:
+            model_config.resolve(cfg, self.members)
         statements = {} if self.structure_only else self._statements()
         views = sum(cube["view"] for cube in facts["cubes"])
         res.add("model:compile", "pass", cubes=len(facts["cubes"]) - views, views=views)
         timeout = cfg.statement_timeout_ms
-        model_facts.check_members(res, self.conn, facts, self.usable)
+        model_facts.check_members(res, self.conn, facts, self.usable, self._place)
         self.without_key = model_facts.check_keys(res, self.conn, timeout, facts)
         self.empty_joins = model_facts.check_joins(res, self.conn, timeout, facts, self.usable)
         if statements:
@@ -200,11 +201,11 @@ class Run:
         problem = self._compare_cases(entry, sql, tally)
         detail = tally.details()
         if tally.failed:
-            cubes = model_compare.cubes_of(entry, self.members)
-            detail["joins"] = [f"{join['from']}.{join['to']}" for join in self.facts["joins"]
-                               if join["from"] in cubes and join["to"] in cubes]
-            detail["joins_without_rows"] = [join for join in detail["joins"] if join in self.empty_joins]
+            detail["joins"] = model_compare.joins_between(model_compare.cubes_of(entry, self.members), self.facts["joins"])
+            detail["joins_without_rows"] = [join for join in detail["joins"] if self.empty_joins.get(join)]
             detail["differences"] = model_compare.describe(tally, self.members, self._place, detail["joins"])
+            detail["key_members"] = model_compare.key_suspects(tally)
+            detail["also_used"] = [name for _, name in model_compare.also_used(entry)]
         if problem:
             self.res.add(check, "error", reference, **problem, **detail)
         elif not tally.cases:
@@ -229,7 +230,8 @@ class Run:
             try:
                 gold = gold_rows(case)
             except errors as e:
-                return {"side": "gold", "case": number, **model_facts.pg_error(e)}
+                condition = {"condition": "where"} if entry.where else {}
+                return {"side": "gold", "case": number, **condition, **model_facts.pg_error(e)}
             try:
                 cube = model_compare.ask_cube(self.client, query)
                 rows = model_compare.canonical_case(entry, self.members, gold, cube, tz)

@@ -11,7 +11,10 @@ You need:
 - Node.js 22 or later and the Cube adapter (`sxc.py cube-install`, once),
 - for the comparison: a folder with gold SQL, one `SELECT` per file with `:name` parameters.
 
-**Check only models that you trust.** The JavaScript of the model runs on your computer, as it does in Cube.
+**Check only models that you trust.** The JavaScript of the model runs on your computer with your rights, as it does in
+Cube: it can read your files and the database connection of this run. Let `SXC_PG_DSN` name a role that may only read.
+The stage works on a copy of the `.yml`, `.yaml`, `.js` and `.jinja` files. A model that also needs an npm package or a
+file outside its folder cannot be checked; `require()` of Node's own modules works.
 
 ## Three steps
 
@@ -62,7 +65,7 @@ cases    = [{ year = 2026 }]
 | `null_is_zero`, `ignore_zero_rows` | see above; an entry can override both | `false` |
 | `max_cases` | how many parameter values are asked from the model for one file | `20` |
 | `statement_timeout_ms`, `max_rows` | limits of one query; a result that reaches `max_rows` is an error, never a pass | `60000`, `50000` |
-| `env` | names of the environment variables that the model reads; every other one is hidden from it | none |
+| `env` | names of the environment variables that the model reads; no other variable of your shell is passed on | none |
 
 `[gold.<name of the file>]`
 
@@ -74,8 +77,8 @@ cases    = [{ year = 2026 }]
 | `segments` | list of Cube segments |
 | `cases` | list of parameter sets; each is one comparison |
 | `key` | gold columns that identify a row; without it, the columns mapped to dimensions; a file with measures only has one row |
-| `where` | an SQL condition on the columns of the gold result; only the rows that fulfil it are compared |
-| `decimals` | column = number of decimals of the gold value: values are the same when they differ by at most half a unit of the last decimal |
+| `where` | an SQL condition on the columns of the gold result; a row that does not fulfil it is left out, and so is the Cube row with the same key (`max_rows` counts the rows before `where`) |
+| `decimals` | column = number of decimals of the gold value: values are the same when they differ by at most half a unit of the last decimal; the output counts the values that are the same only in this way |
 | `null_is_zero`, `ignore_zero_rows` | override for this file |
 | `allow_empty` | accept a file whose gold values are all NULL or 0 |
 | `skip` | a reason; the file is deliberately not compared |
@@ -84,9 +87,14 @@ Without `cases`, a file with exactly one parameter that is the whole value of on
 values that this dimension has in the model. The output says so, because a value that the model lost is then never asked.
 
 A month may be written in the gold SQL as a date, as `2026-01`, `202601` or `2026/01`, a quarter as `2026-Q1`, a week as
-`2026-W05`, a year as `2026`. A date that is no period start needs its granularity (`cube.time_dimension.day`): without one,
-Cube returns a moment on the clock of `timezone`. Text is compared exactly: `"A "` is not `"A"`. Numbers are compared as decimals without
-tolerance. When the gold SQL computes with floating-point numbers, set `decimals`.
+`2026-W05`, a year as `2026`. `date_trunc('month', due_date)` works for a column of type `date` too, whatever the time
+zone of the server is. A date that is no period start needs its granularity (`cube.time_dimension.day`): without one,
+Cube returns a moment on the clock of `timezone`. For a column of type `timestamptz`, write the time zone into the gold
+SQL (`AT TIME ZONE`), because the server cuts the months in its own.
+
+Text is compared exactly: `"A "` is not `"A"`. Numbers are compared as decimals without tolerance. When the gold SQL
+computes with floating-point numbers, set `decimals`. Cube hides a primary key; a dimension that is one needs
+`public: true` in the model before it can be mapped.
 
 ## What is checked
 
@@ -97,7 +105,7 @@ tolerance. When the gold SQL computes with floating-point numbers, set `decimals
 | `model:key:<cube>` | the primary key is unique and never NULL |
 | `model:join:<from>.<to>` | no row has more partners than `one_to_one`, `one_to_many` or `many_to_one` allows |
 | `gold:<file>` | the gold SQL and Cube return the same rows for every case |
-| `model:values` | every mapped measure had at least one gold value other than NULL and 0 |
+| `model:values` | every mapped measure had at least one gold value other than NULL and 0 that its `decimals` can tell from 0 |
 | `model:coverage` | at least one gold file was compared |
 | `model:unchanged` | the model files and the gold files were the same before and after |
 
@@ -110,14 +118,19 @@ A failure names the member, the file and the line, and counts the rows:
 FAIL gold:01_on_hand_by_item  cases=4 failed=4 rows=873
   on_hand <- stock.on_hand (cubes/stock.yml:23): 291 of 873 rows differ, Cube is lower in all of them
   looks like: the measure leaves rows out (compare its filter and the joins of the query with the gold SQL)
-next: gold:01_on_hand_by_item: compare the definition of stock.on_hand with 01_on_hand_by_item.sql; one of the two is wrong
+  joins in this query: items.stock
+  also used in this query: filter items.item_class (cubes/items.yml:33)
+next: gold:01_on_hand_by_item: compare the definition of stock.on_hand with 01_on_hand_by_item.sql, then the other members that this query uses; one of the two is wrong
 ```
 
 `looks like` is a hint, not a finding. It appears only when it fits at least 90 % of the differing rows and at least
 three of them. The tool never says which side is wrong, because it cannot know.
 
 The output (`.sxc/check-model/summary.md` for people, `result.json` for programs) holds names and counts and no row
-values. Exit codes: 0 every check passed, 1 something failed or was not compared, 2 configuration, 3 environment.
+values. The stage writes to the folder `check-model` in `--out` and nowhere else. It refuses such a folder when it did
+not make it itself, or when the model, the gold SQL or the mapping lies in it.
+
+Exit codes: 0 every check passed, 1 something failed or was not compared, 2 configuration, 3 environment.
 
 ## What a PASS does not prove
 
@@ -126,6 +139,8 @@ values. Exit codes: 0 every check passed, 1 something failed or was not compared
   measures, columns and files that were left out. A measure can be right by item and wrong in a query with another cube.
 - **Only the data of this moment were compared.** A status or a location that no row has yet cannot show a wrong filter.
   The data can change between the two queries; when that happens during a failing check, the stage says `data_changed`.
+- **A case without values compared nothing.** When a parameter is misspelled, both sides can agree on no rows. A
+  `NOT PROVEN` line names these cases, and `summary.md` counts them.
 - **The model was asked without its surroundings.** `cube.js` and `cube.py`, access policies and the security context are
   not used, and pre-aggregations are switched off: every query reads the source tables. A stale or wrong
   pre-aggregation is not found here.

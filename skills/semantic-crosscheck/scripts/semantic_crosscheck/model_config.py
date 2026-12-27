@@ -299,6 +299,11 @@ class Members:
         usable = [n for n in self.public() if self.by_name[n]["kind"] in kinds]
         if member is None:
             refuse(where, f"the model has no member {name!r}{near(name, usable)}")
+        cube, _, short = name.partition(".")
+        hidden_alone = any(other.startswith(f"{cube}.") for other in usable)          # not a cube that is private as a whole
+        if not member["public"] and short in self.cubes[cube]["key_names"] and hidden_alone:
+            refuse(where, f"{name} is a primary key, which Cube hides; add public: true to it in the model, or map the same "
+                          "column of another cube")
         if not member["public"]:
             refuse(where, f"{name} is not public, so no query can ask for it{near(name, usable)}")
         if member["kind"] not in kinds:
