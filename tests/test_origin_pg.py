@@ -213,7 +213,7 @@ class PassBelongsToItsData(OriginCase):
             conn.close()
         for stage in STAGES:
             text = (self.out / stage / "result.json").read_text(encoding="utf-8")
-            for secret in (number, self.database, "xc_check", f'"{oid}"', "127.0.0.1", "MAIN"):
+            for secret in (number, self.fixture.name, self.fixture.check, f'"{oid}"', "127.0.0.1", "MAIN"):
                 self.assertNotIn(secret, text, stage)
 
     def test_changed_source_data_is_no_pass(self):
@@ -337,7 +337,8 @@ class PassBelongsToItsData(OriginCase):
                  f"UPDATE sxc_out.has_component_closure SET qty = qty - 1 WHERE (ancestor, descendant) = {pair}", "closure:has_component"),
                 ("emptied", "CREATE TABLE sxc_out.kept AS TABLE sxc_out.has_component_closure; TRUNCATE sxc_out.has_component_closure",
                  "INSERT INTO sxc_out.has_component_closure TABLE sxc_out.kept; DROP TABLE sxc_out.kept", "closure:has_component"),
-                ("dropped", "ALTER TABLE sxc_out.has_component_closure RENAME TO gone", "ALTER TABLE sxc_out.gone RENAME TO has_component_closure", "closure:has_component"),
+                ("dropped", "ALTER TABLE sxc_out.has_component_closure RENAME TO gone",
+                 "ALTER TABLE sxc_out.gone RENAME TO has_component_closure", "closure:has_component"),
                 ("a view", f"CREATE OR REPLACE VIEW sxc_out.v_shape_open_le_total AS {view.rstrip(';')} LIMIT 0",
                  f"CREATE OR REPLACE VIEW sxc_out.v_shape_open_le_total AS {view}", "view:shape:open_le_total")):
             with self.subTest(name):
@@ -353,8 +354,10 @@ class PassBelongsToItsData(OriginCase):
     def test_changed_views_of_the_data_rules_are_no_pass(self):
         config, out = self.project("rules"), self.home / "rules-out"
         (config.parent / "data-rules.toml").write_text(DATA_RULES, encoding="utf-8", newline="\n")
-        config.write_text(config.read_text(encoding="utf-8") + '\n[data_rules]\nfile = "data-rules.toml"\n', encoding="utf-8", newline="\n")
-        self.addCleanup(self.owner, "DROP VIEW IF EXISTS sxc_out.v_rules_subjects, sxc_out.v_rule_unknown_parent, sxc_out.v_rule_big_quantity", env=ENV)
+        config.write_text(config.read_text(encoding="utf-8") + '\n[data_rules]\nfile = "data-rules.toml"\n', encoding="utf-8",
+                          newline="\n")
+        self.addCleanup(self.owner, "DROP VIEW IF EXISTS sxc_out.v_rules_subjects, sxc_out.v_rule_unknown_parent, "
+                        "sxc_out.v_rule_big_quantity", env=ENV)
         for stage in STAGES:
             code, console = self.stage(stage, out, config=config)
             self.assertEqual(code, 0, console)
@@ -408,18 +411,20 @@ class PassBelongsToItsData(OriginCase):
 
 
 class PassBelongsToItsDatabase(OriginCase):
-    database, other = "sxc_test_origin_a", "sxc_test_origin_b"
+    database = "sxc_test_origin_a"
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        second = pgfixture.PgFixture(cls.database + "b")
+        cls.addClassCleanup(second.teardown)
+        cls.first, cls.other = cls.fixture.name, second.name
         admin = pgfixture._admin()
         try:
             admin.run(f'DROP DATABASE IF EXISTS "{cls.other}" WITH (FORCE)')
-            admin.run(f'CREATE DATABASE "{cls.other}" TEMPLATE "{cls.database}"')        # equal rows, equal generated tables
+            admin.run(f'CREATE DATABASE "{cls.other}" TEMPLATE "{cls.first}"')        # equal rows, equal generated tables
         finally:
             admin.close()
-        cls.addClassCleanup(pgfixture.PgFixture(cls.other).teardown)
 
     def on(self, database: str | None):
         """The environment with the DSN of this database, or without the variable."""
@@ -434,7 +439,7 @@ class PassBelongsToItsDatabase(OriginCase):
     def test_verify_on_another_database_than_build_is_no_pass(self):
         self.on(self.other)
         self.assertEqual(self.stage("verify", self.out)[0], 0)
-        for database, stale, name in ((self.other, ("build", "reason", "cube"), ENV), (self.database, ("verify",), ENV),
+        for database, stale, name in ((self.other, ("build", "reason", "cube"), ENV), (self.first, ("verify",), ENV),
                                       (None, ("build", "reason", "cube"), "verify")):
             with self.subTest(database):
                 self.on(database)
@@ -469,20 +474,21 @@ class PassBelongsToItsDatabase(OriginCase):
         self.assertNotIn("verify", [i["stage"] for i in found["stale"] if i["why"] == "data_changed"])
 
     def test_a_database_that_cannot_be_reached_is_no_pass(self):
+        gone = self.first + "_gone"
         for name, dsn in (("no server", "postgresql://nobody@127.0.0.1:9/nowhere"),
-                          ("no such database", pgfixture.dsn_for(self.fixture.check, "sxc_test_origin_gone"))):
+                          ("no such database", pgfixture.dsn_for(self.fixture.check, gone))):
             with self.subTest(name):
-                self.on(self.database)
+                self.on(self.first)
                 os.environ[ENV] = dsn
                 found = self.assert_stale("database_unreachable", ENV)
                 self.assertTrue(found["next_safe_action"].startswith(f"{ENV} names a database that cannot be reached: start the server"))
                 self.assertEqual(found["origin"]["database"], "unreachable")
                 self.assertNotIn("nowhere", json.dumps(found))
-                self.assertNotIn("sxc_test_origin_gone", json.dumps(found))
+                self.assertNotIn(gone, json.dumps(found))
 
     def test_a_role_without_the_control_function_is_bound_by_name_and_oid(self):
         def right(verb):
-            conn = pgfixture._admin(self.database)
+            conn = pgfixture._admin(self.first)
             try:
                 conn.run(f"{verb} EXECUTE ON FUNCTION pg_catalog.pg_control_system() {'FROM' if verb == 'REVOKE' else 'TO'} PUBLIC")
             finally:
@@ -572,7 +578,8 @@ class SettingAndLimits(OriginCase):
         self.assert_pass(said + ' (build, reason, cube, verify; source.data_fingerprint = "disclose")', out=out, config=config)
 
     def test_a_table_the_role_may_not_read_is_no_pass_and_names_the_remedy(self):
-        self.change("REVOKE SELECT ON sxc_demo.sales_order FROM xc_check", "GRANT SELECT ON sxc_demo.sales_order TO xc_check")
+        role = self.fixture.check
+        self.change(f"REVOKE SELECT ON sxc_demo.sales_order FROM {role}", f"GRANT SELECT ON sxc_demo.sales_order TO {role}")
         code, console = self.stage("verify", self.out)
         self.assertEqual((code, lines(console)), (0, ["source data was not compared: the check role may not read entities.sales_order. "
                                                       "A later change of it is not seen"]))
@@ -581,15 +588,17 @@ class SettingAndLimits(OriginCase):
                          'or set source.data_fingerprint = "disclose". Then run every stage from build on again and rerun report')
 
     def test_a_configured_column_the_role_may_not_read_is_no_pass(self):
-        self.owner("REVOKE SELECT ON sxc_demo.sales_order FROM xc_check",
-                   "GRANT SELECT (order_id, part_id, status, qty_total, due_date) ON sxc_demo.sales_order TO xc_check")
-        self.addCleanup(self.owner, "REVOKE SELECT (order_id, part_id, status, qty_total, due_date) ON sxc_demo.sales_order FROM xc_check",
-                        "GRANT SELECT ON sxc_demo.sales_order TO xc_check")
+        role = self.fixture.check
+        self.owner(f"REVOKE SELECT ON sxc_demo.sales_order FROM {role}",
+                   f"GRANT SELECT (order_id, part_id, status, qty_total, due_date) ON sxc_demo.sales_order TO {role}")
+        self.addCleanup(self.owner, f"REVOKE SELECT (order_id, part_id, status, qty_total, due_date) ON sxc_demo.sales_order FROM {role}",
+                        f"GRANT SELECT ON sxc_demo.sales_order TO {role}")
         self.assertEqual(self.stage("verify", self.out)[0], 0)
         self.assert_stale("data_unverified", "entities.sales_order")
 
     def test_what_only_gold_sql_reads_and_the_role_may_not_is_counted(self):
-        self.change("REVOKE SELECT ON sxc_demo.holiday FROM xc_check", "GRANT SELECT ON sxc_demo.holiday TO xc_check")
+        role = self.fixture.check
+        self.change(f"REVOKE SELECT ON sxc_demo.holiday FROM {role}", f"GRANT SELECT ON sxc_demo.holiday TO {role}")
         code, console = self.stage("verify", self.out)
         self.assertEqual((code, lines(console)), (0, [
             "the check role may not read 1 table(s) or view(s), or columns of them, that gold SQL or sql_violation names, so a change "
@@ -637,7 +646,7 @@ class SettingAndLimits(OriginCase):
         def others():
             conn = pgfixture._admin()
             try:
-                return conn.run("SELECT count(*) FROM pg_stat_activity WHERE datname = :d AND usename = :u", d=self.database,
+                return conn.run("SELECT count(*) FROM pg_stat_activity WHERE datname = :d AND usename = :u", d=self.fixture.name,
                                 u=self.fixture.check)[0][0]
             finally:
                 conn.close()
