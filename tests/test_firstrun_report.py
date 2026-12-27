@@ -155,6 +155,18 @@ class ReportVerdict(unittest.TestCase):
         self.assertEqual(report.required_stages(cfg), ["build", "cube", "verify"])
         self.assertEqual(report.required_stages(self.cfg), ["build", "reason", "cube", "verify"])
         self.assertEqual(report.required_stages(None), ["build", "reason", "cube", "verify"])
+        # Each of the two alone is enough: a configuration with both (the demo) does not show that.
+        base = plain.read_text(encoding="utf-8")
+        alone = {
+            "shapes": '[[shapes]]\nid = "item_checked"\ntarget = "item"\npath = "weight"\nmin_inclusive = 0\n',
+            "ontology": '[entities.part]\ntable = "src.part"\nkey = ["part_id"]\n[hierarchies.has_part]\nedge = "part"\n'
+                        'node = "item"\nparent = "parent_id"\nchild = "child_id"\nquantity = "qty"\n'
+                        '[ontology]\nhierarchy = "has_part"\n'}
+        for name, tables in alone.items():
+            with self.subTest(only=name):
+                only = config.loads((base + tables).encode("utf-8"), self.tmp / f"{name}.toml")
+                self.assertEqual((bool(only.shapes), bool(only.ontology.hierarchy)), (name == "shapes", name == "ontology"))
+                self.assertEqual(report.required_stages(only), ["build", "reason", "cube", "verify"])
         pipeline(self.tmp, ("build", "cube", "verify"), inputs=inputs_fingerprint(cfg))
         self.assertEqual(self.run_report(cfg).status, "pass")
         write_result(self.tmp, "reason", checks=(), start=3, finish=3, inputs=inputs_fingerprint(cfg))   # nothing to check
