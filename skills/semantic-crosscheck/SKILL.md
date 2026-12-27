@@ -331,8 +331,8 @@ outside default report gates: ASTRA `decisions` (`[decisions.<id>]` with
 `excluded` reasons, `--decisions-md`), `claims` (`[[prior_insights]]`/
 `[[findings]]` DOI/URL/artifact evidence, byte-exact `quote.exact` in pinned
 local `[[claims.sources]]`, claims lock artifact hashes) and `universes`
-(`derived_from` delta definitions; stages accept `--universe ID`, with
-`--out-root DIR` stale detection); FlashProve `error-report --spec FILE`
+(`derived_from` delta definitions; stages that load a configuration accept
+`--universe ID`, with `--out-root DIR` stale detection); FlashProve `error-report --spec FILE`
 (`L-inf` worst case vs self-drift baseline), `guardrail commit|receipt`
 (`report --guardrail-check FILE` verifies commit <-> receipt <-> results) and
 `reason --subset-acceptance` with `--jena` (`reason:subset:jena:<group>`);

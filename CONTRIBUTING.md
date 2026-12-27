@@ -56,8 +56,10 @@ that it still catches what it should.
 - `antigravity/` holds a copy of these files, and a required check compares both sides. Run
   `python tools/build_antigravity_package.py build` after every change and commit the result with it.
 - Dependabot opens security pull requests only. `.github/dependabot.yml` names each folder together with its copy,
-  so that one pull request changes both. When a pull request changed one side only, repair it on its own branch:
-  `gh pr checkout <number>`, `python tools/build_antigravity_package.py build`, commit and push.
+  so that one pull request changes both. Three cases need a hand edit on the branch of the pull request
+  (`gh pr checkout <number>`, edit, `python tools/build_antigravity_package.py build`, commit and push): it changed one
+  side only (the build command alone repairs that); it updates a package that `tools/npm-advisories.json` names (delete
+  or correct the entry); it updates a direct Python package (change its row in `THIRD_PARTY.md`).
 
 The Dependabot part was tested in a local clone on 2026-12-27, not on GitHub. The same npm update in both folders
 passed the package comparison and the leak scan. An update of the root folder alone failed the comparison and passed

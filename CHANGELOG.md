@@ -26,16 +26,17 @@ the [release notes](docs/releases/v0.67.0.md).
 - **A failed comparison names the entry to look at first.** The next step names the measure, hierarchy or shape of
   `crosscheck.toml`, its filters and the period of the gold query, instead of the gold query alone. A stage that stops
   names the option, the table of `crosscheck.toml`, the file or the variable, and lists the keys that are allowed.
-- **`doctor` follows every way from the check role to a write** that the catalogs show: `SET ROLE`, `ADMIN OPTION`,
-  partitions, inheritance, the tables under a view, `SECURITY DEFINER` functions, ownership of the database,
-  `CREATEROLE`, and the tables that only gold SQL reads (`privileges:no_write_gold:<gold>`). One line says what it does
-  not follow.
+- **`doctor` follows more ways from the check role to a write:** `SET ROLE`, `ADMIN OPTION`, partitions, inheritance,
+  the tables under a configured view, `SECURITY DEFINER` functions, ownership of the database, `CREATEROLE`, and the
+  tables that only gold SQL reads (`privileges:no_write_gold:<gold>`). One line says what it does not follow, among it
+  other views over a source table.
 - **Reasoner.** A folder name with a space, a percent sign, brackets or letters outside ASCII no longer keeps HermiT
   from reading the ontology: `reason` counts only a run in which HermiT shows that it read the file
   (`ontology_not_read`), and SQL counts the same contradictions beside it (`sql_disagrees`). Letters outside ASCII in
   `ontology.iri` are refused with the form to write instead.
-- **Connection strings.** `connect_timeout`, `application_name` and `options` work as in libpq; parameters without an
-  effect are refused by name. A missing password is reported as that. `source.statement_timeout_ms` above 30 seconds
+- **Connection strings.** `connect_timeout`, `application_name` and `options` work as in libpq. A parameter that is
+  unknown or that the tool cannot honour is refused by name; the configuration reference lists the ones that are
+  accepted without an effect. A missing password is reported as that. `source.statement_timeout_ms` above 30 seconds
   has an effect now.
 - **Filter values.** A value with a backslash or a brace is refused, because Cube reads it as an escape or a template;
   line separators are kept.

@@ -26,6 +26,7 @@ PostgreSQL 17 이상의 부모·자식 계층 데이터(예: BOM)에 대한 SQL 
 | 가상 BOM 데모로 끝까지 실행해 보기 | `sxc.py demo` → `report` · [빠른 시작](#quick-start-with-the-demo) |
 | Claude Code · Codex · Antigravity CLI에 설치 | [Claude Code](#claude-code) · [Codex](#codex) · [Antigravity CLI](#antigravity) |
 | 네 계층 역할과 V1–V5 비교 방식 확인 | [왜 교차 검증인가](#why-cross-layer-verification) · [네 계층](#layers) · [V1–V5 비교](#verification) · [검사 ID 목록](#check-catalogue) |
+| 내 PostgreSQL 테이블로 시작하기 | [두 역할 만들기](docs/setup-roles.sql)(기존 테이블은 파일 안의 `Existing data` 설명) · [설정 파일 참조](skills/semantic-crosscheck/references/config.md) · [데모 설정](demo/crosscheck.toml)을 본떠 엔터티 둘, 계층 하나, 지표 하나, gold SQL 하나로 시작 → `doctor --config` → `build`부터 차례로, 고치는 동안은 `verify --only v1,v2,v3` |
 | `report` 판정·근거 종류·`not_proven` 읽기 | [결과 읽기](#reading-results) · [근거의 종류](#evidence-kinds) · [검증 한계](#limitations-and-not-proven) |
 | 합성 반례·기대 행·데이터 규칙·선택 진단 | [합성 반례와 데이터 버전](#counterexamples-and-freshness) · [선택형 독립 검사](#standalone-checks) · [선택 진단](#optional-diagnostic-contracts) |
 | 실행 환경·권한 경계·문제 해결·제거·라이선스 | [실행 환경](#requirements) · [보안 모델](#security-model) · [문제 해결](#troubleshooting) · [제거](#uninstall) · [라이선스](#license) |
@@ -374,7 +375,7 @@ codex plugin add semantic-crosscheck@semantic-crosscheck-local
 codex plugin list
 ```
 
-Antigravity CLI의 갱신 절차는 [Antigravity CLI 사용 안내](docs/antigravity.md)에 있습니다. 버전을 바꾸면 검증 엔진이 달라지므로 `build`부터 다시 실행합니다.
+Antigravity CLI의 갱신 절차는 [Antigravity CLI 사용 안내](docs/antigravity.md)에 있습니다. 버전을 바꾸면 검증 엔진이 달라지므로 `cube-install`을 다시 실행한 뒤 `build`부터 다시 실행합니다. v0.66.0 이하에서 올리면 첫 `build`가 한 번 멈추고 지울 옛 객체의 `DROP` 문장을 보여 줍니다. 그 문장을 검사 역할로 실행한 다음 `build`를 다시 실행합니다([릴리스 노트](docs/releases/v0.67.0.md#before-you-update)).
 
 <a id="antigravity"></a>
 ### Antigravity CLI

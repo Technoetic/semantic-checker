@@ -409,7 +409,7 @@ or the rule file, rerun build and data-rules).
   (42P21 from the height gate of a `stored_metric` rule): never a verdict. Cast them to one collation in database
   views (see [Typing](#atoms)).
 - **Views after opting out.** `views = false` stops build from creating rule views but does not drop the ones an
-  earlier build created; they stay live until dropped by hand.
+  earlier build created; they stay live until `sxc.py build --clean=views` drops them.
 - **Single-column node key.** The hierarchy node entity needs a one-column key.
 - **Report separation.** `report` never reads the data-rules result; run data-rules and read its result separately.
 - **No file of keys.** The keys a rule found are only in the database views, never written to a file.
