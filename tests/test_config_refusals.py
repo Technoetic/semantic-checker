@@ -26,6 +26,9 @@ GONE = object()
 SECRET = "postgresql://app:SECRET@host/db"
 SECOND = {"edge": "line", "node": "part", "parent": "parent_id", "child": "child_id", "quantity": "qty"}
 DATED = {"entity": "stock", "column": "qty", "agg": "sum", "by": "part_id", "date_column": "counted_on"}
+NET = {"agg": "combine", "terms": {"on_hand": 1, "received": -1}}
+RECEIVED = {"entity": "line", "column": "qty", "agg": "sum", "by": "child_id"}
+SHARE = {"agg": "ratio", "numerator": "on_hand", "denominator": "received"}
 LINEAGE = {"ddl": "views.sql", "base_tables": ["app.part"]}
 PINNED = {"spec": "challenge.toml", "sha256": "ab"}
 ROW = {"part_id": "P1", "on_hand": 1}
@@ -120,12 +123,51 @@ CASES = (
     ("measures.on_hand", {"measures.on_hand.filter": {"place": ["MAIN"]},
                           "measures.on_hand.filter_normalized": {"place": ["MAIN"]}},
      "a column cannot be in both filter and filter_normalized"),
-    ("measures.on_hand", {"measures.on_hand.agg": "avg"}, "agg must be one of ('sum', 'count', 'min', 'max')"),
+    ("measures.on_hand", {"measures.on_hand.agg": "median"},
+     "agg must be one of sum, count, min, max, avg, count_distinct, combine, ratio"),
     ("measures.on_hand", {"measures.on_hand.closure_join": "middle"}, "closure_join must be '', ancestor or descendant"),
     ("measures.on_hand", {"measures.on_hand": {**DATED, "closure_join": "ancestor"}},
      "a dated (row-level) measure cannot be joined to the closure"),
     ("measures.on_hand", {"measures.on_hand.closure_join": "ancestor", "hierarchies.second": SECOND},
      "closure_join needs exactly one hierarchy"),
+    ("measures.on_hand", {"measures.on_hand.filter_not": ["MAIN"]}, "filter_not must be a table of columns"),
+    ("measures.on_hand", {"measures.on_hand.filter": {"place": [True, "MAIN"]}}, "true and false stand alone"),
+    ("measures.on_hand", {"measures.on_hand.filter_not": {"place": ["a\\b"]}}, "value 1 holds a backslash"),
+    ("measures.on_hand", {"measures.on_hand.filter": {"place": ["MAIN"]}, "measures.on_hand.filter_not": {"place": ["SUB"]}},
+     "a column in filter_not cannot be in filter or filter_normalized as well"),
+    ("measures.on_hand", {"measures.on_hand.filter_range": 5}, "filter_range must be a table of columns"),
+    ("measures.on_hand.filter_range.qty", {"measures.on_hand.filter_range": {"qty": {}}}, "at least one bound"),
+    ("measures.on_hand.filter_range.qty.min_inclusive", {"measures.on_hand.filter_range": {"qty": {"min_inclusive": "much"}}},
+     'a bound is a number, a number as text such as "0.50" or a day'),
+    ("measures.on_hand.filter_range.qty", {"measures.on_hand.filter_range": {"qty": {"min_inclusive": 1,
+                                                                                     "max_inclusive": "2026-01-31"}}},
+     "one bound is a number and the other one a day"),
+    ("measures.on_hand.filter_range.qty", {"measures.on_hand.filter_range": {"qty": {"min_exclusive": 1, "max_inclusive": 1}}},
+     "no value lies between these bounds"),
+    ("measures.on_hand.filter_range.qty", {"measures.on_hand.filter_range": {"qty": {"max_inclusive": "9999-12-31"}}},
+     "no day comes after 9999-12-31: leave this bound out"),
+    ("measures.on_hand", {"measures.on_hand.timezone": "Asia/Seoul"}, "timezone says whose days date_column has"),
+    ("measures.on_hand.timezone", {"measures.on_hand": {**DATED, "timezone": "Seoul"}}, "such as Asia/Seoul"),
+    ("measures.on_hand", {"measures.on_hand.agg": "avg", "measures.on_hand.closure_join": "ancestor"},
+     "an agg of avg does not add up"),
+    ("measures.on_hand", {"measures.on_hand.scale": 100}, 'scale is only for agg = "ratio"'),
+    # measures made of other measures
+    ("measures.net", {"measures.received": RECEIVED, "measures.net": {**NET, "by": "part_id"}},
+     "a combine measure takes by from the measures that it names"),
+    ("measures.net", {"measures.net": {"agg": "combine", "terms": {"on_hand": 1}}}, "terms needs at least two measures"),
+    ("measures.net.terms.received", {"measures.received": RECEIVED, "measures.net": {**NET, "terms": {"on_hand": 1, "received": 0}}},
+     "must be a number other than 0"),
+    ("measures.net", {"measures.net": NET}, "terms.received must name an entry of [measures]"),
+    ("measures.share", {"measures.received": {**RECEIVED, "agg": "max"}, "measures.share": SHARE},
+     'denominator names received with agg = "max", and a ratio measure can be made only of sum, count, combine measures'),
+    ("measures.share", {"measures.share": {**SHARE, "denominator": "on_hand"}}, "are the same measure"),
+    ("measures.net", {"measures.received": {**RECEIVED, "date_column": "due"}, "measures.net": NET},
+     "its measures (on_hand, received) must agree in date_column: give all of them a date_column or none"),
+    ("measures.net", {"measures.received": RECEIVED, "measures.net": NET, "hierarchies.second": SECOND},
+     "count by columns of different names: set node in all of them"),
+    ("measures.net", {"measures.on_hand": DATED, "measures.received": {**RECEIVED, "date_column": "due"},
+                      "measures.net": {**NET, "closure_join": "ancestor"}},
+     "a combine of dated (row-level) measures cannot be joined to the closure"),
     # [ontology]
     ("ontology.hierarchy", {"ontology.hierarchy": "other"}, "unknown hierarchy 'other'"),
     ("ontology.iri", {"ontology.iri": "parts"}, "iri must be an http(s) IRI ending with # or /"),
@@ -143,8 +185,15 @@ CASES = (
     ("gold[0] stock", {"gold.0.zero_if_null": ["on_order"]}, "column 'on_order' is not in map"),
     ("gold[0] stock", {"gold.0.map.on_hand": "on_hand"}, "bad Cube member 'on_hand' (use cube.member)"),
     ("gold[0] stock", {"gold.0.cube_query.measures": []}, "map must cover exactly the cube_query dimensions and measures"),
-    ("gold[0] stock", {"gold.0.cube_query.timeDimensions": [{"dimension": "m_on_hand.ts", "granularity": "day"}]},
-     "timeDimensions with granularity are not supported"),
+    ("gold[0] stock", {"gold.0.cube_query.timeDimensions": [{"dimension": "m_on_hand.ts", "granularity": "hour"}]},
+     "granularity must be one of day, week, month, quarter, year"),
+    ("gold[0] stock", {"measures.on_hand": {**DATED, "timezone": "Asia/Seoul"}, "gold.0.cube_query.timezone": "Asia/Seoul"},
+     "cube_query.timezone and the timezone of measures.on_hand would both move the days"),
+    ("gold[0] stock", {"gold.0.decimals": 2}, "decimals must be a table of gold columns"),
+    ("gold[0] stock", {"gold.0.decimals": {"part_id": 2}}, "decimals 'part_id': name a column of map that is not in key"),
+    ("gold[0] stock", {"measures.on_hand.agg": "avg"},
+     "on_hand shows measures.on_hand, the result of a division, whose last digits depend on how it is written. Say how many "
+     "decimals the gold SQL rounds to, for example decimals = { on_hand = 2 }"),
     ("gold[0] stock params.p", {"gold.0.params": {"p": {}}}, "give exactly one of strata, values_of, values"),
     ("gold[0] stock params.p", {"gold.0.params": {"p": {"strata": ["bottom"]}}}, "unknown stratum 'bottom' (one of "),
     ("gold[0] stock params.p", {"gold.0.params": {"p": {"strata": ["top"], "hierarchy": "other"}}},
@@ -191,7 +240,8 @@ CASES = (
 # helper functions of config.py whose every refusal must have a case above
 WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_known_keys", "_named_tables", "_table_array", "_decimal",
          "_relative_file", "_census", "_claims_sources", "_challenge", "_pairs", "_data_rules", "entity", "hierarchy", "_member",
-         "_expect_cases", "_expect_rows", "_accepted_gaps")
+         "_expect_cases", "_expect_rows", "_accepted_gaps", "_filter_values", "_bound", "_filter_range", "_factor", "_zone",
+         "_measure", "check_measures", "_parts", "_gold_periods", "_gold_decimals")
 
 
 def toml(value) -> str:
