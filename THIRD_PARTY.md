@@ -163,9 +163,9 @@ Direct dependencies pinned in `skills/semantic-crosscheck/adapters/cube/package.
 
 The lockfile pins the complete transitive tree with each package's licence field. For this release the
 licence fields are mostly MIT, Apache-2.0, ISC and BSD-2-Clause or BSD-3-Clause, plus BlueOak-1.0.0,
-0BSD, Unlicense, Python-2.0, MIT OR CC0-1.0 and CC-BY-4.0 (the caniuse-lite data package). Three packages
-(codesandbox-import-utils, codesandbox-import-util-types and rechoir) record no licence field. The Cube
-packages (`@cubejs-backend/*`) are Apache-2.0.
+0BSD, Unlicense, Python-2.0, MIT OR CC0-1.0 and CC-BY-4.0 (the caniuse-lite data package). One package,
+rechoir, has no licence field in the lockfile; its own `package.json` says MIT in the older `licenses` form.
+The Cube packages (`@cubejs-backend/*`) are Apache-2.0.
 
 `npm ci --ignore-scripts` skips every install script. Four packages in the lockfile declare one:
 
@@ -179,12 +179,17 @@ packages (`@cubejs-backend/*`) are Apache-2.0.
 Several packages in the locked tree declare `engines.node >= 22`, which is why the adapter's
 `package.json` and `cube-install` require Node.js 22 or later.
 
-The v0.27.0 lockfile was refreshed within the declared ranges (`npm update` of the advised packages with
-`--package-lock-only --ignore-scripts`). `npm audit --package-lock-only` then reports five unique advisories
-instead of eleven: three for basic-ftp and one each for elliptic and graphql-scalars. Updating every package
-within its declared range leaves the same five, so clearing them needs a change this release does not make (a
-newer Cube pin or package overrides). The adapter listens on 127.0.0.1 only. The two packages the refresh
-added, is-in-ssh and powershell-utils, are MIT; the Cube packages stayed at 1.8.3 in that refresh.
+Two `overrides` in `package.json` replace versions that Cube 1.8.47 would bring in: `@cubejs-infra/post-installer`
+(a helper for install scripts, which `cube-install` never runs) uses `@cubejs-backend/shared` 1.8.47 like the rest
+of Cube, not 1.7.42 with tar 7.5, and `get-uri` uses basic-ftp 6.2.8, not 5.3.1. graphql-scalars is at 1.24.0,
+the last version in Cube's range without the advisory GHSA-x8rm-f576-gq67. The adapter listens on 127.0.0.1 only.
+
+### Known npm advisories
+
+On 2026-12-27 `npm audit --package-lock-only` reported these npm advisories: 1 for the Cube adapter and 6 for the
+shacl-engine adapter (33 before the update of v0.67.0). `tools/npm-advisories.json` lists each of them with the
+package, whether the adapter loads it and the reason why it may stay. CI runs `tools/check_npm_advisories.py`, which
+compares the list with npm's report and fails on a new advisory and on an entry that no longer applies.
 
 ### Cube native module
 
@@ -207,8 +212,10 @@ Direct dependencies pinned in `skills/semantic-crosscheck/adapters/shacl-engine/
 | @rdfjs/dataset | 2.0.2 | MIT |
 
 The lockfile pins the complete transitive tree (the Comunica SPARQL stack shacl-engine builds on) with
-each package's licence field; `npm ci --ignore-scripts` skips every install script. The adapter is a
-library, not a CLI: SXC ships its own `runner.mjs` and runs it with Node.js 22 or later.
+each package's licence field. One package, negotiate, has no licence field in the lockfile; its own
+`package.json` says FreeBSD in the older `licenses` form. `npm ci --ignore-scripts` skips every install
+script. The adapter is a library, not a CLI: SXC ships its own `runner.mjs` and runs it with Node.js 22 or
+later. Its known npm advisories are in the list described above.
 
 ## Runtimes
 

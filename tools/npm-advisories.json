@@ -1,0 +1,72 @@
+{
+ "schema": "semantic-crosscheck/npm-advisories/v1",
+ "adapters": {
+  "cube": [
+   {
+    "id": "GHSA-r9w7-75q6-r884",
+    "package": "cron-parser",
+    "installed": ["4.9.0"],
+    "severity": "moderate",
+    "loaded": true,
+    "reason": "Cube's schema compiler gives it the cron texts of refresh keys and one fixed text; the generated model has no refresh key. Cube 1.8.47 needs version 4, and the first fixed version has another interface.",
+    "reviewed": "2026-12-27"
+   }
+  ],
+  "shacl-engine": [
+   {
+    "id": "GHSA-42h4-gpjh-8xhf",
+    "package": "domutils",
+    "installed": ["3.2.2"],
+    "severity": "high",
+    "loaded": true,
+    "reason": "Comunica loads it for RDF inside HTML and XML pages. The runner parses two local Turtle files and nothing else, so no page reaches it; the fixed versions are ES modules only, which htmlparser2 10 cannot load on every Node.js 22.",
+    "reviewed": "2026-12-27"
+   },
+   {
+    "id": "GHSA-5pwf-qwq7-cwxj",
+    "package": "domutils",
+    "installed": ["3.2.2"],
+    "severity": "moderate",
+    "loaded": true,
+    "reason": "Same as GHSA-42h4-gpjh-8xhf: no HTML or XML page reaches the package.",
+    "reviewed": "2026-12-27"
+   },
+   {
+    "id": "GHSA-67qx-9g9r-35qr",
+    "package": "domutils",
+    "installed": ["3.2.2"],
+    "severity": "high",
+    "loaded": true,
+    "reason": "Same as GHSA-42h4-gpjh-8xhf: no HTML or XML page reaches the package.",
+    "reviewed": "2026-12-27"
+   },
+   {
+    "id": "GHSA-f3vc-4w2g-4762",
+    "package": "domutils",
+    "installed": ["3.2.2"],
+    "severity": "moderate",
+    "loaded": true,
+    "reason": "Same as GHSA-42h4-gpjh-8xhf: no HTML or XML page reaches the package.",
+    "reviewed": "2026-12-27"
+   },
+   {
+    "id": "GHSA-pvqx-4ghw-x6gp",
+    "package": "domutils",
+    "installed": ["3.2.2"],
+    "severity": "moderate",
+    "loaded": true,
+    "reason": "Same as GHSA-42h4-gpjh-8xhf: no HTML or XML page reaches the package.",
+    "reviewed": "2026-12-27"
+   },
+   {
+    "id": "GHSA-qx47-vpjg-465w",
+    "package": "domutils",
+    "installed": ["3.2.2"],
+    "severity": "moderate",
+    "loaded": true,
+    "reason": "Same as GHSA-42h4-gpjh-8xhf: no HTML or XML page reaches the package.",
+    "reviewed": "2026-12-27"
+   }
+  ]
+ }
+}

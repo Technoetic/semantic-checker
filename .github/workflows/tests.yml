@@ -409,6 +409,7 @@ jobs:
             tools/check_bom.py \
             tools/check_unicode.py \
             tools/check_doc_parity.py \
+            tools/check_npm_advisories.py \
             tools/build_antigravity_package.py \
             tools/build_release_zip.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py \
@@ -470,6 +471,9 @@ jobs:
           python -m pip_audit --no-deps --disable-pip --progress-spinner off
           -r requirements/core.txt -r requirements/reason.txt
           -r requirements/witness.txt -r requirements/sql-structure.txt
+      # Both npm adapters: a new advisory, or an entry that npm no longer reports, fails here.
+      - name: npm lock file advisories match the reviewed list
+        run: python tools/check_npm_advisories.py
       - name: CycloneDX SBOM generation check (Python requirements and Cube adapter)
         run: |
           python - <<'EOF'
