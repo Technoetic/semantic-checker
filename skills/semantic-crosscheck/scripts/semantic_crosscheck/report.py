@@ -5,15 +5,18 @@ green for the current data and model, and if not, what do I fix first?". A repor
 never ran, or ran before the data it checked was reloaded, would answer that question wrongly. So:
   - Required stages are build, cube and verify, plus reason when the configuration has an [ontology] or any
     [[shapes]] (every stage when there is no configuration to tell). Each gets a `stage:<name>` check: its status
-    recomputed from its checks (fail-closed, so a hand-edited result cannot look better), `not_run` with
-    reason=missing when it has no result, and at least `not_run` with reason=stale when it is older than a stage it
-    depends on. A stage whose own result is not_run (a narrowed run, a build with nothing to build) is no pass.
+    recomputed from its checks (a recorded status alone can only make it worse), `not_run` with reason=missing when
+    it has no result, and at least `not_run` with reason=stale when it is older than a stage it depends on. A stage
+    whose own result is not_run (a narrowed run, a build with nothing to build) is no pass.
   - Staleness follows DEPENDS: build after demo; reason and cube after build; verify after build and cube. A stage
     that started before a dependency finished its latest run is stale, so is every stage that depends on a stale
     one, and so is a stage whose run times cannot be read (freshness cannot be shown). A cube result whose `cube:meta`
     recorded another Cube version or SQL planner than cube_run pins is stale (cube_runtime_changed), and so is one
     whose `cube:meta` recorded neither (cube_runtime_missing): it cannot be shown to have been served by the pinned
     Cube and planner.
+  - A result also belongs to one database, one state of the source data and the generated tables and files it left or
+    used (origin.py). When a result records them and the variable with the DSN is set, report reads them again, in one
+    short read-only transaction, and a stage with another origin is stale.
   - doctor and demo are optional: a stage that did not run is not required, but a result that is present and failed
     still fails the report (a broken privilege model or a failed load is real). An optional stage without a
     decisive result (not_run, or stale) is listed as not proven and does not count.
@@ -30,9 +33,12 @@ contract/plan evidence. That diagnostic stays outside the default pipeline; its
 selected-file/content/generator binding and recomputed declarations are checked
 separately. Protected report output aliases fail before cleanup or publication.
 
-Without a revision query, everything comes from stage results and local fingerprints and the database is not
-contacted. With source.data_revision_sql_file configured, fresh read-only source/Cube probes bind the saved
-evidence to the current owner-maintained data revision. A missing, changed or unreadable binding cannot pass.
+With source.data_revision_sql_file configured, fresh read-only source/Cube probes also bind the saved evidence to the
+current owner-maintained data revision. A missing, changed or unreadable binding cannot pass.
+
+The result files are no evidence by themselves: whoever can write them can write a passing one. report protects from
+mistakes (a stage left out, an old result, changed data), not from a forged folder: run the stages yourself to rely on
+a verdict.
 """
 
 import json
@@ -40,7 +46,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import config, contract_evidence, contracts, cube_run, epistemic_audit, evidence as kinds, metric_evidence, provenance, runtime_provenance
+from . import (config, contract_evidence, contracts, cube_run, epistemic_audit, evidence as kinds, metric_evidence, origin, provenance,
+               runtime_provenance)
 from .result import EXIT_CONFIG, STATUSES, Result, StageError, inputs_fingerprint, load_result
 from .result_contract import ResultContractError, invalid_result, validate_result
 
@@ -53,6 +60,7 @@ ASSUMPTION_CODES = (
     "catalog_hygiene_warnings",
     "collation_version_mismatch",
     "data_rules_not_counted",
+    "database_not_contacted",
     "deployed_view_relations_unverified",
     "doctor_not_run",
     "facet_gaps_present",
@@ -60,6 +68,7 @@ ASSUMPTION_CODES = (
     "gold_generated_text",
     "gold_no_rows",
     "narrowed_mutation_operators",
+    "source_data_not_compared",
     "trusted_sql_present",
     "unattributed_mutant_kills",
     "unbound_data_revision",
@@ -84,6 +93,12 @@ STALE_WHY = {
     "cube_runtime_missing": "{stage} recorded no Cube version and SQL planner, so it cannot be shown to have been "
                             "served by the pinned ones",
     "contract_evidence_changed": "{stage} has no current binding to the configured contract, plan and generator",
+    "database_changed": "{stage} ran on another database than the one of {names}",
+    "database_unreachable": "the database of {names} cannot be reached, so {stage} cannot be shown to be current",
+    "generated_files_changed": "generated files are not those that {stage} left or used: {names}",
+    "generated_tables_changed": "generated tables or views are not those that {stage} left or used: {names}",
+    "data_changed": "the source data is not the data that {stage} read: {names}",
+    "data_unverified": "the source data of {stage} could not be compared: {cause}",
 }
 # which recorded inputs a stage depends on (result.inputs_fingerprint keys)
 INPUTS = {stage: ("config_sha256", "engine_sha256", "revision_query_sha256") for stage in ("build", "reason", "cube")}
@@ -189,12 +204,13 @@ def cube_runtime_staleness(r: dict, current: dict) -> str | None:
 
 def staleness(results: dict, current_inputs: dict | None = None, current_provenance: dict | None = None,
               current_runtime: dict | None = None, current_cube: dict | None = None, *,
-              require_doctor: bool = False) -> dict:
+              require_doctor: bool = False, origin_stale: dict | None = None) -> dict:
     """{stage: {"after": dependency, "why": key of STALE_WHY}} for every stale stage, decided in pipeline order so
     that a stage depending on a stale stage is stale too. With current_inputs (result.inputs_fingerprint of the
     current configuration), a stage that recorded different or no inputs is stale as well. current_cube is the Cube
     version and SQL planner the cube stage must have recorded (cube_run.runtime_facts of the pinned version when
-    None)."""
+    None). origin_stale names the stages whose database, source data or generated objects are not the current ones
+    (origin.staleness)."""
     if current_cube is None:
         current_cube = cube_run.runtime_facts(config.CUBE_VERSION)
     stale = {}
@@ -223,6 +239,9 @@ def staleness(results: dict, current_inputs: dict | None = None, current_provena
             if why:
                 stale[stage] = {'after': 'actual runtime', 'why': why}
                 continue
+        if origin_stale and stage in origin_stale:
+            stale[stage] = dict(origin_stale[stage])
+            continue
         started = _when(results[stage].get("started_at"))
         for dep in DEPENDS.get(stage, ()):
             if dep not in results:
@@ -242,7 +261,9 @@ def staleness(results: dict, current_inputs: dict | None = None, current_provena
 
 
 def stale_text(stage: str, info: dict) -> str:
-    return STALE_WHY[info["why"]].format(stage=stage, dep=info["after"])
+    names = info.get("names", [])
+    return STALE_WHY[info["why"]].format(stage=stage, dep=info["after"], names=origin.listed(names),
+                                         cause=origin.cause(info.get("reason", ""), names))
 
 
 def read_results(out: Path) -> dict:
@@ -298,6 +319,8 @@ def _add_stage_checks(res: Result, results: dict, statuses: dict, required: list
         detail = {**counts(r), "not_proven": len(_list(r, "not_proven")), "required": stage in required}
         if stage in stale:
             detail.update(reason="stale", after=stale[stage]["after"], why=stale[stage]["why"], last_status=statuses[stage])
+            if stale[stage].get("names"):
+                detail["changed"] = origin.listed(stale[stage]["names"])
         res.add(f"stage:{stage}", counted[stage], str(first_bad.get("config_ref", "")), **detail)
 
 
@@ -547,6 +570,7 @@ def active_assumptions(summary: dict, results: dict, cfg) -> list[str]:
         found.add("trusted_sql_present")
     if getattr(cfg, "data_rules", None) is not None:
         found.add("data_rules_not_counted")
+    found.update(origin.assumptions(summary.get("origin")))
     return sorted(found)
 
 
@@ -645,6 +669,8 @@ def render_md(summary: dict) -> str:
     lines += ["", f"Actual runtime binding: **{_md(runtime_binding)}**. Only normalized versions and artifact/setting hashes are retained."]
     if runtime_binding == 'unbound':
         lines += ["", runtime_provenance.UNBOUND_NOTE + '.']
+    if "origin" in summary:
+        lines += ["", origin.markdown(summary["origin"])]
 
     lines += ["", "## Next safe actions", ""]
     actions = [f"{stage}: {s['next_safe_action']}" for stage, s in summary["stages"].items() if s["next_safe_action"]]
@@ -694,7 +720,10 @@ def run(cfg, args, out: Path) -> Result:
     if current_runtime['binding'] != 'unbound':
         res.not_proven.append(runtime_provenance.BOUND_NOTE)
     cube_version = cfg.cube.version if cfg is not None else config.CUBE_VERSION
-    stale = staleness(results, inputs_fingerprint(cfg), current, current_runtime, cube_run.runtime_facts(cube_version), require_doctor=need_doctor)
+    found = origin.current(cfg, out, results)
+    stale = staleness(results, inputs_fingerprint(cfg), current, current_runtime, cube_run.runtime_facts(cube_version),
+                      require_doctor=need_doctor, origin_stale=origin.staleness(results, found))
+    res.not_proven.extend(origin.notes(results, found, stale))
     if evidence is not None:
         evidence.refresh()
         if evidence.result is not None:
@@ -716,7 +745,7 @@ def run(cfg, args, out: Path) -> Result:
                            else counted_status(statuses[stage], stage in required, stale.get(stage)))
                    for stage, r in results.items()}
         _add_stage_checks(res, results, statuses, required, stale, counted)
-        res.next_safe_action = _next_action(results, counted, required, stale)
+        res.next_safe_action = origin.next_action(stale, _next_action(results, counted, required, stale))
         summary = {
             "status": res.status,
             "generated_at": time.strftime(_TIME),
@@ -733,6 +762,8 @@ def run(cfg, args, out: Path) -> Result:
             "runtime_evidence": current_runtime,
             "next_safe_action": res.next_safe_action,
         }
+        if found["contact"] != "not_recorded":
+            summary["origin"] = origin.summary(results, found)
         # Console evidence is a dynamic attribute. Result serialises only its dataclass fields.
         res._evidence_lines = []
         if "verify" in results:

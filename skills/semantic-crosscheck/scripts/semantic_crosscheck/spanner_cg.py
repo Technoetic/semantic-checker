@@ -340,7 +340,7 @@ def config_entries(cfg) -> dict:
     for f in ("version", "port", "dsn_env", "startup_timeout_s", "query_timeout_s"):
         put(f"cube.{f}", getattr(cfg.cube, f))
     for f in ("dsn_env", "owner_dsn_env", "schemas", "output_schema", "statement_timeout_ms",
-              "data_revision_sql_file", "runtime_evidence"):
+              "data_revision_sql_file", "runtime_evidence", "data_fingerprint"):
         put(f"source.{f}", getattr(cfg.source, f))
     return out
 

@@ -38,7 +38,7 @@ from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from semantic_crosscheck import VERSION, config, mutation_coverage, provenance  # noqa: E402
+from semantic_crosscheck import VERSION, config, mutation_coverage, origin, provenance  # noqa: E402
 from semantic_crosscheck.result import (  # noqa: E402
     EXIT_CONFIG, EXIT_FAIL, Result, StageError, _protected_resolved_set,
     _real_existing_dir, argv_option, discard, discard_own_report,
@@ -1233,6 +1233,7 @@ def main(argv=None) -> int:
                 cfg, universe_info = config.with_universe(cfg, universe_id)
                 inputs["universe"] = universe_info
         revision_start = provenance.begin(None if diagnostic_mode else cfg, result_name)
+        origin_start = origin.begin(None if diagnostic_mode else cfg, result_name, out)
         mod = importlib.import_module(f"semantic_crosscheck.{STAGES[stage]}")
         if stage == "grain":
             args._diagnostic_configuration_sha = diagnostic_cfg_sha
@@ -1260,6 +1261,7 @@ def main(argv=None) -> int:
             key = stage.replace("-", "_")
             res.inputs = {key: res.inputs[key]}
         res = provenance.finish(None if diagnostic_mode else cfg, res, revision_start)
+        res = origin.finish(None if diagnostic_mode else cfg, res, origin_start, out)
     except StageError as e:
         if stage == "report":
             if out is None:
