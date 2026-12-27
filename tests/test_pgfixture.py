@@ -1,11 +1,13 @@
-"""The helpers of tests/pgfixture.py: time limits for a busy machine, symbolic links that this account may not create.
-
-No database: PgFixture itself is exercised by every test that uses it.
+"""The helpers of tests/pgfixture.py: time limits for a busy machine, symbolic links that this account may not create,
+and names of databases and roles that belong to one test run.
 """
 
 import ast
 import os
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,6 +15,18 @@ from unittest import mock
 import pgfixture
 
 TESTS = Path(__file__).resolve().parent
+OTHER_RUN = """
+import sys
+import pgfixture
+fx = pgfixture.PgFixture("sxc_t_shared").setup()
+print(fx.name, fx.owner, fx.check, flush=True)
+sys.stdin.readline()
+check = fx.check_conn()
+print(check.run("SELECT count(*) > 0 FROM sxc_demo.part")[0][0], flush=True)
+check.close()
+if sys.argv[1] == "teardown":
+    fx.teardown()
+"""
 
 
 class TimeLimitTest(unittest.TestCase):
@@ -77,6 +91,74 @@ class SymlinkTest(unittest.TestCase):
                         and id(node) not in guarded):
                     unguarded.append(f"{path.name}:{node.lineno}")
         self.assertEqual(unguarded, [], "use pgfixture.symlink(target, link)")
+
+
+class RunNameTest(unittest.TestCase):
+    def test_a_name_gets_the_token_of_the_run_once(self):
+        with mock.patch.object(pgfixture, "_names", set()) as names:
+            name = pgfixture.run_name("sxc_t_names")
+            self.assertRegex(name, r"^sxc_t_names_r[0-9a-f]{6}$")
+            self.assertEqual(pgfixture.run_name(name), name)
+            fx = pgfixture.PgFixture("sxc_t_names")
+            self.assertEqual((fx.name, fx.owner, fx.check), (name, "xc_owner" + pgfixture.RUN, "xc_check" + pgfixture.RUN))
+            self.assertEqual(names, {fx.name, fx.owner, fx.check}, "what the end of the run has to drop")
+
+    def test_a_name_that_postgresql_would_change_is_refused(self):
+        """PostgreSQL cuts a name after 63 bytes, and with it the token; capitals and signs need quotes."""
+        with mock.patch.object(pgfixture, "_names", set()):
+            self.assertEqual(len(pgfixture.run_name("s" * 55)), 63)
+            for base in ("s" * 56, "Sxc_t", "sxc t", "sxc-t", 'sxc"t', "1sxc"):
+                with self.subTest(base), self.assertRaisesRegex(ValueError, "use lower-case letters, digits and _, at most 55"):
+                    pgfixture.run_name(base)
+
+
+@unittest.skipUnless(pgfixture.available(), "SXC_TEST_ADMIN_DSN is not set")
+class RunNamePgTest(unittest.TestCase):
+    def existing(self, names) -> set:
+        admin = pgfixture._admin()
+        try:
+            return {row[0] for row in admin.run("SELECT datname FROM pg_database WHERE datname = ANY(:n) UNION ALL "
+                                                "SELECT rolname FROM pg_roles WHERE rolname = ANY(:n)", n=sorted(names))}
+        finally:
+            admin.close()
+
+    def test_two_runs_use_one_server_and_leave_nothing_on_it(self):
+        """Both have a fixture of the same name; one ends in the middle of the other, the other without its teardown."""
+        runs = [subprocess.Popen([sys.executable, "-c", OTHER_RUN, end], cwd=TESTS, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+                for end in ("teardown", "exit")]
+        guard = threading.Timer(pgfixture.limit(300), lambda: [run.kill() for run in runs])
+        guard.start()
+        try:
+            names = {name for run in runs for name in run.stdout.readline().split()}
+            self.assertEqual(len(names), 6, names)
+            self.assertEqual(self.existing(names), names)
+            for run in runs:
+                self.assertEqual((run.communicate("\n")[0], run.returncode), ("True\n", 0))
+        finally:
+            guard.cancel()
+            for run in runs:
+                run.kill()
+                run.communicate()
+        self.assertEqual(self.existing(names), set())
+
+    def test_a_role_stays_until_the_last_fixture_that_needs_it(self):
+        self.enterContext(mock.patch.dict(os.environ))
+        first, second = (pgfixture.PgFixture(f"sxc_t_names_{n}", owner="sxc_t_names_owner", check="sxc_t_names_check")
+                         for n in "ab")
+        for fx in (first, second):
+            self.addCleanup(fx.teardown)
+            fx.setup()
+        names = {first.name, second.name, first.owner, first.check}
+        first.teardown()
+        self.assertEqual(self.existing(names), {second.name, second.owner, second.check})
+        check = second.check_conn()
+        try:
+            self.assertTrue(check.run("SELECT count(*) > 0 FROM sxc_demo.part")[0][0])
+        finally:
+            check.close()
+        second.teardown()
+        self.assertEqual(self.existing(names), set())
 
 
 if __name__ == "__main__":

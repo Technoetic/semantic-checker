@@ -88,8 +88,8 @@ python -m unittest discover -s tests -p "test_provenance_fixtures.py" -v
 The real PostgreSQL companion follows the project's `tests/pgfixture.py`
 convention. Set `SXC_TEST_ADMIN_DSN` only for a dedicated throw-away PostgreSQL 17
 test server; set `SXC_TEST_ROLE_PASSWORD` if its authentication requires it. The
-fixture creates and drops a process-specific database and uses the standard test
-roles. Each query contains its synthetic inputs in VALUES CTEs and runs read-only:
+fixture creates and drops a database and two roles of its own test run. Each query
+contains its synthetic inputs in VALUES CTEs and runs read-only:
 
 ```text
 python -m unittest discover -s tests -p "test_provenance_fixtures*.py" -v

@@ -63,14 +63,14 @@ class RuntimePostgresTests(unittest.TestCase):
     def test_actual_role_semantic_setting_changes_fingerprint(self):
         admin = pgfixture._admin(self.fx.name)
         try:
-            admin.run('ALTER ROLE "sxc_runtime_check" IN DATABASE "' + self.fx.name + '" SET timezone TO \'UTC\'')
+            admin.run(f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}" SET timezone TO \'UTC\'')
             baseline = runtime._postgres('SXC_PG_DSN', pgfixture.limit(30000))
-            admin.run('ALTER ROLE "sxc_runtime_check" IN DATABASE "' + self.fx.name + '" SET timezone TO \'Asia/Seoul\'')
+            admin.run(f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}" SET timezone TO \'Asia/Seoul\'')
             changed = runtime._postgres('SXC_PG_DSN', pgfixture.limit(30000))
             self.assertNotEqual(baseline['settings_sha256'], changed['settings_sha256'])
             self.assertEqual(baseline['server_version_num'], changed['server_version_num'])
         finally:
-            admin.run('ALTER ROLE "sxc_runtime_check" IN DATABASE "' + self.fx.name + '" RESET timezone')
+            admin.run(f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}" RESET timezone')
             admin.close()
 
     def test_actual_postgres_probe_transaction_is_readonly(self):

@@ -234,11 +234,11 @@ class CubeVerifyTest(unittest.TestCase):
         real = mutate.run_mutants
 
         def refusing(*args, **kwargs):
-            admin_run(f'ALTER DATABASE "{self.NAME}" CONNECTION LIMIT 1')
+            admin_run(f'ALTER DATABASE "{self.fx.name}" CONNECTION LIMIT 1')
             try:
                 return real(*args, **kwargs)
             finally:
-                admin_run(f'ALTER DATABASE "{self.NAME}" CONNECTION LIMIT -1')
+                admin_run(f'ALTER DATABASE "{self.fx.name}" CONNECTION LIMIT -1')
 
         with mock.patch.object(mutate, "run_mutants", refusing):
             res = self.verify(cfg, self.out("refused"), ["v4"])

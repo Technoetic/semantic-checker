@@ -159,7 +159,7 @@ if os.environ.get('SXC_TEST_FULLSTACK') == '1':
             start = runtime.begin(self.cfg, 'verify')
             admin = pgfixture._admin()
             try:
-                admin.run('ALTER ROLE "xc_runtime_check" IN DATABASE "sxc_runtime_fullstack" '
+                admin.run(f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}" '
                           f"SET TimeZone TO '{zone}'")
                 finished = Result('verify')
                 finished.add('previous_comparison', 'pass')
@@ -173,7 +173,7 @@ if os.environ.get('SXC_TEST_FULLSTACK') == '1':
                 self.assertTrue(any(item['why'] == 'runtime_evidence_changed' for item in summary['stale']))
             finally:
                 try:
-                    admin.run('ALTER ROLE "xc_runtime_check" IN DATABASE "sxc_runtime_fullstack" RESET TimeZone')
+                    admin.run(f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}" RESET TimeZone')
                 finally:
                     admin.close()
             self.run_cli('report')

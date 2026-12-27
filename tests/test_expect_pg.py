@@ -47,7 +47,7 @@ def statements(path: Path) -> list[str]:
 class ExpectPgTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.database = f"sxc_t_expect_{os.getpid()}"
+        cls.database = pgfixture.run_name("sxc_t_expect")
         admin = pgfixture._admin()
         try:
             admin.run(f'DROP DATABASE IF EXISTS "{cls.database}" WITH (FORCE)')

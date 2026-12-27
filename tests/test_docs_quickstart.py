@@ -41,8 +41,8 @@ README = ROOT / "README.md"
 WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
 SCRIPT = "skills/semantic-crosscheck/scripts/sxc.py"
 ORDER = ["demo", "doctor", "build", "reason", "cube", "verify", "report"]
-DATABASE = "sxc_f_docs_quick"
-LOADER, CHECK = "sxc_f_docs_q_loader", "sxc_f_docs_q_check"
+DATABASE = pgfixture.run_name("sxc_f_docs_quick")
+LOADER, CHECK = pgfixture.run_name("sxc_f_docs_q_loader"), pgfixture.run_name("sxc_f_docs_q_check")
 
 
 def read(path: Path) -> str:

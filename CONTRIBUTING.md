@@ -12,9 +12,11 @@ that it still catches what it should.
   `pglast`, or `requirements/reason.txt` for `owlready2`, `pySHACL` and `rdflib`) skip when those packages are
   missing unless `SXC_TEST_FULLSTACK=1` is set. The CI unit job installs `core.txt`, `witness.txt` and
   `sql-structure.txt`.
-- Integration tests need a throw-away PostgreSQL 17 server and a superuser DSN in `SXC_TEST_ADMIN_DSN`
-  (they create and drop databases and the roles `xc_owner` and `xc_check`). OWL tests need Java 11 or later
-  (`SXC_JAVA` or `java` on `PATH`); Cube tests need an adapter installed with `sxc.py cube-install`
+- Integration tests need a throw-away PostgreSQL 17 server and a superuser DSN in `SXC_TEST_ADMIN_DSN`.
+  They create and drop databases and roles whose names end in a token of the test run, so two runs can use one
+  server at the same time. A run that is killed leaves names that end in `_r` and six hexadecimal digits.
+  OWL tests need Java 11 or later (`SXC_JAVA` or `java` on `PATH`); Cube tests need an adapter installed with
+  `sxc.py cube-install`
   (`SXC_CUBE_HOME` when it is not in the default location). The actual Jena SHACL tests need an Apache Jena
   distribution in `SXC_JENA_HOME` and a Java 21 runtime in `SXC_JAVA`; the pinned W3C suite test also needs
   `SXC_W3C_SHACL_SUITE` (see `docs/shacl-corpus.md`). The full integration suite also needs
@@ -34,8 +36,9 @@ that it still catches what it should.
 - Keep `docs/design.md`, `README.md`, `SKILL.md`, `commands/` and `references/` in step with the code;
   `tests/test_packaging.py` and the docs tests check part of that.
 - Use synthetic data only (the demo vocabulary: part, bom_line, sales_order, stock).
-- Two helpers of `tests/pgfixture.py` keep tests independent of the machine: take a time limit from
-  `pgfixture.limit(seconds)` and create a symbolic link with `pgfixture.symlink(target, link)`.
+- Helpers of `tests/pgfixture.py` keep tests independent of the machine and of other runs: take a time limit from
+  `pgfixture.limit(seconds)`, create a symbolic link with `pgfixture.symlink(target, link)`, and take the names of
+  databases and roles from the fixture (`fx.name`, `fx.owner`, `fx.check`) or from `pgfixture.run_name(name)`.
 
 ## Dependency updates
 

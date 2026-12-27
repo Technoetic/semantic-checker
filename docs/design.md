@@ -1563,6 +1563,8 @@ or the checks it exercises without being reported). See `commands/xc-demo.md` fo
 - Unit tests need no database. Integration tests are skipped unless `SXC_TEST_ADMIN_DSN` names a superuser
   connection; `tests/pgfixture.py` creates a throw-away database, the loader/check roles, the schemas and loads
   the demo, and `tests/test_docs_setup_roles.py` runs `docs/setup-roles.sql` through a minimal psql interpreter.
+  Database and role names end in a token of the test run and are dropped when it ends, so two runs can use one
+  server. `SXC_TEST_TIME_SCALE` (1 to 10, default 1) multiplies the time limits of the tests.
   Cube tests are also skipped unless an adapter installed from this checkout is present
   (`cube_run.installed(cube_home())`), OWL tests unless Java is available (`SXC_JAVA` or `java` on `PATH`).
 - `tests/test_packaging.py` and `tests/test_docs_*.py` keep the documents, manifests and CI workflow in line with

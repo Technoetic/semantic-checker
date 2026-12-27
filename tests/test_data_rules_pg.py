@@ -53,9 +53,8 @@ from semantic_crosscheck import stage_data_rules as sdr
 ROOT = pgfixture.ROOT
 EXAMPLE = ROOT / "examples" / "data-rules"
 FIXTURE = EXAMPLE / "fixture.sql"
-DATABASE = "sxc_t_rules"
-ASCII_DATABASE = "sxc_t_rules_ascii"
-OWNER, CHECK, READER = "xc_owner", "xc_check", "xc_rules_reader"
+DATABASE, ASCII_DATABASE = pgfixture.run_name("sxc_t_rules"), pgfixture.run_name("sxc_t_rules_ascii")
+OWNER, CHECK, READER = (pgfixture.run_name(role) for role in ("xc_owner", "xc_check", "xc_rules_reader"))
 CHECK_ENV, READER_ENV, ASCII_ENV = "SXC_PG_DSN", "SXC_T_RULES_READER_DSN", "SXC_T_RULES_ASCII_DSN"
 VARIANT_MARK = "-- variant:"
 U_ACUTE = chr(0xDA)                # U with acute accent: the fixture's non-ASCII key starts with it

@@ -273,7 +273,7 @@ class MutationFixturePostgresTest(unittest.TestCase):
         try:
             with db.write_tx(owner):
                 owner.run('CREATE SEQUENCE sxc_demo.mutation_readonly_probe')
-                owner.run('GRANT USAGE ON SEQUENCE sxc_demo.mutation_readonly_probe TO xc_check')
+                owner.run(f'GRANT USAGE ON SEQUENCE sxc_demo.mutation_readonly_probe TO "{self.fx.check}"')
             args = self.args(gold=False)
             Path(args.candidate_sql).write_text("SELECT nextval('sxc_demo.mutation_readonly_probe') AS value", encoding='utf-8')
             result = ce.run(None, args, self.out)

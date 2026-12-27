@@ -23,7 +23,7 @@ class CounterexamplePostgresTest(unittest.TestCase):
         try:
             with db.write_tx(owner):
                 owner.run('CREATE SEQUENCE sxc_demo.ce_readonly_probe')
-                owner.run('GRANT USAGE ON SEQUENCE sxc_demo.ce_readonly_probe TO xc_check')
+                owner.run(f'GRANT USAGE ON SEQUENCE sxc_demo.ce_readonly_probe TO "{cls.fx.check}"')
         finally:
             owner.close()
 
