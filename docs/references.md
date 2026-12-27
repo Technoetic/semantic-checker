@@ -7,8 +7,10 @@ v0.50.0에서 새로 참고한 다섯 건이다. 각 항목은 어떤 모듈·�
 
 ## ROBOT
 
-- Matentzoglu, N., et al. "ROBOT: A Tool for Automating Ontology
-  Workflows." *BMC Bioinformatics* 20, 2019.
+- Jackson, R. C., Balhoff, J. P., Douglass, E., Harris, N. L.,
+  Mungall, C. J., Overton, J. A. "ROBOT: A Tool for Automating Ontology
+  Workflows." *BMC Bioinformatics* 20, 407, 2019.
+  https://doi.org/10.1186/s12859-019-3002-3 ·
   https://github.com/ontodev/robot · BSD 3-Clause.
 - 차용: `robot.py` 어댑터와 `robot` 단계가 `robot diff`(plain
   형식), `robot validate-profile`, `robot verify`를 외부 오라클로
@@ -20,8 +22,9 @@ v0.50.0에서 새로 참고한 다섯 건이다. 각 항목은 어떤 모듈·�
 
 ## Astrea
 
-- Casanova, A., et al. "Astrea: Automatic Generation of SHACL Shapes
-  from Ontologies." ESWC 2020.
+- Cimmino, A., Fernández-Izquierdo, A., García-Castro, R. "Astrea:
+  Automatic Generation of SHACL Shapes from Ontologies." ESWC 2020,
+  497–513. https://doi.org/10.1007/978-3-030-49461-2_29 ·
   https://github.com/oeg-upm/Astrea · Apache-2.0.
 - 차용: `astrea.py`가 온톨로지 제약에서 SHACL shape을 유도하는
   매핑 아이디어만 참고해 자체 코드로 다시 구현했다
@@ -286,7 +289,7 @@ v0.50.0에서 새로 참고한 다섯 건이다. 각 항목은 어떤 모듈·�
 - **W3C SHACL 1.2 2026-12 Working Drafts 및 eyeleng (MIT)** — [SHACL 1.2 Profiling WD 2026-12-15](https://www.w3.org/TR/shacl12-profiling/), [SPARQL 1.2 RL WD 2026-12-14](https://www.w3.org/TR/sparql12-rl/), [eyereasoner/eyeleng](https://github.com/eyereasoner/eyeleng). `shacl12_corpus.py`에 2026-12 초안 메타데이터·사례(`WD_2026_12_SPECS`, `DRAFT_2026_12_CASES`), 오프라인 층화 부정 검사(`check_srl_stratification`), 선택 외부 실행기 훅(`shacl-corpus --shacl12 --include-eyeleng`, `SXC_EYELENG`, 미설치 시 `not_run`)을 추가했다(기존 4개 초안 사례와 고정 스위트 해시는 불변).
 - **SHACL Validation in the Presence of Ontologies (Oudshoorn, Ortiz & Šimkus, *Artificial Intelligence* Vol. 352, 2026-01, arXiv:2507.12286)** — [https://arxiv.org/abs/2507.12286](https://arxiv.org/abs/2507.12286). `shacl_preflight.analyze_ontology_shacl_hazards`로 OWL 개방세계(OWA) 공리와 SHACL 폐쇄세계(CWA) 검증 결합 시 발생하는 부정/정의클래스 타깃 드리프트/폐포 의존 위험을 오프라인 진단한다.
 - **Why(-Not)-Provenance for Datalog with Negation (KR 2026, doi:10.24963/kr.2026/19) 및 Linear Datalog to SQL (arXiv:2609.06301)** — `provenance_fixtures.why_not_missing_row`로 층화 부정·SQL 3VL(`null_predicate_unknown`)·필터·조인에 따른 누락 행 원인 증인을 값 유출 없이 산출한다.
-- **DDLCheck (Song et al., PVLDB 18(8):2281, 2025)** — `ddl_equivalence.py` (`self-audit --ddl-equivalence FILE`, `self_audit:ddl_equivalence`)로 `CREATE` + `ALTER TABLE` 진화 시퀀스와 신규 `CREATE TABLE`의 논리/물리(`dropped_column_attnum_drift`) 스키마 등가성을 오프라인 비교한다.
+- **DDLCheck (Song et al., "Detecting Schema-Related Logic Bugs in Relational DBMSs via Equivalent Database Construction", PVLDB 18(7):2281–2294, 2025, doi:10.14778/3734839.3734861)** — [https://doi.org/10.14778/3734839.3734861](https://doi.org/10.14778/3734839.3734861). `ddl_equivalence.py` (`self-audit --ddl-equivalence FILE`, `self_audit:ddl_equivalence`)로 `CREATE` + `ALTER TABLE` 진화 시퀀스와 신규 `CREATE TABLE`의 논리/물리(`dropped_column_attnum_drift`) 스키마 등가성을 오프라인 비교한다.
 - **BioQ 미흡수 오프라인 인식론 계약** ([BioQ OpenAPI](https://bioq.bio/docs)) — 기존 반영분 외에 `POST /semantic_search`(비혼합 2단계 엔진 병합·`primary_no_hit` 레짐 전환·부분 실패 거부 → `two_stage_engine_merge_audit`), `GET /biome`(계층 롤업 vs 정확 노드 분리·DAG 뺄셈 금지 → `hierarchy_rollup_audit`), `GET /immune_cell`(분리 반분 내부 재현 + 비독립 공시 → `split_half_replication_audit`), `/topology`·`/gwas_ancestry`·`/tox/predict`·`/domain`·`/hmmscan`(3VL `true|false|unknown`, `'NR'` 센티널, `in_domain`, `lower_bound`, `ga` vs `evalue` → `applicability_3vl_audit`)을 `disagreement.py`에 흡수했다.
 - **AstroQ 미흡수 오프라인 인식론 계약** ([AstroQ Docs](https://astroq.ai3discovery.com/docs)) — 기존 반영분 외에 `GET /api/v1/isochrone` `solar_check`(기준 객체 순방향-역방향 계통 오차 공시 → `reference_calibration_audit`), `GET /api/v1/catalog` + `/smallbodies/viz` + `/new`(원자적 빌드 플립 증명 `flip_basis`·매니페스트·`redistribution_status`·`behind_upstream`·`upcoming_deprecations` → `build_flip_manifest_audit`), `GET /api/v1/microlensing/lightcurve` 403 잠금(7번째 계층 상태 `policy_locked` → `EXTENDED_LAYER_STATUSES`·`layer_employment_extended`, 기존 6상태 `LAYER_STATUSES` 불변)을 흡수했다.
 - **Cube 1.8.41 고정**: 변동 없음.
