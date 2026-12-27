@@ -528,7 +528,9 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     s = sub.add_parser("error-report", parents=[common], allow_abbrev=False,
                        help="offline FlashProve numeric error report: L-inf worst-case error vs self-drift baseline")
     s.add_argument("--spec", required=True, metavar="FILE",
-                   help="strict version 1 JSON with expected/actual pairs and an optional self_drift series")
+                   help="JSON file: version 1, pairs (each with a unique text key and the numbers expected and actual) "
+                        "and an optional self_drift list; examples/error-report/errors.json in the plugin folder is a "
+                        "complete file")
 
     s = sub.add_parser("guardrail", parents=[common], allow_abbrev=False,
                        help="FlashProve safeguard guardrail receipts: pre-commit rules or bind executed checks")

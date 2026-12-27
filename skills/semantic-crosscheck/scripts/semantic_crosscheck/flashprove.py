@@ -10,6 +10,10 @@ Three pure-stdlib, offline contracts:
                         explicitly labelled and never alone. Verdict:
                         ``within_self_drift`` | ``exceeds_self_drift`` |
                         ``undetermined_no_baseline`` | ``invalid_input``.
+                        The numbers are compared exactly as they stand in the
+                        file; only the reported figures are rounded. A refused
+                        input names its place and the rule it breaks, never a
+                        value.
   tolerance basis       Threshold/approximation passes carry
                         ``tolerance_basis`` (exact | bounded_error | threshold),
                         ``tolerance_kind``, ``tolerance_value`` and
@@ -43,6 +47,8 @@ import hashlib
 import json
 import math
 import re
+import sys
+from decimal import Decimal
 from pathlib import Path
 
 from .evidence import _cut
@@ -64,6 +70,15 @@ CLOSE_VARIANT_TEMPLATE = ("approximate pass: a close variant within tolerance ca
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SCOPE_NAME = re.compile(r"[A-Za-z0-9_]{1,63}")
 FILE_LIMIT = 4 * 1024 * 1024
+ERROR_INPUT_FIELDS = ("version", "pairs", "key", "expected", "actual", "self_drift", "values")
+
+
+class InputProblem(ValueError):
+    """What is wrong with a JSON input: its place and the rule it breaks, never a value of the file."""
+
+    def __init__(self, place: str, rule: str):
+        super().__init__(f"{place}: {rule}")
+        self.place, self.rule = place, rule
 
 
 def _canonical(value) -> bytes:
@@ -74,22 +89,38 @@ def _sha(value) -> str:
     return hashlib.sha256(_canonical(value)).hexdigest()
 
 
-def _strict_json(raw: bytes, label: str):
+def _load_json(raw: bytes):
+    """JSON without a name given twice and without NaN or Infinity. Raises InputProblem."""
     def hook(pairs):
         out = {}
         for k, v in pairs:
             if k in out:
-                raise ValueError("duplicate key")
+                raise InputProblem(k if k in ERROR_INPUT_FIELDS else "a field", "is given twice in one object")
             out[k] = v
         return out
 
-    def reject(text):
-        raise ValueError("non-finite number")
+    def reject(_text):
+        raise InputProblem("a number", "is NaN or Infinity; only finite numbers can be compared")
 
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise InputProblem("the file", "starts with a byte order mark; save it as UTF-8 without one")
     try:
         return json.loads(raw.decode("utf-8"), object_pairs_hook=hook, parse_constant=reject)
-    except (UnicodeDecodeError, ValueError):
-        raise StageError(f"{label}: malformed or duplicate-key JSON", EXIT_CONFIG)
+    except InputProblem:
+        raise
+    except UnicodeDecodeError:
+        raise InputProblem("the file", "is not UTF-8 text") from None
+    except json.JSONDecodeError as e:
+        raise InputProblem(f"line {e.lineno}, column {e.colno}", "is not valid JSON") from None
+    except (ValueError, RecursionError):
+        raise InputProblem("the file", "is nested too deeply or holds a number that is too long") from None
+
+
+def _strict_json(raw: bytes, label: str):
+    try:
+        return _load_json(raw)
+    except InputProblem:
+        raise StageError(f"{label}: malformed or duplicate-key JSON", EXIT_CONFIG) from None
 
 
 def _read_bounded(path: Path, label: str) -> bytes:
@@ -109,68 +140,95 @@ def _read_bounded(path: Path, label: str) -> bytes:
 
 
 def _is_number(v) -> bool:
-    return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:   # an integer beyond the range of a double
+        return False
 
 
-def _quantile(sorted_values: list[float], p: float) -> float:
-    n = len(sorted_values)
-    if n == 0:
-        return 0.0
-    rank = max(1, math.ceil(p * n))
-    return sorted_values[min(rank, n) - 1]
+def _exact(v) -> Decimal:
+    """The number as the file writes it: 0.9 - 0.7 is 0.2, not 0.20000000000000007."""
+    return Decimal(v) if isinstance(v, int) else Decimal(repr(v))
 
 
-def _stats(values: list[float]) -> dict:
-    ordered = sorted(values)
-    n = len(ordered)
+def _quantile(ordered: list[Decimal], p: float) -> Decimal:
+    return ordered[min(max(1, math.ceil(p * len(ordered))), len(ordered)) - 1]
+
+
+def _figure(value: Decimal) -> float:
+    """A reported number: six decimals, below 1 six significant digits, so that a small error is not shown as 0."""
+    x = float(min(value, Decimal(repr(sys.float_info.max))))
+    return round(x, 6) if x >= 1 else float(f"{x:.6g}")
+
+
+def _stats(ordered: list[Decimal]) -> dict:
     return {
-        "count": n,
-        "max_abs_error": round(max(ordered), 6) if n else 0.0,
-        "mean_abs_error": round(sum(ordered) / n, 6) if n else 0.0,
-        "p50": round(_quantile(ordered, 0.50), 6),
-        "p95": round(_quantile(ordered, 0.95), 6),
-        "p99": round(_quantile(ordered, 0.99), 6),
-        "p99_5": round(_quantile(ordered, 0.995), 6),
+        "count": len(ordered),
+        "max_abs_error": _figure(ordered[-1]),
+        "mean_abs_error": _figure(sum(ordered) / len(ordered)),
+        "p50": _figure(_quantile(ordered, 0.50)),
+        "p95": _figure(_quantile(ordered, 0.95)),
+        "p99": _figure(_quantile(ordered, 0.99)),
+        "p99_5": _figure(_quantile(ordered, 0.995)),
         "mean_label": "mean alone can hide the tail; read with max_abs_error and p99_5",
     }
 
 
-def numeric_error_report(doc) -> dict:
-    """Validate a version-1 error input and build the L-inf vs self-drift report. Raises ValueError."""
-    if not isinstance(doc, dict) or doc.get("version") != 1:
-        raise ValueError("unsupported input")
-    pairs = doc.get("pairs")
+def _pair_errors(pairs) -> list[Decimal]:
+    """The sorted absolute differences of the pairs; InputProblem names the first pair that breaks a rule."""
     if not isinstance(pairs, list) or not pairs:
-        raise ValueError("pairs must be a non-empty list")
+        raise InputProblem("pairs", "must be a list with at least one pair")
     seen = set()
     errors = []
-    for item in pairs:
+    for i, item in enumerate(pairs):
         if not isinstance(item, dict):
-            raise ValueError("pair must be an object")
+            raise InputProblem(f"pairs[{i}]", "must be an object with key, expected and actual")
         key = item.get("key")
-        if not isinstance(key, str) or not key or key in seen:
-            raise ValueError("pair key must be a unique non-empty string")
+        if not isinstance(key, str) or not key:
+            raise InputProblem(f"pairs[{i}].key", "is missing or not a text; every pair needs a key of its own")
+        if key in seen:
+            raise InputProblem(f"pairs[{i}].key", "is the key of an earlier pair; every pair needs a key of its own")
         seen.add(key)
-        expected, actual = item.get("expected"), item.get("actual")
-        if not _is_number(expected) or not _is_number(actual):
-            raise ValueError("expected and actual must be finite numbers")
-        errors.append(abs(float(actual) - float(expected)))
-    worst = _stats(errors)
-    drift_raw = doc.get("self_drift")
-    drift = None
-    if drift_raw is not None:
-        if isinstance(drift_raw, dict):
-            drift_raw = drift_raw.get("values")
-        if not isinstance(drift_raw, list) or not drift_raw or not all(_is_number(v) and v >= 0 for v in drift_raw):
-            raise ValueError("self_drift must be a non-empty list of non-negative finite differences")
-        drift = _stats([float(v) for v in drift_raw])
+        for name in ("expected", "actual"):
+            if not _is_number(item.get(name)):
+                raise InputProblem(f"pairs[{i}].{name}", "is missing or not a finite number")
+        errors.append(abs(_exact(item["actual"]) - _exact(item["expected"])))
+    return sorted(errors)
+
+
+def _drift_errors(drift) -> list[Decimal] | None:
+    """The sorted differences of the baseline, or None without one."""
+    if drift is None:
+        return None
+    place = "self_drift"
+    if isinstance(drift, dict):
+        place, drift = "self_drift.values", drift.get("values")
+    if not isinstance(drift, list) or not drift:
+        raise InputProblem(place, "must be a list with at least one number; leave it out when there is no baseline")
+    for i, v in enumerate(drift):
+        if not _is_number(v) or v < 0:
+            raise InputProblem(f"{place}[{i}]", "must be a finite number of 0 or more")
+    return sorted(_exact(v) for v in drift)
+
+
+def numeric_error_report(doc) -> dict:
+    """Validate a version-1 error input and build the L-inf vs self-drift report. Raises InputProblem, a ValueError."""
+    if not isinstance(doc, dict):
+        raise InputProblem("the file", "must be one JSON object with version and pairs")
+    if isinstance(doc.get("version"), bool) or doc.get("version") != 1:
+        raise InputProblem("version", "must be 1")
+    errors = _pair_errors(doc.get("pairs"))
+    drift = _drift_errors(doc.get("self_drift"))
     if drift is None:
         verdict = "undetermined_no_baseline"
-    elif worst["p99_5"] > drift["p99_5"]:
+    elif _quantile(errors, 0.995) > _quantile(drift, 0.995):
         verdict = "exceeds_self_drift"
     else:
         verdict = "within_self_drift"
-    return {"schema_version": 1, "verdict": verdict, "worst_case": worst, "self_drift": drift,
+    return {"schema_version": 1, "verdict": verdict, "worst_case": _stats(errors),
+            "self_drift": None if drift is None else _stats(drift),
             "exceeds_self_drift": verdict == "exceeds_self_drift", "has_self_drift_baseline": drift is not None}
 
 
@@ -213,12 +271,15 @@ def prepare_error_report(args, out):
 
 def run_error_report(cfg, args, out) -> Result:
     res = Result("error_report")
-    raw = _read_bounded(Path(args.spec), "error-report")
     try:
-        doc = _strict_json(raw, "error-report")
-        report = numeric_error_report(doc)
-    except (StageError, ValueError):
-        res.add("error_report:verdict", "error", "", verdict="invalid_input", reason="invalid_input")
+        raw = _read_bounded(Path(args.spec), "error-report")
+        report = numeric_error_report(_load_json(raw))
+    except (StageError, InputProblem) as e:
+        place, rule = (e.place, e.rule) if isinstance(e, InputProblem) else (
+            "--spec", f"must be a regular file of at most {FILE_LIMIT // 2 ** 20} MiB")
+        res.add("error_report:verdict", "error", place, verdict="invalid_input", reason="invalid_input", problem=rule)
+        res.next_safe_action = ("correct this place in the --spec file (positions count from 0), then rerun; "
+                                "examples/error-report/errors.json in the plugin folder is a complete file")
         return res
     worst = report["worst_case"]
     drift = report["self_drift"]
