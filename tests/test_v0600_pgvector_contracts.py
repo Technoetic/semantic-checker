@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pgfixture  # noqa: F401
 import sxc
+from consoletext import without_result_path
 from semantic_crosscheck import compare, config, cube_run, disagreement, epistemic_audit, evidence as kinds, pgvector_defaults, report
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
@@ -278,13 +279,15 @@ class PgvectorTailRecallAndBoundaryTest(unittest.TestCase):
             self.assertEqual(rc_bad_usage, EXIT_CONFIG)
             self.assertEqual(sql_target.read_text(encoding="utf-8"), sentinel_sql)
 
-            # B2: pgvector-defaults never leaks local filesystem paths to stdout/stderr.
+            # B2: the only local path on the console is that of the result.json, on the summary line.
             buf_out = io.StringIO()
             with contextlib.redirect_stdout(buf_out):
                 rc_ok = sxc.main(["pgvector-defaults", "--show", str(show_p), "--out", str(root / "secret_dir")])
             self.assertEqual(rc_ok, 0)
-            self.assertNotIn("secret_dir", buf_out.getvalue())
-            self.assertNotIn(str(root), buf_out.getvalue())
+            self.assertIn(str(root / "secret_dir" / "pgvector_defaults" / "result.json"), buf_out.getvalue())
+            shown = without_result_path(buf_out.getvalue(), root / "secret_dir", "pgvector-defaults")
+            self.assertNotIn("secret_dir", shown)
+            self.assertNotIn(str(root), shown)
 
     def test_audit_regressions_version_bool_unrounded_threshold_and_dim_counts(self):
         # M3.1: version must be exact int 1 (reject bool True and float 1.0)
