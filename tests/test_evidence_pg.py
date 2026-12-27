@@ -232,6 +232,9 @@ def assert_verify_evidence(tc: unittest.TestCase, result: dict, out: Path, cfg) 
     tc.assertEqual(sum(split[b] for b in evidence.MUTANT_BUCKETS),
                    len(dict.fromkeys([row["id"] for row in ledger] + list(mutants))), "every mutant in one bucket")
     tc.assertEqual(split["operators_selected"] + len(split["operators_not_selected"]), len(evidence.MUTATION_OPERATORS))
+    left_out = split["operators_not_selected"]
+    tc.assertEqual([line for line in lines if line.startswith("verify.mutation_operators ")],
+                   [evidence.operators_note(left_out)] if left_out else [], "operators left out are named, in both modes")
     judged = {cid: c for cid, c in mutants.items() if c["status"] not in ("not_run", "error")}
     generated_only = [cid for cid, c in judged.items() if c["detail"].get("killed_by")
                       and c["detail"].get("detection") == "generated_only" and cid not in accepted]

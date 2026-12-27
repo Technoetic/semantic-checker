@@ -231,7 +231,7 @@ class Cube:
 class Verify:
     sweep_k: int = 40              # parameter values per gold query, spread over its strata
     seed: int = 7                  # deterministic sampling
-    mutation_operators: object = "default"   # "default" or a list of operator names
+    mutation_operators: object = "default"   # "default" or a list of at least one operator name
     mutant_bindings: int = 3       # bindings per stratum replayed against each mutant
     mutant_max_items: int = 10000  # logical suite items per mutant, including pair chunks and NULL groups
     mutant_observation: str = "first"  # "all": observe later items without changing the first non-pass verdict
@@ -651,6 +651,8 @@ def _parse(text: str, p: Path) -> Config:
     ops = verify.mutation_operators
     if ops != "default" and not (isinstance(ops, list) and all(isinstance(op, str) for op in ops)):
         _err("verify.mutation_operators", 'use "default" or a list of operator names')
+    if not ops:
+        _err("verify.mutation_operators", evidence.NO_OPERATORS)
 
     cfg = Config(p.resolve(), 1, src, entities, {}, [], {}, Ontology(), cube, [], verify)
     if "semantic_preflight" in raw:

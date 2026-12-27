@@ -12,6 +12,9 @@ code: pass each one as its own argument and never splice them into a shell strin
   the gold queries use.
 - While fixing one gold query, narrow the run with `--gold` and `--only`. A narrowed run is never a
   result: finish with a full run before reporting.
+- For a check of the data that runs often, a second configuration file with a shorter `verify.mutation_operators` list
+  gives a run that can pass and names what it leaves out: see
+  [frequent checks](../skills/semantic-crosscheck/references/config.md#frequent-checks-with-a-shorter-operator-list).
 
 ## Command
 
@@ -104,7 +107,7 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   `crosscheck.toml`) let CI or operators tighten enforcement without trusting project config defaults.
   When either flag is passed, `verify/result.json` records `evidence.caller_overrides`. See
   [gold lineage](../docs/gold-lineage.md).
-- `verify.mutation_operators` is checked before anything runs: an unknown operator is exit 2, also with
+- `verify.mutation_operators` is checked before anything runs: an unknown operator or an empty list is exit 2, also with
   `--only v1`.
 - Gold SQL runs with bound parameters in a read-only transaction; it is trusted code from the
   configuration and is labelled as such in reports. Results go to `.sxc/verify/result.json`, the Cube log
@@ -198,7 +201,11 @@ that generated the model. Fix `crosscheck.toml` or the gold SQL file, never the 
   `gold_evidence:<element>` fails with the reason of the first facet without authored evidence (`no_values`,
   `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`) or is `not_run` (`gold_not_run`,
   `not_in_model`); `v1:<gold>` is `not_run` (`no_rows_compared`) when every comparison of that gold query had zero
-  rows on both sides. A NOT PROVEN line names the operators `verify.mutation_operators` leaves out.
+  rows on both sides.
+- A NOT PROVEN line starts with `verify.mutation_operators leaves out`: the configuration selects fewer than the nine
+  operators, so this result does not say whether the suite would notice changes of the other kinds. Show the line with
+  the verdict; the complete list belongs in the configuration that decides about a model
+  ([a shorter list for frequent checks](../skills/semantic-crosscheck/references/config.md#frequent-checks-with-a-shorter-operator-list)).
 - `error` on V1 to V3: the detail names the error type, SQLSTATE or HTTP status (a V2 stratum check counts
   the errors of its bindings by type under `errors` and by SQLSTATE under `sqlstates`, so for them its
   `next:` line names no Cube or SQLSTATE cause); for V1 and V3, and for a V2 check whose gold query could

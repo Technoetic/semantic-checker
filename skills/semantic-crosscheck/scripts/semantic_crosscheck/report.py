@@ -738,6 +738,9 @@ def run(cfg, args, out: Path) -> Result:
         if "verify" in results:
             summary["evidence"] = _evidence(results, counted, required, stale)
             res._evidence_lines = kinds.console_lines(summary["evidence"])
+            left_out = summary["evidence"]["mutation"].get("operators_not_selected")
+            if left_out:   # a pass without those operators says less, so it is said next to the verdict
+                res.not_proven.append(kinds.operators_note(left_out))
         if cfg is not None and cfg.measures:
             summary["metric_evidence"] = metric_evidence.summarize(
                 cfg, results.get("verify"), summary.get("evidence"), "verify" in stale)

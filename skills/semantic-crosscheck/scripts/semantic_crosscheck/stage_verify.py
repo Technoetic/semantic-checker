@@ -82,8 +82,8 @@ out, unless verify.accepted_gaps lists the check; killed_by still names the firs
 full-scope runs every measure, hierarchy and ontology.class_column gets a check gold_evidence:<element>: pass when none
 of its facets is a gap, not_run when every gap is gold_not_run or not_in_model, else fail with the reason of its first
 other gap. A passing v1:<gold> of a gold query whose every comparison had zero rows is not_run (no_rows_compared); an
-error or a fail stays. Operators verify.mutation_operators leaves out are named in a not_proven line and in the detail
-of every gold_evidence check.
+error or a fail stays. Operators verify.mutation_operators leaves out are named in a not_proven line (both modes, and
+again by report) and in the detail of every gold_evidence check; an empty list is a configuration error.
 
 Results hold counts, check ids and positions in the deterministic binding order, never parameter values or rows.
 """
@@ -1000,12 +1000,10 @@ class _Verify:
         return bool(mine) and all(accepted & {f.id, f.element} for f in mine)
 
     def operators_line(self):
-        """require mode: one not_proven line naming the operators verify.mutation_operators leaves out (N7)."""
+        """Both modes: one not_proven line naming the operators verify.mutation_operators leaves out (N7)."""
         left_out = [op for op in mutate.OPERATORS if op not in mutate.selected(self.cfg)]
-        if self.mode == "require" and left_out:
-            self.res.not_proven.append(f"verify.mutation_operators leaves out {_cut(left_out)}; require mode judges "
-                                       "only the selected operators, so changes of those kinds are not proven to be "
-                                       "detected")
+        if left_out:
+            self.res.not_proven.append(evidence.operators_note(left_out))
 
     def _detections(self) -> dict[str, list[str]]:
         """facet -> the V4 checks on it whose mutant an authored gold item detected."""

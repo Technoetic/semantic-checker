@@ -29,7 +29,7 @@ from unittest import mock
 
 import pgfixture
 from semantic_crosscheck import compare, config, cube_gen, evidence, mutate, shape_q, stage_verify, sweep
-from semantic_crosscheck.result import Result
+from semantic_crosscheck.result import Result, StageError
 from test_compare_unit import FakeConn, demo_model
 
 REAL_BINDINGS = sweep.bindings
@@ -769,11 +769,12 @@ class MutantSplitTest(MutantRun):
         self.assertEqual(len(lines), 6, "the lines of run_mutants come first: one not applicable, two equivalent")
         self.assertEqual(evidence.v4_violations(v.res), [])
 
-    def test_no_operator_selected(self):
-        v = self.attribute({"v1:q03_stock": "pass"}, operators=())
-        self.assertEqual(v.res.evidence["mutation"], {
-            "operators_selected": 0, "operators_not_selected": list(mutate.OPERATORS),
-            **dict.fromkeys(evidence.MUTANT_BUCKETS, 0), "generated_only": []})
+    def test_an_empty_operator_list_is_refused(self):
+        """config.load refuses it; so does V4, for a configuration changed after loading."""
+        with self.assertRaises(StageError) as e:
+            self.attribute({"v1:q03_stock": "pass"}, operators=())
+        self.assertEqual(e.exception.exit_code, 2)
+        self.assertIn("[verify.mutation_operators]: an empty list leaves V4 out of every run", str(e.exception))
 
     def test_unrun_ledger_items_have_kinds(self):
         model = self.write_stages()

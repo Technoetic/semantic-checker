@@ -309,6 +309,9 @@ def v4_violations(result) -> list:
 MUTATION_OPERATORS = ("closure_depth_shift", "closure_path_count_one", "closure_qty_single_path", "measure_filter_drop",
                       "measure_normalization_drop", "measure_agg_to_max", "dated_shift_one_day", "closure_join_swap",
                       "closure_end_swap")
+# What config.load and mutate.selected say about an empty verify.mutation_operators: such a run would pass without V4.
+NO_OPERATORS = ('an empty list leaves V4 out of every run; name at least one operator or use "default". To leave V4 out '
+                "of one run use verify --only v1,v2,v3, which never passes")
 FACET_REASONS = ("not_in_model", "no_values", "no_rows_compared", "gold_not_run", "generated_text", "filter_only",
                  "lineage_unresolved", "generated_dependency",
                  "no_gold_reads")
@@ -651,6 +654,12 @@ def _cut(ids: list) -> str:
     """Ids for a line: at most MAX_LISTED, then how many more."""
     text = ", ".join(ids[:MAX_LISTED])
     return text + (f", and {len(ids) - MAX_LISTED} more" if len(ids) > MAX_LISTED else "")
+
+
+def operators_note(left_out: list) -> str:
+    """The not_proven line (N7) of verify and report: the operators verify.mutation_operators leaves out."""
+    return (f"verify.mutation_operators leaves out {_cut(left_out)}; V4 judges only the selected operators, so changes "
+            "of those kinds are not proven to be detected")
 
 
 def _md(text) -> str:

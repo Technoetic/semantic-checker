@@ -87,7 +87,7 @@ Exit codes:
 |---|---|---|
 | 0 | the stage status is `pass` | every check passed |
 | 1 | a check failed, errored or did not run | a `fail`, `error` or `not_run` check; a run narrowed by `--only`, `--gold`, `--hierarchy` or `--rule`; `report` with a missing or stale required stage; Ctrl-C; an unexpected exception |
-| 2 | configuration or usage error | a malformed `crosscheck.toml` entry, an explicit `--config` that does not exist, no `./crosscheck.toml` for a stage that needs one, an unknown `--require`, `--only`, `--gold`, `--rule` or `verify.mutation_operators` value, `data-rules` without a `[data_rules]` table, an invalid data rule file or a data rule whose constants or example values do not suit the column types, `--scale` below 1, a missing prerequisite result (`run sxc.py <stage> first`), `build/shapes.ttl` older than the shapes in the configuration, a configured table or column that does not exist, demo tables with other columns than the demo defines, a `--native-file` that does not exist, a `--home` directory that is neither empty nor an adapter install, `expect` with cases but without `--allow-fixture-database`, with a `--dsn-env` that is not a variable name, or with a fixture DSN that equals, or names the same host, port and database as, an operational DSN variable set in this environment (another name for the same server is not detected) |
+| 2 | configuration or usage error | a malformed `crosscheck.toml` entry, an explicit `--config` that does not exist, no `./crosscheck.toml` for a stage that needs one, an unknown `--require`, `--only`, `--gold`, `--rule` or `verify.mutation_operators` value, an empty `verify.mutation_operators` list, `data-rules` without a `[data_rules]` table, an invalid data rule file or a data rule whose constants or example values do not suit the column types, `--scale` below 1, a missing prerequisite result (`run sxc.py <stage> first`), `build/shapes.ttl` older than the shapes in the configuration, a configured table or column that does not exist, demo tables with other columns than the demo defines, a `--native-file` that does not exist, a `--home` directory that is neither empty nor an adapter install, `expect` with cases but without `--allow-fixture-database`, with a `--dsn-env` that is not a variable name, or with a fixture DSN that equals, or names the same host, port and database as, an operational DSN variable set in this environment (another name for the same server is not detected) |
 | 3 | environment missing | a DSN variable that is not set or holds a malformed DSN, an unsupported `sslmode` or DSN parameter, an unreadable `sslrootcert`, a failed connection, PostgreSQL older than 17, pg8000 or the reason packages missing, Java missing (`reason`), Node.js missing or older than 22, the Cube adapter missing, incomplete or stale, Cube not starting, the check role unable to read a source table or to create in the output schema (`build`), an unsupported platform or a glibc too old (`cube-install`), Python older than 3.11 |
 
 `doctor` reports a missing DSN, a failed connection and an old server as failing checks (exit 1) instead of
@@ -921,8 +921,8 @@ puts every selected mutant in exactly one bucket, the first that applies: `not_j
 check `fail`), `accepted` (a `generated_only` or `unattributed` kill `verify.accepted_gaps` lists),
 `killed_authored`, `killed_generated_only`, `unattributed` (also a pass without a `killed_by` key); a mutant without a
 check is `equivalent` or `not_applicable` from its coverage row. It also records `operators_selected` (of the 9) and
-`operators_not_selected`; `verify.mutation_operators = []` therefore shows "0 of 9 operators selected", never a
-clean split.
+`operators_not_selected`, so a shorter `verify.mutation_operators` is visible in the split and in the not_proven line
+N7. Since 0.67.0 an empty list is exit 2: it left V4 out of every run, and such a run passed.
 
 **Require mode** (`verify.gold_observation = "require"`, opt-in; the default `"disclose"` changes no status apart from
 the suite order above, and `gold_values` belongs to both modes). In the V4 loop, after the attribution, a `pass` check whose detection is `generated_only` or
@@ -933,8 +933,10 @@ when suite items were left out (the `suite_incomplete` condition), `not_run` wit
 `killed_by`: read `detection`. The run's `summary` moves the mutant from `killed` to `survived` (fail) or `not_run`
 (not_run), and its coverage row gets that `outcome` and `reason` (and `excluded`); the mutant split keeps a rewritten
 fail in its detection bucket and a rewritten not_run in `not_judged`. An `error` is never rewritten, and no rewrite
-makes a status less severe. Require mode also writes N7 when `verify.mutation_operators` leaves operators out (also
-on narrowed runs; the line is about the configuration).
+makes a status less severe.
+
+Both modes write N7 when `verify.mutation_operators` leaves operators out (until 0.66.0 only require mode did; also on
+narrowed runs, because the line is about the configuration), and report repeats it next to its verdict.
 
 | Operator | Facet it changes (`facet`) |
 |---|---|
@@ -1421,7 +1423,7 @@ the sampled-pair line; then G1 or G2 and N7; the facet lines N4 and N4a last, be
 | N5a | both modes: a `generated_only` or `unattributed` kill listed in `verify.accepted_gaps` | `{cid}: killed only by {item}, a check between generated layers or of no known kind; accepted by verify.accepted_gaps, so this is not proven` |
 | N5b | require mode: such a kill, not listed, with suite items left out (`not_run`, `suite_incomplete`) | `{cid}: killed only by {killer}; gold items were left out ({excluded}), which might have detected it; not judged` |
 | N6 | disclose mode: an `unattributed` kill not listed | `{cid}: killed by {item}, which no evidence rule classifies; no replayed gold item is shown to have detected this change to {config_ref}` |
-| N7 | require mode: `verify.mutation_operators` leaves operators out (also on narrowed runs) | `verify.mutation_operators leaves out {ops}; require mode judges only the selected operators, so changes of those kinds are not proven to be detected` |
+| N7 | both modes: `verify.mutation_operators` leaves operators out (also on narrowed runs); report writes the same line when it shows the mutant split | `verify.mutation_operators leaves out {ops}; V4 judges only the selected operators, so changes of those kinds are not proven to be detected` |
 | G1 | both modes, full scope: measures without a value in any gold comparison that `verify.accepted_gaps` lists | `gold_values: {refs} held no value in any gold comparison; accepted by verify.accepted_gaps, so this is not proven` |
 | G2 | both modes, full scope: every gold comparison had zero rows on both sides, and `verify.accepted_gaps` lists every facet those gold queries compare | `gold_values: every gold comparison had zero rows on both sides ({golds}); accepted by verify.accepted_gaps, so nothing they compare is proven` |
 
@@ -1473,7 +1475,8 @@ order. Its detail holds `reason` (not on a pass), `facets`, `with_evidence` (com
 
 With a verify result among the results it reads, report adds the `evidence` key to `report.json`, the
 `## Evidence` section to `report.md` (before `## Not proven`) and `  EVIDENCE  ` console lines (after the NOT PROVEN
-lines, before `next:`, not with `--quiet`); `report/result.json` gains no key and no report verdict changes. The
+lines, before `next:`, not with `--quiet`); `report/result.json` gains no key and no report verdict changes. When the
+shown mutant split leaves operators out, report also adds the line N7 to its own not_proven lines. The
 fields and the exact texts are in [report evidence](contract-report.md#evidence-kinds-in-the-report). Kinds come from
 this registry; the only recorded kind report reads is `gold[].kind`, lowered as above. Every check of an included stage
 (a stage that counts towards the verdict and is not stale) counts once.
