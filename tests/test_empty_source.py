@@ -23,7 +23,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, console, evidence, ident, report, stage_build
+from semantic_crosscheck import config, evidence, ident, report, stage_build
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS, Result, StageError
 from test_report_evidence import ORDER, STAGE_CHECKS, recorded, write_stage
 
@@ -85,8 +85,8 @@ class SourceRowsTest(unittest.TestCase):
         self.assertEqual((check.status, check.config_ref, check.detail),
                          ("not_run", "entities.stock", {"reason": "empty_source", "empty": "entities.stock", "entities": 4}))
         self.assertEqual(res.status, "not_run")
-        self.assertIn("reason=empty_source empty=entities.stock", console.brief(check.detail, sxc.BRIEF),
-                      "the console names the entity")
+        self.assertIn("NOT_RUN source:rows  [entities.stock]  reason=empty_source empty=entities.stock",
+                      sxc._summary(res, None, False), "the console names the entity")
 
     def test_two_empty_relations_are_both_named(self):
         check, _res = rows_check(Relations(empty=["sxc_demo.stock", "sxc_demo.part"]), demo())
@@ -156,10 +156,11 @@ class SourceRowsTest(unittest.TestCase):
 class BuildOrderTest(unittest.TestCase):
     """run() with the database calls replaced: when the check runs, and when it does not."""
 
-    def build(self, cfg, conn=None):
-        calls = []
+    def build(self, cfg):
+        calls, conn = [], mock.MagicMock()
+        conn.run.side_effect = lambda sql, **_params: [[0, 0]] if "count(" in sql else []    # a check that counts finds 0
         with tempfile.TemporaryDirectory(prefix="sxc_t_empty_") as tmp, \
-                mock.patch.object(stage_build.db, "connect", return_value=conn or mock.MagicMock()), \
+                mock.patch.object(stage_build.db, "connect", return_value=conn), \
                 mock.patch.object(stage_build, "check_sources", lambda *a: calls.append("sources")), \
                 mock.patch.object(stage_build, "source_rows", lambda c, g, res: (
                     calls.append("rows"), res.add("source:rows", "pass", "", entities=4))), \

@@ -23,7 +23,7 @@ from types import SimpleNamespace
 import pgfixture
 import sxc
 import test_verify_evidence as unit
-from semantic_crosscheck import challenge_contract, compare, config, console, evidence, report, stage_verify
+from semantic_crosscheck import challenge_contract, compare, config, evidence, report, stage_verify
 from semantic_crosscheck.result import EXIT_FAIL
 from test_report_evidence import ORDER, STAGE_CHECKS, recorded, write_stage
 
@@ -113,8 +113,8 @@ class GoldValuesTest(GoldValuesRun):
                                              {"reason": "no_values_compared", "empty": "measures.consigned", **CLEAN}))
         self.assertEqual({c.status for c in res.checks if c.id != "gold_values"}, {"pass"}, "every comparison still passes")
         self.assertEqual((res.status, res.exit_code()), ("not_run", EXIT_FAIL))
-        self.assertIn("reason=no_values_compared empty=measures.consigned",
-                      console.brief(self.check(res).detail, sxc.BRIEF))
+        self.assertIn("NOT_RUN gold_values  [measures.consigned]  reason=no_values_compared empty=measures.consigned",
+                      sxc._summary(res, None, False))
         self.assertEqual(res.next_safe_action, NEXT.format(refs="measures.consigned", its="its", it="it"))
         self.assertEqual(self.status(res, "m_consigned.value"), ("gap", "no_values"), "the facet reason stays")
 
