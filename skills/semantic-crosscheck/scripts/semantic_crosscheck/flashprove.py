@@ -48,7 +48,7 @@ import json
 import math
 import re
 import sys
-from decimal import Decimal
+from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
 from pathlib import Path
 
 from .evidence import _cut
@@ -69,6 +69,7 @@ SAFEGUARD_NOTE = ("guardrail: this receipt proves that the committed safeguard r
 CLOSE_VARIANT_TEMPLATE = ("approximate pass: a close variant within tolerance can also pass; equivalence is not proven")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SCOPE_NAME = re.compile(r"[A-Za-z0-9_]{1,63}")
+_EXACT = Context(prec=2000, Emin=MIN_EMIN, Emax=MAX_EMAX)   # keeps every digit of numbers in the range of a double
 FILE_LIMIT = 4 * 1024 * 1024
 ERROR_INPUT_FIELDS = ("version", "pairs", "key", "expected", "actual", "self_drift", "values")
 
@@ -89,8 +90,8 @@ def _sha(value) -> str:
     return hashlib.sha256(_canonical(value)).hexdigest()
 
 
-def _load_json(raw: bytes):
-    """JSON without a name given twice and without NaN or Infinity. Raises InputProblem."""
+def _load_json(raw: bytes, **options):
+    """JSON without a name given twice and without NaN or Infinity; options of json.loads. Raises InputProblem."""
     def hook(pairs):
         out = {}
         for k, v in pairs:
@@ -105,15 +106,16 @@ def _load_json(raw: bytes):
     if raw.startswith(b"\xef\xbb\xbf"):
         raise InputProblem("the file", "starts with a byte order mark; save it as UTF-8 without one")
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=hook, parse_constant=reject)
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=hook, parse_constant=reject, **options)
     except InputProblem:
         raise
     except UnicodeDecodeError:
         raise InputProblem("the file", "is not UTF-8 text") from None
     except json.JSONDecodeError as e:
         raise InputProblem(f"line {e.lineno}, column {e.colno}", "is not valid JSON") from None
-    except (ValueError, RecursionError):
-        raise InputProblem("the file", "is nested too deeply or holds a number that is too long") from None
+    except (ValueError, ArithmeticError, RecursionError):
+        raise InputProblem("the file", "is nested too deeply, or holds a number with too many digits or too large an "
+                                       "exponent") from None
 
 
 def _strict_json(raw: bytes, label: str):
@@ -140,7 +142,7 @@ def _read_bounded(path: Path, label: str) -> bytes:
 
 
 def _is_number(v) -> bool:
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
+    if isinstance(v, bool) or not isinstance(v, (int, float, Decimal)):
         return False
     try:
         return math.isfinite(v)
@@ -150,7 +152,7 @@ def _is_number(v) -> bool:
 
 def _exact(v) -> Decimal:
     """The number as the file writes it: 0.9 - 0.7 is 0.2, not 0.20000000000000007."""
-    return Decimal(v) if isinstance(v, int) else Decimal(repr(v))
+    return Decimal(repr(v)) if isinstance(v, float) else Decimal(v)
 
 
 def _quantile(ordered: list[Decimal], p: float) -> Decimal:
@@ -194,7 +196,7 @@ def _pair_errors(pairs) -> list[Decimal]:
         for name in ("expected", "actual"):
             if not _is_number(item.get(name)):
                 raise InputProblem(f"pairs[{i}].{name}", "is missing or not a finite number")
-        errors.append(abs(_exact(item["actual"]) - _exact(item["expected"])))
+        errors.append(_EXACT.subtract(_exact(item["actual"]), _exact(item["expected"])).copy_abs())
     return sorted(errors)
 
 
@@ -273,7 +275,7 @@ def run_error_report(cfg, args, out) -> Result:
     res = Result("error_report")
     try:
         raw = _read_bounded(Path(args.spec), "error-report")
-        report = numeric_error_report(_load_json(raw))
+        report = numeric_error_report(_load_json(raw, parse_float=Decimal))
     except (StageError, InputProblem) as e:
         place, rule = (e.place, e.rule) if isinstance(e, InputProblem) else (
             "--spec", f"must be a regular file of at most {FILE_LIMIT // 2 ** 20} MiB")

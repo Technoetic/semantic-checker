@@ -29,6 +29,7 @@ ROOT = pgfixture.ROOT
 EXAMPLE = ROOT / "examples" / "error-report" / "errors.json"
 COMMAND = ROOT / "commands" / "xc-verify.md"
 SECRET = "a value of the file"
+NUMBER_OR_DEPTH = "is nested too deeply, or holds a number with too many digits or too large an exponent"
 
 
 def pair(key="a", expected=1.0, actual=1.0, **over):
@@ -92,7 +93,13 @@ class RefusalTest(ErrorReportCase):
          "is NaN or Infinity; only finite numbers can be compared"),
         (b'\xef\xbb\xbf{"version": 1}', "the file", "starts with a byte order mark; save it as UTF-8 without one"),
         ('{"version": 1, "pairs": "\u00e9"}'.encode("latin-1"), "the file", "is not UTF-8 text"),
-        (b"[" * 100_000, "the file", "is nested too deeply or holds a number that is too long"),
+        (b"[" * 100_000, "the file", NUMBER_OR_DEPTH),
+        (b'{"version": 1, "pairs": [{"key": "a", "expected": 1, "actual": 1' + b"0" * 5000 + b"}]}", "the file",
+         NUMBER_OR_DEPTH),
+        (b'{"version": 1, "pairs": [{"key": "a", "expected": 1, "actual": 1e-99999999999999999999}]}', "the file",
+         NUMBER_OR_DEPTH),
+        (b'{"version": 1, "pairs": [{"key": "a", "expected": 1, "actual": 1e400}]}', "pairs[0].actual",
+         "is missing or not a finite number"),
     ]
 
     def test_every_refusal_names_the_place_and_the_rule(self):
@@ -149,6 +156,21 @@ class PrecisionTest(ErrorReportCase):
         code, _console, check = self.go({"version": 1, "pairs": [pair(expected=0.7, actual=0.9)], "self_drift": [0.2]})
         self.assertEqual((code, check["detail"]["verdict"]), (EXIT_PASS, "within_self_drift"))
         self.assertEqual(check["detail"]["worst_case"]["max_abs_error"], 0.2)
+
+    def test_every_digit_counts(self):
+        """Numbers with more digits than a double holds: read as doubles, two amounts that differ by 0.01 were equal."""
+        for expected, actual, drift, verdict in (
+                ("12345678901234567.01", "12345678901234567.02", "0", "exceeds_self_drift"),
+                ("12345678901234567.01", "12345678901234567.02", "0.01", "within_self_drift"),
+                ("10000000000000000000", "10000000000000000000.5", "0.4", "exceeds_self_drift"),
+                ("0.100000000000000000000000000001", "0", "0.100000000000000000000000000001", "within_self_drift"),
+                ("0.100000000000000000000000000002", "0", "0.100000000000000000000000000001", "exceeds_self_drift"),
+                ("1e308", "-1e-300", "1e308", "exceeds_self_drift")):
+            with self.subTest(expected=expected, actual=actual, drift=drift):
+                code, _console, check = self.go(('{"version": 1, "pairs": [{"key": "a", "expected": %s, "actual": %s}], '
+                                                 '"self_drift": [%s]}' % (expected, actual, drift)).encode("ascii"))
+                self.assertEqual(check["detail"]["verdict"], verdict)
+                self.assertEqual(code, EXIT_PASS if verdict == "within_self_drift" else EXIT_FAIL)
 
     def test_whole_numbers_and_large_ones(self):
         worst = flashprove.numeric_error_report({"version": 1, "pairs": [
