@@ -9,6 +9,10 @@ of the next level, `second_sub_percent` of them get a second one, and the rest o
 choose from the same few subassemblies, so many of them are used in several places. `repeated` lines name a pair of items
 that has a line already.
 
+Only three quarters of the finished goods have a firm order, as in a company, and the view open_order adds one empty line
+for every item. Without it no run could pass: above 2,000 items verify asks a pair test for every key, and an item without
+a row in one of its measures leaves the test undecided (references/config.md, "Items without a row in a measure").
+
 write_project() writes a configuration and gold SQL for these tables; load() creates and fills them.
 """
 
@@ -106,7 +110,7 @@ def _copy(conn, statement: str, rows) -> None:
 
 
 def load(conn, shape: Shape, schema: str) -> None:
-    """Create item, bom_line, stock and sales_order in `schema` and fill them (as the owner of the schema)."""
+    """Create item, bom_line, stock, sales_order and the view open_order in `schema` and fill them (as its owner)."""
     conn.run(f"CREATE TABLE {schema}.item (item_no text PRIMARY KEY, item_class text NOT NULL, name text NOT NULL)")
     conn.run(f"CREATE TABLE {schema}.bom_line (line_no integer PRIMARY KEY, parent_no text NOT NULL REFERENCES {schema}.item, "
              f"child_no text NOT NULL REFERENCES {schema}.item, qty numeric(18,6) NOT NULL)")
@@ -114,6 +118,8 @@ def load(conn, shape: Shape, schema: str) -> None:
              "qty numeric(18,6) NOT NULL, PRIMARY KEY (item_no, place))")
     conn.run(f"CREATE TABLE {schema}.sales_order (order_no integer PRIMARY KEY, item_no text NOT NULL "
              f"REFERENCES {schema}.item, status text NOT NULL, qty_open numeric(18,6) NOT NULL, due_date date NOT NULL)")
+    conn.run(f"CREATE VIEW {schema}.open_order AS SELECT order_no, item_no, status, qty_open FROM {schema}.sales_order "
+             f"UNION ALL SELECT NULL, item_no, 'FIRM', NULL FROM {schema}.item")
     all_items = items(shape)
     _copy(conn, f"COPY {schema}.item FROM STDIN", all_items)
     _copy(conn, f"COPY {schema}.bom_line FROM STDIN", lines(shape))
@@ -150,8 +156,8 @@ key = ["line_no"]
 table = "{schema}.stock"
 key = ["item_no", "place"]
 
-[entities.sales_order]
-table = "{schema}.sales_order"
+[entities.open_order]
+table = "{schema}.open_order"
 key = ["order_no"]
 
 [hierarchies.has_component]
@@ -180,7 +186,7 @@ agg = "sum"
 by = "item_no"
 
 [measures.firm_open]
-entity = "sales_order"
+entity = "open_order"
 column = "qty_open"
 agg = "sum"
 by = "item_no"

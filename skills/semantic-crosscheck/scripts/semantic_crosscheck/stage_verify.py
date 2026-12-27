@@ -1337,16 +1337,25 @@ def _not_run_action(c: Check, obstacle: str = "") -> str:
     if why == "pair_error":
         return f"{c.id} did not run because its pair test could not run: fix that error first, then rerun verify"
     if why == "keys_not_answered":
-        d = c.detail
-        return (f"{c.id} was not judged (keys_not_answered): Cube's together answers held {d.get('answered_keys')} of "
-                f"the {d.get('compared_keys')} keys its chunks asked for, so the others were never compared; rerun "
-                f"verify while the source data is not changing, and if keys stay missing, check that Cube's equals "
-                f"filter on the key member of {c.config_ref} matches the key's type")
+        return _unanswered_action(c)
     if c.id == "gold_lineage:deployed_relations":
         return (f"{c.id} did not pass (catalog observation incomplete or unavailable): verify PostgreSQL 17, valid "
                 "declared DDL, and USAGE/SELECT privileges on declared verify.gold_lineage relations, then rerun verify")
     return (f"{c.id} did not run ({why}): make its prerequisite pass (for a closure: build until closure:<h> passes, "
             "then cube), then rerun verify")
+
+
+def _unanswered_action(c: Check) -> str:
+    """A pair test of more keys than one query compares, with an answer that left out keys it was asked for."""
+    d = c.detail
+    asked = d.get("compared_keys", d.get("sampled_keys"))
+    text = f"{c.id} was not judged (keys_not_answered): Cube answered {d.get('answered_keys')} of the {asked} keys it was asked for"
+    if d.get("keys") == asked:         # the two measures together had every key, so one of them alone has no row for the rest
+        return (f"{text}, and most likely the other items have no row in one of the measures. Point the entity of that measure "
+                f"({c.config_ref}) to a view that adds an empty line for every item, as references/config.md shows under "
+                '"Items without a row in a measure", then rerun build, cube and verify')
+    return (f"{text}, so the others were never compared; rerun verify while the source data is not changing, and if keys stay "
+            f"missing, check that Cube's equals filter on the key member of {c.config_ref} matches the key's type")
 
 
 def _values_action(c: Check) -> str:
