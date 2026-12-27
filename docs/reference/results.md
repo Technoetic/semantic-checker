@@ -96,6 +96,10 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 
 **값이 하나도 없던 지표.** 0.67.0부터 범위를 좁히지 않은 verify 실행은 두 모드 모두 `gold_values` 검사 하나를 더합니다. gold 질의가 비교하는 지표인데 어느 비교에서도 값이 없었으면 `not_run`(`no_values_compared`)이고, `empty`에 그 지표의 이름이 나옵니다. 표가 비었거나 필터가 고르는 행이 없으면 Cube는 NULL을 돌려줍니다. gold SQL은 `coalesce(..., 0)`으로 0을 쓰고 `zero_if_null`은 둘을 같다고 보므로, 나머지 검사는 아무것도 비교하지 않은 채 모두 통과합니다. 행이 있는데 합이 0이면 Cube가 0을 돌려주며, 이것은 값으로 셉니다. 이미 아는 상태라면 `verify.accepted_gaps`에 `measures.<m>`을 적습니다. 그러면 검사는 통과하고 `not_proven` 줄이 남습니다.
 
+**행이 없는 표.** 0.67.0부터 `build`는 `[entities]`에 적은 표마다 행이 있는지 `source:rows` 검사 하나로 확인합니다. 빈 표가 있으면 `not_run`(`empty_source`)이고, `empty`에 그 엔터티의 이름이 나옵니다. 빈 표에는 규칙에 걸릴 행도 비교할 값도 없어서 나머지 검사가 모두 통과하기 때문입니다. 비어 있는 것이 맞는 표라면 `[entities.<name>]`에 `allow_empty = true`를 적습니다. 그러면 검사는 통과하고 `not_proven` 줄이 남습니다.
+
+**고르지 않은 변이 연산자.** `verify.mutation_operators`에 아홉 연산자 가운데 일부만 적으면, 0.67.0부터 두 모드 모두 `verify`와 `report`가 빠진 연산자의 이름을 `not_proven` 한 줄로 알립니다. 그 종류의 변화를 알아채는지는 이 결과로 알 수 없다는 뜻입니다. 빈 목록은 V4 전체를 조용히 빼므로 설정 오류(종료 코드 2)입니다.
+
 **두 가지 모드.** `[verify] gold_observation`의 기본값 `"disclose"`는 알리기만 하고 상태를 바꾸지 않습니다. 예외가 하나 있습니다. gold SQL에 생성한 텍스트가 있으면 그 gold 항목은 V4 suite에서 사람이 쓴 항목 뒤로 가므로, 그런 설정에서는 `killed_by`와 V4 상태가 어느 쪽으로든(`error`·`not_run`이 `pass`로, `pass`가 `error`·`not_run`으로) 달라질 수 있습니다. 선택 값 `"require"`는 알리던 내용을 상태로 바꾸며, 통과를 실패나 `not_run`으로만 바꿉니다. 생성 계층끼리의 검사만 검출한 변이는 `fail`(`generated_only`, `unattributed`)이고 suite 항목이 빠졌으면 `not_run`(`suite_incomplete`), 전체 범위 실행에서는 지표·계층·`ontology.class_column`마다 `gold_evidence:<element>` 검사가 생기며, 모든 비교가 0행인 gold 질의의 통과한 `v1:<gold>`는 `not_run`(`no_rows_compared`)입니다. `error`는 바꾸지 않습니다. `verify.accepted_gaps`에 이미 아는 빈틈(요소, facet, `v4:<operator>:<target>`)을 적으면 그 항목은 실패하지 않고 `accepted by verify.accepted_gaps` 줄로 남습니다. 두 키는 [설정 레퍼런스](../../skills/semantic-crosscheck/references/config.md)에 있습니다.
 
 <a id="reading-a-failure"></a>
