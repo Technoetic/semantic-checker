@@ -103,15 +103,16 @@ def _decimal(ref: str, v) -> Decimal:
 
 
 def _iri(ref: str, v) -> str:
-    """A base IRI in ASCII. HermiT gives every other letter back as "?", so the names in its answers would match
-    nothing and correct rows would fail V5."""
+    """A base IRI in ASCII. Java writes HermiT's answer in the character set of the system and owlready2 reads it as
+    UTF-8. Where the two differ, as on most Windows systems, other letters are lost, the names in the answer match
+    nothing and correct rows fail V5."""
     if not isinstance(v, str):
         _err(ref, 'write the address as text in quotes, such as "https://example.org/parts#"')
     if not v.isascii():
         encoded = urllib.parse.quote(v, safe="%:/?#[]@!$&'()*+,;=")       # a host name would need punycode instead
         usable = all(part.isascii() for part in v.split("/")[:3]) and _IRI.fullmatch(encoded)
-        _err(ref, "only ASCII characters are possible here, because the reasoner of the reason stage loses other "
-                  f"letters. Write for example https://example.org/parts#{f' or {encoded}' if usable else ''}")
+        _err(ref, "only ASCII characters are possible here, because other letters can get lost in the answer of the "
+                  f"reasoner. Write for example https://example.org/parts#{f' or {encoded}' if usable else ''}")
     if not _IRI.fullmatch(v):
         _err(ref, "iri must be an http(s) IRI ending with # or /, without spaces, quotes or any of <>{}|\\^`")
     return v

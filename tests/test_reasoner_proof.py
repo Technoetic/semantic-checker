@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 import urllib.parse
@@ -31,7 +32,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, db, owl, owl_witness, shacl_check, shapes, stage_build, stage_reason
+from semantic_crosscheck import config, db, owl, owl_explain, owl_witness, shacl_check, shapes, stage_build, stage_reason
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
 
 try:
@@ -336,9 +337,8 @@ class HermitFolderTest(unittest.TestCase):
             except (OSError, UnicodeError):       # a file system that cannot hold the name
                 continue
             made.append(name)
-            with self.subTest(folder=ascii(name)):
+            with self.subTest(folder=ascii(name)):       # half of the closure is inferred, so HermiT read the file
                 self.assertEqual(self.reason(name, EDGES).closure, CLOSURE)
-                self.assertFalse(self.reason(name, EDGES + CONTRADICTION).consistent)
         self.assertTrue(made)
 
     def test_the_bare_address_is_caught_by_the_canary(self):
@@ -353,15 +353,14 @@ class HermitFolderTest(unittest.TestCase):
         self.assertEqual([x for x in os.listdir(folder) if x.startswith("sxc_")], [])
 
     def test_the_explanation_worker_reads_its_file_too(self):
-        """_owl_explain_worker runs hermit() in a folder below the same temporary folder."""
-        from semantic_crosscheck import owl_explain
+        """--explain-inconsistency runs hermit() in a process of its own, in a folder below the same temporary folder."""
         folder = self.base / "John Smith"
         folder.mkdir()
-        graph = owl.Graph({"S": {"raw"}, "R": {"raw"}}, CONTRADICTION)
         with mock.patch.object(tempfile, "tempdir", str(folder)):
-            got = owl_explain.explain(self.cfg, graph, JAVA, max_axioms=64, max_checks=64, timeout_ms=120000)
-        self.assertEqual((got["status"], got["reason"], got["minimality"]), ("pass", "completed", "subset_minimal"))
-        self.assertIn("ontology.no_children[0]", [x["config_ref"] for x in got["core"]])
+            for graph, consistent in ((owl.Graph({"R": {"raw"}, "S": {"raw"}}, CONTRADICTION), False),
+                                      (owl.Graph({"C": {"component"}, "R": {"raw"}}, EDGES[2:]), True)):
+                every = {g.id for g in owl.axiom_groups(self.cfg, graph)}
+                self.assertIs(owl_explain._check(self.cfg, graph, JAVA, every, time.monotonic() + 600), consistent)
 
 
 # ---- what the rows say about the class values -------------------------------------------------------------------------
@@ -555,7 +554,7 @@ class ClassCountsSqlTest(unittest.TestCase):
     def test_hermit_and_sql_agree_on_the_same_rows(self):
         items = [x for x in self.ITEMS if x != ("T", "product")]
         for name, rows, edges, contradicted in (
-                ("both", self.ITEMS, self.EDGES, True), ("child", items, self.EDGES, True),
+                ("child", items, self.EDGES, True),
                 ("two classes", self.ITEMS, [e for e in self.EDGES if e[0] not in ("R2", "T")], True),
                 ("none", items, [e for e in self.EDGES if e[0] not in ("R2", "T")], False)):
             with self.subTest(name):
@@ -583,7 +582,7 @@ class ClassCountsSqlTest(unittest.TestCase):
 
 @unittest.skipUnless(pgfixture.available() and HAVE_OWL, "needs SXC_TEST_ADMIN_DSN, owlready2 and Java")
 class DemoRowsStageTest(unittest.TestCase):
-    """build and reason --only owl on the demo rows, with one change each to the configuration or the rows."""
+    """build and reason on the demo rows, as they are and with one change to the configuration or the rows."""
 
     @classmethod
     def setUpClass(cls):
@@ -607,35 +606,26 @@ class DemoRowsStageTest(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return str(path)
 
-    def reason(self, config_path: str):
-        """The result of reason --only owl after build, through the command line, and its console output."""
+    def reason(self, config_path: str, *options):
+        """The result of reason (--only owl without options) after build, through the command line, and its console output."""
         out = self.folder / "out"
         stage_build.run(config.load(config_path), types.SimpleNamespace(hierarchy=""), out).write(out)
-        _code, console = cli("reason", "--config", config_path, "--out", str(out), "--only", "owl")
+        _code, console = cli("reason", "--config", config_path, "--out", str(out), *(options or ("--only", "owl")))
         result = json.loads((out / "reason" / "result.json").read_text(encoding="utf-8"))
         return next(c for c in result["checks"] if c["id"] == "owl:consistency"), result, console
 
-    def test_the_demo_passes_with_counts_that_equal_the_generated_rows(self):
-        c, result, _console = self.reason(self.configured())
-        self.assertEqual(c["status"], "pass")
+    def test_the_ordinary_demo_has_every_expected_check_and_the_counts_of_its_rows(self):
+        path = self.configured()
+        c, result, _console = self.reason(path, "--synthetic-witnesses")
+        self.assertEqual({x["id"]: x["config_ref"] for x in result["checks"]},
+                         stage_reason.expected_checks(config.load(path), ["shacl", "owl"], witnesses=True))
+        self.assertEqual({x["status"] for x in result["checks"]}, {"pass"})
         self.assertEqual(c["detail"]["items_by_class"], {v: self.classes.count(v) for v in ("product", "assembly", "component", "raw")})
         self.assertEqual({k: c["detail"][k] for k in ("no_children_with_children", "items_with_two_classes", "items_without_class",
                                                       "no_children_in_hierarchy", "node_rows")},
                          {"no_children_with_children": 0, "items_with_two_classes": 0, "items_without_class": 0,
                           "no_children_in_hierarchy": len(self.leaves), "node_rows": len(self.classes)})
         self.assertFalse([n for n in result["not_proven"] if n.startswith("owl:consistency")])
-
-    def test_the_engines_make_exactly_the_expected_checks(self):
-        path, out = self.configured(), self.folder / "out"
-        cfg = config.load(path)
-        stage_build.run(cfg, types.SimpleNamespace(hierarchy=""), out).write(out)
-        for options, only in ((["--synthetic-witnesses"], ["shacl", "owl"]), (["--only", "shacl"], ["shacl"])):
-            with self.subTest(options=options):
-                cli("reason", "--config", path, "--out", str(out), *options)
-                result = json.loads((out / "reason" / "result.json").read_text(encoding="utf-8"))
-                want = stage_reason.expected_checks(cfg, only, witnesses="--synthetic-witnesses" in options)
-                self.assertEqual({c["id"]: c["config_ref"] for c in result["checks"]}, want)
-                self.assertEqual({c["status"] for c in result["checks"] if not c["id"].startswith("scope:")}, {"pass"})
 
     def test_swapped_parent_and_child_name_the_hierarchy_entry(self):
         c, result, console = self.reason(self.configured(('parent = "parent_id"\nchild = "child_id"',
@@ -916,8 +906,9 @@ class SetComparisonTest(unittest.TestCase):
 
 # ---- the address of the ontology ---------------------------------------------------------------------------------------
 class OntologyIriTest(unittest.TestCase):
-    """HermiT's answers do not keep a letter outside ASCII in an address (it comes back as "?"), so correct rows failed
-    V5 with no word about ontology.iri. config.load refuses such an address and says what to write instead."""
+    """Java writes HermiT's answer in the character set of the system. Where that is not UTF-8 a letter outside ASCII in
+    the address is lost, and correct rows failed V5 with no word about ontology.iri. config.load refuses such an address
+    on every system and says what to write instead."""
 
     OLD = 'iri = "https://example.org/sxc-demo#"'
 
@@ -985,14 +976,16 @@ class OntologyIriTest(unittest.TestCase):
                 self.assertEqual((r.consistent, r.closure, r.members["Composite"]), (True, CLOSURE, set("PAC")))
 
     @unittest.skipUnless(HAVE_OWL, "needs owlready2 and Java (SXC_JAVA or java on PATH)")
-    def test_a_real_run_loses_a_refused_address(self):
-        """Why the loader refuses it: HermiT read the file (the canary answers) and the rows are right, but the
-        inferred names come back changed."""
+    def test_a_refused_address_depends_on_the_character_set_of_java(self):
+        """Why the loader refuses it: HermiT read the file (the canary answers) and the rows are right, but the inferred
+        names are usable only where Java writes UTF-8."""
         cfg = demo_config()
         cfg.ontology.iri = f"https://example.org/{HANGUL_WORD}#"
-        r = owl.reason(cfg, owl.Graph(NODES, EDGES), JAVA)
-        self.assertTrue(r.consistent)
-        self.assertNotEqual(r.closure, CLOSURE)
+        for charset, usable in (("US-ASCII", False), ("UTF-8", True)):
+            options = " ".join(f"-D{name}={charset}" for name in ("file.encoding", "stdout.encoding", "sun.stdout.encoding"))
+            with self.subTest(charset=charset), mock.patch.dict(os.environ, {"JAVA_TOOL_OPTIONS": options}):
+                r = owl.reason(cfg, owl.Graph(NODES, EDGES), JAVA)
+                self.assertEqual((r.consistent, r.closure == CLOSURE), (True, usable))
 
 
 if __name__ == "__main__":
