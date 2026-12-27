@@ -14,7 +14,9 @@ Validation runs before any stage does work. An invalid entry stops the run with 
 message that names the entry where it can, for example `crosscheck.toml [measures.on_hand]: ...`.
 Unknown option keys are rejected at the top level (only the tables below exist) and in `[source]`,
 `[entities.*]`, `[hierarchies.*]`, `[[shapes]]`, `[measures.*]`, `[ontology]`, `[[ontology.defined]]`,
-`[cube]`, `[verify]`, `[[gold]]`, `[gold.params.*]`, `[[gold.expect]]` and `[data_rules]`. User-defined keys in mappings such as
+`[cube]`, `[verify]`, `[[gold]]`, `[gold.params.*]`, `[[gold.expect]]` and `[data_rules]`. The message lists the keys
+that table allows (`unknown configuration key (allowed: ...)`), and a key that is required but absent is named
+(`missing required key(s): ...`). User-defined keys in mappings such as
 `ontology.classes`, measure filters, `gold.map` and parameter bindings remain supported; they are not option
 names. The file is read as UTF-8, with or without a byte order mark.
 
@@ -42,8 +44,10 @@ names. The file is read as UTF-8, with or without a byte order mark.
 | `version` | integer | required | Format version. Only `1` is supported. |
 
 The other top-level keys are the tables `source`, `entities`, `hierarchies`, `shapes`, `measures`,
-`ontology`, `cube`, `verify` and `gold`, and the optional `semantic_preflight` and `data_rules`; any other key
-is exit 2.
+`ontology`, `cube`, `verify` and `gold`, and the optional `semantic_preflight`, `data_rules`, `decisions`,
+`prior_insights`, `findings`, `claims`, `universes`, `census`, `challenge` and `pairs`; any other key is exit 2.
+`entities`, `hierarchies` and `measures` hold one table per entry with its name (`[measures.on_hand]`), `shapes` and
+`gold` one `[[shapes]]` or `[[gold]]` table per entry.
 
 ## `[source]`
 
