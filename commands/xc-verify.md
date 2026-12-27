@@ -171,7 +171,10 @@ stages on a quiet copy of the database before you change the configuration or th
   adds up its counts over every chunk and the NULL key group (`null_key_group` holds the latter's own);
   when it is `error`, `chunks_compared` says how many chunks finished, and when it is `not_run`
   (`keys_not_answered`), `answered_keys` is below `compared_keys`: Cube's together or alone answers left keys
-  out, and those keys were not compared.
+  out, and those keys were not compared (more than 2,000 items:
+  [items without a row](../skills/semantic-crosscheck/references/config.md#items-without-a-row-in-a-measure)).
+- `v3:closure_oracle:<h>` fails: the edge table changed after the last build, or the closure is wrong; rerun
+  [/xc-build](xc-build.md) first. When it is `not_run`, `next:` names the key of `[verify]` to raise or the view to write.
 - `v3w:pair_witness:<member>+<member>` (since 0.11.0, with `verify.existence_witness`)
   fails: an alone answer left out a key the measure has rows for under `crosscheck.toml`'s filters in
   both reads (`absent_with_facts`; for the closure `qty`, a key the closure table still has), or a key

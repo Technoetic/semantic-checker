@@ -93,6 +93,10 @@ Exit code 0 with:
   (inserted, updated and deleted counts are reported).
 - `node_key:<entity>` (since v0.67.0): in the table of every entity that is the `node` of a hierarchy or of a measure,
   one key belongs to one row (`duplicate_keys` is 0) and no key is NULL (`null_keys` is 0).
+- A `WARN` line that starts with `hierarchies.<h>: verify will end as NOT_RUN` (since v0.68.0) changes no status: the
+  closure is built, but it has more lines, nodes, pairs or operations than `verify` re-calculates, or key columns of a type
+  that Python does not compare as PostgreSQL does. Do what the line says before the next stage, because an edit of
+  `crosscheck.toml` makes the finished stages stale.
 - `rule_view:<id>` (with `[data_rules]` and `views = true`): `v_rule_<id>` was created or replaced from the
   current rule file (detail `kind`, `view`). `rule_subjects:view`: `v_rules_subjects` was created over the
   views of every rule that names a subject. A pass says the view exists, not that its rows are right:

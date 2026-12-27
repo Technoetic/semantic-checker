@@ -64,6 +64,12 @@ schema, or create that schema), plus
 required components. The `next:` line then reads `ready: run sxc.py build`. doctor looks at tables and rights, not at
 columns: `build` stops with exit 2 when a column that the configuration names does not exist.
 
+Since v0.68.0 doctor also counts the lines and nodes of every hierarchy and looks at the type of its key columns. A `WARN`
+line that starts with `hierarchies.<h>: verify will end as NOT_RUN` says that `verify` will not be able to re-calculate this
+closure, and what to do: raise the named key of `[verify]` to the named value
+([what the limits mean](../skills/semantic-crosscheck/references/config.md#how-large-a-hierarchy-may-be)), or point the edge
+entity to a view. The status and the exit code stay as they are. Tell the user, and settle it before `build`.
+
 Since v0.67.0 the `no_write` checks also follow, from the catalogs:
 
 - every role that the session can switch to (`SET ROLE`, also where the membership does not inherit) or give

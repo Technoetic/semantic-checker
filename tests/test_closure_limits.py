@@ -192,6 +192,35 @@ class AdviceTest(unittest.TestCase):
                     "reason": "budget_exceeded", "limit": "max_raw_rows"}), "")
 
 
+class DocumentsTest(unittest.TestCase):
+    """The documents state the numbers of the code."""
+
+    @staticmethod
+    def text(path: str) -> str:
+        return " ".join((pgfixture.ROOT / path).read_text(encoding="utf-8").split())
+
+    def test_the_reference_has_the_default_and_the_highest_value(self):
+        reference = self.text("skills/semantic-crosscheck/references/config.md")
+        for key, default in {**config.CLOSURE_LIMITS, "hermit_timeout_s": config.Verify().hermit_timeout_s}.items():
+            with self.subTest(key=key):
+                row = re.search(rf"\| `{key}` \| integer \| `(\d+)` \| ([^|]*)\|", reference)
+                self.assertEqual(int(row[1]), default)
+                highest = max(int(n) for n in re.findall(r"\b1 to (\d+)", row[2]))
+                self.assertEqual(getattr(demo_with(f"{key} = {highest}").verify, key), highest)
+                with self.assertRaises(StageError):
+                    demo_with(f"{key} = {highest + 1}")
+
+    def test_the_design_and_the_command_page_state_the_defaults(self):
+        design = self.text("docs/design.md")
+        stated = design[design.index("This check is bounded, not sampled."):design.index("No matching prefix can pass")]
+        for key, default in config.CLOSURE_LIMITS.items():
+            self.assertIn(f"`{key}`", stated)
+            self.assertIn(f"{default:,}", stated)
+        seconds = config.Verify().hermit_timeout_s
+        self.assertIn(f"`verify.hermit_timeout_s`, {seconds} by default", design)
+        self.assertIn(f"within `verify.hermit_timeout_s` seconds ({seconds} since v0.68.0", self.text("commands/xc-reason.md"))
+
+
 class NextStepTest(unittest.TestCase):
     CID = "v3:closure_oracle:has_component"
     OBSTACLE = ("because the hierarchy has 105000 lines (limit 50000): set verify.closure_max_lines = 110000 in crosscheck.toml")
