@@ -517,6 +517,78 @@ class QuantityTest(ProtectCase):
         self.assertFalse([line for line in result["not_proven"] if "quantity" in line])
 
 
+class DepthLimitTest(ProtectCase):
+    """TESTS-1: the demo hierarchy is eight levels deep. A limit of seven fails and writes nothing, eight passes."""
+
+    database = "depth"
+
+    def limited(self, depth: int) -> tuple:
+        return self.build(cfg=self.config_file(("max_depth = 32", f"max_depth = {depth}")))
+
+    def test_one_level_too_few_fails_and_leaves_no_closure_table(self):
+        code, console, result = self.limited(7)
+        self.assertEqual(code, EXIT_FAIL, console)
+        check = check_of(result, "closure:has_component")
+        self.assertEqual((check["status"], check["detail"]["reason"], check["detail"]["max_depth"],
+                          check["detail"]["closure_applied"]), ("fail", "depth_limit", 7, False))
+        self.assertFalse([c for c in result["checks"] if c["id"].startswith("closure_apply:")])
+        self.assertFalse(self.exists(CLOSURE))
+        self.assertIn("raise hierarchies.has_component.max_depth", console)
+
+    def test_the_exact_depth_passes_with_every_pair(self):
+        code, console, result = self.limited(8)
+        self.assertEqual(code, EXIT_PASS, console)
+        detail = check_of(result, "closure:has_component")["detail"]
+        self.assertEqual((detail["pairs"], detail["max_depth"]), (87860, 8))
+        self.assertEqual(self.fx.data["expected"]["closure_pairs"], 87860)
+        self.assertEqual(self.scalar(f"SELECT count(*) FROM {CLOSURE}"), 87860)
+
+    def test_the_closure_of_an_earlier_build_stays_when_the_limit_is_exceeded(self):
+        self.assertEqual(self.limited(8)[0], EXIT_PASS)
+        before = self.scalar(f"SELECT md5(string_agg(t::text, ',' ORDER BY ancestor, descendant)) FROM {CLOSURE} t")
+        code, console, result = self.limited(7)
+        self.assertEqual((code, check_of(result, "closure:has_component")["status"]), (EXIT_FAIL, "fail"), console)
+        self.assertEqual(self.scalar(f"SELECT md5(string_agg(t::text, ',' ORDER BY ancestor, descendant)) FROM {CLOSURE} t"),
+                         before)
+
+
+class ClosureApplyTest(ProtectCase):
+    """TESTS-5: closure_apply compares the rows of the table with the recomputation in both directions. A trigger of the
+    user on the closure table makes each kind of difference."""
+
+    database = "apply"
+    ANY_ROW = f"ctid = (SELECT ctid FROM {CLOSURE} LIMIT 1)"
+
+    def meddle(self, event: str, body: str) -> None:
+        self.as_check(f"CREATE FUNCTION sxc_out.meddle() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN {body} END $$",
+                      f"CREATE TRIGGER meddle BEFORE {event} ON {CLOSURE} FOR EACH ROW EXECUTE FUNCTION sxc_out.meddle()")
+
+    def assert_difference(self, rows: int) -> None:
+        code, console, result = self.build()
+        check = check_of(result, "closure_apply:has_component")
+        self.assertEqual((code, check["status"], check["detail"]["table_vs_recompute_diff"]), (EXIT_FAIL, "fail", rows), console)
+        self.assertIn("differs from its recomputation", console)
+
+    def test_a_row_that_could_not_be_deleted(self):
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.meddle("DELETE", "RETURN NULL;")
+        self.as_check(f"INSERT INTO {CLOSURE} VALUES ('GONE', 'X', 1, 1, 1, 1)")
+        self.assert_difference(1)
+
+    def test_a_row_that_could_not_be_inserted(self):
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.meddle("INSERT", "RETURN NULL;")
+        self.as_check(f"DELETE FROM {CLOSURE} WHERE {self.ANY_ROW}")
+        self.assert_difference(1)
+
+    def test_a_row_with_another_quantity_in_a_table_of_the_same_size(self):
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.meddle("INSERT", "NEW.qty = NEW.qty + 1; RETURN NEW;")
+        self.as_check(f"DELETE FROM {CLOSURE} WHERE {self.ANY_ROW}")
+        self.assert_difference(2)
+        self.assertEqual(self.scalar(f"SELECT count(*) FROM {CLOSURE}"), self.fx.data["expected"]["closure_pairs"])
+
+
 del ProtectCase   # the base class has no tests of its own
 
 if __name__ == "__main__":
