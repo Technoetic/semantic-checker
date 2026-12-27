@@ -16,6 +16,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" cube-re
 - `--replay FILE` accepts only the generated, strictly bound synthetic replay artifact.
 - `--out DIR` defaults to `.sxc` in the working directory. `--quiet` prints only the summary.
 - `--config` is rejected; a working-directory configuration is never loaded.
+- Exit code 3 (environment missing; since v0.67.0): the variable of `--dsn-env` is not set or malformed, its database
+  cannot be used, or the Cube adapter or Node.js is missing. Nothing was created. The message names the variable, not
+  its value: set it to a throw-away database, or run [/xc-install](xc-install.md).
 
 Install the existing pinned Cube adapter with `cube-install` first. The stage compiles actual original/mutant models and compares actual Cube answers against independently authored gold SQL on frozen synthetic data. Missing engines, startup failures, malformed or unstable answers, and cleanup failures cannot pass. Normal results contain only counts, identifiers and hashes; generated input rows belong only in the labelled local fixture artifact.
 

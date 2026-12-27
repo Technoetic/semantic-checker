@@ -20,7 +20,7 @@ import time
 
 from . import (canon, closure, config, constraints, counterexample as ce, cube_gen,
                cube_run, db, ident, mutate, mutation_fixtures, naming, procutil, provenance)
-from .result import EXIT_CONFIG, Result, StageError
+from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 from .cube_client import _deadline, _remaining
 
 FORMAT = 'sxc-synthetic-cube-replay'
@@ -306,8 +306,19 @@ def _cleanup(conn, owned, cfg, timeout):
             conn.run(f'DROP SCHEMA {ident.quote(name)}')
 
 
+def _require_cube():
+    """The adapter and Node.js, or the environment error that every stage with a Cube process raises."""
+    home = cube_run.cube_home()
+    if not cube_run.installed(home):
+        hint = cube_run._STATE_HINT.get(cube_run.install_state(home), 'run `sxc.py cube-install`')
+        raise StageError(hint.format(where=cube_run.home_label()), EXIT_ENV)
+    if not procutil.which('node'):
+        raise StageError(f'node (Node.js >= {cube_run.MIN_NODE}) is not on PATH', EXIT_ENV)
+
+
 def run(cfg, args, out):
-    """Dedicated synthetic-only optional stage. Missing dependencies never pass."""
+    """Dedicated synthetic-only optional stage. Missing dependencies never pass: before anything is created they end
+    the stage with exit 3, like in every other stage, and later they are a not_run check next to the cleanup check."""
     result = Result('cube_replay')
     directory = Path(out) / 'cube_replay'
     directory.mkdir(parents=True, exist_ok=True)
@@ -361,10 +372,8 @@ def run(cfg, args, out):
     runtime_cfg = None
     succeeded = False
     try:
-        endpoint = _hash(db.dsn_from_env(env_name))
-        if not cube_run.installed(cube_run.cube_home()) or not procutil.which('node'):
-            result.add('cube_replay:runtime', 'not_run', reason='cube_dependency_unavailable', synthetic_only=True)
-            return result
+        endpoint = _hash(db.dsn_from_env(env_name, 'a dedicated throw-away PostgreSQL 17 database'))
+        _require_cube()
         conn = db.connect(env_name)
         prefix = 'sxc_replay_' + secrets.token_hex(12)
         source, output = prefix + '_src', prefix + '_out'
@@ -427,7 +436,10 @@ def run(cfg, args, out):
                            tables_sha256=payload['tables_sha256'], input_rows=ce._rows(payload['tables']),
                            **runtime)
                 succeeded = status == 'pass'
-    except StageError:
+    except StageError as problem:
+        if conn is None:   # nothing was created, and results hold no connection values: only the variable is named
+            text = str(problem).replace(db.redact(os.environ.get(env_name, '')), 'the database')
+            raise StageError(f'cube-replay: {text}', problem.exit_code) from None
         result.add('cube_replay:runtime', 'not_run', reason='runtime_dependency_or_connection_failed', synthetic_only=True)
     except Exception:
         # Error messages, SQLSTATE payloads, paths and arbitrary class names are
