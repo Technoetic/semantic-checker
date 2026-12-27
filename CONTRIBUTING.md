@@ -29,7 +29,8 @@ that it still catches what it should.
 
 ## Rules for changes
 
-- Results and console output carry counts and ids only: never row values, secrets or local paths.
+- Results and console output carry counts and ids only: never row values, secrets or local paths. The one path on the
+  console is that of the `result.json` that the stage has just written.
 - Fail closed: a check that could not run is `not_run`, never `pass`; anything a run cannot prove goes to
   `not_proven`.
 - Every fix of a false pass comes with a test that fails without the fix.
