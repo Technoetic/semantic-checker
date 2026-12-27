@@ -9,6 +9,7 @@ import copy
 import io
 import json
 import os
+import shutil
 import tempfile
 import time
 import types
@@ -18,13 +19,14 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import closure, config, db, marks, shapes, stage_build, write_access
+from semantic_crosscheck import closure, config, cube_gen, cube_run, db, marks, shapes, stage_build, write_access
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS, StageError
 
 PREFIX = "sxc_t_v0670"
 DEMO = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
 CLOSURE, CYCLES = "sxc_out.has_component_closure", "sxc_out.has_component_cycles"
 VIEWS = tuple(f"sxc_out.v_shape_{s}" for s in ("child_exists", "qty_positive", "stock_nonnegative", "open_le_total"))
+CUBE_READY = pgfixture.available() and shutil.which("node") is not None and cube_run.installed(cube_run.cube_home())
 
 
 def cli(*argv) -> tuple[int, str]:
@@ -998,6 +1000,81 @@ class ConnectionTest(ProtectCase):
                     conn.run("SET LOCAL statement_timeout = 0")
                     conn.run("SELECT pg_sleep(60)")
             self.assertLess(time.monotonic() - start, 30, caught.exception)
+
+
+@unittest.skipUnless(CUBE_READY, "SXC_TEST_ADMIN_DSN, Node.js and the Cube adapter are needed")
+class CubeTextTest(ProtectCase):
+    """P4: a filter value that the configuration accepts selects the same rows in Cube as in PostgreSQL. Next to each value
+    stands a decoy, the text that a wrong escape would ask for; the quantities are powers of two, so a sum names its rows."""
+
+    database = "cubetext"
+    ROWS = (("O'Brien", 1), ("OBrien", 2), ("O''Brien", 4), ("50%", 8), ("50", 16), ("50%%", 32), ('say "hi"', 64),
+            ("say hi", 128), ('say \\"hi\\"', 256), ("\ud655\uc815", 512), ("\ud655", 1024), ("", 2048), (" ", 4096),
+            ("null", 8192), (None, 16384), ("back\\slash", 32768), ("backslash", 65536), ("FIRM", 131072))
+    FILTERS = {"quote": ("filter", ["O'Brien"], 1), "percent": ("filter", ["50%"], 8), "double": ("filter", ['say "hi"'], 64),
+               "korean": ("filter", ["\ud655\uc815"], 512), "empty": ("filter", [""], 2048),
+               "all": ("filter", ["O'Brien", "50%", 'say "hi"', "\ud655\uc815", ""], 1 + 8 + 64 + 512 + 2048),
+               "trimmed": ("filter_normalized", ["O'BRIEN", "50%", 'SAY "HI"', "\ud655\uc815", ""], 1 + 8 + 64 + 512 + 2048 + 4096),
+               "firm": ("filter", ["FIRM"], 131072)}
+
+    client = None
+
+    def setUp(self):
+        super().setUp()
+        if self.client is None:
+            type(self).client = self.start()
+
+    def start(self):
+        """One Cube server for all tests of the class, with the DSN's parameters that Cube has to pass on."""
+        self.as_owner("CREATE TABLE sxc_demo.labelled (id int PRIMARY KEY, part_id text, label text, qty numeric)",
+                      f'GRANT SELECT ON sxc_demo.labelled TO "{self.fx.check}"')
+        owner = db.connect("SXC_PG_OWNER_DSN")
+        try:
+            for i, (label, qty) in enumerate(self.ROWS):
+                owner.run("INSERT INTO sxc_demo.labelled VALUES (:i, 'P1', :l, :q)", i=i, l=label, q=qty)
+        finally:
+            owner.close()
+        text = 'version = 1\n[source]\nschemas = ["sxc_demo"]\n[entities.item]\ntable = "sxc_demo.labelled"\nkey = ["id"]\n'
+        for name, (key, values, _expected) in self.FILTERS.items():
+            text += (f'[measures.{name}]\nentity = "item"\ncolumn = "qty"\nagg = "sum"\nby = "part_id"\n'
+                     f"{key} = {{ label = {json.dumps(values, ensure_ascii=False)} }}\n")
+        cfg = config.loads(text.encode("utf-8"), self.tmp / "crosscheck.toml")
+        conn = db.connect("SXC_PG_DSN")
+        try:
+            columns = dict(cube_gen.columns(conn, "sxc_demo.labelled"))
+        finally:
+            conn.close()
+        cubes = [cube_gen.measure_cube(cfg, m, columns) for m in cfg.measures.values()]
+        # what _lit wrote until v0.66 for the value back\slash
+        unsafe = {**cubes[-1], "name": "m_unsafe", "sql": cubes[-1]["sql"].replace("'FIRM'", "'back\\slash'")}
+        names = ("application_name", "work_mem", "default_transaction_read_only")
+        session = {"name": "session", "sql": "SELECT " + ", ".join(f"current_setting('{n}') AS {n}" for n in names),
+                   "dimensions": [{"name": n, "sql": n, "type": "string"} for n in names]}
+        cube_gen.write_model({"cubes": [*cubes, unsafe, session]}, self.tmp / "cube" / "model")
+        os.environ["SXC_PG_DSN"] += ("?application_name=nightly&options=-c%20work_mem%3D3MB"
+                                     "%20-c%20default_transaction_read_only%3Doff")
+        server = cube_run.serve(cfg, self.tmp / "cube", self.tmp / "cube" / "server.log")
+        client = server.__enter__()
+        type(self).addClassCleanup(server.__exit__, None, None, None)
+        return client
+
+    def total(self, cube: str) -> int:
+        rows = self.client.load({"dimensions": [f"{cube}.key"], "measures": [f"{cube}.value"]})
+        self.assertEqual([r[f"{cube}.key"] for r in rows], ["P1"])
+        return int(rows[0][f"{cube}.value"])
+
+    def test_accepted_values_select_their_own_rows(self):
+        for name, (_key, _values, expected) in self.FILTERS.items():
+            with self.subTest(name):
+                self.assertEqual(self.total(f"m_{name}"), expected)
+
+    def test_a_backslash_would_select_the_decoy(self):
+        """Why such a value is refused. When a later Cube takes it literally, this test fails and the limit can go."""
+        self.assertEqual(self.total("m_unsafe"), dict(self.ROWS)["backslash"])
+
+    def test_the_options_of_the_dsn_reach_cube_and_its_transactions_stay_read_only(self):
+        names = [f"session.{n}" for n in ("application_name", "work_mem", "default_transaction_read_only")]
+        self.assertEqual(self.client.load({"dimensions": names}), [dict(zip(names, ("nightly", "3MB", "on"), strict=True))])
 
 
 del ProtectCase   # the base class has no tests of its own

@@ -207,7 +207,7 @@ measure `value`.
 | `column` | string | required | Column to aggregate. |
 | `agg` | string | required | `"sum"`, `"count"`, `"min"` or `"max"`. |
 | `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. |
-| `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. |
+| `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. Since v0.67.0 a value with a backslash, `{` or `}` is refused (exit 2) here and in `filter_normalized`, because Cube reads these characters as an escape or a template and would select other rows: filter on another column, for example one that a view over the table adds. |
 | `filter_normalized` | table of lists | `{}` | Match on `upper(btrim(column))`. Values must already be upper-case and trimmed strings. A column cannot be in both filters. |
 | `date_column` | string | `""` | Makes the measure row-level with a time dimension `ts`, for date-window gold queries. Date and timestamp-without-time-zone columns are exposed as UTC timestamps. |
 | `closure_join` | string | `""` | `"ancestor"` or `"descendant"`: join the measure to that end of the closure cube. Needs exactly one hierarchy; not allowed with `date_column`. |

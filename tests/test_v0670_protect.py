@@ -1,5 +1,5 @@
 """v0.67.0 without a database: the marks on generated tables and views, how build reports objects it did not make, what
-doctor makes of the ways to a source table, and what a DSN may ask for.
+doctor makes of the ways to a source table, what a DSN may ask for, and which filter values a measure may have.
 
 The same behaviour against PostgreSQL 17 is in test_v0670_protect_pg.py.
 """
@@ -20,10 +20,10 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import (closure, config, cube_run, data_rules_sql, db, doctor, evidence, marks, shapes,
+from semantic_crosscheck import (closure, config, cube_gen, cube_run, data_rules_sql, db, doctor, evidence, marks, shapes,
                                  stage_build, write_access)
 from semantic_crosscheck.marks import Existing
-from semantic_crosscheck.result import EXIT_ENV, Result, StageError
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 
 HEX = "0" * 64
 DEMO = pgfixture.DEMO_CONFIG
@@ -450,6 +450,61 @@ class DoctorConnectTest(DsnCase):
         self.assertEqual((check["detail"]["reason"], check["detail"]["sqlstate"]), ("rejected", "28P01"))
         self.assertIn("the server refused the connection (SQLSTATE 28P01)", result["next_safe_action"])
         self.assertIn("DatabaseError, SQLSTATE 28P01", self.stage("build", dsn)[1])
+
+
+class FilterValueTest(unittest.TestCase):
+    """P4: in the generated model Cube reads a backslash as an escape and braces as a template. A filter with such a value
+    selected other rows, or Cube answered with HTTP 500, while the cube stage passed."""
+
+    REFUSED = ("back\\slash", "\\", "C:\\TEMP\\NEW", "{CUBE}", "{{ X }}", "${X}", "{X}", "A{B", "A}B")
+    KEPT = ("O'BRIEN", "50%", "%S", 'SAY "HI"', "\ud655\uc815", "", "$1", "A;B", "A--B", "A:B", "A/*X*/B", "- A: [B", "A`B")
+    # (key of the measure, column, measure in the demo, the line that is replaced)
+    FILTERS = (("filter", "status", "firm_open", 'filter = { status = ["FIRM"] }'),
+               ("filter_normalized", "location_id", "on_hand", 'filter_normalized = { location_id = ["MAIN", "SUB"] }'))
+
+    @staticmethod
+    def demo(key: str, column: str, line: str, values: list) -> bytes:
+        text = DEMO.read_text(encoding="utf-8")
+        new = f"{key} = {{ {column} = {json.dumps(values, ensure_ascii=False)} }}"
+        assert line in text
+        return text.replace(line, new, 1).encode("utf-8")
+
+    def test_a_value_that_cube_would_change_is_refused(self):
+        for key, column, measure, line in self.FILTERS:
+            for value in self.REFUSED:
+                value = value if key == "filter" else value.upper()
+                with self.subTest(key=key, value=value):
+                    with self.assertRaises(StageError) as caught:
+                        config.loads(self.demo(key, column, line, ["FIRM", value]), DEMO)
+                    self.assertEqual(caught.exception.exit_code, EXIT_CONFIG)
+                    self.assertTrue(str(caught.exception).startswith(
+                        f"crosscheck.toml [measures.{measure}]: {key} '{column}': value 2 holds a backslash, {{ or }}, "))
+
+    def test_ordinary_punctuation_and_other_scripts_are_kept(self):
+        for key, column, measure, line in self.FILTERS:
+            with self.subTest(key):
+                cfg = config.loads(self.demo(key, column, line, list(self.KEPT)), DEMO)
+                self.assertEqual(getattr(cfg.measures[measure], key), {column: list(self.KEPT)})
+                clause = cube_gen.where_clauses(cfg.measures[measure])[1]
+                self.assertIn("'O''BRIEN', '50%', '%S', 'SAY \"HI\"', '\ud655\uc815', '', '$1',", clause)
+
+    def test_the_stage_stops_before_it_reads_anything(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "crosscheck.toml"
+            key, column, _measure, line = self.FILTERS[0]
+            path.write_bytes(self.demo(key, column, line, [f"{SECRET}\\1"]))
+            for stage in ("build", "cube", "verify"):
+                with self.subTest(stage):
+                    code, console = console_of([stage, "--config", str(path), "--out", str(Path(d) / "out")])
+                    self.assertEqual(code, EXIT_CONFIG)
+                    self.assertIn("[measures.firm_open]: filter 'status': value 1 holds a backslash", console)
+                    self.assertNotIn(SECRET, console)
+
+    def test_the_generator_does_not_write_such_a_value_either(self):
+        for value in self.REFUSED:
+            with self.subTest(value), self.assertRaises(ValueError):
+                cube_gen._lit(value)
+        self.assertEqual([cube_gen._lit(v) for v in ("O'Brien", "", 7)], ["'O''Brien'", "''", "7"])
 
 
 class SchemaConn:

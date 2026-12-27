@@ -38,6 +38,8 @@ def _lit(v) -> str:
         raise ValueError("boolean filter values are not supported")
     if isinstance(v, int):
         return str(v)
+    if any(c in str(v) for c in ident.CUBE_SPECIAL):
+        raise ValueError("a filter value with a backslash, { or } does not reach PostgreSQL unchanged")
     return "'" + str(v).replace("'", "''") + "'"
 
 
