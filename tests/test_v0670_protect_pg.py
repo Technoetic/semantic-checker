@@ -1,0 +1,341 @@
+"""v0.67.0, build and doctor against PostgreSQL 17: nothing that the tool did not make is changed or deleted.
+
+Skipped unless SXC_TEST_ADMIN_DSN is set. Every class works in its own throw-away database with its own loader and
+check roles (tests/pgfixture.py); the names are always taken from the fixture object.
+"""
+
+import contextlib
+import copy
+import io
+import json
+import os
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+import pgfixture
+import sxc
+from semantic_crosscheck import closure, config, db, ident, marks, naming, shapes, stage_build
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_PASS
+
+PREFIX = "sxc_t_v0670"
+DEMO = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
+CLOSURE, CYCLES = "sxc_out.has_component_closure", "sxc_out.has_component_cycles"
+VIEWS = tuple(f"sxc_out.v_shape_{s}" for s in ("child_exists", "qty_positive", "stock_nonnegative", "open_le_total"))
+
+
+def cli(*argv) -> tuple[int, str]:
+    """sxc.main with the console output captured."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        code = sxc.main(list(argv))
+    return code, buf.getvalue()
+
+
+def check_of(result: dict, check_id: str) -> dict:
+    found = [c for c in result["checks"] if c["id"] == check_id]
+    if len(found) != 1:
+        raise AssertionError(f"{check_id}: {len(found)} checks")
+    return found[0]
+
+
+class ProtectCase(unittest.TestCase):
+    """One fixture database per class; setUp gives every test an empty output schema of the check role."""
+
+    database = ""
+    variant = "clean"
+
+    @classmethod
+    def setUpClass(cls):
+        if not pgfixture.available():
+            raise unittest.SkipTest("SXC_TEST_ADMIN_DSN is not set")
+        cls.fx = pgfixture.PgFixture(f"{PREFIX}_{cls.database}", cls.variant, owner="xc_v0670_owner",
+                                     check="xc_v0670_check")
+        cls.addClassCleanup(cls.fx.teardown)
+        cls.fx.setup()
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.tmp = Path(tmp.name)
+        cls.cfg = config.load(pgfixture.DEMO_CONFIG)
+
+    def setUp(self):
+        # another test class may have pointed the DSNs at its own database
+        os.environ["SXC_PG_DSN"] = pgfixture.dsn_for(self.fx.check, self.fx.name)
+        os.environ["SXC_PG_OWNER_DSN"] = pgfixture.dsn_for(self.fx.owner, self.fx.name)
+        self.admin("DROP SCHEMA IF EXISTS sxc_out CASCADE", f'CREATE SCHEMA sxc_out AUTHORIZATION "{self.fx.check}"')
+
+    # ---- SQL as the three roles ---------------------------------------------------------------------
+    def _run(self, conn, statements) -> list:
+        try:
+            rows = []
+            for sql in statements:
+                rows = conn.run(sql)
+            return rows or []
+        finally:
+            conn.close()
+
+    def admin(self, *statements) -> list:
+        return self._run(pgfixture._admin(self.fx.name), statements)
+
+    def as_check(self, *statements) -> list:
+        return self._run(db.connect("SXC_PG_DSN"), statements)
+
+    def as_owner(self, *statements) -> list:
+        return self._run(db.connect("SXC_PG_OWNER_DSN"), statements)
+
+    def scalar(self, sql: str):
+        return self.admin(sql)[0][0]
+
+    def exists(self, relation: str) -> bool:
+        return self.scalar(f"SELECT to_regclass('{relation}') IS NOT NULL")
+
+    def relations(self, schema: str = "sxc_out") -> list:
+        return [r[0] for r in self.admin("SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = "
+                                         f"c.relnamespace WHERE n.nspname = '{schema}' AND c.relkind IN "
+                                         "('r', 'p', 'v', 'm', 'S') ORDER BY 1")]
+
+    # ---- the command line ----------------------------------------------------------------------------
+    def config_file(self, *changes) -> Path:
+        """The demo configuration with (old, new) text changes, in a folder of its own."""
+        text = DEMO
+        for old, new in changes:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        path = Path(tempfile.mkdtemp(dir=self.tmp)) / "crosscheck.toml"
+        path.write_text(text, encoding="utf-8", newline="\n")
+        for name in ("gold", "queries"):
+            source = pgfixture.DEMO_CONFIG.parent / name
+            if source.is_dir():
+                (path.parent / name).mkdir()
+                for f in source.glob("*.sql"):
+                    (path.parent / name / f.name).write_bytes(f.read_bytes())
+        return path
+
+    def build(self, *extra, cfg: Path | None = None) -> tuple:
+        """(exit code, console text, result.json as a dict) of `sxc.py build`."""
+        out = Path(tempfile.mkdtemp(dir=self.tmp)) / "out"
+        code, console = cli("build", "--config", str(cfg or pgfixture.DEMO_CONFIG), "--out", str(out), *extra)
+        self.last_out = out
+        path = out / "build" / "result.json"
+        return code, console, json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+class ForeignObjectTest(ProtectCase):
+    """P1: objects that build did not make keep their rows and their definition, whatever their name is."""
+
+    database = "foreign"
+    OWN_CLOSURE = (f"CREATE TABLE {CLOSURE} (ancestor text, descendant text, min_depth int, max_depth int, "
+                   "path_count numeric, qty numeric, note text, PRIMARY KEY (ancestor, descendant))",
+                   f"INSERT INTO {CLOSURE} SELECT 'OWN' || g, 'X' || g, 1, 1, 1, 1, 'mine' FROM generate_series(1, 50) g")
+    OWN_CYCLES = (f"CREATE TABLE {CYCLES} AS SELECT 'OWN' || g AS id, 'my notes' AS note FROM generate_series(1, 50) g",)
+    OWN_VIEW = (f"CREATE VIEW {VIEWS[0]} AS SELECT 'a'::text AS parent_id, 'b'::text AS child_id, 1 AS line_no",)
+
+    def facts(self) -> tuple:
+        return (self.scalar(f"SELECT count(*) FROM {CLOSURE} WHERE ancestor LIKE 'OWN%'"),
+                self.scalar(f"SELECT count(*) FROM {CYCLES} WHERE id LIKE 'OWN%'"),
+                self.scalar(f"SELECT pg_get_viewdef('{VIEWS[0]}'::regclass)"), self.relations())
+
+    def test_objects_of_the_same_owner_stop_the_build_unchanged(self):
+        self.as_check(*self.OWN_CLOSURE, *self.OWN_CYCLES, *self.OWN_VIEW)
+        before = self.facts()
+        self.assertEqual(before[:2], (50, 50))
+        code, console, result = self.build()
+        self.assertEqual(code, EXIT_CONFIG, console)
+        self.assertEqual(self.facts(), before)              # nothing changed, and nothing else was created
+        stage = check_of(result, "stage")
+        statements = [f"DROP VIEW {VIEWS[0]};", f"DROP TABLE {CLOSURE};", f"DROP TABLE {CYCLES};"]
+        self.assertEqual((stage["detail"]["reason"], stage["detail"]["objects"], stage["detail"]["statements"]),
+                         ("unmarked_objects", 3, statements))
+        self.assertIn("source.output_schema", stage["detail"]["message"])
+        for statement in statements:                        # every object at once, each with its own statement
+            self.assertIn(f"\n  {statement}\n", console)
+        self.assertIn("v0.66", console)
+
+    def test_objects_of_another_owner_stop_the_build_unchanged(self):
+        self.admin(f'GRANT USAGE, CREATE ON SCHEMA sxc_out TO "{self.fx.owner}"')
+        self.as_owner(*self.OWN_CYCLES)
+        code, console, _result = self.build()
+        self.assertEqual(code, EXIT_CONFIG, console)
+        self.assertEqual(self.scalar(f"SELECT count(*) FROM {CYCLES}"), 50)
+        self.assertEqual(self.relations(), ["has_component_cycles"])
+
+    def test_every_kind_of_relation_gets_the_statement_that_removes_it(self):
+        self.as_check(f"CREATE VIEW {CLOSURE} AS SELECT 1 AS a", f"CREATE SEQUENCE {CYCLES}",
+                      f"CREATE TABLE {VIEWS[0]} (a int)", f"CREATE MATERIALIZED VIEW {VIEWS[1]} AS SELECT 1 AS a",
+                      f"CREATE TABLE {VIEWS[2]} (a int) PARTITION BY LIST (a)", f"CREATE TYPE {VIEWS[3]} AS (a int)")
+        code, console, result = self.build()
+        self.assertEqual(code, EXIT_CONFIG, console)
+        statements = check_of(result, "stage")["detail"]["statements"]
+        self.assertEqual(sorted(s.split(" sxc_out.")[0] for s in statements),
+                         ["DROP MATERIALIZED VIEW", "DROP SEQUENCE", "DROP TABLE", "DROP TABLE", "DROP TYPE", "DROP VIEW"])
+        self.as_check(*statements)                           # the statements run as they are printed
+        self.assertEqual(self.relations(), [])
+        self.assertEqual(self.build()[0], EXIT_PASS)
+
+    def test_a_table_that_only_shares_the_columns_is_foreign_too(self):
+        """The mark decides, not the shape of the table: the columns of a closure are easy to have by chance."""
+        self.as_check(f"CREATE TABLE {CLOSURE} (ancestor text, descendant text, min_depth int, max_depth int, "
+                      "path_count numeric, qty numeric, PRIMARY KEY (ancestor, descendant))",
+                      f"INSERT INTO {CLOSURE} VALUES ('A', 'B', 1, 1, 1, 1)",
+                      f"COMMENT ON TABLE {CLOSURE} IS 'closure of the planning team'")
+        self.assertEqual(self.build()[0], EXIT_CONFIG)
+        self.assertEqual(self.scalar(f"SELECT count(*) FROM {CLOSURE}"), 1)
+
+    def test_a_generated_table_that_was_renamed_belongs_to_the_user(self):
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.as_check(f"ALTER TABLE {CLOSURE} RENAME TO kept_closure")
+        rows = self.scalar("SELECT count(*) FROM sxc_out.kept_closure")
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.assertEqual(self.scalar("SELECT count(*) FROM sxc_out.kept_closure"), rows)
+        self.as_check(f"DROP TABLE {CLOSURE}", f"ALTER TABLE sxc_out.kept_closure RENAME TO {CYCLES.split('.')[1]}")
+        self.assertEqual(self.build()[0], EXIT_CONFIG)       # the mark of a closure table under the name of a cycle table
+        self.assertEqual(self.scalar(f"SELECT count(*) FROM {CYCLES}"), rows)
+
+    def test_a_table_in_public_named_like_a_working_table_is_left_alone(self):
+        """v0.66 ran DROP TABLE IF EXISTS sxc_edge without a schema, which found this one."""
+        self.admin("CREATE TABLE public.sxc_edge (note text)", "INSERT INTO public.sxc_edge VALUES ('mine')",
+                   f'ALTER TABLE public.sxc_edge OWNER TO "{self.fx.check}"')
+        self.addCleanup(self.admin, "DROP TABLE IF EXISTS public.sxc_edge")
+        code, console, result = self.build()
+        self.assertEqual(code, EXIT_PASS, console)
+        self.assertEqual(self.scalar("SELECT count(*) FROM public.sxc_edge"), 1)
+        self.assertEqual(check_of(result, "closure:has_component")["detail"]["pairs"],
+                         self.fx.data["expected"]["closure_pairs"])
+
+    def test_the_transactions_ask_again(self):
+        """An object that appears after the first look is still protected by the look inside the transaction."""
+        conn = db.connect("SXC_PG_DSN")
+        try:
+            conn.run(self.OWN_CYCLES[0])
+            with self.assertRaises(marks.ForeignObjects) as e, db.write_tx(conn):
+                closure.build(conn, self.cfg, self.cfg.hierarchy())
+            self.assertEqual(e.exception.exit_code, EXIT_CONFIG)
+            conn.run(self.OWN_VIEW[0])
+            with self.assertRaises(marks.ForeignObjects), db.write_tx(conn):
+                shapes.create_views(conn, self.cfg)
+        finally:
+            conn.close()
+        self.assertEqual(self.scalar(f"SELECT count(*) FROM {CYCLES}"), 50)
+        self.assertEqual(self.relations(), ["has_component_cycles", "v_shape_child_exists"])
+
+
+class MarkedObjectTest(ProtectCase):
+    """P1: objects that carry the mark are rebuilt as before, and the console says what a rebuild took away."""
+
+    database = "marked"
+
+    def comments(self) -> dict:
+        return dict(self.admin("SELECT c.relname::text, obj_description(c.oid, 'pg_class') FROM pg_class c JOIN "
+                               "pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'sxc_out' AND c.relkind IN "
+                               "('r', 'v') ORDER BY 1"))
+
+    def test_a_second_build_passes_and_keeps_marks_and_rows(self):
+        code, console, _result = self.build()
+        self.assertEqual(code, EXIT_PASS, console)
+        first = self.comments()
+        self.assertEqual(sorted(first), sorted([CLOSURE.split(".")[1], *(v.split(".")[1] for v in VIEWS)]))
+        for text in first.values():
+            self.assertRegex(text, r"^semantic-crosscheck (closure table: hierarchy|shape view: shape) \w+, "
+                                   r"definition [0-9a-f]{64}$")
+        code, console, result = self.build()
+        self.assertEqual(code, EXIT_PASS, console)
+        self.assertEqual(self.comments(), first)
+        self.assertEqual(check_of(result, "closure_apply:has_component")["detail"],
+                         {"merge": {"insert": 0, "update": 0, "delete": 0}, "table_vs_recompute_diff": 0})
+        self.assertNotIn("replaced", console)
+        self.assertNotIn("deleted", console)
+
+    def test_an_edited_configuration_replaces_its_objects_and_says_so_once(self):
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        edited = self.config_file(('on_cycle = "error"', 'on_cycle = "report"'),
+                                  ('path = "qty"\nmin_inclusive = 0', 'path = "qty"\nmin_inclusive = -1'))
+        code, console, result = self.build(cfg=edited)
+        self.assertEqual(code, EXIT_PASS, console)
+        lines = [line for line in console.splitlines() if "replaced" in line]
+        self.assertEqual(len(lines), 1, console)
+        self.assertIn(CLOSURE, lines[0])
+        self.assertIn("sxc_out.v_shape_stock_nonnegative", lines[0])
+        self.assertNotIn("v_shape_child_exists", lines[0])
+        self.assertTrue(check_of(result, "closure_apply:has_component")["detail"]["other_definition_replaced"])
+        code, console, _result = self.build(cfg=edited)
+        self.assertEqual(code, EXIT_PASS, console)
+        self.assertNotIn("replaced", console)                # the new definition is the known one now
+
+    def test_a_new_depth_limit_is_not_another_closure(self):
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        code, console, _result = self.build(cfg=self.config_file(("max_depth = 32", "max_depth = 31")))
+        self.assertEqual(code, EXIT_PASS, console)
+        self.assertNotIn("replaced", console)
+
+    def test_an_output_schema_of_v066_needs_its_drop_statements_once(self):
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        for name in self.comments():                         # what v0.66 left: the same objects without a mark
+            kind = "TABLE" if name.endswith("_closure") else "VIEW"
+            self.as_check(f"COMMENT ON {kind} sxc_out.{name} IS NULL")
+        code, console, result = self.build()
+        self.assertEqual(code, EXIT_CONFIG, console)
+        statements = check_of(result, "stage")["detail"]["statements"]
+        self.assertEqual(statements, [f"DROP VIEW {v};" for v in sorted(VIEWS)] + [f"DROP TABLE {CLOSURE};"])
+        self.as_check(*statements)
+        code, console, _result = self.build()
+        self.assertEqual(code, EXIT_PASS, console)
+
+    def test_rows_deleted_from_the_closure_are_counted_on_the_console(self):
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.as_check(f"INSERT INTO {CLOSURE} SELECT 'GONE' || g, 'X', 1, 1, 1, 1 FROM generate_series(1, 7) g")
+        code, console, result = self.build()
+        self.assertEqual(code, EXIT_PASS, console)
+        self.assertEqual(check_of(result, "closure_apply:has_component")["detail"]["merge"],
+                         {"insert": 0, "update": 0, "delete": 7})
+        self.assertIn(f"NOTE  {CLOSURE}: 7 rows deleted", console)
+        self.assertNotIn("GONE", console)
+        self.assertNotIn("deleted", self.build()[1])         # not when there is nothing to report
+
+
+class ClosureColumnTest(ProtectCase):
+    """P1: a closure table that no longer fits the edge table's key type is created again; a dependent view of the user
+    stops that with an error instead of being dropped."""
+
+    database = "columns"
+    KEYS = "sxc_demo.int_edge"
+
+    def setUp(self):
+        super().setUp()
+        self.as_owner(f"DROP TABLE IF EXISTS {self.KEYS} CASCADE",
+                      f"CREATE TABLE {self.KEYS} (parent_id int, child_id int, line_no int, qty_per numeric)",
+                      f"INSERT INTO {self.KEYS} VALUES (1, 2, 1, 2), (2, 3, 1, 5)")
+        self.h_cfg = copy.deepcopy(self.cfg)
+        self.h_cfg.entities["bom_line"].table = self.KEYS
+        self.h_cfg.shapes = []
+
+    def run_build(self):
+        return stage_build.run(self.h_cfg, types.SimpleNamespace(hierarchy=""), Path(tempfile.mkdtemp(dir=self.tmp)))
+
+    def test_another_key_type_creates_the_table_again(self):
+        self.assertEqual(self.run_build().status, "pass")
+        self.as_owner(f"ALTER TABLE {self.KEYS} ALTER parent_id TYPE text, ALTER child_id TYPE text")
+        res = self.run_build()
+        self.assertEqual(res.status, "pass", [c.detail for c in res.checks])
+        apply = next(c for c in res.checks if c.id == "closure_apply:has_component")
+        self.assertEqual(apply.detail, {"merge": {"insert": 3, "update": 0, "delete": 3}, "table_vs_recompute_diff": 0,
+                                        "table_recreated": True})
+        self.assertTrue(any("created again" in n and "3 old rows" in n for n in res._note_lines), res._note_lines)
+        self.assertEqual(self.scalar("SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = "
+                                     f"'{CLOSURE}'::regclass AND attname = 'ancestor'"), "text")
+
+    def test_a_dependent_view_is_never_dropped(self):
+        self.assertEqual(self.run_build().status, "pass")
+        self.as_check(f"CREATE VIEW sxc_out.my_view AS SELECT ancestor FROM {CLOSURE}")
+        self.as_owner(f"ALTER TABLE {self.KEYS} ALTER parent_id TYPE text, ALTER child_id TYPE text")
+        res = self.run_build()
+        failed = next(c for c in res.checks if c.id == "closure:has_component")
+        self.assertEqual((failed.status, failed.detail["sqlstate"]), ("error", "2BP01"))
+        self.assertIn("drop that dependent object", res.next_safe_action)
+        self.assertEqual(self.scalar("SELECT count(*) FROM sxc_out.my_view"), 3)
+
+
+del ProtectCase   # the base class has no tests of its own
+
+if __name__ == "__main__":
+    unittest.main()

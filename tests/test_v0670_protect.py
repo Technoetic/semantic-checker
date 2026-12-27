@@ -1,0 +1,181 @@
+"""v0.67.0 without a database: the marks on generated tables and views, and how build reports objects it did not make.
+
+The same behaviour against PostgreSQL 17 is in test_v0670_protect_pg.py.
+"""
+
+import contextlib
+import copy
+import io
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import pgfixture
+import sxc
+from semantic_crosscheck import closure, config, data_rules_sql, db, marks, shapes, stage_build
+from semantic_crosscheck.marks import Existing
+
+HEX = "0" * 64
+DEMO = pgfixture.DEMO_CONFIG
+
+
+def console_of(argv: list) -> tuple:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        code = sxc.main(argv)
+    return code, buf.getvalue()
+
+
+class CatalogConn:
+    """pg8000 stand-in for the statements build sends before its first change: the source tables are complete and the
+    output schema holds the given relations. Any other statement is a failure of the test."""
+
+    def __init__(self, relations):
+        self.relations, self.columns, self.sent = relations, None, []
+
+    def run(self, sql: str, **params):
+        self.sent.append(sql)
+        if sql == stage_build.SOURCE_SQL:
+            self.columns = [{"name": n} for n in ("found", "usage", "readable", "columns")]
+            return [[True, True, True, ["parent_id", "child_id", "line_no", "qty_per", "part_id", "location_id", "qty",
+                                        "order_id"]]]
+        if sql == marks.NAMED_SQL:
+            return [list(r) for r in self.relations if r[0] in params["names"]]
+        raise AssertionError("build went on: " + sql[:80])
+
+    def close(self):
+        pass
+
+
+class MarkTextTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg = config.load(DEMO)
+        self.h = self.cfg.hierarchies["has_component"]
+
+    def closure_text(self, **changes) -> str:
+        cfg = copy.deepcopy(self.cfg)
+        for name, value in changes.items():
+            setattr(cfg.hierarchies["has_component"], name, value)
+        return closure.planned(cfg, cfg.hierarchies["has_component"])[0].text
+
+    def test_a_mark_names_tool_kind_entry_and_definition_only(self):
+        table, cycles = closure.planned(self.cfg, self.h)
+        self.assertRegex(table.text, r"^semantic-crosscheck closure table: hierarchy has_component, definition [0-9a-f]{64}$")
+        self.assertRegex(cycles.text, r"^semantic-crosscheck cycle table: hierarchy has_component, definition [0-9a-f]{64}$")
+        view = shapes.planned(self.cfg)[0]
+        self.assertRegex(view.text, r"^semantic-crosscheck shape view: shape child_exists, definition [0-9a-f]{64}$")
+        self.assertEqual((table.relation, table.relkind, view.relation, view.relkind),
+                         ("sxc_out.has_component_closure", "r", "sxc_out.v_shape_child_exists", "v"))
+        for text in (table.text, cycles.text, view.text):
+            self.assertNotIn(sxc.VERSION, text)
+            self.assertNotRegex(text, r"[\\/]|\d{4}-\d{2}-\d{2}")
+
+    def test_the_same_configuration_gives_the_same_marks(self):
+        again = config.load(DEMO)
+        self.assertEqual(closure.planned(self.cfg, self.h), closure.planned(again, again.hierarchies["has_component"]))
+        self.assertEqual(shapes.planned(self.cfg), shapes.planned(again))
+
+    def test_what_decides_the_rows_changes_the_definition(self):
+        plain = self.closure_text()
+        texts = {self.closure_text(parent="child_id", child="parent_id"), self.closure_text(quantity="line_no"),
+                 self.closure_text(on_cycle="report"), self.closure_text(edge="stock")}
+        self.assertEqual(len(texts | {plain}), 5)
+        self.assertEqual(self.closure_text(max_depth=9), plain)      # a closure cut short by max_depth is never written
+        cfg = copy.deepcopy(self.cfg)
+        cfg.shapes[1].min_exclusive = 1
+        old, new = shapes.planned(self.cfg), shapes.planned(cfg)
+        self.assertEqual([a == b for a, b in zip(old, new)], [True, False, True, True])
+
+    def test_only_a_mark_can_become_a_comment(self):
+        table = closure.planned(self.cfg, self.h)[0]
+        self.assertEqual(marks.comment_statement(table),
+                         f'COMMENT ON TABLE "sxc_out"."has_component_closure" IS \'{table.text}\'')
+        for text in ("x' ; DROP TABLE t; --", table.text + "\n", table.text.upper(), ""):
+            with self.assertRaises(ValueError):
+                marks.comment_statement(marks.Planned(table.relation, "r", text))
+
+
+class KindTest(unittest.TestCase):
+    """Which existing relations count as build's own."""
+
+    def setUp(self):
+        self.cfg = config.load(DEMO)
+
+    def kind(self, name, relkind, comment):
+        return marks.kind_of(self.cfg, Existing(name, relkind, f"sxc_out.{name}", comment))
+
+    def test_the_mark_counts_only_under_its_own_name_and_kind(self):
+        table = f"semantic-crosscheck closure table: hierarchy h, definition {HEX}"
+        view = f"semantic-crosscheck shape view: shape s, definition {HEX}"
+        self.assertEqual(self.kind("h_closure", "r", table), marks.CLOSURE)
+        self.assertEqual(self.kind("v_shape_s", "v", view), marks.SHAPE)
+        self.assertEqual(self.kind("h_cycles", "r", table.replace("closure table", "cycle table")), marks.CYCLES)
+        for name, relkind, comment in (("h_cycles", "r", table), ("my_copy", "r", table), ("h_closure", "v", table),
+                                       ("h_closure", "p", table), ("h_closure", "r", ""), ("h_closure", "r", "my table"),
+                                       ("h_closure", "r", table + " "), ("h_closure", "r", "x " + table),
+                                       ("v_shape_s", "v", table), ("v_shape_t", "v", view),
+                                       ("h_closure", "r", table.replace("hierarchy h", "shape h")),
+                                       ("h_closure", "r", table.replace(HEX, "00"))):
+            self.assertEqual(self.kind(name, relkind, comment), "", (name, relkind, comment))
+        self.assertEqual(self.kind("x_closure", "r", table.replace("hierarchy h", "hierarchy " + "a" * 60)), "")
+
+    def test_the_views_of_data_rules_keep_their_fixed_text(self):
+        marker = data_rules_sql.VIEW_MARKER
+        self.assertEqual(self.kind("v_rule_x", "v", marker), marks.RULE)
+        self.assertEqual(self.kind("v_rules_subjects", "v", marker), marks.RULE)
+        for name, relkind in (("v_rule_x", "r"), ("v_shape_x", "v"), ("rule_x", "v")):
+            self.assertEqual(self.kind(name, relkind, marker), "")
+
+
+class ForeignObjectReportTest(unittest.TestCase):
+    """The run stops before its first change and prints one statement per object."""
+
+    RELATIONS = [("has_component_closure", "r", "sxc_out.has_component_closure", ""),
+                 ("has_component_cycles", "m", "sxc_out.has_component_cycles", "notes"),
+                 ("v_shape_qty_positive", "v", "sxc_out.v_shape_qty_positive", "")]
+
+    def build(self, relations, *extra):
+        conn = CatalogConn(relations)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(db, "connect", return_value=conn):
+            code, console = console_of(["build", "--config", str(DEMO), "--out", str(Path(tmp) / "out"), *extra])
+            result = json.loads((Path(tmp) / "out" / "build" / "result.json").read_text(encoding="utf-8"))
+        return code, console, result, conn
+
+    def test_every_object_is_listed_with_its_statement(self):
+        code, console, result, conn = self.build(self.RELATIONS)
+        self.assertEqual(code, 2, console)
+        self.assertEqual(conn.sent[-1], marks.NAMED_SQL)               # nothing was sent after the look at the names
+        statements = ["DROP MATERIALIZED VIEW sxc_out.has_component_cycles;", "DROP VIEW sxc_out.v_shape_qty_positive;",
+                      "DROP TABLE sxc_out.has_component_closure;"]
+        detail = result["checks"][0]["detail"]
+        self.assertEqual((result["checks"][0]["status"], detail["reason"], detail["statements"]),
+                         ("error", "unmarked_objects", statements))
+        self.assertEqual([line.strip() for line in console.splitlines() if line.strip().startswith("DROP")], statements)
+        self.assertLessEqual(len(re.findall(r"\.(?= |$)", detail["message"])), 2)       # at most two sentences
+        self.assertTrue(detail["message"].startswith("source.output_schema: "))
+        self.assertIn("v0.66 or earlier", result["next_safe_action"])
+        self.assertIn(result["next_safe_action"], console)
+
+    def test_one_object_is_spoken_of_in_the_singular(self):
+        _code, _console, result, _conn = self.build(self.RELATIONS[:1])
+        self.assertIn("already holds 1 table or view under a name", result["checks"][0]["detail"]["message"])
+
+    def test_quiet_keeps_the_exit_code_and_the_result(self):
+        code, console, result, _conn = self.build(self.RELATIONS, "--quiet")
+        self.assertEqual((code, len(console.strip().splitlines())), (2, 1))
+        self.assertEqual(result["checks"][0]["detail"]["objects"], 3)
+
+    def test_only_the_names_of_this_run_are_asked_for(self):
+        cfg = config.load(DEMO)
+        names = {o.relation for o in stage_build.planned_objects(cfg, list(cfg.hierarchies.values()))}
+        self.assertEqual(names, {"sxc_out.has_component_closure", "sxc_out.has_component_cycles",
+                                 *(f"sxc_out.v_shape_{s.id}" for s in cfg.shapes)})
+        self.assertEqual({o.relation for o in stage_build.planned_objects(cfg, [])},
+                         {f"sxc_out.v_shape_{s.id}" for s in cfg.shapes})
+
+
+if __name__ == "__main__":
+    unittest.main()

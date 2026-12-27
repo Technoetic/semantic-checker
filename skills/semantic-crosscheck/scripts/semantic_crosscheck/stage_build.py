@@ -5,12 +5,15 @@ Order of work:
      bad entry fails with exit 2 before the database is touched.
   2. Every source table and column the shapes and hierarchies name must exist (a typo is exit 2) and be readable
      by the check role (exit 3), checked in the catalogs before anything is built.
-  3. The output schema must exist and accept new objects from the check role. It is created when missing and
+  3. Every name this run is going to use in the output schema is looked up at once: a table or view without the mark
+     that build leaves on its own objects (marks.py) stops the stage with exit 2, before anything is changed, and the
+     message lists the statement that removes each of them. Every transaction below asks again under its lock.
+  4. The output schema must exist and accept new objects from the check role. It is created when missing and
      the role may create it; otherwise the stage stops with exit 3 and the statement an administrator should run.
-  4. All shape views in one write transaction, each counted (shape:<id>). A warning shape passes and reports its
+  5. All shape views in one write transaction, each counted (shape:<id>). A warning shape passes and reports its
      count. A database error in one view (a broken trusted predicate, a timeout) becomes an `error` check with
      its SQLSTATE while the other views still build (shapes.create_views).
-  5. Each hierarchy closure in its own write transaction (closure:<h>, closure_apply:<h>; see closure.py), so a
+  6. Each hierarchy closure in its own write transaction (closure:<h>, closure_apply:<h>; see closure.py), so a
      failing hierarchy leaves the others built. With --hierarchy h every other hierarchy gets closure:<other>
      not_run (reason excluded_by_option): its closure was not rebuilt with the current data, so reason and verify
      must not take a partial build for a full one, and the build itself is no pass.
@@ -24,13 +27,15 @@ those views; build records them in build.sql in literal form. Without [data_rule
 Two runs on the same output schema (two terminals, two agents) would otherwise race on the same views and closure
 tables and fail with a unique violation: every write transaction starts by taking a transaction-level advisory
 lock on the output schema, so concurrent builds wait for each other's transactions instead.
+An object with the mark of another definition is replaced, and the console says so; rows that a rebuild deletes from a
+closure table are counted there too.
 build.sql records every statement executed, for review. Results keep counts and configuration ids only: the
 violating keys stay in the views and example cycles in naming.cycles_table.
 """
 
 from pathlib import Path
 
-from . import closure, config, db, ident, naming, shapes
+from . import closure, config, db, ident, marks, naming, shapes
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 
 BUILD_SQL_HEADER = """\
@@ -42,6 +47,7 @@ BUILD_SQL_HEADER = """\
 LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(:key))"
 EXCLUDED = "excluded_by_option"
 CONCURRENT_SQLSTATES = ("23505", "40001", "40P01", "42P06", "42P07")   # unique, serialization, deadlock, duplicates
+DEPENDENT_OBJECTS = "2BP01"
 # exact-name catalog lookup: to_regclass() raises instead of answering when the role lacks USAGE on the schema
 SOURCE_SQL = """SELECT c.oid IS NOT NULL AS found, has_schema_privilege(n.oid, 'USAGE') AS usage,
        c.oid IS NOT NULL AND has_table_privilege(c.oid, 'SELECT') AS readable,
@@ -98,6 +104,32 @@ def check_tables(conn, needed, origin: str = "crosscheck.toml") -> None:
         missing = [c for c in cols if c not in info["columns"]]
         if missing:
             raise StageError(f"{origin} [{ref}]: column {missing[0]} not found in {table}", EXIT_CONFIG)
+
+
+def planned_objects(cfg, hierarchies, rules=None, plan=None) -> list:
+    """Every table and view this run may create, replace or drop, for marks.check."""
+    objects = shapes.planned(cfg)
+    for h in hierarchies:
+        objects += closure.planned(cfg, h)
+    if rules is not None:
+        from . import stage_data_rules
+        unusable = stage_data_rules.type_check(rules, plan)     # build creates no view for these rules
+        objects += marks.planned_rule_views(cfg, [r.id for r in rules.rules if r.id not in unusable])
+    return objects
+
+
+def note(res: Result, text: str) -> None:
+    """One more line for the console (names and counts only); the result file has the numbers in the checks' details."""
+    res._note_lines = [*getattr(res, "_note_lines", ()), f"NOTE  {text}"]
+
+
+def note_replaced(cfg, res: Result) -> None:
+    """One line for all objects that had the mark of another definition."""
+    names = [c.detail["view"] if c.id.startswith("shape:") else naming.closure_table(cfg, c.id.partition(":")[2])
+             for c in res.checks if c.detail.get("other_definition_replaced")]
+    if names:
+        note(res, f"{', '.join(names)}: replaced, because the last build used another definition (the entry in "
+                  "crosscheck.toml has changed since)")
 
 
 def _role_sql(name: str) -> str:
@@ -176,6 +208,8 @@ def build_shapes(conn, cfg, res: Result, executed: list[str]) -> None:
                   "view": naming.shape_view(cfg, shape.id)}
         if shape.sql_violation:
             detail["trusted_sql"] = True
+        if view.get("replaced"):
+            detail["other_definition_replaced"] = True
         if view.get("sqlstate"):
             status = "error"
             detail["sqlstate"] = view["sqlstate"]
@@ -244,7 +278,8 @@ def build_rule_views(conn, cfg, spec, plan, res: Result, executed: list[str]) ->
     v_rule_<id> per rule under a savepoint with its marker comment (rule_view:<id>), drop the marked rule views the rule
     file no longer generates, then create v_rules_subjects when every subject rule's view exists (rule_subjects:view).
     A rule reading a column of an unsupported type or a nondeterministic collation gets no view (not_run). A database
-    error outside the savepoints rolls everything back and makes every check an error, as in build_shapes."""
+    error outside the savepoints rolls everything back and makes every check an error, as in build_shapes. A view of
+    one of these names without the marker comment stops the stage (marks.ForeignObjects)."""
     from . import data_rules, data_rules_sql as dsql, stage_data_rules as sdr
     unusable, views, subjects_sql = sdr.view_statements(cfg, spec, plan)
     subjects_view = data_rules.subjects_view_name(cfg)
@@ -252,6 +287,7 @@ def build_rule_views(conn, cfg, spec, plan, res: Result, executed: list[str]) ->
     try:
         with db.write_tx(conn, cfg.source.statement_timeout_ms):
             lock = lock_output_schema(conn, cfg)
+            marks.check(conn, cfg, marks.planned_rule_views(cfg, [r.id for r in spec.rules if r.id not in unusable]))
             drop = dsql.drop_view_statement(subjects_view)
             conn.run(drop)
             blocks.append(drop + ";")
@@ -329,6 +365,13 @@ def build_closure(conn, cfg, h, res: Result, executed: list[str]) -> None:
         if detail.get("dropped_cycle_edges"):
             res.not_proven.append(f"closure:{h.name}: {detail['dropped_cycle_edges']} edges inside cycles are left out "
                                   f"of the closure (on_cycle = report)")
+        deleted = detail.get("merge", {}).get("delete", 0)
+        if detail.get("table_recreated"):
+            note(res, f"{naming.closure_table(cfg, h.name)}: created again, because a column of "
+                      f"{cfg.entities[h.edge].table} has another type than at the last build ({deleted} old rows dropped)")
+        elif deleted:
+            note(res, f"{naming.closure_table(cfg, h.name)}: {deleted} rows deleted that the current rows of "
+                      f"{cfg.entities[h.edge].table} no longer give")
 
 
 def exclude_hierarchies(cfg, built: list, res: Result) -> None:
@@ -348,10 +391,14 @@ def error_hint(cfg, c) -> str:
                 "schema counts against the timeout too)")
     if code in CONCURRENT_SQLSTATES:
         return f"another run was writing output schema {cfg.source.output_schema} at the same time: rerun build"
+    if code == DEPENDENT_OBJECTS:
+        return (f"another view or table in the database reads the object that build makes for [{c.config_ref}], so it "
+                "cannot be replaced: drop that dependent object (build never uses CASCADE)")
     if code == "42501":
         needs = ("TEMPORARY on the database for the closure's temporary tables, " if c.id.startswith("closure:") else "")
         return (f"the check role lacks a privilege the build needs ({needs}SELECT on the source tables or CREATE on the "
-                f"output schema): run `sxc.py doctor --config` to see which, or fix [{c.config_ref}] in {where}")
+                "output schema) or does not own an object that an earlier build made: run `sxc.py doctor --config` to "
+                f"see which privilege, or fix [{c.config_ref}] in {where}")
     return f"fix [{c.config_ref}] in {where} or the check role's privileges"
 
 
@@ -433,6 +480,7 @@ def run(cfg, args, out: Path) -> Result:
     try:
         check_sources(conn, cfg, hierarchies)
         plan = prepare_rule_views(conn, cfg, rules) if rules is not None else None
+        marks.check(conn, cfg, planned_objects(cfg, hierarchies, rules, plan))    # exit 2 before anything is changed
         executed += ensure_output_schema(conn, cfg)
         build_shapes(conn, cfg, res, executed)
         if rules is not None:
@@ -442,6 +490,7 @@ def run(cfg, args, out: Path) -> Result:
     finally:
         conn.close()
     exclude_hierarchies(cfg, hierarchies, res)
+    note_replaced(cfg, res)
     write_files(out, executed, ttl, fk_sql)
     res.next_safe_action = next_action(cfg, res)
     return res

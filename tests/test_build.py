@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from semantic_crosscheck import canon, config, db, ident, naming, shapes, stage_build
+from semantic_crosscheck import canon, closure, config, db, ident, marks, naming, shapes, stage_build
 from semantic_crosscheck.config import Hierarchy, Shape
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS, StageError
 
@@ -150,6 +150,8 @@ class BuildCleanTest(_BuildCase):
     def test_an_acyclic_build_removes_old_cycle_examples(self):
         cycles = naming.cycles_table(self.cfg, "has_component")
         self.check_role(f"CREATE TABLE IF NOT EXISTS {ident.qualified(cycles)} (start text, length int, path text)", write=True)
+        _closure, mark = closure.planned(self.cfg, self.cfg.hierarchies["has_component"])
+        self.check_role(marks.comment_statement(mark), write=True)      # a table without the mark is not build's to drop
         res = stage_build.run(self.cfg, args("has_component"), self.tmp / "acyclic")
         self.assertEqual(get_check(res, "closure:has_component").status, "pass")
         self.assertFalse(self.relation_exists(cycles))
@@ -158,12 +160,15 @@ class BuildCleanTest(_BuildCase):
         view = ident.qualified(naming.shape_view(self.cfg, "qty_positive"))
         self.check_role(f"DROP VIEW {view}", write=True)
         self.check_role(f"CREATE VIEW {view} AS SELECT 1 AS other_column", write=True)
+        old = marks.planned(self.cfg, marks.SHAPE, "qty_positive", "SELECT 1 AS other_column")
+        self.check_role(marks.comment_statement(old), write=True)       # a view without the mark is not build's to drop
         res = stage_build.run(self.cfg, args("has_component"), self.tmp / "replace")
         self.assertEqual(get_check(res, "shape:qty_positive").status, "pass")
         cols = self.check_role("SELECT column_name FROM information_schema.columns WHERE table_schema = 'sxc_out' "
                                "AND table_name = 'v_shape_qty_positive' ORDER BY ordinal_position")
         self.assertEqual([r[0] for r in cols], self.cfg.entities["bom_line"].key)
         self.assertIn(f"DROP VIEW {view};", (self.tmp / "replace" / "build" / "build.sql").read_text(encoding="utf-8"))
+        self.assertTrue(get_check(res, "shape:qty_positive").detail["other_definition_replaced"])
 
     def test_database_errors_stay_with_their_shape(self):
         cfg = copy.deepcopy(self.cfg)

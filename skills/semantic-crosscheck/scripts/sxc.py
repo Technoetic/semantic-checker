@@ -666,6 +666,7 @@ def _summary(res: Result, path, quiet: bool) -> str:
             lines.append(f"  NOT PROVEN  {n}")
         for n in getattr(res, "_evidence_lines", ()):
             lines.append(f"  EVIDENCE  {n}")
+        lines += [f"  {n}" for n in getattr(res, "_note_lines", ())]
         coverage = getattr(res, "coverage", None)
         if isinstance(coverage, dict):
             from semantic_crosscheck import coverage_matrix
@@ -1296,8 +1297,10 @@ def main(argv=None) -> int:
             res._suppress_paths = True
             res.add('stage', 'error', '', reason='expect_environment_unavailable' if e.exit_code == 3 else 'invalid_expect_inputs')
         else:
-            res.add("stage", "error", "", message=str(e))
-        res.next_safe_action = "fix the configuration or environment named in the message, then rerun this stage"
+            res.add("stage", "error", "", message=str(e), **getattr(e, "detail", {}))
+        res._note_lines = getattr(e, "lines", ())      # a StageError may bring its own lines, detail and next step
+        res.next_safe_action = getattr(e, "next_action", "") or (
+            "fix the configuration or environment named in the message, then rerun this stage")
         path = (_report_write(res, out, cfg or report_cfg) if stage == 'report' else
                 (_write(res, out) if expect_legacy_error and expect_cfg is None else _expect_write(res, out, expect_cfg, expect_cfg_sha)) if stage == 'expect' else
                 _diagnostic_write(res, out, args) if diagnostic_mode else _write(res, out))
