@@ -219,9 +219,10 @@ gold SQL and `crosscheck.toml` avoid them too.
   gold query that formats a number differently from the source fails. Cast in the gold SQL rather than
   relying on a numeric reading. `number` columns compare exact decimals (`2.50` equals `2.5`); there is
   no tolerance.
-- **Times are compared in UTC.** `time` members are compared as UTC timestamps at microsecond precision:
-  a date equals its midnight, an aware timestamp is converted to UTC, and Cube's
-  `YYYY-MM-DDTHH:MM:SS.mmm` output is read as UTC (which is how the generated time members render).
+- **Times are compared in UTC, to the millisecond.** Cube answers `YYYY-MM-DDTHH:MM:SS.mmm`, so finer digits of a
+  gold value are cut off before the comparison and two timestamps within one millisecond count as equal. A date
+  equals its midnight, an aware timestamp is converted to UTC, and Cube's output is read as UTC (which is how the
+  generated time members render).
 
 ## Data rules
 

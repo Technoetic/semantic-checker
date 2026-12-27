@@ -4,7 +4,9 @@
 
 
 <details>
-<summary><b>단계별 검사 조건 전체 펼치기</b></summary>
+<summary><b>단계별 검사 조건 펼치기</b></summary>
+
+이 표에 없는 검사는 설계 문서 6절에만 있습니다: `cube-install`·`cube-replay`·`grain`·`morph-kgc`·`okf`·`shacl-repair`의 검사, `tlp`의 TLP·NoREC·ValScope 검사, `counterexample`의 변이·변환·제약 감사 검사.
 
 | 단계 | 검사 ID | 통과 조건 |
 |---|---|---|
@@ -36,6 +38,10 @@
 | shacl_corpus | `shacl12:<engine>:<case>` | 0.53.0부터: SHACL 1.2 Working Draft 기능(targetWhere, derived values, 추론 규칙, 명시적 shape 타깃)에 대한 엔진별(pySHACL/Jena/shacl-engine, 0.54.0부터 SemOps 양성 대조 포함) 지원 현황 기록. unsupported는 적합성 실패가 아님 |
 | shacl_corpus | `shacl12_suite:semops:<case>` | 0.54.0부터, `--shacl12-suite`일 때만: 공식 SHACL 1.2 시험 모음 전 레인(core/sparql/node-expr/inference-rules/ui, 0.58.0부터) approved 사례마다 SemOps 엔진의 지원 현황 기록. EvalNodeExpr/Infer/EvalOrder 항목은 SemOps 줄에서 not_run. unsupported는 적합성 실패가 아님 |
 | shacl_corpus | `shacl12_suite:purrdf:<case>` | 0.59.0부터, `--shacl12-suite`일 때만: approved EvalNodeExpr/Infer 항목마다 PurRDF 오라클의 지원 현황 기록. purrdf(Python 3.13+) 없으면 not_run |
+| shacl-corpus | `pyshacl:<case>`, `jena:<case>`, `w3c:<engine>:<case>`, `w3c:suite` | 엔진마다 손으로 쓴 기대 보고서(`--w3c-suite`이면 W3C 기대 보고서)와 일치. 프로필 밖 사례와 고정하지 않은 시험 모음은 not_run |
+| semantic-preflight | `input_validation`, `contract_<index>`, `selection_<index>` | 사람이 쓴 지표 정의·구조화한 선택이 설정의 선언과 일치. 빠지거나 모호하면 not_run이며 SQL의 뜻은 증명하지 않음 |
+| knowledge-evolution | `knowledge_evolution:<checkpoint>:<contract>` | 0.15.0부터: 고정 합성 이력의 관측이 독립 기대값과 일치. 엔진·의미 범위는 다루지 않음 |
+| odcs | `odcs:export`, `odcs:datacontract_lint`, `odcs:coverage`, `odcs:v320_delta` | 0.56.0부터: ODCS v3.2.0 YAML을 쓰고 외부 lint와 추가 필드 감사를 통과. lint 도구가 없으면 그 검사만 not_run |
 | pgvector_defaults | `pgvector:hnsw_iterative_scan`, `pgvector:ivfflat_probes`, `pgvector:distance_filter`, `pgvector:tail_recall`, `pgvector:boundary_invariants` | 0.59.0부터(0.60.0 확장): 캡처 fixture로 pgvector 1.0.0 기본값 변화 감지 + SQL 거리 필터(연산자·함수형·비물질화 CTE) 스캔 + 선택 `--recall` 꼬리 recall@k·벡터 경계 불변식 감사. 경고는 `--fail-on-warning`일 때 fail, 절단·중복 ID·차원 불일치·비유한 벡터는 무조건 fail |
 | self-audit | `self_audit:falsify`, `self_audit:ast_no_assert`, `self_audit:optimize_guard`, `self_audit:sql_anti_cheat`, `self_audit:seam_assembly`, `self_audit:shacl_preflight`, `self_audit:revisit_diff`, `self_audit:control_balance`, `self_audit:representation_provenance`, `self_audit:query_provenance` | 0.52.0부터(0.55.0·0.57.0·0.60.0 확장): 오프라인 음의 대조군 변조 거부, 런타임 패키지 bare `assert` 0건, 선택적 `python -O` 거부, 어휘 SQL 금지·제한 토큰 검사, 단계 간 심볼 경계 연속성, SHACL 정적 사전 점검, 세대별 재방문 diff, 공변량 대조군 균형·표현 출처·질의 프로비넌스 계약 감사 |
 | tlp | `eet:consistency`, `eet:engine`, `eet:execution` | 0.52.0부터, `--oracle eet`: 3값 논리(TRUE/FALSE/UNKNOWN) 보존 식 등가 변환의 행 다중집합·정확 집계 일치 |
