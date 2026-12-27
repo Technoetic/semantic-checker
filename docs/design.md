@@ -1248,6 +1248,8 @@ result's `origin`:
   entity that only gold SQL names; the other stages do not depend on them. Numbered entries list the shapes or gold
   queries in `names`. They come from `EXPLAIN (GENERIC_PLAN, VERBOSE, FORMAT JSON)`, which shows tables, and from the
   names in the text, which show views. A view is read as a view, so a new definition that gives other rows is seen.
+  System catalogues are left out, and so is what `build` writes: that is compared as `generated`, also when gold SQL
+  reads it. Other tables and views in the output schema count, because the check role can create its own only there.
 - **Columns.** Of an entity: those the configuration names and those whose name occurs as a word in an `sql_violation`,
   for verify also in gold SQL; every column when such a text reads columns it does not name (`*` other than `count(*)`
   and multiplication, `NATURAL JOIN`, a whole row). Of the other relations: every readable column. Tables and columns
@@ -1264,7 +1266,7 @@ is judged by the first difference, in this order:
 |---|---|---|
 | `database` | `database_unreachable` | the DSN variable is set, but no connection is possible |
 | `database` | `database_changed` | another `database_sha256` |
-| `generated files` | `generated_files_changed` | a file that the stage wrote or served differs, is missing or was added |
+| `generated files` | `generated_files_changed` | a file that the stage wrote or served differs or is missing, or `cube/model/` has one more |
 | `generated tables` | `generated_tables_changed` | a closure table or generated view differs from the one the stage recorded (build, reason, verify) |
 | `source data` | `data_changed` | a digest differs, or the data changed while the stage ran |
 | any | `data_unverified` | a value could not be read then or now, or a passing result does not record it |

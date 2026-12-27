@@ -16,7 +16,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import cube_gen, db, origin, provenance, stage_cube, stage_reason, stage_verify
+from semantic_crosscheck import cube_gen, db, origin, provenance, report, stage_cube, stage_reason, stage_verify
 from semantic_crosscheck.result import Result
 
 ENV, OWNER_ENV = "SXC_PG_DSN", "SXC_PG_OWNER_DSN"
@@ -37,6 +37,26 @@ part_id = "part.part_id"
 EXTRA_SQL = """SELECT p.part_id, count(v.plant_id) + (SELECT count(*) FROM sxc_demo.holiday h WHERE h.day > DATE '2026-01-01') AS n
 FROM sxc_demo.part p LEFT JOIN sxc_demo.v_plant v ON v.city = p.part_class
 GROUP BY p.part_id
+"""
+# build writes a view for each rule and, because of the subject, v_rules_subjects
+DATA_RULES = """version = 1
+
+[[rule]]
+id = "big_quantity"
+kind = "row"
+entity = "bom_line"
+severity = "violation"
+where = [{ column = "qty_per", op = "gt", value = "500" }]
+report = { columns = ["parent_id", "child_id", "qty_per"] }
+
+[[rule]]
+id = "unknown_parent"
+kind = "row"
+entity = "bom_line"
+severity = "violation"
+where = [{ end = "parent", exists = false }]
+report = { distinct = "parent_id" }
+subject = "parent_id"
 """
 
 
@@ -290,6 +310,25 @@ class PassBelongsToItsData(OriginCase):
         self.change("UPDATE sxc_demo.plant SET note = note || '!'", "UPDATE sxc_demo.plant SET note = left(note, -1)")
         self.assert_pass()
 
+    def test_a_helper_view_in_the_output_schema_is_source_data(self):
+        """The check role can create objects nowhere else, so its own views for gold SQL are there."""
+        first, second = (f"CREATE OR REPLACE VIEW sxc_out.v_helper AS SELECT part_id, {c} AS class FROM sxc_demo.part"
+                         for c in ("part_class", "upper(part_class)"))
+        self.change(first, "DROP VIEW sxc_out.v_helper", env=ENV)
+        config, out = self.project("helper"), self.home / "helper-out"
+        (config.parent / "gold" / "q06_plants.sql").write_text(
+            "SELECT h.part_id, count(h.class) + count(c.descendant) + (SELECT count(*) FROM sxc_out.v_shape_qty_positive) AS n "
+            "FROM sxc_out.v_helper h LEFT JOIN sxc_out.has_component_closure c ON c.ancestor = h.part_id GROUP BY h.part_id\n",
+            encoding="utf-8", newline="\n")
+        for stage in STAGES:
+            code, console = self.stage(stage, out, config=config)
+            self.assertEqual(code, 0, console)
+        gold = [v["names"] for k, v in self.recorded("verify", out)["source"]["relations"].items() if k.startswith("gold.")]
+        self.assertEqual(gold, [["gold.q06_plants"]])      # the helper; what build wrote is compared as `generated`
+        self.assert_pass(out=out, config=config)
+        self.change(second, first, env=ENV)
+        self.assert_stale("data_changed", "gold.q06_plants", stages=("verify",), out=out, config=config)
+
     def test_changed_generated_tables_are_no_pass(self):
         pair = "(SELECT ancestor, descendant FROM sxc_out.has_component_closure ORDER BY 1, 2 LIMIT 1)"
         view = self.definition("v_shape_open_le_total")
@@ -310,6 +349,30 @@ class PassBelongsToItsData(OriginCase):
                 self.assertEqual([(i["stage"], i["why"]) for i in found["stale"] if i["stage"] == "cube"], [("cube", "stale_dependency")])
                 self.assertIn("(build, reason, cube, verify)", found["next_safe_action"])
         self.assert_pass()
+
+    def test_changed_views_of_the_data_rules_are_no_pass(self):
+        config, out = self.project("rules"), self.home / "rules-out"
+        (config.parent / "data-rules.toml").write_text(DATA_RULES, encoding="utf-8", newline="\n")
+        config.write_text(config.read_text(encoding="utf-8") + '\n[data_rules]\nfile = "data-rules.toml"\n', encoding="utf-8", newline="\n")
+        self.addCleanup(self.owner, "DROP VIEW IF EXISTS sxc_out.v_rules_subjects, sxc_out.v_rule_unknown_parent, sxc_out.v_rule_big_quantity", env=ENV)
+        for stage in STAGES:
+            code, console = self.stage(stage, out, config=config)
+            self.assertEqual(code, 0, console)
+        self.assertEqual({name for name in self.recorded("build", out)["generated"] if name.startswith("view:rule")},
+                         {"view:rule:big_quantity", "view:rule:unknown_parent", "view:rules_subjects"})
+        self.assert_pass(report.DATA_RULES_NOTE, out=out, config=config)
+        for view, do, label in (
+                ("v_rule_big_quantity", "CREATE OR REPLACE VIEW {} AS SELECT * FROM ({}) AS q LIMIT 0", "view:rule:big_quantity"),
+                ("v_rules_subjects", "DROP VIEW {}", "view:rules_subjects")):
+            with self.subTest(view):
+                text = self.definition(view).rstrip(";")
+                self.owner(do.format(f"sxc_out.{view}", text), env=ENV)
+                try:
+                    self.assert_stale("generated_tables_changed", label, stages=("build", "reason", "verify"), out=out, config=config)
+                    self.assert_pass()          # a run of a configuration without data rules: these views are not its own
+                finally:
+                    self.owner(f"CREATE OR REPLACE VIEW sxc_out.{view} AS {text}", env=ENV)
+        self.assert_pass(report.DATA_RULES_NOTE, out=out, config=config)
 
     def definition(self, view: str) -> str:
         conn = self.fixture.check_conn()
