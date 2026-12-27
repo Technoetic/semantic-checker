@@ -49,7 +49,7 @@ def _dataset_fields(cfg, entity) -> list[dict[str, Any]]:
                 date_cols.add(m.date_column)
     for h in cfg.hierarchies.values():
         if h.edge == entity.name:
-            cols.update((h.parent, h.child, h.quantity))
+            cols.update({h.parent, h.child, h.quantity} - {""})
     for s in cfg.shapes:
         if s.target == entity.name and s.path:
             cols.add(s.path)

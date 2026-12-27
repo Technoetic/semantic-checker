@@ -106,6 +106,7 @@ CASES = (
     # [hierarchies] and [[shapes]]
     ("hierarchies.has", {"hierarchies.has.node": "line"}, "the node entity needs a single-column key"),
     ("hierarchies.has", {"hierarchies.has.on_cycle": "skip"}, "on_cycle must be error or report"),
+    ("hierarchies.has.quantity", {"hierarchies.has.quantity": "1"}, "leave the key out when every line counts as 1"),
     ("shapes[1] known_child", {"shapes.1.id": "known_child"}, "duplicate shape id"),
     ("shapes[1] positive", {"shapes.1.path": GONE}, "min_exclusive needs path"),
     ("shapes[0] known_child", {"shapes.0.path": GONE}, "class needs path"),
@@ -278,7 +279,7 @@ class RefusalTest(unittest.TestCase):
         "source": ("source", "schema", "dsn_env, owner_dsn_env, schemas", ()),
         "entities.part": ("entities.part", "keys", "table, key", ("table", "key")),
         "hierarchies.has": ("hierarchies.has", "max_depht", "edge, node, parent, child, quantity, max_depth",
-                            ("edge", "node", "parent", "child", "quantity")),
+                            ("edge", "node", "parent", "child")),
         "shapes[1]": ("shapes.1", "minimum", "id, target, path, class, min_exclusive", ("id", "target")),
         "measures.on_hand": ("measures.on_hand", "where", "entity, column, agg, by, filter", ("entity", "column", "agg", "by")),
         "cube": ("cube", "model_dir", "version, port, dsn_env", ()),

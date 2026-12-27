@@ -182,7 +182,7 @@ class Hierarchy:
     node: str          # entity whose (single-column) key identifies nodes
     parent: str
     child: str
-    quantity: str
+    quantity: str = ""        # empty: the lines have no quantity, and every line counts as 1
     max_depth: int = 32
     on_cycle: str = "error"   # error | report
     decision: str = ""        # optional ASTRA decision selection "<decision>.<option>"
@@ -753,8 +753,14 @@ def _parse(text: str, p: Path) -> Config:
         node = cfg.entity(hh.node, ref)
         if len(node.key) != 1:
             _err(ref, "the node entity needs a single-column key")
-        for c in (hh.parent, hh.child, hh.quantity):
+        for c in (hh.parent, hh.child):
             ident.check(c)
+        if "quantity" in h:                # an empty name or a constant is a mistake, and not the same as no key
+            try:
+                ident.check(hh.quantity)
+            except ident.IdentError:
+                _err(f"{ref}.quantity", "must be the name of a column (lower-case letters, digits and _); leave the key out "
+                                        "when every line counts as 1")
         if hh.on_cycle not in ("error", "report"):
             _err(ref, "on_cycle must be error or report")
         _int(f"{ref}.max_depth", hh.max_depth, 1, 64)

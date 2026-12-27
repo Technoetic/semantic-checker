@@ -226,7 +226,7 @@ def configured_columns(cfg) -> dict[str, set]:
     used = {name: set(entity.key) for name, entity in cfg.entities.items()}
     cubes = {naming.cube_entity(name): name for name in cfg.entities}
     for h in cfg.hierarchies.values():
-        used[h.edge] |= {h.parent, h.child, h.quantity}
+        used[h.edge] |= {h.parent, h.child, h.quantity} - {""}
         cubes.update({naming.cube_ancestor(h.name): h.node, naming.cube_descendant(h.name): h.node})
         if h.name == cfg.ontology.hierarchy and cfg.ontology.class_column:
             used[h.node].add(cfg.ontology.class_column)
