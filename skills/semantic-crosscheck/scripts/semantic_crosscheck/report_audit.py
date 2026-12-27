@@ -529,6 +529,9 @@ def _derive(cfg, out: Path, view: dict) -> dict:
         "not_proven": not_proven, "trusted_sql": _trusted(cfg), "provenance": current_prov,
         "runtime_evidence": current_runtime, "next_safe_action": _next_action(results, counted, required, stale),
     }
+    warnings = console.warnings({stage: _checks(r) for stage, r in results.items() if stage not in stale})
+    if warnings:
+        derived["warnings"] = warnings
     if "verify" in results:
         derived["evidence"] = _evidence(results, counted, required, stale)
         if cfg is not None and cfg.measures:
@@ -608,6 +611,8 @@ def _render_md(summary: dict, generated_at: str, config_name: str) -> str:
         lines.append(f"- {stage}: `{f['status']}` `{_md(f['id'])}`{fix}{brief}")
     if not failing:
         lines.append("None.")
+    if "warnings" in summary:
+        lines += [""] + console.warnings_md(summary["warnings"])
     if "evidence" in summary:
         lines += [""] + kinds.render_md(summary["evidence"])[:-1]
     if "assumption_policy" in summary:
@@ -926,6 +931,8 @@ def audit(cfg, out: Path) -> Result:
                 add(t4, "cone", f"{stage}.counts")
     if "metric_evidence" in dsum and view.get("metric_evidence") != dsum["metric_evidence"]:
         add(t4, "cone", "metric_evidence")
+    if view.get("warnings") != dsum.get("warnings"):
+        add(t4, "cone", "warnings")
     d_stale = {(item["stage"], item["after"], item["why"]) for item in dsum["stale"]}
     v_stale_raw = view.get("stale")
     if isinstance(v_stale_raw, list):

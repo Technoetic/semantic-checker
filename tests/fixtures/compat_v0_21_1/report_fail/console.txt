@@ -4,6 +4,7 @@ exit 1
   NOT_RUN stage:reason  reason=missing required=True
   NOT_RUN stage:cube  reason=missing required=True
   NOT_RUN stage:verify  reason=missing required=True
+  WARN    shape:stock_nonnegative  [shapes[2] stock_nonnegative]  violations=1 stage=build
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
   NOT PROVEN  stage doctor was not run, so the check role's privileges (read-only on the source tables) and the optional components were not verified
   next: fix build first (fail): shapes failed: inspect the violating keys in sxc_out.v_shape_child_exists, sxc_out.v_shape_open_le_total, then fix the data or the [[shapes]] entries; then rerun build

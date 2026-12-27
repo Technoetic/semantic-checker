@@ -97,6 +97,14 @@
   "scope_note": "runtime evidence is unbound: actual PostgreSQL, Node, Java, HermiT and selected Cube installation were not bound; local engine/package metadata alone does not establish the executing runtime"
  },
  "next_safe_action": "fix build first (fail): shapes failed: inspect the violating keys in sxc_out.v_shape_child_exists, sxc_out.v_shape_open_le_total, then fix the data or the [[shapes]] entries; then rerun build",
+ "warnings": [
+  {
+   "stage": "build",
+   "id": "shape:stock_nonnegative",
+   "config_ref": "shapes[2] stock_nonnegative",
+   "violations": 1
+  }
+ ],
  "metric_evidence": [
   {
    "measure": "firm_open",

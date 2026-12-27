@@ -37,3 +37,36 @@ def check_line(label: str, check, limit: int) -> str:
     """One check on the console: a label, its id, its entry of the configuration and its detail in brief."""
     return (f"  {label:7} {check.id}" + (f"  [{check.config_ref}]" if check.config_ref else "")
             + (f"  {brief(check.detail, limit)}" if check.detail else ""))
+
+
+def is_warning(status, detail) -> bool:
+    """A passed check of a rule with severity = "warning" that found violations: it needs a line of its own, because
+    neither the status nor the exit code shows it."""
+    return (status == "pass" and isinstance(detail, dict) and detail.get("severity") == "warning"
+            and type(detail.get("violations")) is int and detail["violations"] > 0)
+
+
+def warnings(results: dict) -> list[dict]:
+    """The warning rules with violations in {stage: checks of its result.json}, each rule once: build and reason record
+    the same shape."""
+    found: dict[str, dict] = {}
+    for stage, checks in results.items():
+        for c in checks:
+            if is_warning(c.get("status"), c.get("detail")):
+                ref = " ".join(str(c.get("config_ref") or c.get("id")).split())
+                found.setdefault(ref, {"stage": stage, "id": " ".join(str(c.get("id")).split()), "config_ref": ref,
+                                       "violations": c["detail"]["violations"]})
+    return list(found.values())
+
+
+def warnings_md(found: list[dict]) -> list[str]:
+    """The `## Warnings` section of report.md without the empty line before it, for report.py and for the rendering that
+    report-audit compares with it."""
+    return ["## Warnings", "", "Rows violate these rules, which pass because of `severity = \"warning\"`.", "",
+            *(f"- {w['stage']}: `{w['id']}`, see `{w['config_ref']}`: violations={w['violations']}" for w in found)]
+
+
+def warning_line(warning: dict) -> str:
+    """An entry of warnings() on the report's console, in the form of check_line."""
+    return (f"  {'WARN':7} {warning['id']}  [{warning['config_ref']}]  violations={warning['violations']} "
+            f"stage={warning['stage']}")

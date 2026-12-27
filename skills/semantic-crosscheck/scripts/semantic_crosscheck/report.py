@@ -19,6 +19,8 @@ never ran, or ran before the data it checked was reloaded, would answer that que
     decisive result (not_run, or stale) is listed as not proven and does not count.
   - The report lists the checks that did not pass with the crosscheck.toml entry to fix, every not_proven line and
     every next_safe_action, and names the trusted code: `sql_violation` predicates and gold SQL run as written.
+  - Rules with severity = "warning" pass although rows violate them, so each gets a WARN line, an entry of report.json
+    `warnings` and a line under `## Warnings`; the status does not change.
   - With a verify result, it also says what kind of evidence each check of an included stage is (evidence.py:
     authored, recomputed, generated, structural, mutation) and repeats what verify recorded about mutant detection,
     facets without authored evidence and comparisons without rows: report.json `evidence`, a `## Evidence` section
@@ -599,6 +601,9 @@ def render_md(summary: dict) -> str:
     if not failing:
         lines.append("None.")
 
+    if "warnings" in summary:
+        lines += [""] + console.warnings_md(summary["warnings"])
+
     if "evidence" in summary:
         lines += [""] + kinds.render_md(summary["evidence"])[:-1]
 
@@ -732,6 +737,9 @@ def run(cfg, args, out: Path) -> Result:
             "next_safe_action": res.next_safe_action,
         }
         # Console evidence is a dynamic attribute. Result serialises only its dataclass fields.
+        res._warnings = console.warnings({stage: _checks(r) for stage, r in results.items() if stage not in stale})
+        if res._warnings:
+            summary["warnings"] = res._warnings
         res._evidence_lines = []
         if "verify" in results:
             summary["evidence"] = _evidence(results, counted, required, stale)

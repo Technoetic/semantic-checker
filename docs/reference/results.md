@@ -26,6 +26,7 @@ flowchart TD
 | `not_run` | 실행하지 못했거나 제외된 검사 · **통과로 바뀌지 않음** |
 | `not_proven` | 통과한 검사가 증명하지 못한 부분 · 판정과 함께 제시 |
 | `config_ref` | 점검·수정할 `crosscheck.toml` 위치 |
+| `WARN` | `severity = "warning"`인 규칙을 어긴 행이 있음(`violations=<건수>`). 검사는 통과이고 종료 코드도 그대로이며, 규칙을 검사한 단계와 `report`가 콘솔에, `report.md`가 `## Warnings`에 한 줄로 알림 |
 | `mismatched_columns` | gold 질의와 Cube의 값이 다른 열과 행 수. 콘솔과 `report.md`에 `on_hand=12, consigned=3`처럼 많은 순서로 다섯 개까지 표시 |
 | `next_safe_action` | 원인을 처리하고 다음에 수행할 행동. gold 비교가 실패하면 다른 열이 가리키는 설정 항목(`measures.<m>`, `hierarchies.<h>`, `entities.<e>`)과 gold SQL에 먼저 견줄 설정 키를 말하고, 다른 gold 질의가 그 항목을 확인했으면 `gold[i]`를 말함. 어느 쪽이 틀렸는지는 비교만으로 알 수 없음 |
 
@@ -82,6 +83,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 [sxc build] FAIL  checks: 4 pass, 2 fail, 0 error, 0 not_run  -> <out>/build/result.json
   FAIL    shape:child_exists  [shapes[0] child_exists]  violations=2 severity=violation kind=class view=sxc_out.v_shape_child_exists
   FAIL    shape:open_le_total  [shapes[3] open_le_total]  violations=3 severity=violation kind=sql view=sxc_out.v_shape_open_le_total trusted_sql=True
+  WARN    shape:stock_nonnegative  [shapes[2] stock_nonnegative]  violations=1 severity=warning kind=bound view=sxc_out.v_shape_stock_nonnegative
   NOT PROVEN  runtime evidence is unbound: actual PostgreSQL, Node, Java, HermiT and selected Cube installation were not bound; local engine/package metadata alone does not establish the executing runtime
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
   next: shapes failed: inspect the violating keys in sxc_out.v_shape_child_exists, sxc_out.v_shape_open_le_total, then fix the data or the [[shapes]] entries; then rerun build
@@ -89,11 +91,12 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 
 | 출력에서 볼 곳 | 읽는 법 |
 |---|---|
-| 첫 줄의 `4 pass, 2 fail, 0 error, 0 not_run` | 단계 판정과 검사 수입니다. 실패한 검사가 있어 단계가 FAIL이고 종료 코드는 1입니다. 통과한 검사 4개는 화면에 나오지 않으며(경고 등급이라 위반 1건을 보고하고 통과한 `shape:stock_nonnegative` 포함) 전체 목록은 `result.json`에 있습니다. |
+| 첫 줄의 `4 pass, 2 fail, 0 error, 0 not_run` | 단계 판정과 검사 수입니다. 실패한 검사가 있어 단계가 FAIL이고 종료 코드는 1입니다. 통과한 검사 4개 가운데 경고 등급이라 위반 1건을 보고하고 통과한 `shape:stock_nonnegative`만 `WARN` 줄로 나옵니다. 전체 목록은 `result.json`에 있습니다. |
 | `shape:child_exists` | 실패한 검사의 ID입니다. |
 | `[shapes[0] child_exists]` | `config_ref`, 곧 점검할 설정 위치입니다. `crosscheck.toml`의 `[[shapes]]` 항목을 0부터 세어 0번(첫 번째)이고 `id`가 `child_exists`입니다. |
 | `violations=2`, `view=sxc_out.v_shape_child_exists` | 규칙을 어긴 행이 2건입니다. 행 값은 출력하지 않습니다. 어긴 행은 출력 스키마의 이 뷰에 있으므로 DB에서 조회합니다. |
 | `kind=sql`, `trusted_sql=True` | 설정에 적은 `sql_violation` 조건으로 검사한 규칙이라는 표시입니다. |
+| `WARN`, `severity=warning` | 규칙을 어긴 행이 1건 있지만 설정에서 경고로 정한 규칙이라 판정과 종료 코드는 바뀌지 않습니다. |
 | `NOT PROVEN` 두 줄 | 이 실행이 증명하지 못한 범위입니다. 통과한 실행에도 나오며 판정을 바꾸지 않습니다. |
 | `next:` | 다음에 할 일입니다. 두 뷰에서 어긴 행의 키를 확인하고, 데이터나 `[[shapes]]` 항목을 고친 뒤 `build`를 다시 실행하라고 합니다. |
 
@@ -105,6 +108,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
   NOT_RUN stage:reason  reason=missing required=True
   NOT_RUN stage:cube  reason=missing required=True
   NOT_RUN stage:verify  reason=missing required=True
+  WARN    shape:stock_nonnegative  [shapes[2] stock_nonnegative]  violations=1 stage=build
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
   NOT PROVEN  stage doctor was not run, so the check role's privileges (read-only on the source tables) and the optional components were not verified
   next: fix build first (fail): shapes failed: inspect the violating keys in sxc_out.v_shape_child_exists, sxc_out.v_shape_open_le_total, then fix the data or the [[shapes]] entries; then rerun build
@@ -112,6 +116,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 
 - `report`는 필수 단계마다 `stage:<name>` 검사를 하나씩 둡니다(선택 단계 `doctor`·`demo`는 판정에 쓸 결과가 있을 때만). `stage:build`는 build 결과의 검사 수를 다시 세어 FAIL로 판정하고, 대괄호에는 그 단계에서 처음으로 통과하지 못한 검사의 `config_ref`를 보여 줍니다.
 - `NOT_RUN`과 `reason=missing`은 필수 단계 `reason`·`cube`·`verify`의 결과가 없다는 뜻입니다. 실행하지 않은 단계는 통과로 세지 않습니다.
+- `WARN`은 앞 단계에서 통과한 경고 규칙의 위반 건수를 되풀이합니다. `stage=`는 그 규칙을 검사한 단계입니다. 여러 단계가 같은 규칙을 검사했어도 한 번만 나오고, 오래된 단계의 건수는 나오지 않습니다.
 - `next:`는 먼저 고칠 단계를 알려 줍니다. 여기서는 build의 `next:`를 그대로 되풀이합니다.
 
 **다음에 할 일**

@@ -657,6 +657,8 @@ def _summary(res: Result, path, quiet: bool) -> str:
              + (f"  -> {path}" if path else "")]
     if not quiet:
         lines += [console.check_line(c.status.upper(), c, BRIEF) for c in res.checks if c.status != "pass"]
+        lines += [console.check_line("WARN", c, BRIEF) for c in res.checks if console.is_warning(c.status, c.detail)]
+        lines += [console.warning_line(w) for w in getattr(res, "_warnings", ())]
         for n in res.not_proven:
             lines.append(f"  NOT PROVEN  {n}")
         for n in getattr(res, "_evidence_lines", ()):

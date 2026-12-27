@@ -78,7 +78,8 @@ and `sqlstate` for an unexpected exception (exit 1). An unexpected exception pri
 stderr; `SXC_DEBUG=1` prints the full traceback for local debugging (its messages can quote row values).
 
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
-result.json>`, then, unless `--quiet`, every check that did not pass with its `config_ref` and a short detail,
+result.json>`, then, unless `--quiet`, every check that did not pass with its `config_ref` and a short detail, a
+`WARN` line for every passed check of a rule with `severity = "warning"` that rows violate (`violations` above 0),
 every `NOT PROVEN` line and a `next:` line. `cube-install` also prints progress lines on stderr.
 
 Exit codes:
@@ -372,7 +373,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | demo | `demo:rows:<table>` | the table holds exactly the generated rows (for `sales_order`: the valid orders) | `fail` |
 | demo | `demo:copy_on_error` | `COPY ... ON_ERROR ignore` skipped exactly the malformed rows (0 clean, 2 dirty) | `fail` |
 | demo | `demo:load` | never passes | `error`: the load was rolled back (SQLSTATE) |
-| build | `shape:<id>` | no violations (a `warning` shape passes and reports its count) | `fail`; `error` (SQLSTATE; the view is dropped, the other views still build) |
+| build | `shape:<id>` | no violations (a `warning` shape passes; its count is in the detail and in a `WARN` line) | `fail`; `error` (SQLSTATE; the view is dropped, the other views still build) |
 | build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth` | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
 | build | `rule_view:<id>` | with `[data_rules] views = true`: `v_rule_<id>` was created or replaced from the current rule file and marked by the fixed comment (detail `kind`, `view`) | `error` (SQLSTATE; the view is dropped and the other views still build; every rule view after an error outside the savepoints); `not_run` (`column_type`, `collation`: the rule reads a column of an unsupported type or a nondeterministic collation, so it gets no view) |
@@ -1227,10 +1228,13 @@ never touches the database.
   `next_safe_action`. An unreadable `result.json` becomes a synthetic `result_file` error for that stage.
   `report.md` renders the same: a status table, missing or stale stages, the checks that did not pass, every
   not-proven line, every stage's next action and the trusted code (`sql_violation` shapes and gold SQL files).
+- **Warnings** (since 0.67.0): when rows violate a rule with `severity = "warning"` in a stage that is not stale,
+  `report.json` has `warnings` (`stage`, `id`, `config_ref`, `violations`; each rule once, from the first stage that
+  recorded it), `report.md` a `## Warnings` section and the console a `WARN` line per rule. No status changes.
 - **Evidence** (since 0.23.0, only when a verify result is among the results): `report.json` gains `evidence` (its
   last key), `report.md` a `## Evidence` section before `## Not proven`, and the console `  EVIDENCE  ` lines after
-  the NOT PROVEN lines. They change no verdict; see "Evidence kinds" below. A report without a verify result is
-  unchanged apart from the engine fingerprint (the compatibility goldens hold this).
+  the NOT PROVEN lines. They change no verdict; see "Evidence kinds" below. A report without a verify result has none
+  of them (the compatibility goldens hold this).
 - Inputs: `sxc.py` records `result.inputs_fingerprint(cfg)` (SHA-256 of `crosscheck.toml` and of the gold SQL
   files) in every result, taken before the stage runs. `report` marks build, reason and cube stale when the
   configuration changed since they ran, and verify when the configuration or a gold file changed

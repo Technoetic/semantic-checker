@@ -60,7 +60,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
 
 Exit code 0 with:
 
-- `shape:<id>`: no violations. A shape with `severity = "warning"` passes and reports its count.
+- `shape:<id>`: no violations. A shape with `severity = "warning"` passes even when rows violate it; then a `WARN`
+  line gives the count and the view, and `report` repeats it. Tell the user about every `WARN` line.
 - `closure:<h>`: the hierarchy is acyclic (or `on_cycle = "report"`) and fits within `max_depth`. The
   detail has edge, pair, path and depth counts.
 - `closure_apply:<h>`: after the `MERGE`, the table equals the recomputation in both directions
