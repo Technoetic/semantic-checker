@@ -102,6 +102,12 @@ class RunNameTest(unittest.TestCase):
             fx = pgfixture.PgFixture("sxc_t_names")
             self.assertEqual((fx.name, fx.owner, fx.check), (name, "xc_owner" + pgfixture.RUN, "xc_check" + pgfixture.RUN))
             self.assertEqual(names, {fx.name, fx.owner, fx.check}, "what the end of the run has to drop")
+            with mock.patch.dict(os.environ, {pgfixture.ADMIN_ENV: "postgresql://postgres@127.0.0.1:5432/postgres"}):
+                os.environ.pop(pgfixture.PASSWORD_ENV, None)
+                for user, database, expected in ((fx.check, fx.name, f"{fx.check}@127.0.0.1:5432/{fx.name}"),
+                                                 ("xc_check", "sxc_t_names", f"{fx.check}@127.0.0.1:5432/{fx.name}"),
+                                                 ("postgres", "postgres", "postgres@127.0.0.1:5432/postgres")):
+                    self.assertEqual(pgfixture.dsn_for(user, database), "postgresql://" + expected)
 
     def test_a_name_that_postgresql_would_change_is_refused(self):
         """PostgreSQL cuts a name after 63 bytes, and with it the token; capitals and signs need quotes."""

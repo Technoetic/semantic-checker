@@ -5,8 +5,8 @@ postgresql://postgres@127.0.0.1:5432/postgres). SXC_TEST_ROLE_PASSWORD, when set
 two test roles (needed where the server requires password authentication, such as a CI service container).
 
 Databases and roles belong to the whole server, so their names end in a token of this test run (RUN): two runs can use
-one server at the same time. Take the names from the fixture (fx.name, fx.owner, fx.check) or from run_name(), never
-write one out. What a run created is dropped when it ends.
+one server at the same time. In SQL take the names from the fixture (fx.name, fx.owner, fx.check) or from run_name(),
+never write one out. What a run created is dropped when it ends.
 """
 
 import atexit
@@ -64,7 +64,13 @@ def available() -> bool:
     return bool(os.environ.get(ADMIN_ENV))
 
 
+def _on_server(name: str) -> str:
+    """The name on the server when a test passes the short name that it gave to PgFixture or run_name()."""
+    return name + RUN if name + RUN in _names else name
+
+
 def dsn_for(user: str, database: str) -> str:
+    user, database = _on_server(user), _on_server(database)
     base = urllib.parse.urlparse(os.environ[ADMIN_ENV])
     pw = os.environ.get(PASSWORD_ENV)
     auth = urllib.parse.quote(user) + (":" + urllib.parse.quote(pw, safe="") if pw else "")
@@ -78,7 +84,7 @@ def _admin(database: str | None = None):
     base = os.environ[ADMIN_ENV]
     if database:
         u = urllib.parse.urlparse(base)
-        base = urllib.parse.urlunparse(u._replace(path="/" + database))
+        base = urllib.parse.urlunparse(u._replace(path="/" + _on_server(database)))
     os.environ[env] = base
     try:
         return db.connect(env)

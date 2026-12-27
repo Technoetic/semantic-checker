@@ -37,8 +37,8 @@ that it still catches what it should.
   `tests/test_packaging.py` and the docs tests check part of that.
 - Use synthetic data only (the demo vocabulary: part, bom_line, sales_order, stock).
 - Helpers of `tests/pgfixture.py` keep tests independent of the machine and of other runs: take a time limit from
-  `pgfixture.limit(seconds)`, create a symbolic link with `pgfixture.symlink(target, link)`, and take the names of
-  databases and roles from the fixture (`fx.name`, `fx.owner`, `fx.check`) or from `pgfixture.run_name(name)`.
+  `pgfixture.limit(seconds)`, create a symbolic link with `pgfixture.symlink(target, link)`, and write databases and
+  roles into SQL as `fx.name`, `fx.owner` and `fx.check` of the fixture or as `pgfixture.run_name(name)`.
 
 ## Dependency updates
 
