@@ -38,6 +38,16 @@ FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamesp
 WHERE n.nspname = :s"""
 NAMED_SQL = _RELATIONS + " AND c.relname = ANY(CAST(:names AS text[])) ORDER BY c.relname"
 SCHEMA_SQL = _RELATIONS + " AND c.relkind IN ('r', 'p', 'v', 'm', 'f') ORDER BY c.relname"
+# one row per view of the output schema and relation outside it that the view's query reads
+DEPENDENCY_SQL = """SELECT DISTINCT CAST(c.relname AS text), CAST(c.relkind AS text), format('%I.%I', n.nspname, c.relname),
+       coalesce(obj_description(c.oid, 'pg_class'), ''), CAST(s.oid AS bigint)
+FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_rewrite r ON r.ev_class = c.oid
+JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_rewrite'::regclass AND d.objid = r.oid
+  AND d.refclassid = 'pg_catalog.pg_class'::regclass
+JOIN pg_catalog.pg_class s ON s.oid = d.refobjid AND s.relnamespace <> c.relnamespace
+JOIN pg_catalog.pg_namespace sn ON sn.oid = s.relnamespace AND sn.nspname NOT IN ('pg_catalog', 'information_schema')
+WHERE n.nspname = :s AND c.relkind = 'v'"""
 
 
 @dataclass(frozen=True)
@@ -118,6 +128,17 @@ def check(conn, cfg, objects) -> dict[str, Existing]:
     if foreign:
         raise ForeignObjects(cfg, foreign)
     return {wanted[obj.name].relation: obj for obj in found}
+
+
+def dependencies(conn, cfg) -> tuple[int, int]:
+    """(views of build, source tables they read). While such a view exists PostgreSQL refuses ALTER COLUMN TYPE and
+    DROP COLUMN on the columns it reads and DROP TABLE on its tables."""
+    views, sources = set(), set()
+    for *obj, source in conn.run(DEPENDENCY_SQL, s=cfg.source.output_schema) or []:
+        if kind_of(cfg, Existing(*(str(v) for v in obj))):
+            views.add(obj[0])
+            sources.add(source)
+    return len(views), len(sources)
 
 
 def redefined(existing: dict, obj: Planned) -> bool:

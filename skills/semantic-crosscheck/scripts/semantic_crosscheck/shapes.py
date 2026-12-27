@@ -174,9 +174,9 @@ def sqlstate(e: BaseException) -> str:
     return str(arg.get("C", "")) if isinstance(arg, dict) else ""
 
 
-def _attempt(conn, statements: list[str]) -> tuple[str, list]:
+def attempt(conn, statements: list[str]) -> tuple[str, list]:
     """Run statements under a savepoint. Returns ('', rows of the last statement) or (SQLSTATE, []) after rolling
-    the savepoint back, so one failing shape leaves the caller's transaction usable."""
+    the savepoint back, so one failing statement leaves the caller's transaction usable."""
     conn.run(f"SAVEPOINT {_SAVEPOINT}")
     try:
         rows = []
@@ -203,17 +203,17 @@ def _create_view(conn, cfg, shape, mark) -> dict:
     select = violation_sql(cfg, shape)
     comment = marks.comment_statement(mark)
     log = [f"CREATE OR REPLACE VIEW {view} AS\n{select}", comment]
-    code, _ = _attempt(conn, log)
+    code, _ = attempt(conn, log)
     if code == "42P16":   # the view's columns changed (another target or key): replace it by drop and create
         log = [log[0], f"DROP VIEW {view}", f"CREATE VIEW {view} AS\n{select}", comment]
-        code, _ = _attempt(conn, log[1:])
+        code, _ = attempt(conn, log[1:])
     count = None
     if not code:
-        code, rows = _attempt(conn, [f"SELECT count(*) FROM {view}"])
+        code, rows = attempt(conn, [f"SELECT count(*) FROM {view}"])
         count = int(rows[0][0]) if not code else None
     if code:
         log.append(f"DROP VIEW IF EXISTS {view}")
-        _attempt(conn, log[-1:])   # leave no stale or broken view behind; a failure here changes nothing reported
+        attempt(conn, log[-1:])   # leave no stale or broken view behind; a failure here changes nothing reported
         return {"shape": shape.id, "violations": None, "sql": _script(log), "sqlstate": code}
     return {"shape": shape.id, "violations": count, "sql": _script(log)}
 

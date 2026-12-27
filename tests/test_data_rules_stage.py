@@ -339,6 +339,8 @@ class World:
             return [[None]]
         if sql == marks.NAMED_SQL:
             return [list(r) for r in self.relations if r[0] in params["names"]]
+        if sql == marks.DEPENDENCY_SQL:
+            return []
         if sql.startswith("SELECT 1 FROM pg_namespace"):
             return [[1]]
         if sql.startswith("SELECT current_user"):

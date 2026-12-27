@@ -338,10 +338,11 @@ SELECT * FROM sxc_out.v_rule_kit_without_bom ORDER BY ord;
   semantic-crosscheck data rule view: rows are cross-checked only by sxc.py data-rules
   ```
 
-  The views of the current rule file are created or replaced by name, as the shape views are, and
-  `v_rules_subjects` is dropped and created again. Any other view whose name starts with `v_rule_` is dropped only
-  when it carries that exact comment, and never with CASCADE, so a user view with the same prefix and no marker
-  survives. Keep the output schema for generated objects.
+  The comment is how build knows its own views. Since 0.67.0 a table or view that has the name of a rule view of the
+  current rule file, or `v_rules_subjects`, without that exact comment stops build with exit code 2 before anything is
+  changed, and the message lists the `DROP` statement. Any other view whose name starts with `v_rule_` is dropped only
+  when it carries the comment, and never with CASCADE, so a user view with the same prefix and no marker survives.
+  Keep the output schema for generated objects.
 - build does not apply the data-dependent gates: `data-rules` decides whether a view's rows can be certified.
   `rule_lookup:<id>` is `not_run` while the rule is not agreed (`rule_not_agreed`), and when build has not run
   (`build_missing`), did not create the view (`view_not_built`), created it from another rule file or configuration
@@ -355,8 +356,8 @@ SELECT * FROM sxc_out.v_rule_kit_without_bom ORDER BY ord;
   `*`.
 - With `views = false` build creates no rule view and data-rules certifies none; a `not_proven` line says so. build
   does not drop the rule views an earlier build created: they stay live in the output schema and still return source
-  rows to anyone who can read it. Drop them by hand when they must go (`v_rules_subjects` first, then each
-  `v_rule_<id>` that carries the comment above).
+  rows to anyone who can read it. When they must go, `sxc.py build --clean=views` drops them together with the shape
+  views, and the next build creates the shape views again.
 
 ## Checks
 

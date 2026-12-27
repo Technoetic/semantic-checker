@@ -16,8 +16,8 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from semantic_crosscheck import closure, config, db, ident, marks, naming, shapes, stage_build
-from semantic_crosscheck.result import EXIT_CONFIG, EXIT_PASS
+from semantic_crosscheck import closure, config, db, marks, shapes, stage_build
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS
 
 PREFIX = "sxc_t_v0670"
 DEMO = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
@@ -97,10 +97,10 @@ class ProtectCase(unittest.TestCase):
 
     # ---- the command line ----------------------------------------------------------------------------
     def config_file(self, *changes) -> Path:
-        """The demo configuration with (old, new) text changes, in a folder of its own."""
+        """The demo configuration with (old, new[, number of places]) text changes, in a folder of its own."""
         text = DEMO
-        for old, new in changes:
-            self.assertEqual(text.count(old), 1, old)
+        for old, new, *places in changes:
+            self.assertEqual(text.count(old), places[0] if places else 1, old)
             text = text.replace(old, new)
         path = Path(tempfile.mkdtemp(dir=self.tmp)) / "crosscheck.toml"
         path.write_text(text, encoding="utf-8", newline="\n")
@@ -333,6 +333,132 @@ class ClosureColumnTest(ProtectCase):
         self.assertEqual((failed.status, failed.detail["sqlstate"]), ("error", "2BP01"))
         self.assertIn("drop that dependent object", res.next_safe_action)
         self.assertEqual(self.scalar("SELECT count(*) FROM sxc_out.my_view"), 3)
+
+
+class CleanTest(ProtectCase):
+    """detect-4: the views of a build hold the source tables in place, and `build --clean` gives them back."""
+
+    database = "clean"
+    ALTER = "ALTER TABLE sxc_demo.stock ALTER COLUMN qty TYPE numeric(20,6)"
+
+    def refused(self, sql: str) -> str:
+        """SQLSTATE of a statement of the loader role that is rolled back in any case, '' when PostgreSQL takes it."""
+        conn = db.connect("SXC_PG_OWNER_DSN")
+        try:
+            conn.run("BEGIN")
+            conn.run(sql)
+            return ""
+        except Exception as e:
+            return shapes.sqlstate(e)
+        finally:
+            conn.run("ROLLBACK")
+            conn.close()
+
+    def later(self, stage: str, *extra) -> tuple:
+        """(exit code, console) of a stage that uses the output directory of the last build."""
+        return cli(stage, "--config", str(pgfixture.DEMO_CONFIG), "--out", str(self.last_out), *extra)
+
+    def test_the_source_tables_can_be_changed_again(self):
+        self.assertEqual(self.refused(self.ALTER), "")
+        code, console, _result = self.build()
+        self.assertEqual(code, EXIT_PASS, console)
+        lines = [line for line in console.splitlines() if "depend on" in line]
+        self.assertEqual(len(lines), 1, console)
+        self.assertIn("NOTE  sxc_out: 4 view(s) now depend on 4 source table(s)", lines[0])
+        self.assertEqual([self.refused(sql) for sql in (self.ALTER, "ALTER TABLE sxc_demo.stock DROP COLUMN qty",
+                                                        "DROP TABLE sxc_demo.stock")], ["0A000", "2BP01", "2BP01"])
+        code, console, result = self.build("--clean=views")
+        self.assertEqual((code, result["status"]), (EXIT_FAIL, "not_run"), console)
+        self.assertEqual(self.relations(), ["has_component_closure"])
+        self.assertEqual([self.refused(sql) for sql in (self.ALTER, "DROP TABLE sxc_demo.stock")], ["", ""])
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.assertEqual(self.refused(self.ALTER), "0A000")
+
+    def test_everything_that_build_made_goes_and_nothing_else(self):
+        other = self.config_file(('id = "qty_positive"', 'id = "qty_positive_old"'), ("has_component", "had_component", DEMO.count("has_component")))
+        self.assertEqual(self.build(cfg=other)[0], EXIT_PASS)               # objects the configuration no longer names
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.as_check("CREATE TABLE sxc_out.my_notes AS SELECT 1 AS a", "CREATE VIEW sxc_out.my_view AS SELECT 1 AS a")
+        code, console, result = self.build("--clean")
+        self.assertEqual(code, EXIT_FAIL, console)
+        self.assertEqual(self.relations(), ["my_notes", "my_view"])
+        detail = check_of(result, "build:clean")["detail"]
+        self.assertEqual((detail["reason"], detail["views"], detail["tables"], detail["unmarked_left"]),
+                         ("cleaned", 5, 2, 2))
+        self.assertIn("v_shape_qty_positive_old", detail["objects"])
+        self.assertNotIn("my_", console)
+        self.assertEqual(self.build()[0], EXIT_PASS)
+
+    def test_later_stages_and_the_report_cannot_pass_on_a_cleaned_schema(self):
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        out = self.last_out
+        self.assertEqual(cli("build", "--config", str(pgfixture.DEMO_CONFIG), "--out", str(out), "--clean=views")[0], EXIT_FAIL)
+        self.assertEqual(sorted(p.name for p in (out / "build").iterdir()), ["build.sql", "result.json"])
+        code, console = self.later("reason", "--only", "shacl")
+        self.assertEqual(code, EXIT_CONFIG, console)
+        self.assertIn("run `sxc.py build` first", console)
+        code, console = self.later("report")
+        self.assertEqual(code, EXIT_FAIL, console)
+        report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+        self.assertNotEqual(report["status"], "pass")
+        self.assertIn("stage:build", console)
+
+    def test_no_source_table_is_needed(self):
+        """The tables may be gone already, and a configured revision query that reads them is not asked."""
+        cfg = self.config_file(('output_schema = "sxc_out"', 'output_schema = "sxc_out"\ndata_revision_sql_file = "revision.sql"'))
+        (cfg.parent / "revision.sql").write_text("SELECT count(*)::text FROM sxc_demo.stock", encoding="utf-8")
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.admin("ALTER SCHEMA sxc_demo RENAME TO sxc_demo_gone")
+        self.addCleanup(self.admin, "ALTER SCHEMA sxc_demo_gone RENAME TO sxc_demo")
+        self.assertNotEqual(self.build(cfg=cfg)[0], EXIT_PASS)
+        code, console, result = self.build("--clean", cfg=cfg)
+        self.assertEqual((code, result["checks"][0]["detail"]["reason"]), (EXIT_FAIL, "cleaned"), console)
+        self.assertEqual(self.relations(), [])
+
+    def test_nothing_is_dropped_when_something_else_reads_a_view(self):
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.as_check(f"CREATE VIEW sxc_out.report_of_mine AS SELECT * FROM {VIEWS[1]}")
+        before = self.relations()
+        code, console, result = self.build("--clean")
+        self.assertEqual((code, result["status"]), (EXIT_FAIL, "error"), console)
+        detail = check_of(result, "build:clean")["detail"]
+        self.assertEqual((detail["reason"], detail["objects"]), ("dependent_objects", ["v_shape_qty_positive"]))
+        self.assertEqual(self.relations(), before)
+        self.assertIn("DROP VIEW sxc_out.v_shape_qty_positive;", console)
+        self.assertNotIn("report_of_mine", console)
+        self.as_check("DROP VIEW sxc_out.report_of_mine")
+        self.assertEqual(check_of(self.build("--clean")[2], "build:clean")["detail"]["reason"], "cleaned")
+        self.assertEqual(self.relations(), [])
+
+    def test_a_marked_object_of_another_role_stops_everything(self):
+        """In a schema of its own the check role may drop what others own there; in a borrowed one it may not."""
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        self.admin(f'ALTER SCHEMA sxc_out OWNER TO "{self.fx.owner}"',
+                   f'GRANT USAGE, CREATE ON SCHEMA sxc_out TO "{self.fx.check}"',
+                   f'ALTER TABLE {CLOSURE} OWNER TO "{self.fx.owner}"')
+        before = self.relations()
+        code, console, result = self.build("--clean")
+        self.assertEqual((code, check_of(result, "build:clean")["detail"]["reason"]), (EXIT_FAIL, "not_owner"), console)
+        self.assertEqual(self.relations(), before)
+
+    def test_shapes_that_read_generated_objects_are_dropped_in_the_right_order(self):
+        text = ('\n[[shapes]]\nid = "z_reader"\ntarget = "part"\nseverity = "warning"\nsql_violation = "t.part_id IN '
+                f'(SELECT parent_id FROM {VIEWS[1]}) AND t.part_id IN (SELECT ancestor FROM {CLOSURE})"\n')
+        self.assertEqual(self.build()[0], EXIT_PASS)               # the closure that the predicate reads
+        cfg = self.config_file()
+        cfg.write_text(cfg.read_text(encoding="utf-8") + text, encoding="utf-8", newline="\n")
+        code, console, _result = self.build(cfg=cfg)
+        self.assertEqual(code, EXIT_PASS, console)
+        self.assertIn("5 view(s) now depend on 4 source table(s)", console)
+        code, console, result = self.build("--clean", cfg=cfg)
+        self.assertEqual(check_of(result, "build:clean")["detail"]["reason"], "cleaned", console)
+        self.assertEqual(self.relations(), [])
+
+    def test_a_missing_output_schema_is_already_clean(self):
+        self.admin("DROP SCHEMA sxc_out CASCADE")
+        code, console, _result = self.build("--clean")
+        self.assertEqual(code, EXIT_FAIL, console)
+        self.assertIn("dropped 0 view(s) and 0 table(s) of build", console)
 
 
 del ProtectCase   # the base class has no tests of its own

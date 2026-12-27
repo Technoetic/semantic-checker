@@ -27,7 +27,7 @@ python skills/semantic-crosscheck/scripts/sxc.py --version
 |---|---|---|---|
 | `doctor` | Python, pg8000, the check-role DSN, PostgreSQL >= 17, the check role's privileges, optional components | `--require core,reason,cube` (default `core`) | `doctor/result.json` |
 | `demo` | loads the synthetic demo with the loader role | `--variant clean\|dirty` (default `clean`), `--seed N` (default 20261013), `--scale N` (default 1) | `demo/result.json`, `demo/expected.json` |
-| `build` | shape violation views and hierarchy closures in the output schema; with `[data_rules]` and `views = true` also the data rule views (section 7, Data rules) | `--hierarchy NAME` | `build/result.json`, `build/build.sql`, `build/shapes.ttl`, `build/fk_review.sql` (only while a shape has `fk_ddl = "review_only"`) |
+| `build` | shape violation views and hierarchy closures in the output schema; with `[data_rules]` and `views = true` also the data rule views (section 7, Data rules); with `--clean` it drops them instead (section 5) | `--hierarchy NAME`, `--clean[=views]` | `build/result.json`, `build/build.sql`, `build/shapes.ttl`, `build/fk_review.sql` (only while a shape has `fk_ddl = "review_only"`) |
 | `reason` | SHACL against SQL, OWL consistency, OWL against SQL (V5) | `--only shacl,owl` (default both) | `reason/result.json` |
 | `cube` | generates the Cube model, serves it, checks gold members and metadata | none | `cube/result.json`, `cube/model/*.yml`, `cube/model.json`, `cube/server.log` |
 | `verify` | V1 strict compare, V2 strata sweep, V3 query shapes, V4 mutation tests | `--only v1,v2,v3,v4` (default all), `--gold ID` (repeatable) | `verify/result.json`, `verify/server.log`, `verify/mutants/<operator>__<target>/` (`model/*.yml`, `model.json`, `server.log`) |
@@ -73,20 +73,22 @@ A run goes through these steps:
    (`result.json.part`, then a rename) and prints the summary.
 
 When the stage cannot produce its own checks, the result holds a single `stage` check with status `error`:
-`message` for a `StageError` (exit 2 or 3), `reason=interrupted` for Ctrl-C (exit 1), or `exception` (the type)
+`message` for a `StageError` (exit 2 or 3; `build` adds `reason=unmarked_objects` and the `statements` that remove
+objects it did not make), `reason=interrupted` for Ctrl-C (exit 1), or `exception` (the type)
 and `sqlstate` for an unexpected exception (exit 1). An unexpected exception prints only its type and location on
 stderr; `SXC_DEBUG=1` prints the full traceback for local debugging (its messages can quote row values).
 
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
 result.json>`, then, unless `--quiet`, every check that did not pass with its `config_ref` and a short detail,
-every `NOT PROVEN` line and a `next:` line. `cube-install` also prints progress lines on stderr.
+every `NOT PROVEN` line, the `NOTE` lines of `build` (what it replaced or deleted, and how many source tables its
+views hold in place) and a `next:` line. `cube-install` also prints progress lines on stderr.
 
 Exit codes:
 
 | Code | Meaning | Typical causes |
 |---|---|---|
 | 0 | the stage status is `pass` | every check passed |
-| 1 | a check failed, errored or did not run | a `fail`, `error` or `not_run` check; a run narrowed by `--only`, `--gold`, `--hierarchy` or `--rule`; `report` with a missing or stale required stage; Ctrl-C; an unexpected exception |
+| 1 | a check failed, errored or did not run | a `fail`, `error` or `not_run` check; a run narrowed by `--only`, `--gold`, `--hierarchy` or `--rule`; `build --clean`; `report` with a missing or stale required stage; Ctrl-C; an unexpected exception |
 | 2 | configuration or usage error | a malformed `crosscheck.toml` entry, an explicit `--config` that does not exist, no `./crosscheck.toml` for a stage that needs one, an unknown `--require`, `--only`, `--gold`, `--rule` or `verify.mutation_operators` value, `data-rules` without a `[data_rules]` table, an invalid data rule file or a data rule whose constants or example values do not suit the column types, `--scale` below 1, a missing prerequisite result (`run sxc.py <stage> first`), `build/shapes.ttl` older than the shapes in the configuration, a configured table or column that does not exist, demo tables with other columns than the demo defines, a `--native-file` that does not exist, a `--home` directory that is neither empty nor an adapter install, `expect` with cases but without `--allow-fixture-database`, with a `--dsn-env` that is not a variable name, or with a fixture DSN that equals, or names the same host, port and database as, an operational DSN variable set in this environment (another name for the same server is not detected) |
 | 3 | environment missing | a DSN variable that is not set or holds a malformed DSN, an unsupported `sslmode` or DSN parameter, an unreadable `sslrootcert`, a failed connection, PostgreSQL older than 17, pg8000 or the reason packages missing, Java missing (`reason`), Node.js missing or older than 22, the Cube adapter missing, incomplete or stale, Cube not starting, the check role unable to read a source table or to create in the output schema (`build`), an unsupported platform or a glibc too old (`cube-install`), Python older than 3.11 |
 
@@ -241,7 +243,8 @@ with exit 3 rather than silently ignored. Other non-security DSN parameters are 
 | `db` | `connect(env_name, require_pg17=True)` (doctor passes `False`), `parse_dsn`, `redact`, `rows(conn, sql, **params) -> list[dict]`, `scalar`, `read_only(conn, ms, isolation=None)` (`None` or `"repeatable read"`), `write_tx(conn, ms)`, `server_version_num` |
 | `procutil` | `which(name)`: absolute path of a program on `PATH`, never the current directory |
 | `naming` | every generated name: closure/cycles tables, shape views, cube and member names, RDF IRIs, OWL property names |
-| `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock |
+| `marks` | the comment that build puts on every table and view it creates: `planned(cfg, kind, name, *definition)`, `check(conn, cfg, objects)` (raises `ForeignObjects`, exit 2, for objects without it), `in_schema(conn, cfg)`, `kind_of(cfg, obj)`, `dependencies(conn, cfg)` |
+| `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock; the temporary tables are always written as `pg_temp.<name>` |
 | `cube_gen` | `generate(cfg, conn) -> (model, notes)`, `members(model)`, `to_yaml`, `write_model(model, dir)`, `load_model(out)`, `where_sql(measure)`, `measure_cube(cfg, m, cols)`, `columns(conn, table)` |
 | `cube_run` | `cube_home()` (absolute), `install_state(home) -> 'ok'\|'missing'\|'incomplete'\|'stale'`, `installed(home)`, `adapter_hashes()`, `serve(cfg, run_dir, log_path) -> CubeClient` (context manager; `client.runtime` is `runtime_facts` of the started child), `runtime_facts(version, env=None) -> {'cube_version', 'sql_planner'}`, `sql_planner(env) -> 'tesseract'\|'legacy'\|'unknown'`, `PLANNER_ENV`, `ADAPTER_DIR`, `MIN_NODE` |
 | `cube_client` | `CubeClient.load(query) -> list[dict]` (polls "Continue wait", explicit limit 50,000, never `renewQuery`, no proxies; accepts only Cube's load envelope, a JSON object whose `data` is a list of row objects, and raises `CubeResponseError`, a `CubeError`, for any other HTTP 2xx answer without an `error` member instead of returning no rows), `meta()` |
@@ -274,6 +277,27 @@ PostgreSQL, in the output schema:
   Both carry the fixed comment `semantic-crosscheck data rule view: rows are cross-checked only by sxc.py data-rules`.
   A rule id whose `v_rule_<id>` would equal a name `naming.py` generates is refused (exit 2); `v_rules_` has `s` at
   index 6, where every `v_rule_<id>` has `_`, so the subjects view never collides with a rule view.
+
+**Marks.** Every one of these tables and views carries a comment that says who made it, since v0.67.0 also the closure
+and cycle tables and the shape views: `semantic-crosscheck <closure table|cycle table|shape view>: <hierarchy|shape>
+<id>, definition <sha256>`. The digest covers what decides which rows the object holds (a closure: edge table, parent,
+child and quantity column and `on_cycle`; a shape view: its SELECT) and nothing that changes with a release, a path or
+the time. `marks.kind_of` counts an object as build's own only when the mark, the name and the kind of relation fit
+together, so a renamed copy belongs to whoever renamed it.
+- Before its first change build looks up every name it is going to use. A relation without the mark stops the run
+  (exit 2, `unmarked_objects`): all of them are listed, each with the exact `DROP` statement, and none is changed.
+  Each write transaction asks again under the build lock. Objects of v0.66 or earlier have no mark (data rule views
+  excepted), so their statements have to be run once.
+- A marked object of another definition is replaced (`other_definition_replaced`, one NOTE line for all of them). A
+  closure table is kept and brought up to date by MERGE; it is created again only when a column of the edge table has
+  another type (`table_recreated`). NOTE lines count the rows that were deleted.
+- A view holds the columns it reads: while the views exist, PostgreSQL refuses `ALTER COLUMN ... TYPE`, `DROP COLUMN`
+  and `DROP TABLE` on them. The last NOTE line of a build says how many source tables that concerns.
+- `build --clean` drops every marked object of the output schema, whichever configuration made it, and `--clean=views`
+  every marked view: one transaction, views first, never CASCADE, no source table read, no data revision asked. Unmarked
+  objects stay and are counted. Its only check is `build:clean`, and `build/shapes.ttl` and `build/fk_review.sql` are
+  removed, so `reason` stops (exit 2) and `report` cannot pass before the next build. When one object cannot be dropped
+  (another relation reads it, or another role owns it), nothing is.
 
 Cube (see `cube_gen.py` for the exact model):
 - `<entity>` cubes; `<h>_closure` with `qty` (sum) and `pairs` (count); `<h>_ancestor` / `<h>_descendant`
@@ -375,6 +399,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | build | `shape:<id>` | no violations (a `warning` shape passes and reports its count) | `fail`; `error` (SQLSTATE; the view is dropped, the other views still build) |
 | build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth` | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
+| build | `build:clean` | never passes; the only check of `build --clean[=views]` (detail `scope`, `views`, `tables`, `unmarked_left`, `objects`) | `not_run` (`cleaned`: the marked objects are gone); `error` (`dependent_objects`, `not_owner`, `database_error` with the SQLSTATE: everything was rolled back) |
 | build | `rule_view:<id>` | with `[data_rules] views = true`: `v_rule_<id>` was created or replaced from the current rule file and marked by the fixed comment (detail `kind`, `view`) | `error` (SQLSTATE; the view is dropped and the other views still build; every rule view after an error outside the savepoints); `not_run` (`column_type`, `collation`: the rule reads a column of an unsupported type or a nondeterministic collation, so it gets no view) |
 | build | `rule_subjects:view` | `v_rules_subjects` was created over the views of every rule that names a subject | `not_run` (`rule_view_missing`; `column_type` when the node key has no supported type); `error` (SQLSTATE) |
 | data-rules | `data_rules:snapshot` | the row budget was counted, the gates were read and the export was complete in one READ ONLY REPEATABLE READ snapshot (detail `rows_<entity>`, `rows_total`, `limit`) | `not_run` (`resource_limit`, with a `not_proven` line: no rule, lookup or export statement ran; `server_encoding`); `error` (SQLSTATE outside the rule savepoints; `export_incomplete`) |
@@ -1143,8 +1168,8 @@ longer generates (never an unmarked object, never CASCADE; a drop that fails lea
 `rule_view_missing`). An error outside the savepoints makes every `rule_view:<id>` an `error`. A rule that reads an
 unusable column gets no view (`not_run`, `column_type` or `collation`). `build.sql` records the statements in
 literal form and `next_safe_action` adds the data-rules step only when rule views were built. Without `[data_rules]`
-build sends and writes exactly what v0.21.1 did (compatibility goldens), and `expect` builds its fixture without rule
-views.
+nothing of this runs (compatibility goldens: the statements and files of v0.21.1 with the marks and the `pg_temp` names
+of v0.67.0), and `expect` builds its fixture without rule views.
 
 **Lookups.** `rule_lookup:<id>` compares the rows of `v_rule_<id>` with the agreed multiset and requires `ord` to be
 1..N in canonical order: NULL < false < true < numbers by value < text by code point, which equals UTF-8 byte order
@@ -1252,7 +1277,7 @@ more id segments.
 |---|---|---|---|---|
 | 1 | any | `stage`, `data_revision:stable`, `data_revision:current`, `runtime_evidence:stable`, `runtime_evidence:current` | structural | the stage run and its data and runtime revisions: one side |
 | 2 | doctor, demo, cube, semantic-preflight, report | every id | structural | the environment, the demo load, the served model, an offline preflight, report bookkeeping: one side |
-| 3 | build | `shape:<id>`, `closure:<h>`, `rule_view:<id>`, `rule_subjects:view` | structural | a rule on the source data, or the build's own outcome: one side |
+| 3 | build | `shape:<id>`, `closure:<h>`, `rule_view:<id>`, `rule_subjects:view`, `build:clean` | structural | a rule on the source data, or the build's own outcome: one side |
 | 4 | build | `closure_apply:<h>` | generated | the closure table against a recomputation by the same builder in the same transaction |
 | 5 | reason | `shacl:meta:generated`, `owl:consistency`, `owl:explanation`, `scope:shacl`, `scope:owl`, `v5:witness:<name>`, `oops:<code>`, `oops:scan` | structural | the generated shapes' syntax, the ontology's consistency, parts left out, synthetic graphs the engine wrote, and an external pitfall scan's judgement on the generated ontology: one side, not this data |
 | 6 | reason | `shacl:pair:<id>`, `shacl:<id>`, `shacl:gold:<id>`, `shacl:astrea:<id>`, `shacl:jena:<group>`, `owl:elk`, `owl:owlrl`, `v5:defined:<name>`, `v5:closure:<h>` | generated | both sides come from one shape entry or one ontology definition; the OWL closure is built by the ontology generator and compared with the generated closure table (a second engine is not an independent side) |

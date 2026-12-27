@@ -346,3 +346,14 @@ ANALYZE sxc_out.has_component_closure
 -- statement 90
 COMMIT
 -- params {}
+-- statement 91
+SELECT DISTINCT CAST(c.relname AS text), CAST(c.relkind AS text), format('%I.%I', n.nspname, c.relname),
+       coalesce(obj_description(c.oid, 'pg_class'), ''), CAST(s.oid AS bigint)
+FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_rewrite r ON r.ev_class = c.oid
+JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_rewrite'::regclass AND d.objid = r.oid
+  AND d.refclassid = 'pg_catalog.pg_class'::regclass
+JOIN pg_catalog.pg_class s ON s.oid = d.refobjid AND s.relnamespace <> c.relnamespace
+JOIN pg_catalog.pg_namespace sn ON sn.oid = s.relnamespace AND sn.nspname NOT IN ('pg_catalog', 'information_schema')
+WHERE n.nspname = :s AND c.relkind = 'v'
+-- params {"s": "sxc_out"}

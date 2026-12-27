@@ -1,6 +1,6 @@
 ---
 description: "Build the shape violation views, the hierarchy closures and, when configured, the data rule views in the output schema and write build.sql, shapes.ttl and fk_review.sql for review"
-argument-hint: "[--config crosscheck.toml] [--hierarchy NAME] [--out DIR] [--quiet]"
+argument-hint: "[--config crosscheck.toml] [--hierarchy NAME | --clean[=views]] [--out DIR] [--quiet]"
 ---
 
 Run the `build` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not shell
@@ -22,12 +22,21 @@ code: pass each one as its own argument and never splice them into a shell strin
 ```text
 python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build --config crosscheck.toml
 python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build --config crosscheck.toml --hierarchy has_component
+python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build --config crosscheck.toml --clean=views
 ```
 
 - `--hierarchy NAME` rebuilds only that hierarchy's closure. Every other hierarchy then gets
   `closure:<other>` `not_run` (`excluded_by_option`), so the run exits 1 even when NAME passes, and
   `reason` and `verify` treat those closures as not passed. Use it while fixing one hierarchy, then
   rerun `build` without it.
+- `--clean` builds nothing. It drops every view and table in the output schema that carries build's mark
+  (see below), views first, in one transaction and never with CASCADE; `--clean=views` drops only the views.
+  That is enough before a change to a source table: while the views exist, PostgreSQL refuses `ALTER COLUMN
+  ... TYPE`, `DROP COLUMN` and `DROP TABLE` on what they read, and the last NOTE line of a build says how many
+  tables that concerns. `--clean` reads no source table, lists what it dropped, and counts the objects without
+  the mark, which stay. Other configurations with the same output schema lose their objects too. The run exits
+  1 with one check, `build:clean` `not_run` (`cleaned`), so the report cannot pass before the next build. It
+  cannot be combined with `--hierarchy`.
 - Everything derived from the configuration alone is generated first, so a bad entry fails with exit
   code 2 before the database is touched. Then every table and column the shapes and hierarchies name
   must exist (exit 2) and be readable by the check role (exit 3).
@@ -37,14 +46,22 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   these write transactions, so it relies on the check role's privileges, which doctor proves. The output
   schema is created when missing and the check role may create it; otherwise the stage stops with exit
   code 3 and prints the statement an administrator should run.
+- Build replaces only what it made. Every table and view it creates carries a comment as its mark, for example
+  `semantic-crosscheck closure table: hierarchy has_component, definition <sha256>`. Before the first change it
+  looks up every name it is going to use: a table or view without the mark stops the run with exit code 2 and
+  stays as it is, and the message lists the `DROP` statement of each one. Objects made by v0.66 or earlier have
+  no mark, so after the update this happens once: run the listed statements as the check role, then rerun
+  `build`. A marked object of another definition (the entry in `crosscheck.toml` has changed) is replaced; a NOTE
+  line names it, and another one counts the rows that a rebuild deleted from a closure table. A generated object
+  that somebody renamed is no longer build's own.
 - With `[data_rules]` and `views = true` (only then) build also loads the rule file before connecting (exit 2
   when it is invalid), checks the columns its rules read (exit 2 or 3) and renders every rule view from their
   catalog types (exit 2 on a type-incompatible rule) before the output schema is touched. After the shape
   views, one more write transaction creates or replaces `v_rule_<id>` for every rule (its output rows plus
   `ord`) and `v_rules_subjects` (one row per node key the subject rules found, with the worst severity and
-  the rule ids), each marked with a fixed comment. These names are created or replaced as the shape views
-  are; of the other views whose names start with `v_rule_`, build drops only marked ones the rule file no
-  longer generates, never with CASCADE. The views hold row values in the output schema,
+  the rule ids), each marked with a fixed comment. A view of one of these names without the comment stops the
+  run like any other unmarked object; of the other views whose names start with `v_rule_`, build drops only
+  marked ones the rule file no longer generates, never with CASCADE. The views hold row values in the output schema,
   like `v_shape_<id>`; the rule's constants appear as literals in their definitions and in `build.sql`.
   Without `[data_rules]` none of this runs. See [docs/data-rules.md](../docs/data-rules.md).
 - Every write transaction first takes an advisory lock on the output schema, so two builds of the same
@@ -91,6 +108,7 @@ views: they are rewritten on every run.
   hierarchy really is that deep; otherwise look for a runaway chain in the edges.
 - `closure:<h>` is `error`: the closure could not be computed; the `next:` line explains the SQLSTATE
   (`42501`: a missing privilege such as `TEMPORARY` on the database; `57014`: the statement timeout;
+  `2BP01`: a view of yours reads a generated object that has to be replaced, so drop that view first;
   `23505`, `40001`, `40P01`, `42P06` or `42P07`: another run wrote the same output schema, rerun build).
 - `closure_apply:<h>` fails: the table differs from the recomputation, typically because something
   else writes to it. Rerun `build`; never edit the closure table by hand.
@@ -102,8 +120,12 @@ views: they are rewritten on every run.
   nondeterministic collation, so it gets no view; cast the column in a database view, change the rule, or
   set `data_rules.views = false`. `rule_subjects:view` is `not_run` (`rule_view_missing`) while a subject
   rule's view is missing.
-- Exit code 2: unknown entity, column or identifier in the configuration, or a table or column that does
-  not exist in the database; with `[data_rules]` and `views = true` also an invalid rule file or a rule
+- `build:clean` is `error` (`--clean` only): an object could not be dropped, so nothing was. `dependent_objects`:
+  a view or table of yours reads it; run the printed statement in psql, which names the dependent object.
+  `not_owner`: another role made it.
+- Exit code 2: unknown entity, column or identifier in the configuration, a table or column that does
+  not exist in the database, or a table or view in the output schema that has a name build uses but not its
+  mark (`unmarked_objects`); with `[data_rules]` and `views = true` also an invalid rule file or a rule
   whose constants do not suit its column types. Exit code 3: no connection, PostgreSQL older than 17, a
   source table the check role cannot read, or an output schema it cannot create or use.
 

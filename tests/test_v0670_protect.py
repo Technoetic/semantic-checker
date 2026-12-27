@@ -15,8 +15,9 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import closure, config, data_rules_sql, db, marks, shapes, stage_build
+from semantic_crosscheck import closure, config, data_rules_sql, db, evidence, marks, shapes, stage_build
 from semantic_crosscheck.marks import Existing
+from semantic_crosscheck.result import Result
 
 HEX = "0" * 64
 DEMO = pgfixture.DEMO_CONFIG
@@ -175,6 +176,135 @@ class ForeignObjectReportTest(unittest.TestCase):
                                  *(f"sxc_out.v_shape_{s.id}" for s in cfg.shapes)})
         self.assertEqual({o.relation for o in stage_build.planned_objects(cfg, [])},
                          {f"sxc_out.v_shape_{s.id}" for s in cfg.shapes})
+
+
+class SchemaConn:
+    """pg8000 stand-in for `build --clean`: an output schema that holds the given relations. refuse maps the name of a
+    relation to the SQLSTATE of its DROP, or to the name of a view that must be dropped before it."""
+
+    def __init__(self, relations, refuse=None):
+        self.relations, self.refuse, self.columns, self.sent = list(relations), dict(refuse or {}), None, []
+
+    def run(self, sql: str, **params):
+        self.sent.append(sql)
+        if sql == marks.SCHEMA_SQL:
+            return [list(r) for r in self.relations]
+        if sql.startswith("DROP "):
+            name = sql.rpartition(".")[2]
+            why = self.refuse.get(name, "")
+            if why in [r[0] for r in self.relations]:
+                why = "2BP01"
+            if len(why) == 5:
+                raise RuntimeError({"C": why, "M": "message with row values"})
+            self.relations = [r for r in self.relations if r[0] != name]
+        elif not sql.startswith(("BEGIN", "COMMIT", "ROLLBACK", "SET LOCAL ", "SAVEPOINT ", "RELEASE ", "SELECT pg_advisory")):
+            raise AssertionError("clean sent: " + sql[:80])
+        return []
+
+    def close(self):
+        pass
+
+
+class CleanTest(unittest.TestCase):
+    """detect-4: `build --clean` drops what carries the mark, in one transaction, and leaves a result nothing can pass on."""
+
+    CLOSURE = ("h_closure", "r", "sxc_out.h_closure", f"semantic-crosscheck closure table: hierarchy h, definition {HEX}")
+    A, B = ((f"v_shape_{s}", "v", f"sxc_out.v_shape_{s}", f"semantic-crosscheck shape view: shape {s}, definition {HEX}")
+            for s in "ab")
+    MINE = ("notes", "r", "sxc_out.notes", "")
+
+    def clean(self, relations, *options, refuse=None, before=()):
+        conn = SchemaConn(relations, refuse)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(db, "connect", return_value=conn):
+            out = Path(tmp) / "out"
+            for name in before:
+                (out / "build").mkdir(parents=True, exist_ok=True)
+                (out / "build" / name).write_text("old", encoding="utf-8")
+            code, console = console_of(["build", "--config", str(DEMO), "--out", str(out), *(options or ("--clean",))])
+            files = {p.name: p.read_text(encoding="utf-8") for p in (out / "build").iterdir()} if (out / "build").is_dir() else {}
+        return code, console, json.loads(files["result.json"]) if "result.json" in files else {}, conn, files
+
+    def test_marked_objects_go_and_the_result_is_no_pass(self):
+        code, console, result, conn, files = self.clean([self.CLOSURE, self.MINE, self.A, self.B],
+                                                        before=("shapes.ttl", "fk_review.sql", "build.sql"))
+        self.assertEqual(code, 1, console)
+        self.assertEqual([r[0] for r in conn.relations], ["notes"])
+        drops = [s for s in conn.sent if s.startswith("DROP ")]
+        self.assertEqual(drops, ["DROP VIEW sxc_out.v_shape_a", "DROP VIEW sxc_out.v_shape_b", "DROP TABLE sxc_out.h_closure"])
+        self.assertEqual((conn.sent[0], conn.sent[-1], conn.sent.count("BEGIN")), ("BEGIN", "COMMIT", 1))
+        self.assertEqual([(c["id"], c["status"], c["config_ref"], c["detail"]) for c in result["checks"]],
+                         [("build:clean", "not_run", "source.output_schema",
+                           {"reason": "cleaned", "scope": "all", "views": 2, "tables": 1, "unmarked_left": 1,
+                            "objects": ["v_shape_a", "v_shape_b", "h_closure"]})])
+        self.assertEqual(result["status"], "not_run")
+        self.assertIn("NOTE  sxc_out: dropped 2 view(s) and 1 table(s) of build: v_shape_a, v_shape_b, h_closure", console)
+        self.assertIn("NOTE  sxc_out: 1 table(s) or view(s) without the mark of build stay as they are", console)
+        self.assertNotIn("notes", console)                         # the name of an object that is not in the configuration
+        self.assertEqual(sorted(files), ["build.sql", "result.json"])      # nothing left that a later stage could read
+        for statement in drops:
+            self.assertIn(statement + ";", files["build.sql"])
+
+    def test_views_only(self):
+        for option in (("--clean=views",), ("--clean", "views")):
+            code, console, result, conn, _files = self.clean([self.CLOSURE, self.A], *option)
+            self.assertEqual((code, [r[0] for r in conn.relations]), (1, ["h_closure"]), console)
+            self.assertEqual(result["checks"][0]["detail"]["scope"], "views")
+            self.assertIn("1 table(s) of build stay", console)
+
+    def test_a_view_that_reads_another_one_is_no_obstacle(self):
+        code, console, result, conn, _files = self.clean([self.CLOSURE, self.A, self.B],
+                                                         refuse={"h_closure": "v_shape_a", "v_shape_a": "v_shape_b"})
+        self.assertEqual((code, conn.relations, result["status"]), (1, [], "not_run"), console)
+
+    def test_what_cannot_be_dropped_rolls_everything_back(self):
+        for code_, reason, words in (("2BP01", "dependent_objects", "another view or table in the database reads h_closure"),
+                                     ("42501", "not_owner", "does not own h_closure"),
+                                     ("57014", "database_error", "source.statement_timeout_ms")):
+            code, console, result, conn, files = self.clean([self.CLOSURE, self.A], refuse={"h_closure": code_})
+            detail = result["checks"][0]["detail"]
+            self.assertEqual((code, result["status"], detail["reason"], detail["sqlstate"], detail["objects"]),
+                             (1, "error", reason, code_, ["h_closure"]), console)
+            self.assertEqual((conn.sent[-1], conn.sent.count("COMMIT")), ("ROLLBACK", 0))
+            self.assertIn("DROP TABLE sxc_out.h_closure;", console)
+            self.assertIn(words, result["next_safe_action"])
+            self.assertIn("nothing was dropped", result["next_safe_action"])
+            self.assertNotIn("dropped 1", console)
+            self.assertNotIn("row values", console + files["build.sql"])
+
+    def test_the_first_obstacle_is_named(self):
+        """A view of another role holds the table in place: the view is the one to deal with. After a timeout the other
+        objects are not tried, because each of them would wait as long again."""
+        _code, _console, result, _conn, _files = self.clean([self.CLOSURE, self.A],
+                                                            refuse={"h_closure": "v_shape_a", "v_shape_a": "42501"})
+        self.assertEqual(result["checks"][0]["detail"]["objects"], ["v_shape_a"])
+        _code, _console, _result, conn, _files = self.clean([self.CLOSURE, self.A, self.B], refuse={"v_shape_a": "57014"})
+        self.assertEqual(sum(s.startswith("DROP ") for s in conn.sent), 1)
+
+    def test_an_empty_schema_is_no_error(self):
+        code, console, result, _conn, _files = self.clean([])
+        self.assertEqual((code, result["checks"][0]["detail"]["reason"]), (1, "cleaned"), console)
+        self.assertIn("dropped 0 view(s) and 0 table(s) of build", console)
+
+    def test_wrong_options_stop_before_the_database(self):
+        code, console, _result, conn, _files = self.clean([self.A], "--clean", "--hierarchy", "has_component")
+        self.assertEqual((code, conn.sent), (2, []), console)
+        self.assertIn("--hierarchy", console)
+        with self.assertRaises(SystemExit) as e:
+            self.clean([self.A], "--clean=everything")
+        self.assertEqual(e.exception.code, 2)
+
+    def test_the_check_has_an_evidence_rule(self):
+        self.assertEqual(evidence.kind_of("build", "build:clean"), "structural")
+
+    def test_no_line_without_a_dependent_view(self):
+        res = Result("build")
+        stage_build.note_dependencies(config.load(DEMO), res, 0, 0)
+        self.assertEqual(getattr(res, "_note_lines", []), [])
+        stage_build.note_dependencies(config.load(DEMO), res, 3, 2)
+        self.assertEqual(len(res._note_lines), 1)
+        self.assertIn("sxc_out: 3 view(s) now depend on 2 source table(s)", res._note_lines[0])
+        for words in ("ALTER COLUMN TYPE", "DROP COLUMN", "build --clean"):
+            self.assertIn(words, res._note_lines[0])
 
 
 if __name__ == "__main__":

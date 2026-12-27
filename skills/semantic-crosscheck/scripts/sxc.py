@@ -156,6 +156,10 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
 
     s = sub.add_parser("build", parents=[common], help="shape violation views and hierarchy closures in the output schema")
     s.add_argument("--hierarchy", default="", help="build only this hierarchy")
+    s.add_argument("--clean", nargs="?", const="all", default="", choices=["all", "views"],
+                   help="build nothing: drop the views and tables that earlier builds left in the output schema, for example "
+                        "before ALTER TABLE on a source table (--clean=views: only the views; objects without the mark of "
+                        "build stay; exits 1, because nothing is checked)")
 
     s = sub.add_parser("reason", parents=[common], help="SHACL (pySHACL) and OWL (HermiT) cross-checks against SQL")
     s.add_argument("--only", type=_csv, default=["shacl", "owl"], help="shacl,owl (default: both)")
@@ -1233,6 +1237,12 @@ def main(argv=None) -> int:
             if universe_id:
                 cfg, universe_info = config.with_universe(cfg, universe_id)
                 inputs["universe"] = universe_info
+        if stage == "build" and args.clean:     # reads no source table, so no data revision is taken around it
+            from semantic_crosscheck import stage_build
+            res = stage_build.clean(cfg, args, out)
+            res.inputs = inputs
+            print(_summary(res, res.write(out), args.quiet))
+            return res.exit_code()
         revision_start = provenance.begin(None if diagnostic_mode else cfg, result_name)
         mod = importlib.import_module(f"semantic_crosscheck.{STAGES[stage]}")
         if stage == "grain":

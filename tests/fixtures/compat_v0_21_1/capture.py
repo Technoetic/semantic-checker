@@ -3,7 +3,8 @@
 The goldens next to this file were written by this script on v0.21.1, before any data-rules code existed.
 The two report.md and two report.json snapshots were updated in v0.29.0 for the first-page metric table; the files
 under build_pass/ and build_fail/ in v0.67.0, when build began to mark its tables and views (marks.py), to write its
-temporary tables as pg_temp.<name> and to look for objects it did not make before it changes anything:
+temporary tables as pg_temp.<name>, to look for objects it did not make before it changes anything, and to say at the
+end how many source tables its views hold in place:
 
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py --write     # write the goldens
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py             # compare the current code with them
@@ -63,6 +64,7 @@ NEW_STAGES = {"data-rules", "measure-oracle", "plan-compare", "ontop", "robot", 
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[+-]\d{4}|Z)?")
 ENGINE = re.compile(r'"engine_sha256": "[0-9a-f]{64}"')
 CONFIG = re.compile(r'"config_sha256": "[0-9a-f]{64}"')  # demo config Cube pin moved in v0.56.0
+VIEW_COMMENT = re.compile(r'COMMENT ON VIEW "sxc_out"\."(v_shape_[a-z0-9_]+)" IS \'([^\']+)\'')
 NO_ROWS = ("BEGIN", "COMMIT", "ROLLBACK", "SET LOCAL ", "SAVEPOINT ", "RELEASE SAVEPOINT ", "CREATE ", "DROP ",
            "ALTER ", "ANALYZE ", "INSERT ", "COMMENT ON ")
 
@@ -89,6 +91,9 @@ class RecordingConnection:
             return [["xc_check"]]
         if sql == marks.NAMED_SQL:
             return []
+        if sql == marks.DEPENDENCY_SQL:                    # every marked view reads one source table of its own
+            views = [m for m in map(VIEW_COMMENT.fullmatch, (s for s, _ in self.statements)) if m]
+            return [[m[1], "v", f"sxc_out.{m[1]}", m[2], oid] for oid, m in enumerate(views)]
         if text.startswith("SELECT 1 FROM pg_namespace"):
             return [[1]]
         if text.startswith("SELECT has_schema_privilege"):

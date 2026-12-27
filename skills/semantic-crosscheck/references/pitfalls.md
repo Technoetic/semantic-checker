@@ -148,6 +148,10 @@ gold SQL and `crosscheck.toml` avoid them too.
   the column types (text and CSV formats only) and reports how many were skipped. Rows with the wrong
   number of columns and other errors still abort the `COPY`. Keep the default `LOG_VERBOSITY`:
   `verbose` reports each skipped row and can quote its input.
+- **A view holds the columns it reads.** PostgreSQL refuses `ALTER COLUMN ... TYPE` and `DROP COLUMN` on a
+  column that a view reads and `DROP TABLE` on its table, and CASCADE would drop the view. After a build this
+  concerns every source column that a `v_shape_<id>` or `v_rule_<id>` view reads: run `sxc.py build
+  --clean=views` before such a migration, then build again. Closure tables are copies and hold nothing.
 - **Prefer PostgreSQL 17 built-in `C.UTF-8` collation for deterministic text order.** OS `libc` and
   external ICU collations can drift across operating-system upgrades and break index or sort order, and
   nondeterministic ICU collations are refused by `data-rules`. For new dedicated databases or view casts,

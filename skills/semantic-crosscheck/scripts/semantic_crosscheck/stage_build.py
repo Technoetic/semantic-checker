@@ -28,7 +28,10 @@ Two runs on the same output schema (two terminals, two agents) would otherwise r
 tables and fail with a unique violation: every write transaction starts by taking a transaction-level advisory
 lock on the output schema, so concurrent builds wait for each other's transactions instead.
 An object with the mark of another definition is replaced, and the console says so; rows that a rebuild deletes from a
-closure table are counted there too.
+closure table are counted there too. The last line says how many source tables the views read: PostgreSQL refuses ALTER
+COLUMN TYPE, DROP COLUMN and DROP TABLE on them while the views exist.
+build --clean undoes a build: clean() drops every marked view and table of the output schema in one transaction (only
+the views with --clean=views), reads no source table and writes one check, build:clean = not_run, so nothing passes on it.
 build.sql records every statement executed, for review. Results keep counts and configuration ids only: the
 violating keys stay in the views and example cycles in naming.cycles_table.
 """
@@ -46,8 +49,9 @@ BUILD_SQL_HEADER = """\
 """
 LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(:key))"
 EXCLUDED = "excluded_by_option"
+CLEANED = "cleaned"
 CONCURRENT_SQLSTATES = ("23505", "40001", "40P01", "42P06", "42P07")   # unique, serialization, deadlock, duplicates
-DEPENDENT_OBJECTS = "2BP01"
+DEPENDENT_OBJECTS, NOT_OWNER = "2BP01", "42501"
 # exact-name catalog lookup: to_regclass() raises instead of answering when the role lacks USAGE on the schema
 SOURCE_SQL = """SELECT c.oid IS NOT NULL AS found, has_schema_privilege(n.oid, 'USAGE') AS usage,
        c.oid IS NOT NULL AND has_table_privilege(c.oid, 'SELECT') AS readable,
@@ -130,6 +134,14 @@ def note_replaced(cfg, res: Result) -> None:
     if names:
         note(res, f"{', '.join(names)}: replaced, because the last build used another definition (the entry in "
                   "crosscheck.toml has changed since)")
+
+
+def note_dependencies(cfg, res: Result, views: int, sources: int) -> None:
+    """The last line of a build: its views hold the source tables in place."""
+    if views:
+        note(res, f"{cfg.source.output_schema}: {views} view(s) now depend on {sources} source table(s), so PostgreSQL "
+                  "refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on what they read. Run `sxc.py build "
+                  "--clean=views` before such a change; the next build creates the views again")
 
 
 def _role_sql(name: str) -> str:
@@ -455,16 +467,119 @@ def _next_action(cfg, res: Result) -> str:
     return "run `sxc.py reason` to cross-check the shapes and the hierarchy with SHACL and OWL, then `sxc.py cube`"
 
 
-def write_files(out: Path, executed: list[str], ttl: str, fk_sql: str) -> None:
+def write_files(out: Path, executed: list[str], ttl: str | None, fk_sql: str) -> None:
+    """build.sql, shapes.ttl and fk_review.sql. Without a text the file of an earlier run goes: it would describe shapes
+    whose views are gone, or propose constraints no shape asks for."""
     d = Path(out) / "build"
     d.mkdir(parents=True, exist_ok=True)
     (d / "build.sql").write_text(BUILD_SQL_HEADER + "\n" + "\n\n".join(executed) + "\n", encoding="utf-8", newline="\n")
-    (d / "shapes.ttl").write_text(ttl, encoding="utf-8", newline="\n")
-    fk = d / "fk_review.sql"
-    if fk_sql:
-        fk.write_text(fk_sql, encoding="utf-8", newline="\n")
+    for name, text in (("shapes.ttl", ttl), ("fk_review.sql", fk_sql or None)):
+        if text is None:
+            (d / name).unlink(missing_ok=True)
+        else:
+            (d / name).write_text(text, encoding="utf-8", newline="\n")
+
+
+class _Refused(Exception):
+    """The SQLSTATE and the objects of the DROPs that PostgreSQL refused; it rolls the transaction of clean() back."""
+
+    def __init__(self, code: str, objects: list):
+        super().__init__()
+        self.code, self.objects = code, objects
+
+
+def drop_objects(conn, objects) -> list[str]:
+    """Drop the objects in this order, and again as long as one more goes (a view may read another one of them).
+    Returns the statements that ran; raises _Refused with the objects that are left."""
+    executed = []
+    while objects:
+        refused: dict[str, list] = {NOT_OWNER: [], DEPENDENT_OBJECTS: []}
+        for obj in objects:
+            code, _ = shapes.attempt(conn, [obj.drop_statement()[:-1]])
+            if not code:
+                executed.append(obj.drop_statement())
+            elif code in refused:
+                refused[code].append(obj)
+            else:                                 # a timeout above all: the next object would only wait as long again
+                raise _Refused(code, [obj])
+        left = [obj for obj in objects if any(obj in group for group in refused.values())]
+        if len(left) == len(objects):             # what another role owns may be what holds the others in place
+            raise _Refused(*next((code, group) for code, group in refused.items() if group))
+        objects = left
+    return executed
+
+
+def clean_hint(code: str, names: list[str]) -> str:
+    """What to do when `build --clean` could not drop an object, by SQLSTATE."""
+    which = ", ".join(names)
+    if code == DEPENDENT_OBJECTS:
+        return (f"nothing was dropped, because another view or table in the database reads {which}. Run the DROP "
+                "statement in psql, which then names the dependent object; drop that one and repeat `sxc.py build --clean`")
+    if code == NOT_OWNER and names:
+        return (f"nothing was dropped, because the check role does not own {which}: run the DROP statement as the "
+                "owner, then repeat `sxc.py build --clean`")
+    if code == "57014":
+        return ("nothing was dropped within source.statement_timeout_ms, because another session is reading or building "
+                "these objects: end it or raise the timeout, then repeat `sxc.py build --clean`")
+    return f"nothing was dropped (SQLSTATE {code}): repeat `sxc.py build --clean`"
+
+
+def clean(cfg, args, out: Path) -> Result:
+    """`build --clean`: drop every view and table of the output schema that has build's mark, views first and never with
+    CASCADE, in one transaction; `--clean=views` drops only the views. No source table is read, so it also works when
+    they are gone. Objects without the mark stay and are counted.
+
+    The result holds one check, build:clean: not_run (reason cleaned), or error when an object could not be dropped and
+    everything was rolled back. The generated files of the earlier build are removed, so no later stage takes them for
+    current ones."""
+    if getattr(args, "hierarchy", ""):
+        raise StageError("--clean drops what every hierarchy and shape left in the output schema: use it without "
+                         "--hierarchy", EXIT_CONFIG)
+    res, ref, schema = Result("build"), "source.output_schema", cfg.source.output_schema
+    scope = "views" if args.clean == "views" else "all"
+    executed, code, refused = [], "", []
+    conn = db.connect(cfg.source.dsn_env)
+    try:
+        with db.write_tx(conn, cfg.source.statement_timeout_ms):
+            executed.append(lock_output_schema(conn, cfg))
+            found = marks.in_schema(conn, cfg)
+            own = marks.drop_order(obj for obj in found if marks.kind_of(cfg, obj))
+            dropped = [obj for obj in own if scope == "all" or obj.relkind == marks.VIEW]
+            executed += drop_objects(conn, dropped)
+    except _Refused as e:
+        code, refused = e.code, e.objects
+    except Exception as e:
+        code = shapes.sqlstate(e)
+        if not code:
+            raise
+    finally:
+        conn.close()
+    if code:
+        reason = {DEPENDENT_OBJECTS: "dependent_objects", NOT_OWNER: "not_owner"}.get(code, "database_error")
+        res.add("build:clean", "error", ref, reason=reason, sqlstate=code, scope=scope, refused=len(refused),
+                objects=[obj.name for obj in refused])
+        res._note_lines = [obj.drop_statement() for obj in refused]
+        res.next_safe_action = clean_hint(code, [obj.name for obj in refused])
+        write_files(out, [f"-- build --clean: SQLSTATE {code}, transaction rolled back (its statements are not recorded)"],
+                    None, "")
     else:
-        fk.unlink(missing_ok=True)   # a file left by an earlier run would propose constraints no shape asks for
+        views = sum(obj.relkind == marks.VIEW for obj in dropped)
+        counts = {"views": views, "tables": len(dropped) - views, "unmarked_left": len(found) - len(own)}
+        res.add("build:clean", "not_run", ref, reason=CLEANED, scope=scope, **counts,
+                objects=[obj.name for obj in dropped])
+        note(res, f"{schema}: dropped {views} view(s) and {counts['tables']} table(s) of build"
+                  + (f": {', '.join(obj.name for obj in dropped)}" if dropped else ""))
+        if len(own) > len(dropped):
+            note(res, f"{schema}: {len(own) - len(dropped)} table(s) of build stay (`--clean` without `=views` drops "
+                      "them too)")
+        if counts["unmarked_left"]:
+            note(res, f"{schema}: {counts['unmarked_left']} table(s) or view(s) without the mark of build stay as they are")
+        res.next_safe_action = ("run `sxc.py build` again, then reason, cube, verify and report: the report cannot pass "
+                                "before that")
+        write_files(out, ["-- build --clean (one transaction)", *executed], None, "")
+    if getattr(cfg, "pairs", None) is not None and cfg.pairs.bind:
+        (Path(out) / "build" / "source.json").unlink(missing_ok=True)      # it names the shapes.ttl of the earlier build
+    return res
 
 
 def run(cfg, args, out: Path) -> Result:
@@ -487,10 +602,12 @@ def run(cfg, args, out: Path) -> Result:
             build_rule_views(conn, cfg, rules, plan, res, executed)
         for h in hierarchies:
             build_closure(conn, cfg, h, res, executed)
+        views, sources = marks.dependencies(conn, cfg)
     finally:
         conn.close()
     exclude_hierarchies(cfg, hierarchies, res)
     note_replaced(cfg, res)
+    note_dependencies(cfg, res, views, sources)
     write_files(out, executed, ttl, fk_sql)
     res.next_safe_action = next_action(cfg, res)
     return res
