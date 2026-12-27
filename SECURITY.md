@@ -129,6 +129,13 @@ DSN query parameter keys are matched case-insensitively, and duplicate `sslmode`
   A failed verification must not authorize publication, and no existing tag
   or asset is overwritten. The read-only Tests workflow remains separate from
   the scoped release jobs.
+- The release page shows the release notes with absolute links: a relative link
+  works in the file and leads to a 404 on the page. `tools/release_notes.py`
+  writes these links with the tag. Both release workflows stop at a link that
+  leads to no file of the tag, and the last step of **Publish Release** requests
+  every link of the page once and fails on a dead one. The release is public by
+  then, so correct the text of the page. Without the workflows,
+  `python tools/release_notes.py --tag v0.66.0` prints the text for the page.
 - Independently download all three files and verify with
   `python tools/verify_release_bundle.py --tag v0.66.0 <directory>` and
   compare the source commit and workflow links. The script builds the ZIP again

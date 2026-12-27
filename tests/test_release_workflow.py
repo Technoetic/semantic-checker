@@ -365,6 +365,58 @@ class PublicationBoundaryTest(unittest.TestCase):
                 self.assertIs(state.call_args.kwargs["draft"], False)
                 self.assertIs(download.call_args.kwargs["public"], True)
 
+    def test_the_release_page_gets_working_links_and_they_are_requested_last(self):
+        listed = b"README.md\0docs/a.md\0"
+        page = f"[a]({flow.REPO}/blob/{TAG}/docs/a.md)\n"
+
+        def git(_repo, command, *args):
+            return {"ls-tree": listed, "show": b"[a](../a.md)\n"}.get(command, TAG_OBJECT.encode())
+
+        for published in (False, True):
+            done = []
+            with tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(flow, "annotated_tag", return_value=TAG_OBJECT), \
+                    patch.object(flow, "ref", return_value={"object": {"sha": COMMIT}}), \
+                    patch.object(flow.archive, "resolve_commit", return_value=COMMIT), \
+                    patch.object(flow.archive, "_git", side_effect=git), \
+                    patch.object(flow, "preflight", return_value={}), \
+                    patch.object(flow, "bundle_files", return_value=[]), \
+                    patch.object(flow, "find_release", return_value={"id": 5, "draft": False} if published else None), \
+                    patch.object(flow, "release_state", return_value={"assets": []}) as state, \
+                    patch.object(flow, "download_bundle", side_effect=lambda *a, public, **k: done.append(public)), \
+                    patch.object(flow, "api", side_effect=lambda *a, method, body: done.append((method, body)) or {
+                        "id": 5, "draft": True}), \
+                    patch.object(flow.release_notes, "check_links", side_effect=lambda text: done.append(text) or (
+                        1, ["https://example.org/dead"], [])), \
+                    patch("builtins.print"), self.subTest(published=published):
+                with self.assertRaisesRegex(ValueError, "dead links on the release page"):
+                    flow.publish(self.args, Path(tmp), TREE)
+                self.assertTrue(all(call.args[2] == page for call in state.call_args_list))
+                if published:
+                    self.assertEqual(done, [True, page])
+                else:
+                    self.assertEqual(done[0][1]["body"], page)
+                    self.assertEqual(done[1:], [False, ("PATCH", {"draft": False}), True, page])
+
+    def test_a_dead_link_in_the_notes_stops_before_the_tag_exists(self):
+        environment = {"GITHUB_REPOSITORY": flow.SLUG, "GITHUB_EVENT_NAME": "workflow_dispatch",
+                       "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": COMMIT}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, environment), \
+                patch.object(flow.archive, "resolve_commit", return_value=COMMIT), \
+                patch.object(flow.archive, "resolve_version", return_value=TAG[1:]), \
+                patch.object(flow, "ref", return_value={"object": {"sha": COMMIT}}), \
+                patch.object(flow, "get_tree", return_value=TREE):
+            notes = Path(tmp) / "docs" / "releases" / f"{TAG}.md"
+            notes.parent.mkdir(parents=True)
+            notes.write_text("notes\n")
+            for target, refused in (("../a.md", False), ("../b.md", True)):
+                with patch.object(flow.archive, "_git", side_effect=[b"docs/a.md\0", f"[a]({target})".encode()]):
+                    if refused:
+                        with self.assertRaisesRegex(ValueError, "does not lead to a file"):
+                            flow.verify_main(TAG, COMMIT, Path(tmp))
+                    else:
+                        self.assertEqual(flow.verify_main(TAG, COMMIT, Path(tmp)), TREE)
+
     def test_draft_asset_snapshot_detects_replacement(self):
         old = {"assets": [{"id": 1, "name": "verification.json", "size": 2,
                            "digest": "sha256:old", "state": "uploaded"}]}

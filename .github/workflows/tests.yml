@@ -419,6 +419,7 @@ jobs:
             tools/lock_requirements.py \
             tools/build_antigravity_package.py \
             tools/build_release_zip.py \
+            tools/release_notes.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/_shacl_repair_worker.py \
             skills/semantic-crosscheck/scripts/semantic_crosscheck/bom_exhaustive.py \
