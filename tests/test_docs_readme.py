@@ -12,12 +12,15 @@ their own anchors and expected-output block, with the compatibility goldens of t
 tests/test_data_rules_compat.py holds against the current code), with semantic_crosscheck.VERSION and with the
 release dates in CHANGELOG.md. Since v0.27.0 the reference sections (stages and options, reading results, check ids,
 optional diagnostics) are documents of their own in docs/reference/; since v0.68.0 the other long sections are pages in
-docs/. README.md keeps every old anchor. The tests hold those anchors, the links between the documents, and the column
-of the requirements table that gives each minimum version's upstream end of support. No database or network is needed.
+docs/. README.md keeps every old anchor and is short, with a command on its first screen; its pictures, commands, versions
+and limits are held to the quick start, the example and the code. The tests hold those anchors, the links between the
+documents, and the column of the requirements table that gives each minimum version's upstream end of support. No database
+or network is needed.
 """
 
 import json
 import re
+import unicodedata
 import unittest
 from datetime import date
 from pathlib import Path
@@ -25,7 +28,8 @@ from pathlib import Path
 import pgfixture
 import test_docs_quickstart as quickstart
 
-from semantic_crosscheck import VERSION, provenance, runtime_provenance
+from semantic_crosscheck import (VERSION, closure_oracle, config, cube_client, cube_run, db, doctor, provenance,
+                                 runtime_provenance, stage_check_model)
 
 ROOT = pgfixture.ROOT
 README = ROOT / "README.md"
@@ -134,6 +138,117 @@ class AnchorTest(unittest.TestCase):
                 if local:
                     with self.subTest(document=path.name, readme_anchor=fragment):
                         self.assertIn(fragment, ANCHOR.findall(read(README)))
+
+
+class FrontPageTest(unittest.TestCase):
+    """Since v0.68.0 README.md is a front page: short, with the first command on the first screen. Whatever it repeats
+    from a page, from the example, from the code or from the clean demo is the same there."""
+
+    BYTES, FIRST_COMMAND = 25_000, 3_000          # at most this many bytes; the first code block within these characters
+    PICTURES = ["hero", "stages", "layers", "evidence"]
+    KINDS = {"sum": "합계", "count": "개수", "min": "최솟값", "max": "최댓값"}      # measures.agg -> its name in the text
+
+    def picture(self, name: str) -> tuple[str, str]:
+        """(the block between the markers, the alt text)"""
+        block = read(README).split(f"<!-- md-viz:start:{name} -->\n", 1)[1].split(f"<!-- md-viz:end:{name} -->", 1)[0]
+        return block, re.search(r'<img [^>]*alt="([^"]*)"', block).group(1)
+
+    def test_it_is_short_and_begins_with_a_command(self):
+        text = read(README)
+        self.assertLessEqual(len(text.encode("utf-8")), self.BYTES)
+        self.assertLess(text.index("```"), self.FIRST_COMMAND)
+        install = section_behind(read(INSTALL), "claude-code")[1]
+        self.assertEqual(quickstart.code_blocks(text)[0], quickstart.code_blocks(install)[0])
+
+    def test_headings_are_plain_text_and_nothing_moves(self):
+        text = read(README)
+        for heading in re.findall(r"^#{1,6} (.+)$", re.sub(r"(?ms)^```.*?^```$", "", text), re.M):
+            with self.subTest(heading=heading):
+                self.assertEqual([c for c in heading if unicodedata.category(c)[0] in "SC"], [], "a symbol or an emoji")
+        self.assertNotIn("```mermaid", text)
+        self.assertNotIn(".gif", text)
+
+    def test_the_four_pictures_have_a_light_and_a_dark_file(self):
+        self.assertEqual(re.findall(r"<!-- md-viz:start:([\w-]+) -->", read(README)), self.PICTURES)
+        for name in self.PICTURES:
+            block, alt = self.picture(name)
+            files = [re.search(r'media="\(prefers-color-scheme: dark\)" srcset="([^"]+)"', block).group(1),
+                     re.search(r'<img src="([^"]+)"', block).group(1)]
+            with self.subTest(picture=name):
+                self.assertTrue(alt)
+                self.assertEqual(files[0], files[1].replace(".svg", "-dark.svg"))
+                self.assertTrue(all((ROOT / file).is_file() for file in files))
+
+    def drawn(self, name: str, data: str) -> dict:
+        """The numbers a picture was drawn from; each of them stands in both files of the picture."""
+        source = json.loads(read(ROOT / "docs" / "images" / data))
+        items = [item for panel in source.get("panels", [source]) for item in panel["items"]]
+        for file in re.findall(r'(?:srcset|src)="([^"]+)"', self.picture(name)[0]):
+            drawing = read(ROOT / file)
+            for item in items:
+                with self.subTest(file=file, label=item["label"]):
+                    self.assertIn(item["text"], drawing)
+        return {item["label"]: item["value"] for item in items}
+
+    def test_the_picture_of_the_stages_counts_like_the_expected_output(self):
+        stages = {stage: (int(re.search(r"(\d+) pass", item["summary"]).group(1)), len(item["not_proven"]))
+                  for stage, item in quickstart.expected_output().items()}
+        _, alt = self.picture("stages")
+        shown = {stage: (int(n), int(more or 0)) for stage, n, more in re.findall(r"(\w+): (\d+)건(?: \(미증명 (\d+)\))?", alt)}
+        self.assertEqual(shown, stages)
+        self.assertIn(f"검사 {sum(n for n, _ in stages.values())}건", alt)
+        self.assertIn(f"총 {sum(n for _, n in stages.values())}줄", alt)
+        self.assertEqual(self.drawn("stages", "demo-stage-checks.json"), {stage: n for stage, (n, _) in stages.items()})
+
+    def test_the_picture_of_the_evidence_counts_like_the_expected_output(self):
+        lines = quickstart.expected_output()["report"]["evidence"]
+        by_kind = next(line for line in lines if "checks by kind" in line)
+        kinds = {kind: int(n) for kind, n in re.findall(r"(\w+) (\d+)/\d+", by_kind)}
+        mutants = next(line for line in lines if "  mutants (" in line)
+        split = [int(re.search(rf"(\d+) {words}", mutants).group(1))
+                 for words in ("killed with authored detection", "killed by generated checks only", "equivalent")]
+        block, alt = self.picture("evidence")
+        self.assertIn(f"{sum(kinds.values())}건: 생성 계층 {kinds['generated']}건, 직접 작성 {kinds['authored']}건", alt)
+        rows = [(name, int(n)) for name, n in re.findall(r"^\| (.+?) \| (\d+)건 \|$", block, re.M)]
+        self.assertEqual({re.search(r", (\w+) \(", name).group(1): n for name, n in rows if name.startswith("근거")}, kinds)
+        self.assertEqual([n for name, n in rows if name.startswith("V4")], split)
+        drawn = self.drawn("evidence", "clean-demo-evidence.json")
+        self.assertEqual({label.split(" (")[0]: n for label, n in drawn.items() if label.split(" (")[0] in kinds}, kinds)
+        self.assertEqual(sum(drawn.values()), sum(kinds.values()) + sum(split))
+        self.assertIn(f"사람이 쓴 gold SQL과 비교한 것은 {kinds['authored']}건", read(README))
+
+    def test_the_demo_runs_the_commands_of_the_quick_start(self):
+        def commands(text):
+            return [line for block in quickstart.code_blocks(text) for line in block if "--config demo/crosscheck.toml" in line]
+        front = commands(read(README))
+        self.assertEqual(front, commands(quickstart.quick_start())[:len(quickstart.ORDER)])
+        self.assertEqual([quickstart.commands([line])[0] for line in front], quickstart.clean_run())
+
+    def test_the_mapping_is_the_one_of_the_example(self):
+        example = ROOT / "examples" / "check-model"
+        shipped = read(example / "cube-check.toml").rstrip("\n").split("\n")
+        self.assertLessEqual(len(shipped), 40)
+        self.assertIn(shipped, quickstart.code_blocks(read(README)))
+        # The mistake that the text describes can be made in the model as it is; test_check_model_pg.py runs it.
+        self.assertEqual(read(example / "model" / "parts.yml").count(re.search(r"필터 `([^`]+)`를", read(README)).group(1)), 1)
+
+    def test_minimums_limits_and_kinds_are_those_of_the_code(self):
+        text = read(README)
+        needs = section_behind(text, "requirements")[1]
+        for name, version in (("Python", ".".join(map(str, doctor.MIN_PYTHON))), ("PostgreSQL", str(db.MIN_SERVER_VERSION // 10000)),
+                              ("Java", str(doctor.MIN_JAVA)), ("Node.js", str(cube_run.MIN_NODE))):
+            with self.subTest(component=name):
+                self.assertIn(f"- **{name} {version} 이상**", needs)
+        self.assertIn(f"`check-model`만 쓰면 {stage_check_model.OLDEST_SERVER // 10000} 이상", needs)
+        limits = section_behind(text, "limitations-and-not-proven")[1]
+        closure = closure_oracle.Limits()
+        self.assertIn(f"관계 {closure.max_raw_rows:,}줄, 항목 {closure.max_nodes:,}개, 펼친 쌍 {closure.max_pairs:,}개까지", limits)
+        self.assertIn(f"질의마다 {cube_client.DEFAULT_LIMIT:,}행까지", limits)
+        page = read(ROOT / "docs" / "limits.md")
+        for number in (closure.max_raw_rows, closure.max_nodes, closure.max_pairs):
+            with self.subTest(document="limits.md", limit=number):
+                self.assertIn(f"{number:,}", page)
+        self.assertIn(f"만드는 지표는 {', '.join(self.KINDS[agg] for agg in config.AGGS)}입니다", limits)
 
 
 class QuickStartProseTest(unittest.TestCase):
