@@ -523,7 +523,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | cube | `cube:meta` | Cube's `/meta` lists exactly the public members of the model | `fail` (`missing`, `extra`); `error` (HTTP status, connection error, unexpected response). Every outcome records `cube_version` and `sql_planner` of the adapter that answered |
 | verify | `v1:<gold>` | the first binding matches exactly (both sides empty passes with `empty = true` and is listed in the `evidence` zero-row lists) | `fail`; `error` (gold or Cube side: error type, SQLSTATE, HTTP status, `cube` `timeout`/`row_limit`/`invalid_response`/`query_error`; `members_not_in_model`; `bindings_failed`); `not_run` (`closure_not_passed`, `no_binding`; with `verify.gold_observation = "require"` also `no_rows_compared`: a passing check of a gold query whose every comparison that ran had zero rows on both sides; an `error` or `fail` stays) |
 | verify | `v2:<gold>:<stratum>` | every binding of the stratum matches exactly; an empty stratum passes (`empty_stratum`) and is listed in `not_proven` | `fail`; `error` (binding errors counted by type under `errors` and by SQLSTATE under `sqlstates`, without `side`, HTTP status or `cube`; a gold query that could not be planned gives the plan problem as in `v1:<gold>`: `members_not_in_model`, or `bindings_failed` with its error type and any SQLSTATE); `not_run` (`closure_not_passed`) |
-| verify | `v3:total:<member>` | the Cube total equals SQL computed from the configuration (or the closure table) | `fail`; `error`; `not_run` (`closure_not_passed`) |
+| verify | `v3:total:<member>` | the Cube total equals SQL computed from the configuration (or the closure table) | `fail`; `error` (since 0.67.0 also `expected_check_missing`: the configuration asks for this check and the run left it out; section 7 names the checks it covers); `not_run` (`closure_not_passed`) |
 | verify | `v3:additive:<member>:<member>` | the groups of the measure by the ontology class column of a cube joined through many_to_one / one_to_one steps only, the NULL group included, add up to its total, and the NULL group equals independent SQL over the measure source (`null_group_equal`: an anti-join, or the matched rows without a class when Cube roots the query at the dimension's cube) | as `v3:total:<member>`; a join path with a one_to_many or unknown step gets no check, only a `not_proven` line (not applicable) |
 | verify | `v3:pair:<member>+<member>` | the two measures queried together equal the same measures queried alone, per key; since 0.25.0 a pass that compared no key has `empty = true` and is listed in `not_proven` | as `v3:total:<member>`; since 0.9.0 also `not_run` (`keys_not_answered`): a chunked test whose Cube answers left out keys it asked for |
 | verify | `v3w:pair_witness:<member>+<member>` | since 0.11.0, opt-in (`verify.existence_witness`), for a sampled or chunked `v3:pair:<member>+<member>` test: every asked key the together answer holds but an alone answer leaves out has no row satisfying the measure's `cube_gen.where_sql` in two PostgreSQL reads that bracket Cube's queries, and its together value is NULL (`absent_no_facts`); passes with nothing absent when every key was answered | `fail` (`absent_with_facts`: a row in both reads, for the closure `qty` a closure row; `witness_value_mismatch`: no row but a non-empty together value); `not_run` (`witness_incomplete`: a key missing from the together answer, a failed cast or statement, a change between the two reads; `pair_error`: the witnessed pair test is an `error` after its key read). The pair test's own status, detail and V4 role are unchanged, also when the witness fails; an unfiltered pair test (or one whose key read failed) gets no witness, not even when it errors |
@@ -738,14 +738,16 @@ in `build` is `not_run`. Detail keys: `gold_rows`, `cube_rows`, `matched_rows`, 
 count first and at most five (`mismatched_columns: on_hand=12, consigned=3`). `next_safe_action` names the entry of
 `crosscheck.toml` behind them, not the gold query that noticed (`next_step.py`): `map` leads from a column to its Cube
 member, and the member's cube to `measures.<m>`, `hierarchies.<h>` or `entities.<e>`. Rows on one side only lead to the
-entries that decide which rows the query returns. What the run already knows narrows the candidates:
+entries that decide which rows the query returns; the `filters` and `timeDimensions` of the gold query decide that as
+well, so the step names them after the entry. What the run already knows narrows the candidates:
 
 - An authored gold query of the same run confirms an entry when it returned the right rows and compared values of the
   member without a difference, so many that a difference of this size would have shown (the chance that all of them miss
   it is below 5%). A measure is confirmed in parts: `date_column` only by a query that filters by date, `closure_join`
-  only by a query through the closure, the other settings also by another measure with the same definition. The nodes at
-  one end of a closure confirm nothing about the node table seen from the other end, which holds other nodes; both ends
-  together confirm the table when most of its rows differ.
+  only by a query through the closure, the other settings also by another measure with the same definition. A column of a
+  node table is confirmed only by a query that uses it. The nodes at one end of a closure confirm nothing about the node
+  table seen from the other end, which holds other nodes; both ends together confirm the table when most of its rows
+  differ.
 - The entry that explains the most differences of the run comes first, and every entry is named once. When the same
   member differs in two gold queries, its entry is named although a third query confirms it: one wrong entry is likelier
   than two wrong gold queries.
@@ -963,6 +965,18 @@ missing from the node table, which Cube's node-rooted join leaves out) fail the 
 change neither side and pass. A join declared many-to-one that matches several rows (a repeated node key) fails the sum.
 The SQL side is read once per test and reused by the V4 replays. An additive path no configuration entry
 describes (a hand-edited model) has no independent SQL, gets no test and is listed in `not_proven`.
+
+**The checks a verify run must have.** The V3 tests are derived from the generated model, so a model with a wrong or
+missing join has fewer of them, and a pass would only be a shorter list. Since 0.67.0 `verify` ends by comparing its
+checks with `stage_verify.expected_checks`, which reads the ids off the configuration and the options and uses neither
+the model nor the code that plans tests from it: `v1:<gold>` and `v2:<gold>:<stratum>` for every gold query of the run,
+`v3:closure_oracle:<h>`, `v3:total:<member>` for every measure and for `qty` and `pairs` of every hierarchy,
+`v3:pair:<member>+<member>` for every two undated measures of a node with a single-column key and for every measure
+with `closure_join`, and `scope:*` for what `--only` and `--gold` left out. A missing one is added as `error` with the
+reason `expected_check_missing`. A hierarchy whose closure did not pass in build is asked for its closure comparison
+only, because its cubes may be missing. Three kinds are not in the list. The additive tests need the type of the class
+column, which only the database knows. A mutant can end without a check, and the evidence object counts it instead.
+Checks that a setting or an option switches on are planned by their own code.
 
 **V4 mutation tests.** Each operator patches a deep copy of the model; a fresh Cube process serves each mutant
 (from `verify/mutants/<operator>__<target>/`) and the suite runs against it. The suite replays V1 (the first
@@ -1825,7 +1839,8 @@ or the checks it exercises without being reported). See `commands/xc-demo.md` fo
   attribution guard `v4_pass_is_not_gold_detection`, a trace of a generated-only kill, the mutant split),
   `tests/test_require_mode.py` (every require-mode rewrite, and disclose outputs pinned by digest),
   `tests/test_gold_values.py` (since 0.67.0: a measure without a value in any gold comparison, a 0 that is a value,
-  acceptance, narrowed runs),
+  acceptance, narrowed runs), `tests/test_expected_checks.py` (since 0.67.0: models without a join or a closure cube,
+  lost gold and scope checks, the expected list against the models of other configurations),
   `tests/test_config.py` (the two keys), `tests/test_report_evidence.py` (report section, lines and keys, the
   compatibility goldens without them) and `tests/test_docs_evidence.py` (the line texts, codes and tables of these
   documents against the code).

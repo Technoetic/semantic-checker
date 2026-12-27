@@ -133,7 +133,7 @@ def planned_objects(cfg, hierarchies, rules=None, plan=None) -> list:
 
 def note(res: Result, text: str) -> None:
     """One more line for the console (names and counts only); the result file has the numbers in the checks' details."""
-    res._note_lines = [*getattr(res, "_note_lines", ()), f"NOTE  {text}"]
+    setattr(res, "_note_lines", [*getattr(res, "_note_lines", ()), f"NOTE  {text}"])
 
 
 def note_replaced(cfg, res: Result) -> None:
@@ -616,7 +616,7 @@ def clean(cfg, args, out: Path) -> Result:
         reason = {DEPENDENT_OBJECTS: "dependent_objects", NOT_OWNER: "not_owner"}.get(code, "database_error")
         res.add("build:clean", "error", ref, reason=reason, sqlstate=code, scope=scope, refused=len(refused),
                 objects=[obj.name for obj in refused])
-        res._note_lines = [obj.drop_statement() for obj in refused]
+        setattr(res, "_note_lines", [obj.drop_statement() for obj in refused])
         res.next_safe_action = clean_hint(code, [obj.name for obj in refused])
         write_files(out, [f"-- build --clean: SQLSTATE {code}, transaction rolled back (its statements are not recorded)"],
                     None, "")

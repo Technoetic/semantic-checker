@@ -71,13 +71,13 @@ def _digest(value, domain=b'sxc-runtime-v1\0'):
 
 
 def _connect(env_name):
-    # db.connect has no connection deadline. Reuse its parser/TLS semantics, with a
-    # socket deadline as well as the transaction's bounded statement timeout.
+    # The parser and the TLS semantics of db.connect, with the deadline of a probe in place of
+    # connect_timeout; the transaction's statement timeout is bounded as well.
     import pg8000.native
     dsn = os.environ.get(env_name)
     if not dsn:
         raise RuntimeEvidenceError('postgres_unavailable')
-    return pg8000.native.Connection(**db._parse(dsn, env_name), timeout=PROBE_TIMEOUT_S)
+    return pg8000.native.Connection(**{**db._parse(dsn, env_name), 'timeout': PROBE_TIMEOUT_S})
 
 
 def _postgres(env_name, timeout_ms):

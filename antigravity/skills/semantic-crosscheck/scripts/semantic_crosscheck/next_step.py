@@ -255,27 +255,31 @@ class _Search:
         return any(self.confirmed(share, f"{naming.cube_measure(x.name)}.{naming.MEASURE_VALUE}")
                    for x in self.cfg.measures.values() if _definition(x) == _definition(m))
 
-    def agrees(self, share: float, cube: str) -> bool:
-        """An authored gold query that uses the cube returned the right rows, enough of them for this difference to show,
-        and no column of the cube differed."""
+    def agrees(self, share: float, cube: str, column: str) -> bool:
+        """An authored gold query that uses this column of the cube (any column when it is "") returned the right rows,
+        enough of them for this difference to show, and no column of the cube differed."""
         for s in self.seen:
             differing = {s.gold.map[c].split(".", 1)[0] for c in s.columns if c in s.gold.map}
-            if s.authored and s.rows_agree and s.uses(cube) and cube not in differing and (1 - share) ** s.rows < UNSEEN:
+            if (s.authored and s.rows_agree and s.uses(f"{cube}.{column}" if column else cube) and cube not in differing
+                    and (1 - share) ** s.rows < UNSEEN):
                 return True
         return False
 
-    def readable(self, share: float, entity: str, cube: str = "") -> bool:
-        """The entity reads the right table: a gold query agreed on its own cube or on a measure of it. `cube` is the one
-        the difference was seen in. A copy of a node table at a closure end is confirmed by that copy as well, and the
-        table by the copies at both ends when most rows differ: only nodes outside the hierarchy are in neither."""
-        if self.agrees(share, naming.cube_entity(entity)):
+    def readable(self, share: float, entity: str, member: str = "") -> bool:
+        """The entity reads the right table: a gold query agreed on its own cube or on a measure of it. `member` is the one
+        the difference was seen in; unless it is the key, only a query that uses the same column says something about it.
+        A copy of a node table at a closure end is confirmed by that copy as well, and the table by the copies at both
+        ends when most rows differ: only nodes outside the hierarchy are in neither."""
+        cube, _, column = member.partition(".")
+        column = "" if column in self.cfg.entities[entity].key else column
+        if self.agrees(share, naming.cube_entity(entity), column):
             return True
         for h in self.cfg.hierarchies.values():
             ends = {naming.cube_ancestor(h.name), naming.cube_descendant(h.name)}
             if h.node == entity and (cube in ends or share > 0.5) and all(
-                    self.agrees(share, end) for end in ({cube} if cube in ends else ends)):
+                    self.agrees(share, end, column) for end in ({cube} if cube in ends else ends)):
                 return True
-        return any(m.entity == entity and self.defined(share, m) for m in self.cfg.measures.values())
+        return not column and any(m.entity == entity and self.defined(share, m) for m in self.cfg.measures.values())
 
     # -- the parts of an entry that can explain a difference; none when all of them are confirmed
     def measure(self, s: _Seen, share: float, name: str) -> dict:
@@ -309,9 +313,9 @@ class _Search:
             parts["quantity"] = h.quantity
         return parts
 
-    def entity(self, share: float, name: str, cube: str = "") -> dict:
+    def entity(self, share: float, name: str, member: str = "") -> dict:
         e = self.cfg.entities[name]
-        return {} if self.readable(share, name, cube) else {"table": e.table, "key": ", ".join(e.key)}
+        return {} if self.readable(share, name, member) else {"table": e.table, "key": ", ".join(e.key)}
 
     # -- candidates for one difference, the likeliest first
     def _owned(self, s: _Seen, share: float, member: str, rows: bool) -> list[tuple[str, dict]]:
@@ -322,7 +326,7 @@ class _Search:
             return [(f"measures.{name}", self.measure(s, share, name)), (f"entities.{entity}", self.entity(share, entity))]
         if table == "hierarchies":
             return [(f"hierarchies.{name}", self.hierarchy(s, share, name, "" if rows else member))]
-        return [(f"entities.{name}", self.entity(share, name, cube))] if table == "entities" else []
+        return [(f"entities.{name}", self.entity(share, name, member))] if table == "entities" else []
 
     def candidates(self, s: _Seen, column: str, share: float) -> dict[str, dict]:
         """The entry behind the column's member, then what decides which rows the query returns or adds up: the cubes of
@@ -387,20 +391,27 @@ class _Search:
             cause.differences += [(s, c) for s, c, entries in left if cause.entry in entries]
             left = [d for d in left if cause.entry not in d[2]]
         rest: dict[str, list] = {}   # member, or "" for rows -> differences whose every entry other queries confirm
-        for s, column, _entries in self.explain(found, left, 1):
-            behind = self.candidates(s, column, 0.0)
-            cause = next((c for c in found.values() if c.entry in behind), None)
-            if cause is not None:   # one that was found wrong explains it all the same
-                cause.differences.append((s, column))
-                continue
+        for s, column in self.attach(found, self.explain(found, left, 1)):
             member = s.gold.map.get(column, "")
-            entries = {e: p for e, p in self._owned(s, 0.0, member, False) if p} if member else behind
+            entries = {e: p for e, p in self._owned(s, 0.0, member, False) if p} if member else self.candidates(s, column, 0.0)
             rest.setdefault(member, []).append((s, column, entries))
-        for same in rest.values():
-            for s, column, _entries in self.explain(found, same, 2):
-                found.setdefault((s.ref, "confirmed"), _Cause(s.ref, {}, "confirmed")).differences.append((s, column))
+        unexplained = [d for same in rest.values() for d in self.explain(found, same, 2)]
+        for s, column in self.attach(found, unexplained):
+            found.setdefault((s.ref, "confirmed"), _Cause(s.ref, {}, "confirmed")).differences.append((s, column))
         order = {"repeated": 0, "": 2, "confirmed": 3}   # what a trial found comes in between
         return sorted(found.values(), key=lambda c: (order.get(c.why, 1), -len(c.differences)))
+
+    def attach(self, found: dict, left: list) -> list:
+        """An entry that was found wrong explains a difference that is left all the same. Returns the others."""
+        others = []
+        for s, column, _entries in left:
+            behind = self.candidates(s, column, 0.0)
+            cause = next((c for c in found.values() if c.entry in behind), None)
+            if cause is not None:
+                cause.differences.append((s, column))
+            else:
+                others.append((s, column))
+        return others
 
     @staticmethod
     def explain(found: dict, left: list, queries: int) -> list:
@@ -480,10 +491,20 @@ def _gold_sentence(cause: _Cause) -> str:
             f"its cube_query and map first, correct the wrong side, {RERUN}")
 
 
+def _restrictions(cause: _Cause) -> str:
+    """'the filters of gold[0]': what the gold query itself adds to the entry. Its filters and its period decide with the
+    entry which rows Cube returns, and the period decides what is added up as well."""
+    s = cause.differences[0][0]
+    rows = any(other is s and not column for other, column in cause.differences)
+    found = [name for name in ("filters", "timeDimensions")
+             if s.gold.cube_query.get(name) and (rows or name == "timeDimensions")]
+    return f"the {' and '.join(found)} of {s.ref.split()[0]}" if found and cause.why != "swapped" else ""
+
+
 def _entry_sentence(cfg, cause: _Cause) -> str:
     entry, gold_id = cause.entry, cause.differences[0][0].gold.id
     table, name = entry.split(".", 1)
-    said, compare_it, then = _differences(cause), "Compare", ""
+    said, compare_it, then = _differences(cause), "Compare", [_restrictions(cause)]
     if cause.why == "swapped":
         said += (f", but the rows agree once ancestor and descendant are exchanged ({ONCE}), so parent and child may be "
                  "swapped")
@@ -492,9 +513,10 @@ def _entry_sentence(cfg, cause: _Cause) -> str:
     if table == "entities":
         on_it = [f"measures.{m.name}" for m in cfg.measures.values() if m.entity == name
                  and any(s.uses(naming.cube_measure(m.name)) for s, _c in cause.differences)]
-        then = f", then {_join(on_it)}," if on_it else ""
-    return (f"{entry}: {said}; either {entry} or the gold SQL is wrong. {compare_it} its {_parts(cause.parts)}{then} with "
-            f"the gold SQL of {gold_id} first, correct the wrong side, {RERUN}")
+        then = [_join(on_it) if on_it else "", *then]
+    after = "".join(f", then {place}" for place in then if place)
+    return (f"{entry}: {said}; either {entry} or the gold SQL is wrong. {compare_it} its {_parts(cause.parts)}"
+            f"{after + ',' if after else ''} with the gold SQL of {gold_id} first, correct the wrong side, {RERUN}")
 
 
 def unjoined(cfg, members: set) -> tuple[str, str, str] | None:

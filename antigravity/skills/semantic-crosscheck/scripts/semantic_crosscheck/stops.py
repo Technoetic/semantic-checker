@@ -167,15 +167,20 @@ def _names(text: str) -> dict:
     return {kind: names for kind, names in found.items() if names}
 
 
+def shown_variable(name: str) -> str:
+    """What is printed for the name after --dsn-env: the name itself if it has the form of the engine's own variables
+    (SXC_...). Anything else can be a piece of a connection string and is not repeated."""
+    return name if _VARIABLE.fullmatch(name) else "the variable of --dsn-env"
+
+
 def _database(stage: str, args, command, cfg, *, only_unset: bool = False) -> Stop | None:
-    """The stop for a stage without its database. The variable is called by its name when that stands in crosscheck.toml
-    or has the form of the engine's own variables (SXC_...); anything else after --dsn-env can be a connection string."""
+    """The stop for a stage without its database. A variable that stands in crosscheck.toml is called by its name."""
     option = _own(command).get("--dsn-env")
     if option is None and cfg is None:
         return None
     variable = cfg.source.dsn_env if option is None else args.dsn_env
-    named = option is None or _VARIABLE.fullmatch(variable)
-    name, names = (variable, {"variable": variable}) if named else ("the variable of --dsn-env", {"option": "--dsn-env"})
+    name = variable if option is None else shown_variable(variable)
+    names = {"variable": variable} if name == variable else {"option": "--dsn-env"}
     if not os.environ.get(variable):
         return Stop(f"{name} is not set. Set it to the connection string of the database for {stage}, then rerun {stage}",
                     names)
@@ -275,6 +280,9 @@ def next_step(stage: str, args, message: str, command, *, takes_config: bool = T
     absent = _absent(args, command)
     if absent:
         return _no_file(stage, absent).next_step
+    database = _database(stage, args, command, cfg, only_unset=True)
+    if database is not None and database.next_step.partition(". ")[0] in message:   # "<variable> is not set"
+        return database.next_step
     entry = _ENTRY.match(message)
     place = f"[{entry[1]}] in crosscheck.toml" if entry else "what the message names"
     return f"correct {place}, then rerun {stage}"
