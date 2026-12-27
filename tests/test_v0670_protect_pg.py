@@ -1001,6 +1001,7 @@ class ConnectionTest(ProtectCase):
         conn = self.connect("?application_name=nightly&connect_timeout=7&options=-c%20work_mem%3D7MB%20-c%20search_path%3Dsxc_out")
         self.assertEqual([conn.run(f"SHOW {name}")[0][0] for name in ("application_name", "work_mem", "search_path")],
                          ["nightly", "7MB", "sxc_out"])
+        self.assertEqual(conn._usock.gettimeout(), db.CONNECT_TIMEOUT_S)         # the 7 seconds were for the attempt
         self.assertEqual(self.connect().run("SHOW application_name")[0][0], "semantic-crosscheck")
 
     def test_an_option_that_the_server_refuses(self):
@@ -1010,13 +1011,14 @@ class ConnectionTest(ProtectCase):
 
     def test_a_statement_may_run_as_long_as_its_own_limit_allows(self):
         """The limit of the connection attempt stayed on the socket and ended every statement after 30 seconds."""
-        with mock.patch.object(db, "CONNECT_TIMEOUT_S", 1):
-            conn = self.connect()
+        conn = self.connect()                                # a busy computer needs longer than 3 seconds for a session
+        conn._usock.settimeout(3)                            # what an attempt with this limit leaves behind
+        with mock.patch.object(db, "CONNECT_TIMEOUT_S", 3):
             for transaction in (db.read_only, db.write_tx):
                 with self.subTest(transaction.__name__):
                     with transaction(conn, 20000):
-                        self.assertEqual(conn.run("SELECT count(*) FROM pg_sleep(2)"), [[1]])
-                    self.assertEqual(conn._usock.gettimeout(), 1)
+                        self.assertEqual(conn.run("SELECT count(*) FROM pg_sleep(4)"), [[1]])
+                    self.assertEqual(conn._usock.gettimeout(), 3)
 
     def test_the_runtime_probe_keeps_its_own_deadline(self):
         """It opens its connection itself, with a short limit for every read, also inside read_only()."""
@@ -1028,8 +1030,8 @@ class ConnectionTest(ProtectCase):
         self.assertEqual([*limits, conn._usock.gettimeout()], [runtime_provenance.PROBE_TIMEOUT_S] * 3)
 
     def test_a_server_that_falls_silent_does_not_hold_the_tool(self):
+        conn = self.connect()
         with mock.patch.object(db, "CONNECT_TIMEOUT_S", 1):
-            conn = self.connect()
             start = time.monotonic()
             with self.assertRaises(Exception) as caught:
                 with db.read_only(conn, 1000):
