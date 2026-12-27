@@ -246,11 +246,11 @@ Windows PowerShell에서 실행 정책 때문에 `codex.ps1`이 거부되면 두
 <a id="update"></a>
 ### 새 버전으로 바꾸기
 
-Claude Code는 마켓플레이스를 새로 읽은 뒤 플러그인을 갱신하고 다시 시작합니다.
+Claude Code는 터미널에서 두 명령을 차례로 실행한 뒤 다시 시작합니다. 첫 명령을 빼면 새 버전이 있어도 이미 최신이라고 나옵니다.
 
 ```text
-/plugin marketplace update semantic-crosscheck
-/plugin update semantic-crosscheck@semantic-crosscheck
+claude plugin marketplace update semantic-crosscheck
+claude plugin update semantic-crosscheck@semantic-crosscheck
 ```
 
 Codex는 등록할 때 태그를 고정하므로 `codex plugin marketplace upgrade`로는 바뀌지 않습니다. 마켓플레이스를 지우고 새 태그로 다시 등록합니다. 마지막 명령으로 버전을 확인합니다.
