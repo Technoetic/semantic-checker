@@ -167,6 +167,7 @@ class DocSecurityParityAndAuditReportTest(unittest.TestCase):
         self.assertTrue(report["security_claims_parity"]["ok"])
         self.assertGreaterEqual(report["security_claims_parity"]["checked_paths"], 8)
         self.assertTrue(report["release_commands"]["ok"], report["release_commands"])
+        self.assertGreaterEqual(report["workflow_rights"]["jobs"], 6)
 
     def test_release_commands_need_both_documents_and_the_current_tag(self) -> None:
         module = "skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py"
@@ -190,6 +191,36 @@ class DocSecurityParityAndAuditReportTest(unittest.TestCase):
                 res = doc_parity.check_release_commands(Path(tmp))
                 self.assertEqual((res["missing_commands"], res["other_tags"]), (missing, stale))
                 self.assertEqual(res["ok"], label == "complete")
+
+    def test_the_table_of_workflow_rights_must_match_the_workflow_files(self) -> None:
+        flow = ("name: A\non:\n  push:\n\npermissions:  # of the token\n  contents: read\n\njobs:\n  one:\n    runs-on: x\n"
+                "    steps:\n      - run: |\n          permissions: write-all\n  two:\n    permissions:\n"
+                "      contents: write\n      # why\n      actions: read # reruns\n    runs-on: x\n")
+        rows = ("| `a.yml` | `one` | `contents: read` |\n"
+                "| `a.yml` | `two` | `actions: read`, `contents: write` |\n")
+        new = "| `a.yml` | `one` | `contents: write` |"
+        for label, files, missing, wrong, unclear in (
+            ("equal", {}, [], [], []),
+            ("more rights in the file", {"a.yml": flow.replace("contents: read", "contents: write")}, [new],
+             ["| `a.yml` | `one` | `contents: read` |"], []),
+            ("no rights at all", {"a.yml": flow.replace("  contents: read\n", "", 1).replace("permissions:  #", "permissions: {} #")},
+             ["| `a.yml` | `one` | none |"], ["| `a.yml` | `one` | `contents: read` |"], []),
+            ("a workflow without a row", {"b.yml": flow}, [rows.splitlines()[0].replace("a.yml", "b.yml"),
+                                                          rows.splitlines()[1].replace("a.yml", "b.yml")], [], []),
+            ("a row without a workflow", {"SECURITY.md": rows + "| `c.yml` | `one` | none |\n"}, [], ["| `c.yml` | `one` | none |"], []),
+            ("rights left to the settings", {"b.yaml": "jobs:\n  one:\n    runs-on: x\n"}, [], [], ["b.yaml: one"]),
+            ("write-all", {"b.yml": "permissions: write-all\njobs:\n  one:\n    runs-on: x\n"}, [], [], ["b.yml: one"]),
+            ("flow style", {"b.yml": "permissions: {contents: write}\njobs:\n  one:\n    runs-on: x\n"}, [], [], ["b.yml: one"]),
+            ("other indentation", {"b.yml": "jobs:\n    one:\n        permissions: write-all\n"}, [], [], ["b.yml: no job found"]),
+        ):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(label):
+                folder = Path(tmp) / ".github" / "workflows"
+                folder.mkdir(parents=True)
+                for name, text in {"a.yml": flow, "SECURITY.md": rows, **files}.items():
+                    (Path(tmp) if name == "SECURITY.md" else folder).joinpath(name).write_text(text, encoding="utf-8")
+                res = doc_parity.check_workflow_rights(Path(tmp))
+                self.assertEqual((res["missing_rows"], res["wrong_rows"], res["jobs_without_rights"]), (missing, wrong, unclear))
+                self.assertEqual(res["ok"], label == "equal")
 
     def test_detects_phantom_sxc_flag_in_fenced_doc(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
