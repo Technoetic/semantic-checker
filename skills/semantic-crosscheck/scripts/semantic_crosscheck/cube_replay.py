@@ -19,7 +19,7 @@ import tempfile
 import time
 
 from . import (canon, closure, config, constraints, counterexample as ce, cube_gen,
-               cube_run, db, ident, mutate, mutation_fixtures, naming, procutil, provenance)
+               cube_run, db, ident, mutate, mutation_fixtures, naming, procutil, provenance, stops)
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 from .cube_client import _deadline, _remaining
 
@@ -439,6 +439,7 @@ def run(cfg, args, out):
     except StageError as problem:
         if conn is None:   # nothing was created, and results hold no connection values: only the variable is named
             text = str(problem).replace(db.redact(os.environ.get(env_name, '')), 'the database')
+            text = re.sub(rf'(?:environment variable )?\b{env_name}\b', stops.shown_variable(env_name), text)
             raise StageError(f'cube-replay: {text}', problem.exit_code) from None
         result.add('cube_replay:runtime', 'not_run', reason='runtime_dependency_or_connection_failed', synthetic_only=True)
     except Exception:

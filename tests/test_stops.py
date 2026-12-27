@@ -311,6 +311,18 @@ class NamedDatabaseTest(StopCase):
                 if stage != "cube-replay":   # its reason also stands for a missing Cube or Node.js
                     self.assertTrue(step.startswith(f"  next: {variable}: its database could not be used."), text)
 
+    def test_a_stage_that_prints_its_own_error_text_names_the_variable_too(self):
+        self.demo()
+        for stage in ("build", "cube"):
+            with self.subTest(stage=stage):
+                code, text, step = self.stage(stage, "--config", "crosscheck.toml")
+                self.assertEqual(code, 3)
+                self.assertEqual(step, "  next: SXC_PG_DSN is not set. Set it to the connection string of the database for "
+                                       f"{stage}, then rerun {stage}", text)
+                _code, text, step = self.stage(stage, "--config", "crosscheck.toml", SXC_PG_DSN=NO_SERVER)
+                self.assertNotIn("is not set", text)
+                self.assertNotIn(CANARY, text)
+
     def test_a_missing_driver_is_not_reported_as_a_server_that_does_not_answer(self):
         example = EXAMPLES / "grain"
         argv = ["grain", "--config", example / "crosscheck.toml", "--spec", example / "contract.json"]

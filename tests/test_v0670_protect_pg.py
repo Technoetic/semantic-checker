@@ -983,23 +983,24 @@ class ConnectionTest(ProtectCase):
 
     def test_a_statement_may_run_as_long_as_its_own_limit_allows(self):
         """The limit of the connection attempt stayed on the socket and ended every statement after 30 seconds."""
-        with mock.patch.object(db, "CONNECT_TIMEOUT_S", 1):
+        seconds = pgfixture.limit(1)
+        with mock.patch.object(db, "CONNECT_TIMEOUT_S", seconds):
             conn = self.connect()
             for transaction in (db.read_only, db.write_tx):
                 with self.subTest(transaction.__name__):
-                    with transaction(conn, 20000):
-                        self.assertEqual(conn.run("SELECT count(*) FROM pg_sleep(2)"), [[1]])
-                    self.assertEqual(conn._usock.gettimeout(), 1)
+                    with transaction(conn, pgfixture.limit(20000)):
+                        self.assertEqual(conn.run(f"SELECT count(*) FROM pg_sleep({seconds + 1})"), [[1]])
+                    self.assertEqual(conn._usock.gettimeout(), seconds)
 
     def test_a_server_that_falls_silent_does_not_hold_the_tool(self):
-        with mock.patch.object(db, "CONNECT_TIMEOUT_S", 1):
+        with mock.patch.object(db, "CONNECT_TIMEOUT_S", pgfixture.limit(1)):
             conn = self.connect()
             start = time.monotonic()
             with self.assertRaises(Exception) as caught:
                 with db.read_only(conn, 1000):
                     conn.run("SET LOCAL statement_timeout = 0")
                     conn.run("SELECT pg_sleep(60)")
-            self.assertLess(time.monotonic() - start, 30, caught.exception)
+            self.assertLess(time.monotonic() - start, pgfixture.limit(30), caught.exception)
 
 
 @unittest.skipUnless(CUBE_READY, "SXC_TEST_ADMIN_DSN, Node.js and the Cube adapter are needed")
