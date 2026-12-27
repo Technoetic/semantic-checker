@@ -30,6 +30,9 @@ from test_verify_evidence import VerifyRun
 
 CUBE_READY = cube_run.installed(cube_run.cube_home()) and bool(shutil.which("node"))
 CLOSURE = "has_component_closure"
+WRONG_AGG = ("measures.on_hand: column on_hand differs in q03_stock; either measures.on_hand or the gold SQL is wrong. Compare "
+             "its entity (entities.stock), column (qty), agg (max), by (part_id) and filter_normalized (location_id) with the "
+             "gold SQL of q03_stock first, correct the wrong side, then rerun build, cube and verify")
 A, B, C, D, E, F, G = (f"SECRET-{x}" for x in "ABCDEFG")
 EDGES = [(A, B, 2), (A, C, 3), (B, D, 4), (C, D, 5), (D, E, 6), (F, C, 1)]
 CLASSES = {A: "product", F: "product", B: "assembly", C: "assembly", D: "component", E: "raw", G: "raw"}
@@ -161,11 +164,9 @@ class NextStepTest(VerifyRun):
     # -- the entry behind a column
     def test_a_wrong_measure_is_named_with_its_settings(self):
         self.cfg.measures["on_hand"].agg = "max"
-        text = self.step(on_hand=(max, ("MAIN", "SUB")))
-        self.assertEqual(text, "measures.on_hand: column on_hand differs in q03_stock; either measures.on_hand or the gold "
-                               "SQL is wrong. Compare its entity (entities.stock), column (qty), agg (max), by (part_id) "
-                               "and filter_normalized (location_id) with the gold SQL of q03_stock first, correct the "
-                               "wrong side, then rerun build, cube and verify")
+        self.assertEqual(self.step(on_hand=(max, ("MAIN", "SUB"))), WRONG_AGG)
+        page = (pgfixture.ROOT / "docs" / "reference" / "results.md").read_text(encoding="utf-8")
+        self.assertIn(f"\n  next: {WRONG_AGG}\n", page, "the example of the page about results")
 
     def test_a_forgotten_filter_is_shown_as_none(self):
         self.cfg.measures["on_hand"].filter_normalized = {}
@@ -594,9 +595,7 @@ class DemoMistakeTest(unittest.TestCase):
             said[stage] = out.getvalue()
         self.assertEqual(codes, {"build": 0, "cube": 0, "verify": 1, "report": 1}, said["verify"])
         self.assertRegex(said["verify"], r"FAIL +v1:q03_stock .*mismatched_columns: on_hand=\d+;")
-        following = said["verify"].split("next: ", 1)[1]
-        self.assertTrue(following.startswith("measures.on_hand: column on_hand differs in q03_stock"), following)
-        self.assertIn("agg (max)", following)
+        self.assertEqual(said["verify"].split("next: ", 1)[1].strip(), WRONG_AGG)
         markdown = (tmp / "out" / "report.md").read_text(encoding="utf-8")
         self.assertRegex(markdown, r"`v1:q03_stock`.*mismatched_columns: on_hand=\d+;")
         self.assertIn("verify: measures.on_hand: column on_hand differs in q03_stock", markdown)
