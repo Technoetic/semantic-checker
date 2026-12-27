@@ -138,7 +138,8 @@ that generated the model. Fix `crosscheck.toml` or the gold SQL file, never the 
 - `v1:<gold>` or `v2:<gold>:<stratum>` fails: the line names the columns that differ with their counts
   (`mismatched_columns: on_hand=12`) and counts missing, extra and duplicate keys, never a value. The `next:` line
   names the entry of `crosscheck.toml` behind the differing columns or rows, and the settings of it to compare with the
-  gold SQL first. It names the gold query itself when other gold queries of the run confirm the entries that query uses.
+  gold SQL first. It names the gold query itself when other comparisons of the run confirm the entries that query uses,
+  or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`).
   Either side can be the wrong one. Common causes: a measure `filter` or
   `filter_normalized` that differs from the gold SQL, a wrong `closure_join` end, a `map` entry
   pointing at the wrong member, NULL versus 0 without `zero_if_null`, or a text value whose spelling

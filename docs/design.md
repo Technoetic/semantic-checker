@@ -674,14 +674,21 @@ entries that decide which rows the query returns. What the run already knows nar
 - An authored gold query of the same run confirms an entry when it returned the right rows and compared values of the
   member without a difference, so many that a difference of this size would have shown (the chance that all of them miss
   it is below 5%). A measure is confirmed in parts: `date_column` only by a query that filters by date, `closure_join`
-  only by a query through the closure, the other settings also by another measure with the same definition.
-- The entry that explains the most differences of the run comes first, and every entry is named once.
+  only by a query through the closure, the other settings also by another measure with the same definition. The nodes at
+  one end of a closure confirm nothing about the node table seen from the other end, which holds other nodes; both ends
+  together confirm the table when most of its rows differ.
+- The entry that explains the most differences of the run comes first, and every entry is named once. When the same
+  member differs in two gold queries, its entry is named although a third query confirms it: one wrong entry is likelier
+  than two wrong gold queries.
 - The first differing comparison of up to five gold queries is repeated with one thing changed in memory: columns moved
-  into or out of `zero_if_null`, the members of two differing columns exchanged in `map`, ancestor and descendant
-  exchanged. When that removes the difference, the step says so ("tried on one comparison"). No status depends on it.
+  into or out of `zero_if_null`, the members of two differing columns exchanged in `map`, one column reading another
+  member (the value of another measure, another depth or count of the closure), ancestor and descendant exchanged. When
+  that removes the difference, the step says so ("tried on one comparison"). No status depends on it. Every other member
+  costs one more Cube query, so at most six are tried per gold query, and a column has to hold at least three values
+  before its agreement counts.
 
-When other gold queries confirm every entry a query uses, the step names the gold query itself. A comparison cannot
-tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.
+When the comparisons of the run confirm every entry a query uses, the step names the gold query itself. A comparison
+cannot tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.
 
 Since 0.23.0 `compare_rows` also counts `value_rows`: per mapped gold column, the matched rows whose gold value has a
 value (not NULL, a number other than 0, a non-empty string; every boolean counts, `False` included). It is a count

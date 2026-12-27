@@ -84,7 +84,8 @@ class Side:
                     for (a, d), (low, high, ways, qty) in self.closure().items()]
         if cube == "part":
             return [{"part.part_id": p, "part.part_class": cls, "m_on_hand.value": self.stocked(p, self.on_hand),
-                     "m_consigned.value": self.stocked(p, self.consigned)} for p, cls in self.classes.items()]
+                     "m_consigned.value": self.stocked(p, self.consigned), "m_firm_open.value": self.ordered(p, self.firm)}
+                    for p, cls in self.classes.items()]
         found = {p: self.ordered(p, self.firm_dated, window) for p in sorted({o[0] for o in self.orders})}
         return [{"m_firm_open_dated.key": p, "m_firm_open_dated.value": v} for p, v in found.items() if v is not None]
 
@@ -109,7 +110,7 @@ class NextStepTest(VerifyRun):
 
     def setUp(self):
         super().setUp()
-        self.bindings = dict(self.BINDINGS)
+        self.bindings = {gid: list(found) for gid, found in self.BINDINGS.items()}   # tests lengthen them in place
         self.gold_side: dict[str, Side] = {}   # gold id -> what its SQL reads, when it is the wrong side
         self.cube = Side()
         self.asked: list = []
@@ -197,6 +198,14 @@ class NextStepTest(VerifyRun):
         text = self.step(edges=[(p, c, 1) for p, c, _q in EDGES])
         self.assertTrue(text.startswith("hierarchies.has_component: column qty differs in q01_explosion and "
                                         "q02_where_used; either hierarchies.has_component or the gold SQL is wrong."), text)
+        self.assertIn("Compare its quantity (qty_per) and edge (entities.bom_line) with the gold SQL of q01_explosion", text)
+
+    def test_a_confirmed_edge_table_leaves_the_quantity(self):
+        # a measure of the edge table whose gold query agrees shows that the table is the right one
+        self.cfg.measures["on_hand"] = replace(self.cfg.measures["on_hand"], entity="bom_line", column="qty_per", by="child_id",
+                                               filter_normalized={})
+        text = self.step(edges=[(p, c, 1) for p, c, _q in EDGES])
+        self.assertEqual(self.named(text), {"hierarchies.has_component"})
         self.assertIn("Compare its quantity (qty_per) with the gold SQL of q01_explosion", text)
 
     def test_missing_edges_point_at_edge_parent_and_child(self):
@@ -224,6 +233,53 @@ class NextStepTest(VerifyRun):
         text = self.step(classes={p: ("raw" if c == "component" else c) for p, c in CLASSES.items() if p != E})
         self.assertTrue(text.startswith("entities.part: "), text)
 
+    def test_parents_do_not_confirm_the_class_of_a_part_without_children(self):
+        """q02 asks for ancestors only, and E is none: its rows agree although the node table is an old copy."""
+        old = {**CLASSES, E: "component"}
+        self.assertTrue(self.step(classes=old).startswith("entities.part: Cube lacks rows and has extra ones and column "
+                                                          "part_class differs in q01_explosion and q03_stock;"))
+        self.cfg.gold = [g for g in self.cfg.gold if g.id != "q03_stock"]
+        text = self.step(classes=old)
+        self.assertTrue(text.startswith("entities.part: column part_class differs in q01_explosion; either entities.part or "
+                                        "the gold SQL is wrong. Compare its table (sxc_demo.part) and key (part_id)"), text)
+
+    def test_both_ends_of_the_closure_confirm_the_node_table_against_a_difference_in_most_rows(self):
+        """A gold query that filters by a fixed class: q01 and q02 agree on the nodes at both ends."""
+        g = self.gold_of("q03_stock")
+        g.cube_query["filters"] = [{"member": "part.part_class", "operator": "equals", "values": ["raw"]}]
+        self.assertTrue(self.step().startswith("gold[2] q03_stock: Cube lacks rows and has extra ones, while other comparisons "
+                                               "of this run confirm the entries it uses."))
+        self.cfg.gold = [x for x in self.cfg.gold if x.id != "q01_explosion"]   # one end alone confirms nothing
+        self.assertTrue(self.step().startswith("entities.part: Cube lacks rows and has extra ones in q03_stock; either"))
+
+    def test_an_old_node_table_without_a_new_part_that_is_in_no_hierarchy(self):
+        """No query through the closure can see that G is missing, so they confirm nothing here."""
+        self.bindings["q01_explosion"] *= 9
+        self.bindings["q02_where_used"] *= 9
+        text = self.step(classes={p: c for p, c in CLASSES.items() if p != G})
+        self.assertTrue(text.startswith("entities.part: Cube lacks rows in q03_stock; either"), text)
+
+    def test_an_entry_behind_two_gold_queries_is_named_although_a_third_agrees(self):
+        """One wrong entry is likelier than two wrong gold queries; the third one asks where the mistake does not show."""
+        q03, rows = self.gold_of("q03_stock"), self.gold_rows
+        self.gold_rows = lambda gid, params: rows("q03_stock" if gid in ("again", "raw") else gid, params)
+        self.cfg.gold += [replace(q03, id=gid, map=dict(q03.map)) for gid in ("again", "raw")]
+        self.bindings.update(again=self.BINDINGS["q03_stock"], raw=[("values", {"part_class": "raw"})] * 9)
+        wrong = {"on_hand": (max, ("MAIN", "SUB"))}
+        self.assertTrue(self.step(**wrong).startswith("measures.on_hand: column on_hand differs in q03_stock and again; either "
+                                                      "measures.on_hand or the gold SQL is wrong. Compare its entity"))
+        self.cfg.gold = [g for g in self.cfg.gold if g.id != "again"]
+        self.assertTrue(self.step(**wrong).startswith("gold[2] q03_stock: column on_hand differs, while other comparisons of "
+                                                      "this run confirm the entries it uses."))
+
+    def test_two_wrong_gold_queries_whose_members_the_other_confirms(self):
+        """Each is wrong in a column of its own, so nothing points at the hierarchy they share."""
+        rows, wrong = self.gold_rows, {"q01_explosion": "min_depth", "q02_where_used": "max_depth"}
+        self.bindings["q01_explosion"] *= 3
+        self.bindings["q02_where_used"] *= 3
+        self.gold_rows = lambda gid, params: [{**r, wrong[gid]: r[wrong[gid]] + 1} if gid in wrong else r for r in rows(gid, params)]
+        self.assertEqual(self.named(self.step()), {"gold[0]", "gold[1]"})
+
     def test_two_mistakes_name_two_entries(self):
         text = self.step(on_hand=(max, ("MAIN", "SUB")), firm=(sum, "total", ("FIRM",)))
         self.assertLessEqual({"measures.on_hand", "measures.firm_open"}, self.named(text))
@@ -233,7 +289,7 @@ class NextStepTest(VerifyRun):
     def test_a_member_confirmed_elsewhere_leaves_the_gold_query(self):
         self.gold_side["q01_explosion"] = Side(edges=[(p, c, 1) for p, c, _q in EDGES])
         text = self.step()
-        self.assertEqual(text, "gold[0] q01_explosion: column qty differs, while other gold queries of this run confirm "
+        self.assertEqual(text, "gold[0] q01_explosion: column qty differs, while other comparisons of this run confirm "
                                "the entries it uses. Compare its gold SQL with its cube_query and map first, correct the "
                                "wrong side, then rerun build, cube and verify")
 
@@ -260,7 +316,33 @@ class NextStepTest(VerifyRun):
         g.map.update(on_hand="m_consigned.value", consigned="m_on_hand.value")
         text = self.step()
         self.assertTrue(text.startswith("gold[2] q03_stock: columns consigned and on_hand differ, but agree once their "
-                                        "members are exchanged (tried on one comparison). Compare map"), text)
+                                        "members are exchanged (tried on one comparison). Compare map, "
+                                        "measures.on_hand and measures.consigned with the gold SQL first"), text)
+        self.assertEqual(self.named(text), {"gold[2]", "measures.on_hand", "measures.consigned"})
+
+    def test_two_measures_exchanged_are_named_beside_the_map(self):
+        text = self.step(on_hand=(sum, ("CONSIGN",)), consigned=(sum, ("MAIN", "SUB")))
+        self.assertEqual(self.named(text), {"gold[2]", "measures.on_hand", "measures.consigned"})
+
+    def test_exchanged_columns_whose_entries_cannot_be_exchanged(self):
+        """The ends of a path are no setting, and a measure that another gold query confirms is not the wrong side."""
+        g = self.gold_of("q01_explosion")
+        g.map.update(min_depth=f"{CLOSURE}.max_depth", max_depth=f"{CLOSURE}.min_depth")
+        shortcut = [*EDGES, (A, D, 7)]
+        self.gold_side = {gid: Side(edges=shortcut) for gid in ("q01_explosion", "q02_where_used", "q04_depth_histogram")}
+        text = self.step(edges=shortcut)
+        self.assertIn("agree once their members are exchanged (tried on one comparison). Compare map with the gold SQL first", text)
+        self.assertEqual(self.named(text), {"gold[0]"})
+        g.map.update(min_depth=f"{CLOSURE}.min_depth", max_depth=f"{CLOSURE}.max_depth")
+        self.gold_side = {}
+        q03 = self.gold_of("q03_stock")
+        self.cfg.gold.append(replace(q03, id="q03_again", map=dict(q03.map)))
+        self.bindings["q03_again"] = self.BINDINGS["q03_stock"]
+        rows = self.gold_rows
+        self.gold_rows = lambda gid, params: rows("q03_stock" if gid == "q03_again" else gid, params)
+        q03.map.update(on_hand="m_consigned.value", consigned="m_on_hand.value")
+        text = self.step()
+        self.assertIn("Compare map with the gold SQL first", text)
         self.assertEqual(self.named(text), {"gold[2]"})
 
     def test_a_query_that_asks_for_the_wrong_end(self):
@@ -270,6 +352,54 @@ class NextStepTest(VerifyRun):
         text = self.step()
         self.assertTrue(text.startswith("gold[0] q01_explosion: "), text)
         self.assertIn("other gold queries confirm hierarchies.has_component", text)
+
+    def test_a_column_that_reads_another_member(self):
+        g = self.gold_of("q03_stock")
+        g.map["consigned"] = "m_on_hand.value"
+        g.cube_query["measures"] = ["m_on_hand.value"]
+        self.assertTrue(self.step().startswith("gold[2] q03_stock: column consigned differs, while other comparisons"),
+                        "one value of consigned in the comparison is not enough to believe the other member")
+        with mock.patch.object(next_step, "HELD", 1):
+            text = self.step()
+        self.assertEqual(text, "gold[2] q03_stock: column consigned differs, but agrees once it reads m_consigned.value instead "
+                               "of m_on_hand.value (tried on one comparison). Compare map and cube_query with the gold SQL "
+                               "first, correct the wrong side, then rerun build, cube and verify")
+
+    def test_the_measure_behind_a_column_that_agrees_with_another_member(self):
+        """No other column or query reads on_hand here, so its entry can be the wrong side as well as map."""
+        g = self.gold_of("q03_stock")
+        del g.map["on_hand"]
+        g.zero_if_null.remove("on_hand")
+        g.map["consigned"], g.cube_query["measures"] = "m_on_hand.value", ["m_on_hand.value"]
+        rows = self.gold_rows
+        self.gold_rows = lambda gid, params: [{c: v for c, v in r.items() if c != "on_hand"} for r in rows(gid, params)]
+        with mock.patch.object(next_step, "HELD", 1):
+            self.assertIn("Compare map, cube_query and measures.on_hand with the gold SQL first", self.step())
+
+    def test_no_more_than_six_other_members_are_tried(self):
+        g = self.gold_of("q03_stock")
+        for i in range(9):
+            self.cfg.measures[f"extra{i}"] = replace(self.cfg.measures["on_hand"], name=f"extra{i}")
+        asked = []
+        self.assertEqual(next_step._other_member(self.cfg, g, ["on_hand"], lambda changed: asked.append(changed) or {}), [])
+        self.assertEqual([a.map["on_hand"] for a in asked],
+                         ["m_firm_open.value", "m_consigned.value", *[f"m_extra{i}.value" for i in range(4)]])
+        self.assertEqual(asked[2].cube_query["measures"], ["m_extra0.value", "m_consigned.value"])
+        self.assertEqual(g.cube_query["measures"], ["m_on_hand.value", "m_consigned.value"], "the configuration changed")
+
+    def test_a_query_about_the_rows_of_a_measure_reads_no_other_measure(self):
+        self.assertEqual(next_step._alternatives(self.cfg, self.gold_of("q05_firm_window"), "firm_open"), [])
+        self.assertEqual(next_step._alternatives(self.cfg, self.gold_of("q02_where_used"), "firm_open"), [], "no other is joined")
+        self.assertEqual(next_step._alternatives(self.cfg, self.gold_of("q01_explosion"), "part_id"), [], "the ends are tried apart")
+
+    def test_a_query_grouped_by_another_depth(self):
+        shortcut = [*EDGES, (A, D, 7)]
+        self.gold_side = {gid: Side(edges=shortcut) for gid in ("q01_explosion", "q02_where_used", "q04_depth_histogram")}
+        g = self.gold_of("q04_depth_histogram")
+        g.cube_query["dimensions"], g.map["max_depth"] = [f"{CLOSURE}.min_depth"], f"{CLOSURE}.min_depth"
+        text = self.step(edges=shortcut)
+        self.assertTrue(text.startswith("gold[3] q04_depth_histogram: "), text)
+        self.assertIn(f"once column max_depth reads {CLOSURE}.max_depth instead of {CLOSURE}.min_depth (tried on one", text)
 
     def test_a_repeated_key(self):
         rows = self.gold_rows
