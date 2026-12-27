@@ -15,7 +15,8 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import closure, config, data_rules_sql, db, evidence, marks, shapes, stage_build
+from semantic_crosscheck import (closure, config, data_rules_sql, db, doctor, evidence, marks, shapes, stage_build,
+                                 write_access)
 from semantic_crosscheck.marks import Existing
 from semantic_crosscheck.result import Result
 
@@ -176,6 +177,36 @@ class ForeignObjectReportTest(unittest.TestCase):
                                  *(f"sxc_out.v_shape_{s.id}" for s in cfg.shapes)})
         self.assertEqual({o.relation for o in stage_build.planned_objects(cfg, [])},
                          {f"sxc_out.v_shape_{s.id}" for s in cfg.shapes})
+
+
+class WriteAccessTest(unittest.TestCase):
+    """What doctor makes of the answers; the queries themselves are tested against PostgreSQL."""
+
+    def test_only_findings_are_in_the_detail(self):
+        clean = write_access.Access(tables=1, own=("INSERT",), undecided_functions=3, covered=frozenset({1}))
+        self.assertEqual(write_access.findings((), clean), {})
+        found = write_access.findings(("CREATEROLE", "database_owner"),
+                                      write_access.Access(by_set_role=("UPDATE", "owner"), related=2, functions=1))
+        self.assertEqual(found, {"role_attributes": "CREATEROLE,database_owner", "by_set_role": "UPDATE,owner",
+                                 "related_tables": 2, "definer_functions": 1})
+
+    def test_every_finding_has_a_remedy_of_at_most_two_sentences(self):
+        found = {"role_attributes": "SUPERUSER", "by_set_role": "DELETE", "related_tables": 2, "definer_functions": 4}
+        for key, value in found.items():
+            with self.subTest(key):
+                text = write_access.hint("src.stock", {key: value})
+                self.assertIn(str(value) if key != "by_set_role" else "src.stock", text)
+                self.assertLessEqual(len(re.findall(r"\.\s", text)), 1, text)
+        self.assertEqual(write_access.hint("src.stock", {}), "")
+
+    def test_older_servers_are_asked_without_the_columns_they_lack(self):
+        """doctor reports a server before PostgreSQL 17 as a failed check and must not break on its catalogs."""
+        old = write_access.attributes_sql(150000) + write_access.tables_sql(130000)
+        for name in ("inherit_option", "set_option", "pg_get_function_sqlbody"):
+            with self.subTest(name):
+                self.assertNotIn(name, old)
+                self.assertIn(name, write_access.attributes_sql(170000) + write_access.tables_sql(170000))
+        self.assertIn("coalesce(c.oid, 0)::bigint AS relation_oid", doctor._privileges_sql(130000))
 
 
 class SchemaConn:

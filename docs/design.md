@@ -133,10 +133,32 @@ exit 3, so one run lists everything to fix.
   `demo`. The **check role** (`SXC_PG_DSN`, named by `source.dsn_env`) reads the source tables and owns the
   output schema (`source.output_schema`), where all generated tables and views live. `docs/setup-roles.sql`
   creates both with psql as a superuser.
-- **doctor proves the check role's privileges** with a configuration: `privileges:select:<entity>` (USAGE on the
+- **doctor checks the check role's privileges** with a configuration: `privileges:select:<entity>` (USAGE on the
   schema, SELECT on the table), `privileges:no_write:<entity>` (no INSERT or UPDATE on any column, no DELETE,
   TRUNCATE or TRIGGER; not the owner of the table or of its schema, nor a member of either owner's role; no
   CREATE on the schema), `privileges:temporary` (temporary tables for the closure) and `output_schema`.
+  Since v0.67.0 the `no_write` checks also follow the ways that lead to a table from elsewhere
+  (`write_access.py`, catalogs only):
+  - roles that the session can switch to (`SET ROLE`, also where the membership does not inherit) or give itself
+    (`ADMIN OPTION`), over any number of steps; a role whose privileges are only inherited does not hand its own
+    `SET` on, but its `ADMIN OPTION` counts. The start is the session's current role and its login role
+    (`ALTER ROLE ... SET role` makes them differ);
+  - partitions, inheritance children, the parents above them, and the tables under a view;
+  - SECURITY DEFINER functions outside `pg_catalog` and `information_schema` that such a role may call and whose
+    owner may change one of these tables. A function fails the check when it can be called directly, is VOLATILE
+    and its text (without comments) has a statement that writes or that is put together at run time (`EXECUTE`),
+    or when it is written in another language than SQL or PL/pgSQL. The others (no such statement, STABLE or
+    IMMUTABLE, run only as a trigger, part of an extension) are counted in a `not_proven` line: a function that
+    they call may still write;
+  - what stands above grants: superuser, CREATEROLE, owner of the database, and the predefined roles
+    `pg_execute_server_program` and `pg_write_server_files`;
+  - tables that no entity names and only gold SQL reads (`privileges:no_write_gold:<gold>`): the server prepares
+    the query and never runs it, and the locks that preparing takes name every table and view it refers to.
+
+  A pass therefore means that none of these ways was found, not that there is none: one `not_proven` line names
+  what no catalog query decides (other views, rules, triggers and foreign servers through which a write could
+  reach a source table, what functions do inside, MAINTAIN and REFERENCES). Details carry counts, never the name
+  of a role, a function or a table that the configuration does not name.
 - **Transactions.** `doctor`, `reason`, the catalog reads of `cube` and every read of `verify` (gold SQL,
   sampling, witnesses, V3 SQL) run in `READ ONLY` transactions with `source.statement_timeout_ms`
   (`db.read_only`). The SQL reads inside one check share one snapshot: where a check combines the results of
@@ -244,6 +266,7 @@ with exit 3 rather than silently ignored. Other non-security DSN parameters are 
 | `procutil` | `which(name)`: absolute path of a program on `PATH`, never the current directory |
 | `naming` | every generated name: closure/cycles tables, shape views, cube and member names, RDF IRIs, OWL property names |
 | `marks` | the comment that build puts on every table and view it creates: `planned(cfg, kind, name, *definition)`, `check(conn, cfg, objects)` (raises `ForeignObjects`, exit 2, for objects without it), `in_schema(conn, cfg)`, `kind_of(cfg, obj)`, `dependencies(conn, cfg)` |
+| `write_access` | what doctor's `no_write` checks follow: `role_attributes(conn, version)`, `to_tables(conn, version, {key: OIDs}) -> {key: Access}`, `gold_tables(conn, cfg) -> (OIDs per gold query, SQLSTATE per query that cannot be prepared)`, `findings(attributes, access)`, `hint(place, found)` |
 | `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock; the temporary tables are always written as `pg_temp.<name>` |
 | `cube_gen` | `generate(cfg, conn) -> (model, notes)`, `members(model)`, `to_yaml`, `write_model(model, dir)`, `load_model(out)`, `where_sql(measure)`, `measure_cube(cfg, m, cols)`, `columns(conn, table)` |
 | `cube_run` | `cube_home()` (absolute), `install_state(home) -> 'ok'\|'missing'\|'incomplete'\|'stale'`, `installed(home)`, `adapter_hashes()`, `serve(cfg, run_dir, log_path) -> CubeClient` (context manager; `client.runtime` is `runtime_facts` of the started child), `runtime_facts(version, env=None) -> {'cube_version', 'sql_planner'}`, `sql_planner(env) -> 'tesseract'\|'legacy'\|'unknown'`, `PLANNER_ENV`, `ADAPTER_DIR`, `MIN_NODE` |
@@ -391,7 +414,8 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | doctor | `pg_version` | server_version_num >= 170000 | `fail` |
 | doctor | `privileges:temporary` | the check role may create temporary tables in the database | `fail` |
 | doctor | `privileges:select:<entity>` | USAGE on the schema and SELECT on the table | `fail` (a missing table gets a load hint, not a grant hint) |
-| doctor | `privileges:no_write:<entity>` | no write privilege, no ownership or owner membership of the table or its schema, no CREATE on the schema | `fail` (detail `held`, `member_of_owner`, `schema_owner`, `schema_create`); `not_run` (`table_missing`) |
+| doctor | `privileges:no_write:<entity>` | no write privilege, no ownership or owner membership of the table or its schema, no CREATE on the schema; since v0.67.0 also none for a role that the session can switch to or give itself, on a related table or through a SECURITY DEFINER function, and no attribute above grants (section 3) | `fail` (detail `held`, `member_of_owner`, `schema_owner`, `schema_create`; since v0.67.0 also `role_attributes`, `by_set_role`, `related_tables`, `definer_functions`, each only when it is a finding); `not_run` (`table_missing`) |
+| doctor | `privileges:no_write_gold:<gold>` | since v0.67.0, only for a gold query that reads a table no entity names: the same for these tables | `fail` (detail `tables`, `held` and the same findings); a query that PostgreSQL cannot prepare has a `not_proven` line instead |
 | doctor | `output_schema` | the output schema exists with CREATE and USAGE, or the role may create it | `fail` |
 | doctor | `database` | never passes | `error`: a catalog query failed (exception type, SQLSTATE) |
 | doctor | `maturity:<level>` | since v0.64.0, opt-in `--maturity`: stage maturity registry listing (`stable`/`beta`/`experimental` stage names) | descriptive pass only; a label states interface stability, not a quality grade |

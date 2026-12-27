@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from semantic_crosscheck import closure, config, db, marks, shapes, stage_build
+from semantic_crosscheck import closure, config, db, marks, shapes, stage_build, write_access
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS
 
 PREFIX = "sxc_t_v0670"
@@ -587,6 +587,372 @@ class ClosureApplyTest(ProtectCase):
         self.as_check(f"DELETE FROM {CLOSURE} WHERE {self.ANY_ROW}")
         self.assert_difference(2)
         self.assertEqual(self.scalar(f"SELECT count(*) FROM {CLOSURE}"), self.fx.data["expected"]["closure_pairs"])
+
+
+class NoWriteTest(ProtectCase):
+    """P2: doctor follows every way from the check role to a source table. Each failing case first proves, as the check
+    role, that the rows really can be changed that way."""
+
+    database = "roles"
+    FOUR = {"held": "", "member_of_owner": False, "schema_owner": False, "schema_create": False}
+    CONFIG = """version = 1
+[source]
+schemas = ["src"]
+output_schema = "sxc_out"
+[entities.plain]
+table = "src.plain"
+key = ["id"]
+[entities.part]
+table = "src.part"
+key = ["id"]
+[entities.par]
+table = "src.par"
+key = ["id"]
+[entities.vw]
+table = "src.vw"
+key = ["id"]
+[measures.q]
+entity = "plain"
+column = "qty"
+agg = "sum"
+by = "id"
+"""
+    GOLD = """[[gold]]
+id = "{0}"
+sql = "gold/{0}.sql"
+key = "id"
+[gold.cube_query]
+dimensions = ["m_q.key"]
+measures = ["m_q.value"]
+[gold.map]
+id = "m_q.key"
+q = "m_q.value"
+"""
+    ONLY_GOLD = "SELECT g.id AS id, sum(p.qty) AS q FROM src.goldonly g JOIN src.plain p ON p.id = g.id GROUP BY g.id"
+    TABLES = ("CREATE TABLE src.plain (id int, qty int)",
+              "CREATE TABLE src.part (id int, qty int) PARTITION BY RANGE (id)",
+              "CREATE TABLE src.part_a PARTITION OF src.part FOR VALUES FROM (0) TO (100)",
+              "CREATE TABLE src.par (id int, qty int)", "CREATE TABLE src.child () INHERITS (src.par)",
+              "CREATE TABLE hid.base (id int, qty int)", "CREATE VIEW src.inner_vw AS SELECT * FROM hid.base",
+              "CREATE VIEW src.vw AS SELECT * FROM src.inner_vw", "CREATE TABLE src.goldonly (id int, qty int)",
+              "CREATE TABLE hid.gold_base (id int, qty int)", "CREATE VIEW src.gold_vw AS SELECT * FROM hid.gold_base",
+              *(f"INSERT INTO {t} SELECT g, g FROM generate_series(1, 5) g" for t in
+                ("src.plain", "src.part", "src.child", "hid.base", "src.goldonly", "hid.gold_base")))
+    FIX = "LANGUAGE sql {} SECURITY DEFINER AS 'UPDATE src.plain SET qty = 0 WHERE id = n'"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.others = []                                       # dropped after the fixture database is gone
+        cls.addClassCleanup(cls.drop_roles)
+        super().setUpClass()
+        cls.writer, cls.group = f"{cls.fx.check}_writer", f"{cls.fx.check}_group"
+        conn = pgfixture._admin(cls.fx.name)
+        try:
+            for role in (cls.writer, cls.group):
+                conn.run(f'DROP ROLE IF EXISTS "{role}"')
+                conn.run(f'CREATE ROLE "{role}"')
+                cls.others.append(role)
+            for schema in ("src", "hid"):
+                conn.run(f'CREATE SCHEMA {schema} AUTHORIZATION "{cls.fx.owner}"')
+            conn.run(f'SET ROLE "{cls.fx.owner}"')
+            for sql in cls.TABLES:
+                conn.run(sql)
+            conn.run(f'GRANT USAGE ON SCHEMA src TO "{cls.fx.check}", "{cls.writer}"')
+            conn.run(f'GRANT SELECT ON ALL TABLES IN SCHEMA src TO "{cls.fx.check}", "{cls.writer}"')
+            conn.run("RESET ROLE")
+        finally:
+            conn.close()
+
+    @classmethod
+    def drop_roles(cls):
+        conn = pgfixture._admin()
+        try:
+            for role in cls.others:
+                conn.run(f'DROP ROLE IF EXISTS "{role}"')
+        finally:
+            conn.close()
+
+    def grant(self, *statements, undo) -> None:
+        """Statements of the superuser with {check}, {writer}, {group}, {owner} and {db}; `undo` runs after the test."""
+        names = {"check": f'"{self.fx.check}"', "writer": f'"{self.writer}"', "group": f'"{self.group}"',
+                 "owner": f'"{self.fx.owner}"', "db": f'"{self.fx.name}"'}
+        self.addCleanup(self.admin, *(sql.format(**names) for sql in undo))
+        self.admin(*(sql.format(**names) for sql in statements))
+
+    def can_change(self, relation: str, *statements) -> bool:
+        """Whether these statements, run as the check role, change the rows of the relation (rolled back)."""
+        count = f"SELECT count(*), coalesce(sum(qty), 0) FROM {relation}"
+        conn = db.connect("SXC_PG_DSN")
+        try:
+            conn.run("BEGIN")
+            before = conn.run(count)
+            for sql in statements:
+                conn.run(sql.format(check=f'"{self.fx.check}"', writer=f'"{self.writer}"'))
+            conn.run("RESET ROLE")
+            return conn.run(count) != before
+        except Exception as e:
+            self.assertEqual(shapes.sqlstate(e), "42501")
+            return False
+        finally:
+            conn.run("ROLLBACK")
+            conn.close()
+
+    def doctor(self, gold: dict | None = None, entities: str = CONFIG) -> tuple:
+        """(exit code, {check name after privileges:: detail} of the failed no_write checks, console, result)."""
+        folder = Path(tempfile.mkdtemp(dir=self.tmp))
+        (folder / "gold").mkdir()
+        text = entities
+        for gold_id, sql in ({"g": self.ONLY_GOLD} if gold is None else gold).items():
+            text += self.GOLD.format(gold_id)
+            (folder / "gold" / f"{gold_id}.sql").write_text(sql, encoding="utf-8")
+        (folder / "crosscheck.toml").write_text(text, encoding="utf-8")
+        code, console = cli("doctor", "--config", str(folder / "crosscheck.toml"), "--out", str(folder / "out"))
+        result = json.loads((folder / "out" / "doctor" / "result.json").read_text(encoding="utf-8"))
+        failed = {c["id"].partition(":")[2]: c["detail"] for c in result["checks"] if "no_write" in c["id"] and c["status"] == "fail"}
+        self.assertEqual([c["id"] for c in result["checks"] if c["status"] not in ("pass", "fail")], [])
+        self.assertEqual([c["id"] for c in result["checks"] if c["status"] == "fail" and "no_write" not in c["id"]], [])
+        self.assertEqual(code, EXIT_FAIL if failed else EXIT_PASS, console)
+        return code, failed, console, result
+
+    def assert_found(self, expected: dict, words: str) -> None:
+        """Exactly these no_write checks fail, with these findings beyond the four that are always there."""
+        _code, failed, _console, result = self.doctor()
+        self.assertEqual({name: {k: v for k, v in detail.items() if k not in self.FOUR and k != "tables" or k == "held" and v}
+                          for name, detail in failed.items()}, expected)
+        self.assertIn(words, result["next_safe_action"])
+        self.assertLessEqual(result["next_safe_action"].count(". "), 1)            # at most two sentences
+
+    # ---- what must keep passing -----------------------------------------------------------------------
+    def test_a_role_that_only_reads_passes(self):
+        code, failed, console, result = self.doctor()
+        self.assertEqual((code, failed), (EXIT_PASS, {}), console)
+        for entity in ("plain", "part", "par", "vw"):
+            self.assertEqual(check_of(result, f"privileges:no_write:{entity}")["detail"], self.FOUR)
+        gold = check_of(result, "privileges:no_write_gold:g")                      # src.plain is an entity already
+        self.assertEqual((gold["config_ref"], gold["detail"]), ("gold[0] g", {"tables": 1, "held": ""}))
+        lines = [line for line in result["not_proven"] if line.startswith("privileges:no_write")]
+        self.assertEqual(lines, [write_access.UNCHECKED])
+
+    def test_a_gold_query_that_reads_only_entities_and_generated_tables_has_no_check(self):
+        self.as_check("CREATE TABLE sxc_out.own_table (id int, qty int)")
+        _code, failed, _console, result = self.doctor(gold={
+            "a": "SELECT id, qty AS q FROM src.plain", "b": "SELECT v.id, v.qty AS q FROM src.vw v JOIN sxc_out.own_table o USING (id)"})
+        self.assertEqual((failed, [c["id"] for c in result["checks"] if "no_write_gold" in c["id"]]), ({}, []))
+
+    def test_a_membership_that_gives_nothing_passes(self):
+        self.grant("GRANT DELETE ON src.plain TO {writer}", "GRANT {writer} TO {check} WITH INHERIT FALSE, SET FALSE",
+                   undo=("REVOKE {writer} FROM {check}", "REVOKE DELETE ON src.plain FROM {writer}"))
+        self.assertFalse(self.can_change("src.plain", "SET LOCAL ROLE {writer}", "DELETE FROM src.plain"))
+        self.assertEqual(self.doctor()[1], {})
+
+    def test_an_inherited_role_does_not_pass_on_its_right_to_switch(self):
+        """SET ROLE needs SET on every step from the check role: an inherited group does not hand its own SET on."""
+        self.grant("GRANT DELETE ON src.plain TO {writer}", "GRANT {writer} TO {group} WITH INHERIT FALSE, SET TRUE",
+                   "GRANT {group} TO {check} WITH INHERIT TRUE, SET FALSE",
+                   undo=("REVOKE {group} FROM {check}", "REVOKE {writer} FROM {group}", "REVOKE DELETE ON src.plain FROM {writer}"))
+        self.assertFalse(self.can_change("src.plain", "SET LOCAL ROLE {writer}", "DELETE FROM src.plain"))
+        self.assertEqual(self.doctor()[1], {})
+
+    def test_maintain_and_references_pass_and_are_named_as_not_checked(self):
+        self.grant("GRANT MAINTAIN, REFERENCES ON src.plain TO {check}", undo=("REVOKE MAINTAIN, REFERENCES ON src.plain FROM {check}",))
+        _code, failed, console, _result = self.doctor()
+        self.assertEqual(failed, {})
+        self.assertIn("the privileges MAINTAIN and REFERENCES", console)
+
+    # ---- other roles ----------------------------------------------------------------------------------
+    def test_a_role_that_the_check_role_can_switch_to(self):
+        self.grant("GRANT UPDATE, DELETE ON src.plain TO {writer}", "GRANT {writer} TO {check} WITH INHERIT FALSE, SET TRUE",
+                   undo=("REVOKE {writer} FROM {check}", "REVOKE UPDATE, DELETE ON src.plain FROM {writer}"))
+        self.assertTrue(self.can_change("src.plain", "SET LOCAL ROLE {writer}", "DELETE FROM src.plain WHERE id < 3"))
+        self.assert_found({"no_write:plain": {"by_set_role": "UPDATE,DELETE"}}, "the check role can switch to a role that may change src.plain")
+
+    def test_a_role_two_steps_away(self):
+        self.grant("GRANT UPDATE (qty) ON src.plain TO {writer}", "GRANT {writer} TO {group} WITH INHERIT FALSE, SET TRUE",
+                   "GRANT {group} TO {check} WITH INHERIT FALSE, SET TRUE",
+                   undo=("REVOKE {group} FROM {check}", "REVOKE {writer} FROM {group}", "REVOKE UPDATE (qty) ON src.plain FROM {writer}"))
+        self.assertTrue(self.can_change("src.plain", "SET LOCAL ROLE {writer}", "UPDATE src.plain SET qty = 0"))
+        self.assert_found({"no_write:plain": {"by_set_role": "UPDATE"}}, "can switch to a role")
+
+    def test_the_predefined_role_that_writes_everything(self):
+        self.grant("GRANT pg_write_all_data TO {check} WITH INHERIT FALSE, SET TRUE", undo=("REVOKE pg_write_all_data FROM {check}",))
+        self.assertTrue(self.can_change("src.plain", "SET LOCAL ROLE pg_write_all_data", "INSERT INTO src.plain VALUES (9, 9)"))
+        _code, failed, _console, _result = self.doctor()
+        self.assertEqual(sorted(failed), ["no_write:par", "no_write:part", "no_write:plain", "no_write:vw", "no_write_gold:g"])
+        self.assertEqual(failed["no_write:plain"]["by_set_role"], "INSERT,UPDATE,DELETE")
+
+    def test_the_admin_option_on_a_writing_role(self):
+        self.grant("GRANT UPDATE ON src.plain TO {writer}", "GRANT {writer} TO {check} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE",
+                   undo=("REVOKE {writer} FROM {check} CASCADE", "REVOKE UPDATE ON src.plain FROM {writer}"))
+        self.assertTrue(self.can_change("src.plain", "GRANT {writer} TO {check} WITH INHERIT TRUE", "UPDATE src.plain SET qty = 0"))
+        self.assert_found({"no_write:plain": {"by_set_role": "UPDATE"}}, "ADMIN OPTION on that role")
+
+    def test_the_admin_option_of_a_role_that_is_only_inherited(self):
+        self.grant("GRANT UPDATE ON src.plain TO {writer}", "GRANT {writer} TO {group} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE",
+                   "GRANT {group} TO {check} WITH INHERIT TRUE, SET FALSE",
+                   undo=("REVOKE {group} FROM {check}", "REVOKE {writer} FROM {group} CASCADE", "REVOKE UPDATE ON src.plain FROM {writer}"))
+        self.assertTrue(self.can_change("src.plain", "GRANT {writer} TO {check} WITH INHERIT TRUE", "UPDATE src.plain SET qty = 0"))
+        self.assert_found({"no_write:plain": {"by_set_role": "UPDATE"}}, "can switch to a role")
+
+    def test_the_login_role_of_a_session_that_starts_as_another_role(self):
+        self.grant("GRANT DELETE ON src.plain TO {check}", "GRANT {writer} TO {check}", "GRANT TEMPORARY ON DATABASE {db} TO {writer}",
+                   "GRANT CREATE, USAGE ON SCHEMA sxc_out TO {writer}", "ALTER ROLE {check} SET role = {writer}",
+                   undo=("ALTER ROLE {check} RESET role", "REVOKE ALL ON SCHEMA sxc_out FROM {writer}",
+                         "REVOKE ALL ON DATABASE {db} FROM {writer}", "REVOKE {writer} FROM {check}",
+                         "REVOKE DELETE ON src.plain FROM {check}"))
+        self.assertFalse(self.can_change("src.plain", "DELETE FROM src.plain WHERE id < 3"))
+        self.assertTrue(self.can_change("src.plain", "SET LOCAL ROLE NONE", "DELETE FROM src.plain WHERE id < 3"))
+        self.assert_found({"no_write:plain": {"by_set_role": "DELETE"}}, "can switch to a role")
+
+    # ---- related tables ---------------------------------------------------------------------------------
+    def test_one_partition(self):
+        self.grant("GRANT DELETE ON src.part_a TO {check}", undo=("REVOKE DELETE ON src.part_a FROM {check}",))
+        self.assertTrue(self.can_change("src.part", "DELETE FROM src.part_a WHERE id < 4"))
+        self.assert_found({"no_write:part": {"related_tables": 1}}, "the check role can change 1 table(s) behind src.part")
+
+    def test_the_parent_of_a_partition_that_is_the_entity(self):
+        self.grant("GRANT DELETE ON src.part TO {check}", undo=("REVOKE DELETE ON src.part FROM {check}",))
+        self.assertTrue(self.can_change("src.part_a", "DELETE FROM src.part"))
+        _code, failed, _console, _result = self.doctor(entities=self.CONFIG.replace('"src.part"', '"src.part_a"'))
+        self.assertEqual(failed, {"no_write:part": {**self.FOUR, "related_tables": 1}})
+
+    def test_an_inheritance_child(self):
+        self.grant("GRANT UPDATE ON src.child TO {check}", undo=("REVOKE UPDATE ON src.child FROM {check}",))
+        self.assertTrue(self.can_change("src.par", "UPDATE src.child SET qty = 0"))
+        self.assert_found({"no_write:par": {"related_tables": 1}}, "an inheritance parent or child")
+
+    def test_the_table_under_a_view_of_a_view(self):
+        self.grant("GRANT USAGE ON SCHEMA hid TO {check}", "GRANT UPDATE ON hid.base TO {check}",
+                   undo=("REVOKE ALL ON hid.base FROM {check}", "REVOKE ALL ON SCHEMA hid FROM {check}"))
+        self.assertTrue(self.can_change("src.vw", "UPDATE hid.base SET qty = 0"))
+        self.assert_found({"no_write:vw": {"related_tables": 1}}, "a table under the view")
+
+    def test_the_owner_of_the_schema_of_a_table_under_a_view(self):
+        self.grant("ALTER SCHEMA hid OWNER TO {check}", undo=("ALTER SCHEMA hid OWNER TO {owner}",))
+        self.assert_found({"no_write:vw": {"related_tables": 1}}, "a table under the view")
+
+    # ---- functions ----------------------------------------------------------------------------------------
+    def test_a_definer_function_that_writes(self):
+        self.grant('SET ROLE {owner}', "CREATE FUNCTION src.fix(n int) RETURNS void " + self.FIX.format("VOLATILE"),
+                   undo=("DROP FUNCTION src.fix(int)",))        # PUBLIC may execute a new function
+        self.assertTrue(self.can_change("src.plain", "SELECT src.fix(1)"))
+        self.assert_found({name: {"definer_functions": 1} for name in
+                           ("no_write:plain", "no_write:part", "no_write:par", "no_write:vw", "no_write_gold:g")},
+                          "may call 1 SECURITY DEFINER function(s)")
+
+    def test_a_definer_function_that_a_role_one_switch_away_may_call(self):
+        self.grant('SET ROLE {owner}', "CREATE FUNCTION src.fix(n int) RETURNS void " + self.FIX.format("VOLATILE"),
+                   "REVOKE EXECUTE ON FUNCTION src.fix(int) FROM PUBLIC", "GRANT EXECUTE ON FUNCTION src.fix(int) TO {writer}",
+                   "RESET ROLE", "GRANT {writer} TO {check} WITH INHERIT FALSE",
+                   undo=("REVOKE {writer} FROM {check}", "DROP FUNCTION src.fix(int)"))
+        self.assertTrue(self.can_change("src.plain", "SET LOCAL ROLE {writer}", "SELECT src.fix(1)"))
+        self.assertEqual(self.doctor()[1]["no_write:plain"], {**self.FOUR, "definer_functions": 1})
+
+    def test_definer_functions_whose_text_can_write(self):
+        """A body written as BEGIN ATOMIC is not in pg_proc.prosrc, and dynamic SQL can be anything."""
+        for statement in ("CREATE FUNCTION src.fix() RETURNS void LANGUAGE sql SECURITY DEFINER "
+                          "BEGIN ATOMIC UPDATE src.plain SET qty = 0; END",
+                          "CREATE FUNCTION src.fix() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS "
+                          "'BEGIN eXecute ''up'' || ''date src.plain SET qty = 0''; END'"):
+            with self.subTest(statement):
+                self.as_owner(statement)
+                try:
+                    self.assertTrue(self.can_change("src.plain", "SELECT src.fix()"))
+                    self.assertEqual(self.doctor()[1]["no_write:plain"], {**self.FOUR, "definer_functions": 1})
+                finally:
+                    self.as_owner("DROP FUNCTION src.fix()")
+
+    def test_definer_functions_that_cannot_be_judged_are_not_proven(self):
+        self.grant('SET ROLE {owner}',
+                   "CREATE FUNCTION src.look(n int) RETURNS bigint LANGUAGE sql STABLE SECURITY DEFINER AS "
+                   "'SELECT count(*) FROM src.plain WHERE id = n'",
+                   "CREATE FUNCTION src.plus(n int) RETURNS int LANGUAGE sql SECURITY DEFINER AS "
+                   "'/* no update of\n rows */ SELECT n + 1 -- or delete'",
+                   "CREATE FUNCTION src.audit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS "
+                   "'BEGIN UPDATE src.plain SET qty = 0; RETURN NEW; END'",
+                   undo=("DROP FUNCTION src.look(int)", "DROP FUNCTION src.plus(int)", "DROP FUNCTION src.audit()"))
+        _code, failed, console, result = self.doctor()
+        self.assertEqual(failed, {}, console)
+        lines = [line for line in result["not_proven"] if "SECURITY DEFINER" in line and line.startswith("privileges:no_write")]
+        self.assertEqual(len(lines), 1, result["not_proven"])
+        self.assertIn("may use 3 SECURITY DEFINER function(s)", lines[0])
+
+    def test_definer_functions_that_lead_nowhere_are_not_mentioned(self):
+        self.grant("CREATE FUNCTION hid.fix(n int) RETURNS void " + self.FIX.format("VOLATILE"),          # no USAGE on hid
+                   "CREATE FUNCTION src.locked(n int) RETURNS void " + self.FIX.format("VOLATILE"),
+                   "REVOKE EXECUTE ON FUNCTION src.locked(int) FROM PUBLIC",
+                   "CREATE FUNCTION src.harmless() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'",
+                   "ALTER FUNCTION src.harmless() OWNER TO {group}",
+                   undo=("DROP FUNCTION hid.fix(int)", "DROP FUNCTION src.locked(int)", "DROP FUNCTION src.harmless()"))
+        self.assertFalse(self.can_change("src.plain", "SELECT src.locked(1)"))
+        _code, failed, _console, result = self.doctor()
+        self.assertEqual((failed, [line for line in result["not_proven"] if "function(s)" in line]), ({}, []))
+
+    def test_the_statements_of_the_document_name_the_objects(self):
+        """Results only count; commands/xc-doctor.md has the statements that list the objects in psql."""
+        document = (pgfixture.ROOT / "commands" / "xc-doctor.md").read_text(encoding="utf-8")
+        block = document.split("### Which object is it?")[1].split("```sql\n")[1].split("```")[0]
+        tables, functions, rest = block.split(";")
+        self.assertEqual((rest.strip(), self.as_check(tables), self.as_check(functions)), ("", [], []))
+        self.grant("GRANT DELETE ON src.part_a TO {check}", "GRANT UPDATE ON src.plain TO {writer}",
+                   "GRANT {writer} TO {check} WITH INHERIT FALSE", 'SET ROLE {owner}',
+                   "CREATE FUNCTION src.fix(n int) RETURNS void " + self.FIX.format("VOLATILE"),
+                   undo=("DROP FUNCTION src.fix(int)", "REVOKE {writer} FROM {check}", "REVOKE UPDATE ON src.plain FROM {writer}",
+                         "REVOKE DELETE ON src.part_a FROM {check}"))
+        self.assertEqual([r[0] for r in self.as_check(tables)], ["src.part_a"])
+        self.assertEqual([r[0] for r in self.as_check(f'SET ROLE "{self.writer}"', tables)], ["src.plain"])
+        self.assertEqual([(r[0], r[2]) for r in self.as_check(functions)], [("src.fix(integer)", "v")])
+
+    # ---- what the role is -----------------------------------------------------------------------------------
+    def assert_attribute(self, name: str) -> None:
+        _code, failed, _console, result = self.doctor()
+        self.assertEqual(sorted(failed), ["no_write:par", "no_write:part", "no_write:plain", "no_write:vw", "no_write_gold:g"])
+        self.assertEqual({d["role_attributes"] for d in failed.values()}, {name})
+        self.assertIn(f"more than a reader ({name})", result["next_safe_action"])
+
+    def test_a_superuser(self):
+        self.grant("ALTER ROLE {check} SUPERUSER", undo=("ALTER ROLE {check} NOSUPERUSER",))
+        self.assertTrue(self.can_change("src.plain", "DELETE FROM src.plain"))
+        self.assert_attribute("SUPERUSER")
+
+    def test_a_role_that_can_become_a_superuser(self):
+        self.grant("ALTER ROLE {writer} SUPERUSER", "GRANT {writer} TO {check} WITH INHERIT FALSE",
+                   undo=("REVOKE {writer} FROM {check}", "ALTER ROLE {writer} NOSUPERUSER"))
+        self.assertTrue(self.can_change("src.plain", "SET LOCAL ROLE {writer}", "DELETE FROM src.plain"))
+        self.assert_attribute("SUPERUSER")
+
+    def test_a_role_that_creates_roles(self):
+        self.grant("ALTER ROLE {check} CREATEROLE", undo=("ALTER ROLE {check} NOCREATEROLE",))
+        self.assert_attribute("CREATEROLE")
+
+    def test_the_owner_of_the_database(self):
+        self.grant("ALTER DATABASE {db} OWNER TO {check}", undo=("ALTER DATABASE {db} OWNER TO postgres",))
+        self.assert_attribute("database_owner")
+
+    def test_a_role_that_runs_programs_on_the_server(self):
+        self.grant("GRANT pg_execute_server_program TO {check}", undo=("REVOKE pg_execute_server_program FROM {check}",))
+        self.assert_attribute("pg_execute_server_program")
+
+    # ---- tables that only gold SQL reads ---------------------------------------------------------------------
+    def test_a_table_that_only_gold_sql_reads(self):
+        self.grant("GRANT DELETE ON src.goldonly TO {check}", undo=("REVOKE DELETE ON src.goldonly FROM {check}",))
+        self.assertTrue(self.can_change("src.goldonly", "DELETE FROM src.goldonly WHERE id < 3"))
+        self.assert_found({"no_write_gold:g": {"held": "DELETE"}}, "the 1 table(s) that only gold query g reads")
+
+    def test_a_table_under_a_view_that_only_gold_sql_reads(self):
+        self.grant("GRANT USAGE ON SCHEMA hid TO {check}", "GRANT UPDATE ON hid.gold_base TO {check}",
+                   undo=("REVOKE ALL ON hid.gold_base FROM {check}", "REVOKE ALL ON SCHEMA hid FROM {check}"))
+        self.assertTrue(self.can_change("src.gold_vw", "UPDATE hid.gold_base SET qty = 0"))
+        _code, failed, _console, _result = self.doctor(gold={"g": "SELECT id, qty AS q FROM src.gold_vw"})
+        self.assertEqual(failed, {"no_write_gold:g": {"tables": 2, "held": "UPDATE"}})
+
+    def test_a_gold_query_that_cannot_be_prepared_is_named(self):
+        self.grant("GRANT DELETE ON src.goldonly TO {check}", undo=("REVOKE DELETE ON src.goldonly FROM {check}",))
+        _code, failed, _console, result = self.doctor(gold={"a": "SELECT id, qty AS q FROM src.not_there", "g": self.ONLY_GOLD})
+        self.assertEqual(sorted(failed), ["no_write_gold:g"])                 # the next query is still looked at
+        lines = [line for line in result["not_proven"] if "gold queries" in line]
+        self.assertEqual(len(lines), 1, result["not_proven"])
+        self.assertIn("could not prepare the gold queries a (SQLSTATE 42P01)", lines[0])
+        self.assertNotIn("not_there", json.dumps(result))
 
 
 del ProtectCase   # the base class has no tests of its own

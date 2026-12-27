@@ -148,6 +148,10 @@ gold SQL and `crosscheck.toml` avoid them too.
   the column types (text and CSV formats only) and reports how many were skipped. Rows with the wrong
   number of columns and other errors still abort the `COPY`. Keep the default `LOG_VERBOSITY`:
   `verbose` reports each skipped row and can quote its input.
+- **A role can write without holding a write privilege.** A membership granted `WITH INHERIT FALSE` still allows
+  `SET ROLE`, `ADMIN OPTION` lets the role grant itself the membership, a partition or the table under a view
+  has privileges of its own, and a `SECURITY DEFINER` function (executable by PUBLIC unless revoked) writes
+  with its owner's rights. `doctor` follows these ways since v0.67.0; `\drg` in psql lists the memberships.
 - **A view holds the columns it reads.** PostgreSQL refuses `ALTER COLUMN ... TYPE` and `DROP COLUMN` on a
   column that a view reads and `DROP TABLE` on its table, and CASCADE would drop the view. After a build this
   concerns every source column that a `v_shape_<id>` or `v_rule_<id>` view reads: run `sxc.py build

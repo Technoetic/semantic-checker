@@ -54,11 +54,32 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" doctor 
 Exit code 0 and `[sxc doctor] PASS`. With a configuration the checks are `python`, `pg8000`, `dsn`,
 `connect`, `pg_version` (server_version_num >= 170000), `privileges:temporary` (the check role may create
 temporary tables; build computes each closure in them), `privileges:select:<entity>` (it can read every
-source table), `privileges:no_write:<entity>` (it cannot change them: no INSERT, UPDATE, DELETE, TRUNCATE
-or TRIGGER, not the owner of the table or of its schema nor a member of either owner's role, no CREATE on
-the schema), `output_schema` (it can create objects in the output schema, or create that schema), plus
+source table), `privileges:no_write:<entity>` (doctor found no way for it to change them: no INSERT, UPDATE,
+DELETE, TRUNCATE or TRIGGER, not the owner of the table or of its schema nor a member of either owner's
+role, no CREATE on the schema; since v0.67.0 also none through the ways listed below),
+`privileges:no_write_gold:<gold>` (since v0.67.0, the same for tables that this gold query reads and no
+entity names; only such queries have this check), `output_schema` (it can create objects in the output
+schema, or create that schema), plus
 `reason:owlready2`, `reason:pyshacl`, `reason:java`, `cube:node`, `cube:adapter` and `cube:native` for the
 required components. The `next:` line then reads `ready: run sxc.py build`.
+
+Since v0.67.0 the `no_write` checks also follow, from the catalogs:
+
+- every role that the session can switch to (`SET ROLE`, also where the membership does not inherit) or give
+  itself (`ADMIN OPTION` on that role), over any number of steps, and the login role when
+  `ALTER ROLE ... SET role` starts its sessions as another role;
+- partitions, inheritance children and parents, and the tables under a view;
+- `SECURITY DEFINER` functions that such a role may call and whose owner may change one of the tables. The check
+  fails when the function can be called directly, is `VOLATILE` (the default) and its text has a statement that
+  writes or dynamic SQL (`EXECUTE`), or when it is written in another language than SQL or PL/pgSQL;
+- what stands above grants: superuser, `CREATEROLE`, owner of the database, `pg_execute_server_program` and
+  `pg_write_server_files`.
+
+One NOT PROVEN line names what doctor does not look at: other views, rules, triggers and foreign servers
+through which a write could reach a source table, what functions do inside, and the privileges `MAINTAIN` and
+`REFERENCES`. The other `SECURITY DEFINER` functions of such owners (no writing statement in the text, `STABLE`
+or `IMMUTABLE`, run only as triggers, part of an extension) are counted in a second line, because what they call
+is not followed, and gold queries that PostgreSQL cannot prepare are named in a third.
 
 ## Failures
 
@@ -73,7 +94,8 @@ using a more privileged role.
 | `pg_version` | PostgreSQL 17 or later is required (`MERGE ... WHEN NOT MATCHED BY SOURCE`, `merge_action()`, `COPY ... ON_ERROR`). There is no fallback for older servers. |
 | `privileges:temporary` | Grant the check role `TEMPORARY` on the database (`GRANT TEMPORARY ON DATABASE <database> TO <check role>`; [docs/setup-roles.sql](../docs/setup-roles.sql) does). |
 | `privileges:select:<entity>` | When the table does not exist: for the demo run [/xc-demo](xc-demo.md) first; otherwise check `entities.<name>.table` or load the data. When it exists: grant `USAGE` on the schema and `SELECT` on the table to the check role ([docs/setup-roles.sql](../docs/setup-roles.sql)). Since v0.32.0 the detail also records `row_security`, `force_row_security`, `bypass_rls` and `unique_nulls_not_distinct`; when PostgreSQL row-level security is enabled (`relrowsecurity=true`), a `not_proven` line warns that visible rows for the check role can differ from Cube or another role. |
-| `privileges:no_write:<entity>` | The check role could change a source table: the detail lists `held` privileges, `member_of_owner`, `schema_owner` and `schema_create`. Revoke `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` and `TRIGGER` and `CREATE` on the schema, make another role own the tables and the schema (and remove the check role's membership in those owners), or point `source.dsn_env` at a read-only role, before running any other stage. It is `not_run` (`table_missing`) while the table does not exist. |
+| `privileges:no_write:<entity>` | The check role could change a source table: the detail lists `held` privileges, `member_of_owner`, `schema_owner` and `schema_create`. Revoke `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` and `TRIGGER` and `CREATE` on the schema, make another role own the tables and the schema (and remove the check role's membership in those owners), or point `source.dsn_env` at a read-only role, before running any other stage. Since v0.67.0 the detail adds what leads there from elsewhere: `role_attributes` (take the attribute, the ownership of the database or the predefined role away), `by_set_role` (revoke the membership in the role that holds these privileges), `related_tables` (how many partitions, parents, children or tables under a view it can change: revoke that) and `definer_functions` (how many functions: `REVOKE EXECUTE ON FUNCTION ... FROM PUBLIC`). [Which object is it?](#which-object-is-it) lists them. It is `not_run` (`table_missing`) while the table does not exist. |
+| `privileges:no_write_gold:<gold>` | The same for the tables that only this gold query reads (`tables` counts them, `held` lists the check role's own privileges and ownership). |
 | `output_schema` | The check role must own (or have `CREATE` and `USAGE` on) `source.output_schema`, or be allowed to create it; the schema must differ from the source schemas. |
 | `database` | `error`: a catalog query failed; the detail has the SQLSTATE. Check the server log. |
 | `reason:*` | Run the pip command doctor prints (`${CLAUDE_PLUGIN_ROOT}/requirements/reason.txt` by absolute path). Install Java 11 or later and put `java` on `PATH`, or set `SXC_JAVA` to the absolute path of the `java` executable (a relative path is refused). |
@@ -86,5 +108,27 @@ using a more privileged role.
   stage passed.
 - The install hints are the only place where doctor writes local paths (the interpreter, the
   requirements file, `sxc.py`). Leave them out when you quote the result in an issue or a commit.
+
+### Which object is it?
+
+Results hold counts, not the names of tables, functions or roles that the configuration does not name. These
+statements list them; run them in psql as the check role, and again after `SET ROLE <role>` for every role that
+`\drg` shows (role memberships with their options).
+
+```sql
+-- tables and views that this role can change (leave the output schema out: it is meant to be writable)
+SELECT c.oid::regclass AS relation, c.relowner::regrole AS owner
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname !~ '^pg_'
+  AND n.nspname NOT IN ('information_schema', 'sxc_out')
+  AND (has_any_column_privilege(c.oid, 'INSERT, UPDATE') OR has_table_privilege(c.oid, 'DELETE, TRUNCATE, TRIGGER')
+       OR pg_has_role(c.relowner, 'USAGE') OR pg_has_role(n.nspowner, 'USAGE'));
+
+-- SECURITY DEFINER functions that this role may call
+SELECT p.oid::regprocedure AS function, p.proowner::regrole AS owner, p.provolatile AS volatility
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND has_function_privilege(p.oid, 'EXECUTE') AND has_schema_privilege(n.oid, 'USAGE');
+```
 
 Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded).
