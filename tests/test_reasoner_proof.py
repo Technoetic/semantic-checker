@@ -158,7 +158,7 @@ class CanaryTest(unittest.TestCase):
 
         def program(command, **_kwargs):
             address = next(a for a in command if a.startswith("file:"))
-            text = Path(urllib.request.url2pathname(urllib.parse.urlparse(address).path)).read_text(encoding="utf-8")
+            text = Path(urllib.parse.unquote(address.removeprefix("file:///"))).read_text(encoding="utf-8")
             own.append(self.names(text)["a"].rsplit("#", 1)[0])
             return (output(text) if callable(output) else output).encode("utf-8")
         with mock.patch.object(subprocess, "check_output", side_effect=program):
