@@ -184,7 +184,7 @@ class CheckModel(unittest.TestCase):
         self.assertEqual(code, 0, text)
         line = next(p for p in self.result["not_proven"] if "nothing was compared" in p)
         self.assertIn("02_firm_open_by_month: in 1 of 2 cases", line)
-        self.assertIn("(case 2)", line)
+        self.assertIn("(case 2: check the spelling", line)
         summary = (self.out / "check-model" / "summary.md").read_text(encoding="utf-8")
         self.assertIn("| 02_firm_open_by_month | pass | 2 | 0 | 1 |", summary)
 
@@ -203,8 +203,7 @@ class CheckModel(unittest.TestCase):
         code, checks, text = self.run_stage("--config", str(self.config))
         self.assertEqual((code, checks["model:values"]),
                          (1, ("not_run", {"reason": "no_values_compared", "columns": ["02_firm_open_by_month.parts"]})), text)
-        self.assertIn("values are the same only with decimals = 0", text)
-        self.assertIn("have more decimals than that", text)
+        self.assertRegex(text, r"a difference can hide there: 02_firm_open_by_month.parts \(12 of 12 with decimals = 0\)")
 
     def test_a_result_at_the_row_limit_is_no_answer(self):
         self.change("cube-check.toml", "null_is_zero = true", "max_rows = 5\nnull_is_zero = true")

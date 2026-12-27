@@ -115,16 +115,22 @@ def _never_compared(run) -> list[str]:
 
 def _agreed_on_little(run):
     """Agreement that proves less than the word pass says: cases without a value, and values equal only in `decimals`."""
+    within, finer = [], []
     for name, tally in run.compared.items():
         if tally.empty_cases:
-            numbers = "" if name in run.from_model else f" (case {names(map(str, tally.empty_cases))})"
+            written = "" if name in run.from_model else (f" (case {names(map(str, tally.empty_cases))}: check the spelling of "
+                                                         "the parameters)")
             yield (f"{name}: in {len(tally.empty_cases)} of {tally.cases} cases neither side returned a value other than "
-                   f"NULL and 0, so nothing was compared there{numbers}; check the spelling of the parameters")
+                   f"NULL and 0, so nothing was compared there{written}")
         for column, count in tally.within.items():
             if count:
-                finer = f"; {tally.finer[column]} of these gold values have more decimals than that" if tally.finer[column] else ""
-                yield (f"{name}.{column}: {count} of {tally.rows} values are the same only with decimals = "
-                       f"{tally.entry.decimals[column]}{finer}")
+                shown = f"{name}.{column} ({count} of {tally.rows} with decimals = {tally.entry.decimals[column]})"
+                (finer if tally.finer[column] else within).append(shown)
+    if within:
+        yield f"these values are the same only within the decimals of the mapping: {names(within)}"
+    if finer:
+        yield ("these values are the same only within the decimals of the mapping, although the gold values have more "
+               f"decimals than it says, so a difference can hide there: {names(finer)}")
 
 
 def _gold_coverage(run):
