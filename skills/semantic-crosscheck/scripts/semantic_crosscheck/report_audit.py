@@ -239,7 +239,7 @@ def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_
             continue
         if current_inputs:
             recorded = results[stage].get("inputs") or {}
-            expected_keys = INPUTS.get(stage, ())
+            expected_keys = DOCTOR_INPUTS if stage == "doctor" and stage in required else INPUTS.get(stage, ())
             changed = [k for k in expected_keys if recorded.get(k) != current_inputs.get(k)]
             if changed:
                 stale[stage] = {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"}
@@ -561,9 +561,12 @@ def _derive(cfg, out: Path, view: dict) -> dict:
         derived["warnings"] = warnings
     if "verify" in results:
         derived["evidence"] = {**_evidence(results, counted, required, stale), **kinds.from_configuration(cfg)}
-        if cfg is not None and cfg.measures:
-            derived["metric_evidence"] = metric_evidence.summarize(
-                cfg, results.get("verify"), derived["evidence"], "verify" in stale)
+        left_out = derived["evidence"]["mutation"].get("operators_not_selected")
+        if left_out:
+            not_proven.append(kinds.operators_note(left_out))
+    if cfg is not None and cfg.measures:
+        derived["metric_evidence"] = metric_evidence.summarize(
+            cfg, results.get("verify"), derived.get("evidence"), "verify" in stale)
     derived["active_assumptions"] = _active_assumptions(derived, results, cfg)
     if isinstance(view.get("assumption_policy"), dict):
         raw_permitted = view["assumption_policy"].get("permitted")
@@ -914,6 +917,8 @@ def audit(cfg, out: Path) -> Result:
                 add(t3, "link_target", f"{stage}/{cid}")
     fp = derived["fingerprint"]
     for stage, r in results.items():
+        if stage not in INPUTS and stage not in dsum["required"]:
+            continue   # report takes an older doctor or demo result as current, so it is no finding here either
         rec = r.get("inputs") if isinstance(r.get("inputs"), dict) else {}
         if rec.get("config_sha256") and rec["config_sha256"] != fp.get("config_sha256"):
             add(t3, "source_text", f"{stage}.config")
