@@ -14,7 +14,9 @@ Validation runs before any stage does work. An invalid entry stops the run with 
 message that names the entry where it can, for example `crosscheck.toml [measures.on_hand]: ...`.
 Unknown option keys are rejected at the top level (only the tables below exist) and in `[source]`,
 `[entities.*]`, `[hierarchies.*]`, `[[shapes]]`, `[measures.*]`, `[ontology]`, `[[ontology.defined]]`,
-`[cube]`, `[verify]`, `[[gold]]`, `[gold.params.*]`, `[[gold.expect]]` and `[data_rules]`. User-defined keys in mappings such as
+`[cube]`, `[verify]`, `[[gold]]`, `[gold.params.*]`, `[[gold.expect]]` and `[data_rules]`. The message lists the keys
+that table allows (`unknown configuration key (allowed: ...)`), and a key that is required but absent is named
+(`missing required key(s): ...`). User-defined keys in mappings such as
 `ontology.classes`, measure filters, `gold.map` and parameter bindings remain supported; they are not option
 names. The file is read as UTF-8, with or without a byte order mark.
 
@@ -42,8 +44,10 @@ names. The file is read as UTF-8, with or without a byte order mark.
 | `version` | integer | required | Format version. Only `1` is supported. |
 
 The other top-level keys are the tables `source`, `entities`, `hierarchies`, `shapes`, `measures`,
-`ontology`, `cube`, `verify` and `gold`, and the optional `semantic_preflight` and `data_rules`; any other key
-is exit 2.
+`ontology`, `cube`, `verify` and `gold`, and the optional `semantic_preflight`, `data_rules`, `decisions`,
+`prior_insights`, `findings`, `claims`, `universes`, `census`, `challenge` and `pairs`; any other key is exit 2.
+`entities`, `hierarchies` and `measures` hold one table per entry with its name (`[measures.on_hand]`), `shapes` and
+`gold` one `[[shapes]]` or `[[gold]]` table per entry.
 
 ## `[source]`
 
@@ -52,8 +56,9 @@ is exit 2.
 | `dsn_env` | string | `"SXC_PG_DSN"` | Name of the environment variable holding the check role's DSN (`postgresql://user@host:port/database`). |
 | `owner_dsn_env` | string | `"SXC_PG_OWNER_DSN"` | Name of the environment variable holding the loader role's DSN; used only by `demo`. |
 | `schemas` | list of strings | required | Source schemas. Every entity table must be in one of them. |
-| `output_schema` | string | `"sxc_out"` | Schema owned by the check role, where closures, cycle examples and `v_shape_<id>` views are created. Must differ from every source schema. |
-| `statement_timeout_ms` | integer | `60000` | `statement_timeout` for the stages' database transactions; at least 1000. A build waiting for another build of the same output schema counts against it. |
+| `output_schema` | string | `"sxc_out"` | Schema owned by the check role, where closures, cycle examples and `v_shape_<id>` views are created. Must differ from every source schema. Build marks what it creates there with a comment; a table or view of yours that has one of these names without the mark stops build (exit 2) and stays as it is. `build --clean` drops the marked objects. |
+| `statement_timeout_ms` | integer | `60000` | `statement_timeout` for the stages' database transactions; at least 1000. Until v0.66 a statement that ran longer than 30 seconds failed whatever the value was. A build waiting for another build of the same output schema counts against it. |
+| `data_fingerprint` | string | `"require"` | Since 0.67.0. What `report` does when source data changed after the checks, or could not be read to compare it: `"require"` does not pass, `"disclose"` passes with a NOT PROVEN line that names the changed entries, `"off"` does not read source data for this at all and says so. See "What a pass belongs to" below. |
 | `data_revision_sql_file` | string | `""` | Optional configuration-relative trusted SQL file returning exactly one nonempty text revision. Start/end probes and report freshness checks record only its hash. |
 | `runtime_evidence` | boolean | `False` | Opt into actual full-pipeline runtime binding at build/reason/cube/verify boundaries and report. Requires both PG roles, Node, Java, HermiT and the selected installed Cube adapter. Missing or changed evidence fails closed. |
 
@@ -63,12 +68,50 @@ referenced source data; a partial counter or a manually changed environment valu
 If Cube uses a different DSN, both endpoints must return the same revision. Changed/missing bindings
 invalidate evidence; probe failure cannot certify freshness. The contract does not share an MVCC
 snapshot between independent SQL/Cube sessions and depends on the owner's revision discipline.
-Without a probe, existing verdicts remain compatible and data freshness is explicitly `unbound` /
-`not_proven`. Engine and probe-file fingerprints also participate in evidence freshness.
+Without a probe, existing verdicts remain compatible and the data revision is explicitly `unbound` /
+`not_proven`; `report` still compares the content of the source data (next section). Engine and probe-file
+fingerprints also participate in evidence freshness.
 The engine fingerprint covers plugin Python/CLI sources, adapter source/lock inputs, Python version
 and direct Python package-version metadata. By itself it does not identify the actual PostgreSQL,
 Node.js or Java executable version, or establish an authenticated/tamper-proof evidence chain. Results produced
 before this fingerprint existed must be rerun; compatibility applies to new runs without a revision probe.
+
+### What a pass belongs to (`data_fingerprint`)
+
+Since 0.67.0 `build`, `reason`, `cube` and `verify` record what they worked on, as `origin` in their `result.json`:
+the database, the state of the source data, the generated tables and views, and the generated files. `report` reads the
+same again and does not count a stage for which something differs. All recorded values are counts, names from this
+file, names of generated files and SHA-256 digests.
+
+**Source data.** Every stage reads the table or view of each entity once before it starts and once after it ends, and
+`report` reads them once more. A digest covers the number of rows and the values of the columns that count:
+
+- the columns this file names, and every column whose name occurs in an `sql_violation` or in a gold SQL file;
+- all columns when such a text reads them without a name (`SELECT *`, `t.*`, `NATURAL JOIN`; not `count(*)`);
+- all columns of a table or view that only an `sql_violation` or a gold SQL file reads.
+
+The order of the rows does not matter. A new index, `VACUUM`, and a new or renamed column that nothing uses therefore
+change nothing.
+
+| Value | Source data changed, or could not be read |
+|---|---|
+| `"require"` | `report` does not pass: `stage:<name>` is `not_run` with `why=data_changed` or `why=data_unverified`, and `names` lists the entries |
+| `"disclose"` | `report` can pass; a NOT PROVEN line names the entries. For databases that never rest |
+| `"off"` | source data is not read for this; one NOT PROVEN line says so |
+
+The identity of the database, the generated tables and views and the generated files are compared whatever the value is.
+Editing the value makes earlier results stale, like every edit of this file.
+
+**Cost.** One pass over each of these tables per reading, nine readings in a complete run (two for each of the four
+stages, one for `report`). A reading of 900,000 rows took about one second on the development PC. Each statement is
+bound by `statement_timeout_ms`. When a reading takes longer, or the check role may not read a column that this file
+names, the stage keeps its own status and `report` says `data_unverified`: raise the limit, grant SELECT, or use
+`"disclose"`.
+
+**Not seen.** A change that was undone between two readings, tables that are read only inside a function, and another
+database behind `cube.dsn_env`. A view whose columns depend on `now()` or `random()` differs at every reading: use
+`"disclose"` for it. Without the DSN variable `report` judges the saved results alone and says so. The result files are
+not signed: a received result folder is no evidence, so run the stages yourself.
 
 ### Actual runtime binding (opt-in)
 
@@ -107,12 +150,26 @@ protection against between-probe replacement, or a shared PostgreSQL/Cube MVCC s
 
 A DSN may carry the password in the URL (percent-encoded: reserved characters such as `/ # ? @ : %` in the
 user name or password must be encoded); when it does not, `PGPASSWORD` is used. TLS settings go in the
-DSN (case-insensitive parameter keys, no duplicate `sslmode`/`sslrootcert`): `?sslmode=disable|allow|prefer|require|verify-ca|verify-full`
+DSN: `?sslmode=disable|allow|prefer|require|verify-ca|verify-full`
 and `sslrootcert=<file>` (or `system`), or via `PGSSLMODE` / `PGSSLROOTCERT` when omitted from the DSN; see
 SECURITY.md for what each mode verifies (Cube refuses explicit `allow`/`prefer` with exit 3 rather than downgrading
-to plaintext). `sslcert`, `sslkey`, `sslpassword`, `sslcrl`, `sslcrldir`, `sslcertmode`, `channel_binding`,
-`sslnegotiation`, `target_session_attrs`, `sslminprotocolversion`, `sslmaxprotocolversion`, `gssencmode`,
-`require_auth` and their `PG*` environment variables are refused. A malformed DSN is exit 3 naming only the variable.
+to plaintext). A malformed DSN is exit 3 naming only the variable.
+
+### DSN parameters
+
+Since v0.67.0 no parameter is dropped without a word. Names are case-insensitive, the first three rows may be given
+once, and a refusal is exit 3 and names the parameter, never its value.
+
+| Parameter | What happens |
+|---|---|
+| `sslmode`, `sslrootcert` | TLS, as above. |
+| `application_name`, `options` | As in libpq, for the Python stages and Cube: the name of the sessions (otherwise `semantic-crosscheck` in the Python stages) and settings such as `options=-c%20work_mem%3D64MB`. For Cube the tool's own read-only and time limit settings follow them and win. |
+| `connect_timeout` | Whole seconds for a connection attempt of the Python stages: 30 without it, no limit for 0 or less. How long a statement may run is `source.statement_timeout_ms`. |
+| `client_encoding`, `fallback_application_name`, `keepalives`, `keepalives_idle`, `keepalives_interval`, `keepalives_count`, `tcp_user_timeout`, `load_balance_hosts`, `sslcompression`, `krbsrvname`, `gsslib`, `gssdelegation` | Accepted without effect: they tune the connection and change no answer. |
+| `user`, `password`, `host`, `hostaddr`, `port`, `dbname` | Refused: write them into the URL itself, the password also into `PGPASSWORD`. |
+| `passfile`, `service`, `servicefile`, `scram_client_key`, `scram_server_key`, `oauth_issuer`, `oauth_client_id`, `oauth_client_secret`, `oauth_scope` | Refused: these files, keys and logins are not used. |
+| `sslcert`, `sslkey`, `sslpassword`, `sslcrl`, `sslcrldir`, `sslcertmode`, `ssl`, `requiressl`, `channel_binding`, `gssencmode`, `require_auth`, `requirepeer`, `sslnegotiation`, `sslsni`, `ssl_min_protocol_version`, `ssl_max_protocol_version`, `min_protocol_version`, `max_protocol_version`, `target_session_attrs`, `replication`, `sslkeylogfile` | Refused, because the connection would be weaker or another one than asked for. The `PG*` environment variables of the certificate, protocol and authentication settings (`PGSSLCERT`, `PGCHANNELBINDING`, `PGREQUIREAUTH` and the like) are refused as well. |
+| any other name | Refused as unknown. |
 
 ## `[entities.<name>]`
 
@@ -121,7 +178,8 @@ One table per entity. `<name>` is an identifier and becomes the entity's Cube na
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `table` | string | required | `"schema.table"`; the schema must be listed in `source.schemas`. |
-| `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. |
+| `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. In the table of a node entity one key must belong to one row and never be NULL: `build` counts both (`node_key:<entity>`, since v0.67.0). |
+| `allow_empty` | boolean | `False` | Since 0.67.0. By default `build` is `not_run` (`source:rows`, reason `empty_source`, exit 1) while the table holds no row, because every check over an empty table passes without comparing anything. `true` accepts an empty table and leaves a not_proven line in its place; it changes nothing while the table has rows. The measures over an accepted table hold no value either, so `verify` names them in `gold_values` until they are listed in `verify.accepted_gaps`. Any other type is exit 2. |
 
 ## `[hierarchies.<name>]`
 
@@ -135,7 +193,7 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 | `node` | string | required | Entity whose single-column key identifies the nodes. |
 | `parent` | string | required | Parent column of the edge entity. |
 | `child` | string | required | Child column of the edge entity. |
-| `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. |
+| `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. |
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"` declared under `[decisions]`; selecting an excluded option is exit 2 naming ids only. |
@@ -175,7 +233,7 @@ not only the new shape's, is `not_run` (`resource_limit`).
 | `min_inclusive` | number | none | `path` must be at least this. SHACL form: `sh:minInclusive`. |
 | `max_inclusive` | number | none | `path` must be at most this. SHACL form: `sh:maxInclusive`. |
 | `sql_violation` | string | `""` | Trusted SQL predicate over the alias `t` that is true for violating rows, for example `"t.qty_open > t.qty_total"`. It has no SHACL form, so `reason` lists the shape as not proven. Since 0.11.0, with `verify.shacl_pairs = true` a predicate of exactly `t.<a> <op> t.<b>` is also compared (`shacl:pair:<id>`). Reports label it as trusted SQL. |
-| `severity` | string | `"violation"` | `"violation"` fails `shape:<id>` when rows violate it; `"warning"` passes and reports the count. |
+| `severity` | string | `"violation"` | `"violation"` fails `shape:<id>` when rows violate it; `"warning"` passes and prints a `WARN` line with the count in build, reason and report (exit code unchanged). |
 | `fk_ddl` | string | `"none"` | `"review_only"` writes a `NOT VALID` foreign-key statement for a `class` shape to `build/fk_review.sql`, for a person to review. It is never executed. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
 
@@ -193,7 +251,7 @@ measure `value`.
 | `column` | string | required | Column to aggregate. |
 | `agg` | string | required | `"sum"`, `"count"`, `"min"` or `"max"`. |
 | `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. |
-| `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. |
+| `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. Since v0.67.0 a value with a backslash, `{` or `}` is refused (exit 2) here and in `filter_normalized`, because Cube reads these characters as an escape or a template and would select other rows: filter on another column, for example one that a view over the table adds. |
 | `filter_normalized` | table of lists | `{}` | Match on `upper(btrim(column))`. Values must already be upper-case and trimmed strings. A column cannot be in both filters. |
 | `date_column` | string | `""` | Makes the measure row-level with a time dimension `ts`, for date-window gold queries. Date and timestamp-without-time-zone columns are exposed as UTC timestamps. |
 | `closure_join` | string | `""` | `"ancestor"` or `"descendant"`: join the measure to that end of the closure cube. Needs exactly one hierarchy; not allowed with `date_column`. |
@@ -207,11 +265,11 @@ Optional. When present, `reason` builds an OWL ontology for one hierarchy (and `
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `iri` | string | `"https://example.org/sxc#"` | Base IRI for classes, properties, rows and shapes; an http(s) IRI ending with `#` or `/`. |
+| `iri` | string | `"https://example.org/sxc#"` | Base IRI for classes, properties, rows and shapes; an http(s) IRI ending with `#` or `/`. Since 0.67.0 only ASCII characters: Java writes HermiT's answer in the character set of the system, so where that is not UTF-8, as on most Windows systems, other letters were lost and correct rows failed the V5 checks. Any other letter is exit 2, and the message gives the percent-encoded form to write instead (`https://example.org/%ED%92%88%EB%AA%A9#`). |
 | `hierarchy` | string | required | Hierarchy modelled in OWL. |
 | `class_column` | string | `""` | Column of the node entity holding the class value. V3 `additive` tests group the sum/count measures by it on every cube Cube joins through many-to-one or one-to-one steps (the node cube and the closure's ancestor and descendant copies); without it there are none. |
-| `classes` | table of strings | `{}` | Column value to OWL class name, for example `{ raw = "RawMaterial" }`. Names match `^[A-Za-z_][A-Za-z0-9_]*$` and are distinct; the classes are pairwise disjoint subclasses of the node class. |
-| `no_children` | list of strings | `[]` | Class values (keys of `classes`) whose items must not have children; each becomes the axiom `C SubClassOf not (<h> some Thing)`. A value may appear only once. |
+| `classes` | table of strings | `{}` | Column value to OWL class name, for example `{ raw = "RawMaterial" }`. Names match `^[A-Za-z_][A-Za-z0-9_]*$` and are distinct; the classes are pairwise disjoint subclasses of the node class. Since 0.67.0 `reason` lists a value that no item has, and the number of items without any of the values, as not proven. |
+| `no_children` | list of strings | `[]` | Class values (keys of `classes`) whose items must not have children; each becomes the axiom `C SubClassOf not (<h> some Thing)`. A value may appear only once. The rule meets no row when no item has the value; `reason` then lists it as not proven (since 0.67.0). |
 | `defined` | list of tables | `[]` | Defined classes, written as `[[ontology.defined]]` entries (below). |
 
 ### `[[ontology.defined]]`
@@ -249,7 +307,7 @@ Defined classes compared with their SQL definition (`v5:defined:<name>`).
 | `gold_lineage` | table | none | Set `ddl` to a config-relative SQL file of reviewed views and `base_tables` to verified schema-qualified physical tables. Optional `check_deployed = true` also compares direct relation dependencies with the PG17 catalog during verify. Unresolved paths lose authored credit. See [Gold view lineage](../../../docs/gold-lineage.md). |
 | `sweep_k` | integer | `40` | Parameter values per gold query in V2, spread over its strata (k = ceil(sweep_k / strata) per stratum). At least 1. |
 | `seed` | integer | `7` | Seed of the deterministic sampling order `md5(id \|\| seed), id` (strata and the 2,000-key sample of large V3 pair tests). Any integer. |
-| `mutation_operators` | string or list | `"default"` | `"default"` or a list of V4 operator names: `closure_depth_shift`, `closure_path_count_one`, `closure_qty_single_path`, `measure_filter_drop`, `measure_normalization_drop`, `measure_agg_to_max`, `dated_shift_one_day`, `closure_join_swap`, `closure_end_swap`. An unknown name is exit 2 as soon as the verify stage starts, before any check runs. |
+| `mutation_operators` | string or list | `"default"` | `"default"` or a list of V4 operator names: `closure_depth_shift`, `closure_path_count_one`, `closure_qty_single_path`, `measure_filter_drop`, `measure_normalization_drop`, `measure_agg_to_max`, `dated_shift_one_day`, `closure_join_swap`, `closure_end_swap`. An unknown name is exit 2 as soon as the verify stage starts, before any check runs. A shorter list is allowed, and verify and report name the operators it leaves out in one not_proven line (since 0.67.0 in disclose mode too). An empty list is exit 2 since 0.67.0, because a run without V4 would pass; to leave V4 out of one run use `verify --only v1,v2,v3`, which never passes. |
 | `mutant_bindings` | integer | `3` | Bindings per stratum replayed against each mutant. At least 1. |
 | `mutant_observation` | string | `"first"` | Since 0.24.0. `"first"` retains early stopping. Opt-in `"all"` observes every selected baseline-passing suite item within `mutant_max_items`, while keeping the first non-pass authoritative result. Writes diagnostic-only `verify/mutation-matrix.json`; errors and not-run cells are not detections. Increased execution cost; no report authority. Any other value is exit 2. |
 | `mutant_max_items` | integer | `10000` | Logical replay items per mutant, counting each pair chunk and NULL group separately. At least 1; one error retry is within the same item. Without an earlier non-pass, exhaustion is `not_run` (`suite_budget`). In optional `all` observation an earlier non-pass remains authoritative when the later budget exhausts; the receipt is partial. Unexecuted items remain in `verify/mutation-coverage.json`. |
@@ -258,9 +316,37 @@ Defined classes compared with their SQL definition (`v5:defined:<name>`).
 | `shacl_pairs` | boolean | `False` | Since 0.11.0. Opt in to `shacl:pair:<id>` in `reason`: a shape whose only constraint is an `sql_violation` that is, as a whole, `t.<a> <op> t.<b>` with `>`, `>=`, `<` or `<=` (two different plain column names; no comment, cast, parenthesis, constant, `=` or `<>`) is translated to `sh:lessThanOrEquals` or `sh:lessThan` and compared with pySHACL on a separate export, against `v_shape_<id>`. Both columns must be of the base types `smallint`, `integer`, `bigint` or `numeric` (a domain over them is `column_type`) without NaN or infinities and the target keys unique; otherwise the check is `not_run` (`column_type`, `non_finite_values`, `duplicate_keys`), and reason and report cannot pass: change the column type or the data, or set `shacl_pairs = false`. The pair rows count against `shacl_max_rows` after the shape export (above it the pair checks are `not_run`, `resource_limit`). With the option on and a pair-form shape configured, `reason` needs rdflib and pySHACL (exit 3) and reads a `build/shapes.ttl` that matches the configuration (exit 2), even when no other shape is compared. `build/shapes.ttl` and every other check are unchanged; `false` runs none of it. |
 | `pair_key_budget` | integer | `2000` | The largest distinct key count for which the baseline V3 run of a pair test compares every key, in chunks of 2,000 plus the NULL key group, instead of the 2,000-key sample; at least 2000, the default, which keeps the sample. The Cube queries grow with the number of chunks, and every key up to the budget is read in one statement under `source.statement_timeout_ms` (a timeout makes the test an `error`) and held in memory, so size it to the memory and time available; each Cube query reads its own snapshot (listed in `not_proven`). V4 replays every bounded baseline chunk and the NULL group using the retained key partition; only above this budget does it keep the sample. |
 | `existence_witness` | boolean | `False` | Since 0.11.0. `true` adds a separate check `v3w:pair_witness:<member>+<member>` to every sampled or chunked V3 pair test: for each asked key that Cube's together answer holds but an alone answer leaves out, it reads in PostgreSQL whether the measure has a row satisfying its `cube_gen.where_sql` (for the closure `qty`, whether the closure table has the key), once in the key-read snapshot and once after the Cube queries, binding the same texts Cube's equals filter receives. Pass: every such key has no row and an empty (NULL) together value; fail: a key with rows in both reads, or one without rows but with a non-empty together value; not_run (`witness_incomplete`), only when no key fails, since a failing key takes precedence: a key missing from the together answer, a failed cast, another failed statement (`witness_error`), a change between the two reads or a member no configuration measure backs (`not_witnessed`); not_run (`pair_error`): a witnessed pair test that is an `error` after its key read. `asked_keys`, `incomplete_keys`, `undecided_keys` and `together_absent` count keys; the other labels count absences, one per key and measure an alone answer left out. It reuses the configuration's filters and reads only the keys an alone answer left out, so a pass shows that those keys have no qualifying row under the same filters, not data completeness, and keys an alone answer holds are not witnessed. Pair tests of at most 2,000 keys compare every key unfiltered and get no witness check. The pair test's own status, its D95 bound and V4 are unchanged, also when the witness fails; `false`, the default, changes no output. |
-| `accepted_gaps` | list of strings | `[]` | Since 0.23.0. Known gaps of authored evidence. Each entry names an element (`measures.<m>`, `hierarchies.<h>`, or `ontology.class_column` when it is set), one of its facets (for example `m_<m>.value`, `m_<m>.ts`, `<node>+m_<m>`, `<h>_closure.qty`, `<h>_descendant.*`, `<entity>.<class_column>`), or a V4 check `v4:<operator>:<target>` of an operator on a target it applies to; anything else is exit 2 (the message gives the entry's position, not the entry). A facet without authored evidence that is listed here (or whose element is) is `accepted` in `verify/result.json` and gets the not_proven line "accepted by verify.accepted_gaps, so this is not proven" instead of the gap line. In disclose mode it never changes a status; in require mode (`gold_observation`) a listed kill stays `pass` and a listed facet is not a gap. |
-| `gold_observation` | string | `"disclose"` | Since 0.23.0. `"disclose"` (the default) only discloses what authored evidence covers (the not_proven lines and the `evidence` key of `verify/result.json`) and changes no status. `"require"` (opt-in) turns those disclosures into statuses, and only ever a pass into a fail or not_run: a `v4:<operator>:<target>` mutant that only a check between generated layers (or of no known kind) killed is `fail` (`generated_only`, `unattributed`), or `not_run` (`suite_incomplete`) when suite items were left out; on full-scope runs every measure, hierarchy and `ontology.class_column` gets a check `gold_evidence:<element>`; a passing `v1:<gold>` of a gold query whose every comparison had zero rows is `not_run` (`no_rows_compared`); a not_proven line names the operators `mutation_operators` leaves out. `accepted_gaps` keeps a listed kill passing and a listed gap from failing. Any other value is exit 2. |
+| `accepted_gaps` | list of strings | `[]` | Since 0.23.0. Known gaps of authored evidence. Each entry names an element (`measures.<m>`, `hierarchies.<h>`, or `ontology.class_column` when it is set), one of its facets (for example `m_<m>.value`, `m_<m>.ts`, `<node>+m_<m>`, `<h>_closure.qty`, `<h>_descendant.*`, `<entity>.<class_column>`), or a V4 check `v4:<operator>:<target>` of an operator on a target it applies to; anything else is exit 2 (the message gives the entry's position, not the entry). A facet without authored evidence that is listed here (or whose element is) is `accepted` in `verify/result.json` and gets the not_proven line "accepted by verify.accepted_gaps, so this is not proven" instead of the gap line. In disclose mode it changes one status only: a measure listed as `measures.<m>` or `m_<m>.value` no longer makes `gold_values` `not_run` (since 0.67.0; `[[gold]]` below). In require mode (`gold_observation`) a listed kill stays `pass` as well, and a listed facet is not a gap. |
+| `gold_observation` | string | `"disclose"` | Since 0.23.0. `"disclose"` (the default) only discloses what authored evidence covers (the not_proven lines and the `evidence` key of `verify/result.json`) and changes no status; the check `gold_values` belongs to both modes. `"require"` (opt-in) turns those disclosures into statuses, and only ever a pass into a fail or not_run: a `v4:<operator>:<target>` mutant that only a check between generated layers (or of no known kind) killed is `fail` (`generated_only`, `unattributed`), or `not_run` (`suite_incomplete`) when suite items were left out; on full-scope runs every measure, hierarchy and `ontology.class_column` gets a check `gold_evidence:<element>`; a passing `v1:<gold>` of a gold query whose every comparison had zero rows is `not_run` (`no_rows_compared`). `accepted_gaps` keeps a listed kill passing and a listed gap from failing. Any other value is exit 2. |
 | `doctor_observation` | string | `"disclose"` | Since 0.26.0. `"disclose"` (the default) leaves `doctor` optional in `report` (recording a `not_proven` note when `doctor` did not run, while still failing if a present `doctor` result failed). `"require"` (opt-in; also available per run as `sxc.py report --require-doctor`) adds `doctor` to the required stages of `report` and checks its recorded `config_sha256`, `engine_sha256` and `revision_query_sha256`, so a missing, unconfigured, stale or non-passing `doctor` result prevents `report` from passing. Any other value is exit 2. |
+
+### Frequent checks with a shorter operator list
+
+V4 is the slowest part of `verify`, and it tests the gold queries rather than the data: whether the suite would notice a
+broken model. For a check that runs often, for example after every load, keep a second configuration file next to the
+first one, say `crosscheck-data.toml`. It is a copy that differs in one entry:
+
+```toml
+[verify]
+mutation_operators = ["measure_filter_drop"]
+```
+
+Run every stage with it, in an output directory of its own, because the results of one configuration are stale for the
+other. Do not run both at the same time: they build the same output schema.
+
+```text
+sxc.py build  --config crosscheck-data.toml --out .sxc-data
+sxc.py reason --config crosscheck-data.toml --out .sxc-data
+sxc.py cube   --config crosscheck-data.toml --out .sxc-data
+sxc.py verify --config crosscheck-data.toml --out .sxc-data
+sxc.py report --config crosscheck-data.toml --out .sxc-data
+```
+
+A PASS of that report says that the closure, the served model and the gold SQL agree on today's data, and that every
+measure the gold queries compare held a value (build, reason, cube, V1 to V3 and `gold_values`). It no longer says that
+the suite would notice the changes of the operators left out; `verify` and `report` name them in one not_proven line.
+Run the complete configuration after every change to `crosscheck.toml`, the gold SQL or the plugin, and let its report
+decide about the model. On the demo `verify` took 98 s with all nine operators and 34 s with this one, on the same PC.
 
 ## `[[gold]]`
 
@@ -275,7 +361,7 @@ otherwise a shared mistake goes unnoticed.
 | `key` | string or list of strings | required | Gold column(s) forming a unique row key. Each must be in `map`. |
 | `cube_query` | table | `{}` | The Cube query: `dimensions`, `measures`, `filters`, `timeDimensions` (a `dateRange`, no `granularity`). Every string equal to `:<param>` is replaced by the binding, also inside lists. |
 | `map` | table of strings | required | Gold column to Cube member. Must cover exactly the `cube_query` dimensions and measures. Each column is compared in the form of its member's Cube type: `string` as exact text, `number` as an exact decimal, `time` as a UTC timestamp, `boolean` as a boolean. |
-| `zero_if_null` | list of strings | `[]` | Gold columns the gold SQL coalesces to 0; a Cube NULL counts as 0 there. The only declared equivalence. |
+| `zero_if_null` | list of strings | `[]` | Gold columns the gold SQL coalesces to 0; a Cube NULL counts as 0 there. The only declared equivalence. It does not turn a NULL into a value: a measure that is NULL in every answer makes `gold_values` `not_run` (below). |
 | `params` | table | `{}` | At most one swept parameter, as `[gold.params.<name>]` with exactly one of `strata` (list of `top`, `mid`, `leaf`, `leaf_parent`, `deep`, `shared`, `empty`; optional `hierarchy`), `values_of` (`"entity.column"`: every distinct non-null value) or `values` (explicit list). |
 | `param_sets` | list of tables | `[]` | Explicit bindings for multi-parameter queries, for example `[{ date_from = "2026-01-01", date_to = "2026-03-31" }]`. Not together with `params`. |
 | `pair_domain` | table | none | Independent finite `values` per parameter, optional partial `exclude` assignments and optional `triples` of three named axes. V2 reports coverage and observed outcomes for the supplied `param_sets`. [Configuration and limits](../../../docs/parameter-pair-coverage.md) |
@@ -289,6 +375,14 @@ not proven, not as a failure. A binding whose gold and Cube rows are both empty 
 whose every comparison that ran had zero rows on both sides gets a not proven line: add a binding, stratum or
 parameter set with rows. With `verify.gold_observation = "require"` its passing `v1:<gold>` is `not_run`
 (`no_rows_compared`).
+
+Since 0.67.0 a full-scope `verify` run also checks that every measure the gold queries compare held a value in at
+least one comparison (`gold_values`). A measure over an empty table, or whose `filter` selects no row today, holds
+none: Cube answers NULL, the gold SQL coalesces to 0, and `zero_if_null` calls the two equal. The check is then
+`not_run` (`no_values_compared`) and names the measures; it is also `not_run` (`no_rows_compared`) when no comparison of
+the run had a row. A 0 that Cube returns is a value, because the measure had rows and they add up to 0; for
+`agg = "count"` a 0 is none. Check the filter and the rows of a named measure, add a parameter set that reaches some,
+or accept the state with `measures.<m>` in `verify.accepted_gaps`, which leaves a not_proven line.
 
 Since 0.23.0 verify reads each gold SQL file for text copied from the generated layers: the output schema used as a
 qualifier, the bare name of a generated relation (`<h>_closure`, `<h>_cycles`, `v_shape_<id>`, `v_rule_<id>`,
@@ -330,7 +424,7 @@ positions, never values.
 | `SXC_JAVA` | `doctor`, `reason` | Absolute path of the `java` executable for HermiT, or a command name on `PATH`, when `java` itself is not on `PATH`. |
 | `SXC_CUBE_HOME` | `cube-install`, `doctor`, `cube`, `verify`, `expect` | Install directory of the Cube adapter (default: a per-user cache); a relative value is resolved against the current directory. |
 | `SXC_CUBE_DEBUG` | `cube`, `verify`, `expect` | `1` writes the full Cube error text to `server.log` for local debugging; the log can then hold row values. |
-| `SXC_DEBUG` | `doctor`, `demo`, `build`, `reason`, `cube`, `verify`, `report`, `cube-install`, `counterexample`, `cube-replay`, `tlp`, `shacl-corpus`, `data-rules`, `expect` | `1` prints the full traceback of an unexpected exception for local debugging. The diagnostic stages `shacl-repair`, `grain`, `okf`, `knowledge-evolution`, `boundary-schema`, `semantic-preflight` and `sql-structure`, `counterexample --constraint-audit`, and `expect` when a case declares `spec_source` do not read it: they print a fixed reason code only. |
+| `SXC_DEBUG` | `doctor`, `demo`, `build`, `reason`, `cube`, `verify`, `report`, `cube-install`, `counterexample`, `cube-replay`, `tlp`, `shacl-corpus`, `data-rules`, `expect` | `1` prints the full traceback of an unexpected exception for local debugging. The diagnostic stages `shacl-repair`, `grain`, `okf`, `knowledge-evolution`, `boundary-schema`, `semantic-preflight` and `sql-structure`, `counterexample --constraint-audit`, and `expect` when a case declares `spec_source` do not read it: they print a fixed reason code and, in the `next:` line, the name of the option, table, file argument or variable to correct, never a value. |
 | `SXC_EXPECT_DSN` | `expect` | DSN of the dedicated fixture database for `[[gold.expect]]` (name configurable with `--dsn-env`); refused when it equals, or names the same host, port and database as, an operational DSN variable (`source.dsn_env`, `source.owner_dsn_env` or `cube.dsn_env`) set in this environment; another name for the same server is not detected, so the fixture must be a dedicated database. |
 
 ## `[semantic_preflight]`

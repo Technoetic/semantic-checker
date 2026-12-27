@@ -17,7 +17,7 @@
 
 
 ```text
-python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out DIR] [--quiet] [options]
+python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--universe ID] [--out DIR] [--quiet] [options]
 ```
 
 | 단계 | 역할 | 단계별 옵션 | 주요 산출물 |
@@ -66,10 +66,13 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out 
 
 **공통 옵션**
 
-- `--config PATH`: 명시하면 반드시 존재해야 합니다. 없으면 exit 2이며 단계를 실행하지 않습니다. 생략하면 `./crosscheck.toml`을 찾습니다. `doctor`·`cube-install`은 설정 없이도 실행합니다. 설정을 읽지 않는 16개 단계 `boundary-schema`·`counterexample`·`cube-replay`·`error-report`·`knowledge-evolution`·`mapping-evidence`·`morph-kgc`·`oracle-ledger`·`pgvector-defaults`·`plan-compare`·`shacl-corpus`·`shacl-repair`·`shacl12-profile`·`sql-structure`·`sssom`·`tlp`는 `--config`를 거부합니다(exit 2). `expect`는 운영 설정을 읽지만 fixture DB에만 접속합니다.
-- `--out DIR`: 기본 출력 위치는 설정 옆 `.sxc`입니다. 설정 없이 실행하면 `./.sxc`이며, 새 출력 디렉터리에는 내용 `*`의 `.gitignore`를 만듭니다.
-- `--universe ID`: 0.61.0부터, 설정에 선언한 `[universes.<id>]`의 선택을 적용해 실행합니다.
-- `--quiet`: 요약 한 줄만 출력합니다. `sxc.py --version`은 버전을 표시합니다.
+- `--config PATH`: 명시하면 반드시 존재해야 합니다. 없으면 exit 2이며 단계를 실행하지 않습니다. 생략하면 `./crosscheck.toml`을 찾습니다. `doctor`·`cube-install`·`self-audit`은 설정 없이도 실행합니다. `expect`는 운영 설정을 읽지만 fixture DB에만 접속합니다.
+- 설정을 읽지 않는 16개 단계 `boundary-schema`·`counterexample`·`cube-replay`·`error-report`·`knowledge-evolution`·`mapping-evidence`·`morph-kgc`·`oracle-ledger`·`pgvector-defaults`·`plan-compare`·`shacl-corpus`·`shacl-repair`·`shacl12-profile`·`sql-structure`·`sssom`·`tlp`는 `--config`를 거부합니다. exit 2로 끝나고 `next:` 줄에 옵션 이름이 나옵니다.
+- `--universe ID`: 설정의 `[universes.<id>]` 선택 하나로 단계를 실행합니다. 설정이 필요합니다. 설정을 읽지 않는 16개 단계와 `okf`·`measure-oracle`·`semantic-preflight`는 이 옵션을 거부합니다(v0.66.0까지는 대부분 조용히 무시했습니다).
+- `--out DIR`: 기본 출력 위치는 설정 옆 `.sxc`입니다. 설정 없이 실행하면 `./.sxc`이며, 새 출력 디렉터리에는 내용 `*`의 `.gitignore`를 만듭니다. 상대 경로는 단계가 쓰기 전에 절대 경로로 바꾸므로 `--out ../x`는 모든 단계에서 같은 폴더입니다. `cube`·`verify`·`expect`는 심볼릭 링크나 정션을 지나는 경로를 거부합니다(exit 2).
+- `--quiet`: 요약 한 줄만 출력합니다. `verify`가 변이마다 stderr에 쓰는 진행 줄(`V4 12/47 measure_agg_to_max:on_hand`)과 `cube-install`의 진행 줄도 나오지 않습니다. `sxc.py --version`은 버전을 표시합니다.
+
+요약 줄은 `result.json`을 쓴 단계라면 모두 그 경로로 끝납니다. 검사를 시작하기 전에 멈춘 단계는 `next:` 줄에 확인할 옵션·`crosscheck.toml` 항목·파일 인자·환경 변수의 이름을 적습니다. 선택 진단은 고정 사유 코드(`reason=`)와 이름만 표시하고, 입력한 값이나 파일 내용은 되풀이하지 않습니다. 화면에 나온 설치 명령은 cmd와 PowerShell에 그대로 붙여 넣을 수 있습니다. 파이프의 인코딩에 없는 글자는 코드(`\u0141`)로 나오며, 단계의 종료 코드는 바뀌지 않습니다.
 
 | 종료 코드 | 뜻 |
 |:---:|---|
@@ -123,11 +126,11 @@ The first two are standalone diagnostics outside the default report pipeline. Th
 | `ossie` | Since v0.63.0, Apache Ossie (OSI 0.1.1) semantic model YAML export of `--config` with independent readback and explicit `loss_disclosure`. `--export FILE`, `--require-full-coverage`; no external CLI required |
 | `decisions` | Since v0.61.0, ASTRA `[decisions.<id>]`/`excluded` diagnostic; `--decisions-md FILE` writes the human decision log separately; result holds ids, counts and `reason_sha256` only |
 | `claims` | Since v0.61.0, ASTRA quote and artifact binding diagnostic (`--artifacts LABEL=PATH`, `--lock FILE`, `--write-lock FILE`); offline only |
-| `universes` | Since v0.61.0, ASTRA `[universes]` derivation and stale check (`--out-root DIR`); stages also accept `--universe ID` |
+| `universes` | Since v0.61.0, ASTRA `[universes]` derivation and stale check (`--out-root DIR`); stages that load a configuration also accept `--universe ID` |
 | `census` | Since v0.61.0, SpannerCG-style scan boundary (`--root DIR`, `--include-fixtures`); `[census] exclude` adds patterns |
 | `impact` | Since v0.61.0, blast-radius report (`--config-new FILE`); `report --blast-radius OLD_TOML` embeds the same block |
-| `error-report` | Since v0.61.0, FlashProve numeric error report (`--spec FILE`); no database connection. Input format: [xc-verify](../../commands/xc-verify.md) |
-| `guardrail` | Since v0.61.0, FlashProve guardrail `commit`/`receipt`; `report --guardrail-check FILE` verifies the three-way match. Since v0.67.0, a receipt passes only for the committed run (configuration, gold SQL, plugin version and scope); see [xc-verify](../../commands/xc-verify.md) |
+| `error-report` | Since v0.61.0, FlashProve numeric error report (`--spec FILE`); no database connection. Input format: [error-report](../error-report.md) |
+| `guardrail` | Since v0.61.0, FlashProve guardrail `commit`/`receipt`; `report --guardrail-check FILE` verifies the three-way match. Since v0.67.0, a receipt passes only for the committed run (configuration, gold SQL, plugin version and scope); see [guardrail](../guardrail.md) |
 | `constant-sensitivity` | Since v0.61.0, PFE altered-constant plan (`--cases N`); no database connection |
 | `report-audit` | Since v0.62.0, openai-bsd Meta-Audit (`--config`, `--out`): independent re-derivation of `report.json`/`report.md` (T1-T4, 19 finding enums); exit 1 on findings, exit 2 on refused view inputs |
 | `challenge` | Since v0.62.0, openai-bsd untrusted export contract (`build`/`verify`/`manifest`, `--catalog FILE`); `verify --challenge FILE`, `report --challenge-check FILE`, `guardrail commit --challenge FILE` |

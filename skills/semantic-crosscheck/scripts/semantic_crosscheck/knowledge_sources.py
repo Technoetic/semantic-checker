@@ -25,7 +25,8 @@ _SECRET = re.compile(r'(?i)(^|[._-])(secrets?|credentials?|passwords?|passwd|tok
 
 
 def _error():
-    return StageError('expect: invalid or protected spec_source inputs', EXIT_CONFIG)
+    return StageError('expect: spec_source in [[gold.expect]] is not in the documented form, or its file is missing, '
+                      'changed, a link or outside the allowed places', EXIT_CONFIG)
 
 
 def _json(value):

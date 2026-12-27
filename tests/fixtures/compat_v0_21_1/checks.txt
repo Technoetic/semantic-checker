@@ -1,4 +1,5 @@
 pass build source:rows pass []
+pass build node_key:part pass [entities.part.key]
 pass build shape:child_exists pass [shapes[0] child_exists]
 pass build shape:qty_positive pass [shapes[1] qty_positive]
 pass build shape:stock_nonnegative pass [shapes[2] stock_nonnegative]
@@ -12,6 +13,7 @@ pass report stage:cube not_run []
 pass report stage:verify not_run []
 pass report status not_run
 fail build source:rows pass []
+fail build node_key:part pass [entities.part.key]
 fail build shape:child_exists fail [shapes[0] child_exists]
 fail build shape:qty_positive pass [shapes[1] qty_positive]
 fail build shape:stock_nonnegative pass [shapes[2] stock_nonnegative]

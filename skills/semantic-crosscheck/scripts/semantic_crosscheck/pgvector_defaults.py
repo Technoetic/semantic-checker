@@ -1102,7 +1102,7 @@ def prepare_run(args: Any, out: Any) -> None:
             source = Path(value)
             for target in outputs:
                 if _same_path(source, target):
-                    raise StageError("pgvector-defaults output aliases an input", EXIT_CONFIG)
+                    raise StageError("--out: the stage would write over one of its input files", EXIT_CONFIG)
 
 
 def run(cfg: Any = None, args: Any = None, out: Any = None) -> Result:

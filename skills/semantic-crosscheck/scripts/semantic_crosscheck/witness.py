@@ -49,6 +49,10 @@ class Spec:
             return False
 
 
+INSTALL = ('The solver Z3 is missing. Run this command, then rerun counterexample: '
+           '<python> -m pip install -r "<plugin>/requirements/witness.txt"')
+
+
 @dataclass(frozen=True)
 class Generation:
     """Bounded candidates, never a pass verdict or SQL-equivalence proof.

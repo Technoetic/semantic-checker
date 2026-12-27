@@ -204,7 +204,8 @@ values are not compared, and the result's `not_proven` says so.
 ### Pin, provenance and licence
 
 The suite is pinned at w3c/data-shapes
-`1dfcd9f30cab70ac02b049611eeba451fa1308e7` (committed 2026-10-09). The pin is a
+`41980211ea54266a7d882ecd82844e99ba3d8bc4` (committed 2026-12-18; pinned since
+0.58.0, before that `1dfcd9f` and `6c5ff04` with the same core files). The pin is a
 SHA-256 over the sorted suite-relative paths and bytes of every core manifest
 and graph file the stage reads, each framed by its length: 121 files,
 `27d212e662936162ed5707f57ab927e1a6a33e7e487844c71d2e0b704e53725b`. The digest,
@@ -230,14 +231,15 @@ licence rather than MIT.
 
 CI fetches `https://codeload.github.com/w3c/data-shapes/legacy.tar.gz/<commit>`,
 checks its SHA-256
-(`6213a0a58b9fd812b9659d9c0ceba67448f449fc4ebe22a459f1fe3e778c3646`), extracts
-only `data-shapes-test-suite/` and `LICENSE.md` with tarfile's `data` filter,
+(`55ba256c252e411606dad98da38717a2d8e64fe6e9d0e7302fe76c8b821670b8`), extracts
+only `data-shapes-test-suite/`, `shacl12-test-suite/` and `LICENSE.md` with tarfile's `data` filter,
 exports `SXC_W3C_SHACL_SUITE` and checks the content digest before the tests.
 GitHub has regenerated archive bytes before; such a change fails the checksum
 step, and with it the integration job, closed rather than running an unverified
 suite. To re-pin, download the archive, check that `load_w3c_suite` on its
-extract still gives the content digest above, and only then replace the archive
-checksum in the workflow.
+extract still gives the content digest above, and only then replace the commit
+and the archive checksum in `semantic_crosscheck/tool_versions.py`, from which
+the workflow reads both.
 
 ### Observed results
 
@@ -380,14 +382,22 @@ conformance.
 
 ## Runtime verification
 
-Verified on 2026-10-23 with pySHACL 0.40.1, RDFLib 7.6.0, Apache Jena 6.2.0 and
+CI downloads Apache Jena 6.3.0 from
+[archive.apache.org](https://archive.apache.org/dist/jena/binaries/), extracts it
+only when its SHA-512 is the published one, and runs it on an OpenJDK 21 build:
+
+```text
+05b2bef8bbb89db277ab3132973314fdfe473e1c454637b6e712f7412f4f1e4a6e2a261769affb030d521326d4e8459b416df680beb229f0358fc1d9b78a2cbc
+```
+
+The first run was verified on 2026-10-23 with pySHACL 0.40.1, RDFLib 7.6.0, Apache Jena 6.2.0 and
 Eclipse Temurin Java 21.0.12.1+1. The official Jena [release page](https://jena.apache.org/download/)
 and [SHACL CLI documentation](https://jena.apache.org/documentation/shacl/)
 describe this distribution and command. The shipped `bin/shacl` and
 `bat/shacl.bat` both use the public main class `shacl.shacl`; actual
 `shacl.shacl version` printed `Apache Jena SHACL version 6.2.0`.
 
-The [Apache Jena binary archive](https://dlcdn.apache.org/jena/binaries/apache-jena-6.2.0.zip)
+On 2026-10-23 the [Apache Jena binary archive](https://archive.apache.org/dist/jena/binaries/apache-jena-6.2.0.zip)
 matched its [official SHA-512 checksum](https://downloads.apache.org/jena/binaries/apache-jena-6.2.0.zip.sha512):
 
 ```text

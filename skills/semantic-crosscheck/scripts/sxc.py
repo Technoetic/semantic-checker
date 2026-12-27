@@ -38,12 +38,13 @@ from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from semantic_crosscheck import VERSION, config, mutation_coverage, origin, provenance  # noqa: E402
+from semantic_crosscheck import VERSION, config, console, mutation_coverage, origin, provenance  # noqa: E402
 from semantic_crosscheck.result import (  # noqa: E402
     EXIT_CONFIG, EXIT_FAIL, Result, StageError, _protected_resolved_set,
     _real_existing_dir, argv_option, discard, discard_own_report,
     discard_own_verdict, inputs_fingerprint,
 )
+from semantic_crosscheck import stops  # noqa: E402
 
 _UNRESOLVED = object()
 _STANDALONE_NO_CFG = {
@@ -119,27 +120,29 @@ def _csv(value: str) -> list[str]:
 
 
 class _AuditUsageError(Exception):
-    """An audit parser error whose untrusted argparse message is never rendered."""
+    """An audit parser error. Its argparse message quotes what was typed: it is never rendered, stops.refused only takes
+    the names of the parser's own options from it."""
 
 
 class _AuditParser(argparse.ArgumentParser):
-    def error(self, _message):
-        raise _AuditUsageError()
+    def error(self, message):
+        raise _AuditUsageError(message)
 
 
 def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     parser_type = _AuditParser if audit_errors else argparse.ArgumentParser
     p = parser_type(prog="sxc.py", description="Cross-check a PostgreSQL 17 closure, SHACL rules, OWL reasoning and a Cube semantic layer.")
     p.add_argument("--version", action="version", version=f"semantic-crosscheck {VERSION}")
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--config", default=None, help="path to crosscheck.toml; it must exist when given (default: "
-                                                        "./crosscheck.toml, optional for doctor and cube-install; "
-                                                        "standalone synthetic stages reject --config)")
-    common.add_argument("--out", default=None, help="output directory (default: .sxc next to the config)")
-    common.add_argument("--quiet", action="store_true", help="print only the summary line")
+    fixed = argparse.ArgumentParser(add_help=False)   # the stages that have no [universes.<id>] selection
+    fixed.add_argument("--config", default=None, help="path to crosscheck.toml; it must exist when given (default: "
+                                                       "./crosscheck.toml, optional for doctor and cube-install; "
+                                                       "standalone synthetic stages reject --config)")
+    fixed.add_argument("--out", default=None, help="output directory (default: .sxc next to the config)")
+    fixed.add_argument("--quiet", action="store_true", help="print only the summary line")
+    common = argparse.ArgumentParser(add_help=False, parents=[fixed])
     common.add_argument("--universe", default=None, metavar="ID",
                         help="run this stage for one configured [universes.<id>] selection (ASTRA delta universe: "
-                             "applies inherited option overrides and records inputs.universe)")
+                             "applies inherited option overrides and records inputs.universe); needs a configuration")
     sub = p.add_subparsers(dest="stage", required=True, metavar="stage")
 
     s = sub.add_parser("doctor", parents=[common], help="check Python, PostgreSQL 17, role privileges and optional components")
@@ -178,7 +181,7 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     s.add_argument("--jena", action="store_true",
                    help="also validate each SHACL value group with Apache Jena and compare its report with "
                         "pySHACL's (shacl:jena:<group>); Jena unavailable leaves the group not_run")
-    s.add_argument("--jena-home", default=None,
+    s.add_argument("--jena-home", default=None, metavar="DIR",
                    help="Apache Jena distribution directory (default: SXC_JENA_HOME); its lib/ must contain a "
                         "jena-shacl-*.jar")
     s.add_argument("--subset-acceptance", action="store_true",
@@ -200,11 +203,11 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                    help="maximum admitted alternative-explanation search nodes (default: 256)")
 
     s = sub.add_parser("robot", parents=[common], help="ROBOT cross-configuration diff, OWL 2 profile check and SPARQL rules (diagnostic)")
-    s.add_argument("--other-config", default=None, required=True,
+    s.add_argument("--other-config", default=None, required=True, metavar="FILE",
                    help="second configuration file whose generated ontology is compared with --config's (required)")
     s.add_argument("--profile", default="auto", choices=["auto", "EL", "QL", "RL", "DL"],
                    help="OWL 2 profile for robot:profile (default: auto, the detected profile)")
-    s.add_argument("--verify-queries", default=None,
+    s.add_argument("--verify-queries", default=None, metavar="PATH",
                    help="SPARQL rule file or directory for robot:verify (optional)")
     s.add_argument("--extract-method", default=None, choices=["BOT", "TOP", "STAR"],
                    help="SLME module extraction around the ontology classes for robot:extract (optional)")
@@ -310,15 +313,15 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                         "manifest/sources summary (challenge:summary) to report.json")
 
     s = sub.add_parser("cube-install", parents=[common], help="install the pinned Cube adapter (npm ci --ignore-scripts + SHA-256-pinned native module)")
-    s.add_argument("--home", default="", help="install directory (default: per-user cache, or SXC_CUBE_HOME); the other "
+    s.add_argument("--home", default="", metavar="DIR", help="install directory (default: per-user cache, or SXC_CUBE_HOME); the other "
                                               "stages then need SXC_CUBE_HOME set to it")
-    s.add_argument("--native-file", default="", help="use this already downloaded native tarball (still SHA-256 verified)")
+    s.add_argument("--native-file", default="", metavar="PATH", help="use this already downloaded native tarball (still SHA-256 verified)")
     s.add_argument("--force", action="store_true", help="reinstall even when already installed")
 
-    s = sub.add_parser("counterexample", parents=[common], help="compare two trusted SQL files on generated synthetic fixtures and shrink a mismatch, "
+    s = sub.add_parser("counterexample", parents=[fixed], help="compare two trusted SQL files on generated synthetic fixtures and shrink a mismatch, "
                                                                 "or check one closure SQL against BOM metamorphic relations")
-    s.add_argument("--reference-sql", default=None, help="reference SELECT file using the synthetic CTE tables (required without --metamorphic-sql)")
-    s.add_argument("--candidate-sql", default=None, help="candidate SELECT file using the same synthetic CTE tables (required without --metamorphic-sql)")
+    s.add_argument("--reference-sql", default=None, metavar="FILE", help="reference SELECT file using the synthetic CTE tables (required without --metamorphic-sql)")
+    s.add_argument("--candidate-sql", default=None, metavar="FILE", help="candidate SELECT file using the same synthetic CTE tables (required without --metamorphic-sql)")
     from semantic_crosscheck import mutate
     s.add_argument("--mutation-operator", choices=mutate.OPERATORS, default=None,
                    help="generate deterministic fixtures targeting this mutation operator; supply original and mutant SELECT files")
@@ -341,12 +344,12 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                    help="total finite-domain solver budget in milliseconds (default: 3000)")
     s.add_argument("--dsn-env", default="SXC_PG_DSN", help="NAME of the environment variable holding the read-only test PostgreSQL DSN")
     s.add_argument("--statement-timeout-ms", type=int, default=10000, help="per-query time limit (default: 10000)")
-    s.add_argument("--replay", default=None, help="replay a previously generated fixture with matching SQL hashes")
+    s.add_argument("--replay", default=None, metavar="FILE", help="replay a previously generated fixture with matching SQL hashes")
     s.add_argument("--constraints", default=None, metavar="FILE", help="optional version 1 integrity profile for the fixed synthetic schema; replay requires the exact same file bytes")
     s.add_argument("--constraint-audit", default=None, metavar="FILE",
                    help="opt-in v1 provenance/relaxation manifest; requires constraints and witness schema, rows shrink only; two searches each receive the configured budgets")
 
-    s = sub.add_parser("cube-replay", parents=[common], help="replay a named synthetic mutation through actual Cube models and independent gold SQL")
+    s = sub.add_parser("cube-replay", parents=[fixed], help="replay a named synthetic mutation through actual Cube models and independent gold SQL")
     s.add_argument("--mutation-operator", choices=mutate.OPERATORS, required=True)
     s.add_argument("--seed", type=int, default=7)
     s.add_argument("--dsn-env", default="SXC_CUBE_REPLAY_DSN", help="environment variable naming a dedicated throw-away database; never the operational DSN")
@@ -354,7 +357,7 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     s.add_argument("--statement-timeout-ms", type=int, default=10000)
     s.add_argument("--replay", default=None, metavar="FILE", help="replay a generated synthetic Cube fixture with matching input bindings")
 
-    s = sub.add_parser("tlp", parents=[common], help="check bounded synthetic TLP partition, NoREC predicate-count, EET expression-equivalence or ValScope value-semantics consistency")
+    s = sub.add_parser("tlp", parents=[fixed], help="check bounded synthetic TLP partition, NoREC predicate-count, EET expression-equivalence or ValScope value-semantics consistency")
     s.add_argument("--oracle", choices=("tlp", "norec", "eet", "valscope"), default="tlp", help="partition consistency (default), bounded NoREC count(*) predicate consistency, 3VL-safe EET expression equivalence, or ValScope value-semantics consistency")
     s.add_argument("--spec", required=True, metavar="FILE", help="strict version 1 trusted SQL and aggregate specification")
     s.add_argument("--dsn-env", default="SXC_TLP_DSN", help="environment variable holding a dedicated read-only synthetic test connection")
@@ -365,11 +368,11 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     s.add_argument("--shrink", action="store_true", help="opt into bounded reduction of a confirmed TLP/NoREC/EET/ValScope discrepancy")
     s.add_argument("--max-shrink-steps", type=int, default=200, help="maximum opt-in reduction attempts (default: 200)")
 
-    s = sub.add_parser("boundary-schema", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("boundary-schema", parents=[fixed], allow_abbrev=False,
                        help="derive exact offline scalar boundary hints as a finite witness schema")
     s.add_argument("--spec", required=True, metavar="FILE", help="strict version 1 scalar column/comparison declaration")
 
-    s = sub.add_parser("semantic-preflight", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("semantic-preflight", parents=[fixed], allow_abbrev=False,
                        help="check authored business definitions and a structured plan offline")
     s.add_argument("--contract", required=True, metavar="FILE", help="strict version 1 business contract")
     s.add_argument("--plan", required=True, metavar="FILE", help="strict version 1 structured plan")
@@ -383,11 +386,11 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     s.add_argument("--out", metavar="DIR", help="output directory (default: .sxc next to SQL input)")
     s.add_argument("--quiet", action="store_true", help="print only the summary line")
 
-    s = sub.add_parser("measure-oracle", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("measure-oracle", parents=[fixed], allow_abbrev=False,
                        help="independently recompute one bounded raw-row SUM/COUNT and compare Cube (optional diagnostic)")
     s.add_argument("--spec", required=True, metavar="FILE", help="version 1 or 2 independent raw rule and Cube query")
 
-    s = sub.add_parser("plan-compare", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("plan-compare", parents=[fixed], allow_abbrev=False,
                        help="compare full synthetic row bags under two observed PostgreSQL plans (optional diagnostic)")
     s.add_argument("--spec", required=True, metavar="FILE", help="strict version 1 bounded declarative synthetic fixture")
     s.add_argument("--dsn-env", default="SXC_TEST_ADMIN_DSN", help="environment variable naming a dedicated synthetic PostgreSQL connection")
@@ -404,8 +407,8 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     s.add_argument("--properties", default="", metavar="FILE",
                    help="Ontop JDBC properties file (required: SXC never hands Ontop the DSN password)")
 
-    s = sub.add_parser("shacl-corpus", parents=[common], help="compare pySHACL and Apache Jena against independently expected nonrecursive synthetic reports")
-    s.add_argument("--jena-home", default="", help="Apache Jena distribution directory (default: SXC_JENA_HOME)")
+    s = sub.add_parser("shacl-corpus", parents=[fixed], help="compare pySHACL and Apache Jena against independently expected nonrecursive synthetic reports")
+    s.add_argument("--jena-home", default="", metavar="DIR", help="Apache Jena distribution directory (default: SXC_JENA_HOME)")
     s.add_argument("--timeout-ms", type=int, default=30000, help="per-engine-process deadline in milliseconds")
     s.add_argument("--w3c-suite", nargs="?", const="", default=None, metavar="DIR",
                    help="instead of the fixed corpus, run the W3C data-shapes core cases inside the sxc profile against "
@@ -425,7 +428,7 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                         "official SHACL 1.2 test suite against its expected reports; DIR is a w3c/data-shapes "
                         "checkout (without DIR: SXC_W3C_SHACL_SUITE)")
 
-    s = sub.add_parser("shacl-repair", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("shacl-repair", parents=[fixed], allow_abbrev=False,
                        help="validate authored synthetic before/after SHACL repair and retention fixtures")
     s.add_argument("--spec", required=True, metavar="FILE", help="strict version 1 local synthetic repair manifest")
     s.add_argument("--timeout-ms", type=int, default=30000, help="total local validation process deadline (default: 30000)")
@@ -435,14 +438,14 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     s.add_argument("--spec", required=True, metavar="FILE", help="strict version 1 intended-grain and key-provenance contract")
     s.add_argument("--max-rows", type=int, default=100000, help="maximum source or node rows per contract (default: 100000)")
 
-    s = sub.add_parser("okf", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("okf", parents=[fixed], allow_abbrev=False,
                        help="export selected metadata-only OKF contracts or preview a local bundle")
     mode = s.add_mutually_exclusive_group(required=True)
     mode.add_argument("--export", metavar="DIR", help="new metadata bundle directory (never overwritten)")
     mode.add_argument("--import-preview", metavar="DIR", help="preview only; never apply imported definitions")
     s.add_argument("--select", action="append", default=[], metavar="GOLD_ID", help="explicit selected Gold ID (repeatable, export only)")
 
-    kv = sub.add_parser("knowledge-evolution", parents=[common], allow_abbrev=False,
+    kv = sub.add_parser("knowledge-evolution", parents=[fixed], allow_abbrev=False,
                         help="replay fixed offline synthetic source-contract checkpoints; no engines")
     kv.add_argument("--history", action="store_true",
                     help="replay the v0.62.0 withdraw_spec and supersede_spec history provenance checkpoints")
@@ -461,7 +464,7 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                             "and independent Python) and certify the lookup views build created")
     s.add_argument("--rule", action="append", default=[], metavar="ID", help="check only this rule id (repeatable); "
                                                                             "a narrowed run never passes")
-    s = sub.add_parser("morph-kgc", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("morph-kgc", parents=[fixed], allow_abbrev=False,
                    help="Morph-KGC RML materialization oracle on fixed synthetic cases (diagnostic; "
                         "SXC_MORPH_KGC_PYTHON, not_run when absent)")
     s.add_argument("--rdf-isomorphic", action="store_true",
@@ -480,7 +483,7 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                    help="write the Apache Ossie (OSI) YAML export to FILE (never the config itself)")
     s.add_argument("--require-full-coverage", action="store_true",
                    help="also fail Ossie coverage when partial measures or omitted shapes/hierarchies/OWL/gold exist")
-    s = sub.add_parser("pgvector-defaults", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("pgvector-defaults", parents=[fixed], allow_abbrev=False,
                        help="detect pgvector 1.0.0 default changes (hnsw.iterative_scan, "
                             "ivfflat.probes), scan SQL for distance filters, and audit "
                             "captured recall/boundary fixtures (diagnostic; no database connection)")
@@ -529,7 +532,7 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                        help="blast-radius report: diff --config against --config-new and map changed entries to checks")
     s.add_argument("--config-new", required=True, metavar="FILE", help="newer crosscheck.toml to diff against --config")
 
-    s = sub.add_parser("error-report", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("error-report", parents=[fixed], allow_abbrev=False,
                        help="offline FlashProve numeric error report: L-inf worst-case error vs self-drift baseline")
     s.add_argument("--spec", required=True, metavar="FILE",
                    help="JSON file: version 1, pairs (each with a unique text key and the numbers expected and actual) "
@@ -579,13 +582,13 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     sub.add_parser("pairs", parents=[common], allow_abbrev=False,
                    help="check paired artifact source_id binding and artifact digests on disk (diagnostic)")
 
-    s = sub.add_parser("oracle-ledger", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("oracle-ledger", parents=[fixed], allow_abbrev=False,
                        help="audit a recorded oracle execution ledger: retry chains, gate verdicts, "
                             "engine failures kept distinct from findings (diagnostic)")
     s.add_argument("--ledger", required=True, metavar="FILE",
                    help="strict version 1 JSON ledger with per-run oracle records")
 
-    s = sub.add_parser("shacl12-profile", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("shacl12-profile", parents=[fixed], allow_abbrev=False,
                        help="audit a SHACL 1.2 Profiling/Inference Rules declaration: profile "
                             "imports, defined/used shapes, inference provenance, node-expression "
                             "coverage (experimental; Working Draft discipline, not conformance)")
@@ -593,18 +596,22 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                    help="strict version 1 JSON declaration (profiles, inference_rules, "
                         "node_expressions)")
 
-    s = sub.add_parser("sssom", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("sssom", parents=[fixed], allow_abbrev=False,
                        help="audit SSSOM mapping provenance (justification, overclaims, duplicates) "
                             "and optionally write the normalized TSV export (diagnostic)")
     s.add_argument("--mappings", required=True, metavar="FILE",
                    help="SSSOM TSV mapping set to audit")
     s.add_argument("--export", default=None, metavar="FILE",
                    help="write the normalized, sorted SSSOM TSV export to FILE (never the input)")
-    s = sub.add_parser("mapping-evidence", parents=[common], allow_abbrev=False,
+    s = sub.add_parser("mapping-evidence", parents=[fixed], allow_abbrev=False,
                        help="audit scoped mapping identity, provenance and declared evaluation coverage (experimental)")
     s.add_argument("--spec", required=True, metavar="FILE",
                    help="strict version 1 JSON with cases, expected slots and observations")
     return p
+
+
+def _refused(stage: str, message: str, argv) -> stops.Stop:
+    return stops.refused(stage, message, stops.command(parser(), stage), argv, takes_config=stage not in _STANDALONE_NO_CFG)
 
 
 def config_path(stage: str, given: str | None) -> Path | None:
@@ -646,31 +653,28 @@ def _write(res: Result, out: Path | None) -> Path | None:
     return res.write(out)
 
 
-def _brief(detail: dict) -> str:
-    items = [f"{k}={v}" for k, v in detail.items() if not isinstance(v, (dict, list))]
-    return " ".join(items)[:300]
+BRIEF = 300   # characters of a check's single values in its console line
 
 
 def _summary(res: Result, path, quiet: bool) -> str:
-    standalone = (res.stage in {"cube_replay", "tlp", "shacl_corpus", "shacl_repair", "grain", "okf", "morph_kgc", "odcs",
-                                "ossie", "pgvector_defaults", "knowledge_evolution", "boundary_schema", "contracts", "self_audit",
-                                "decisions", "claims", "universes", "census", "impact", "error_report", "guardrail",
-                                "constant_sensitivity", "report_audit", "challenge", "signature", "pairs", "oracle_ledger",
-                                "shacl12_profile", "sssom", "mapping_evidence"}
-                  or 'constraint_audit' in res.inputs or 'spec_sources' in res.inputs
-                  or getattr(res, '_suppress_paths', False))
-    if standalone:
-        path = None
+    """The console text of a result; `path` is its result.json, None when none was written. The texts of the stages below
+    are printed as they are, without the path tokens that expand() replaces, except the next step: it can hold a command."""
+    literal = (res.stage in {"cube_replay", "tlp", "shacl_corpus", "shacl_repair", "grain", "okf", "morph_kgc", "odcs",
+                             "ossie", "pgvector_defaults", "knowledge_evolution", "boundary_schema", "contracts", "self_audit",
+                             "decisions", "claims", "universes", "census", "impact", "error_report", "guardrail",
+                             "constant_sensitivity", "report_audit", "challenge", "signature", "pairs", "oracle_ledger",
+                             "shacl12_profile", "sssom", "mapping_evidence"}
+               or 'constraint_audit' in res.inputs or 'spec_sources' in res.inputs
+               or getattr(res, '_suppress_paths', False))
     counts = {s: 0 for s in ("pass", "fail", "error", "not_run")}
     for c in res.checks:
         counts[c.status] += 1
     lines = [f"[sxc {res.stage}] {res.status.upper()}  checks: " + ", ".join(f"{n} {s}" for s, n in counts.items())
              + (f"  -> {path}" if path else "")]
     if not quiet:
-        for c in res.checks:
-            if c.status != "pass":
-                lines.append(f"  {c.status.upper():7} {c.id}" + (f"  [{c.config_ref}]" if c.config_ref else "")
-                             + (f"  {_brief(c.detail)}" if c.detail else ""))
+        lines += [console.check_line(c.status.upper(), c, BRIEF) for c in res.checks if c.status != "pass"]
+        lines += [console.check_line("WARN", c, BRIEF) for c in res.checks if console.is_warning(c.status, c.detail)]
+        lines += [console.warning_line(w) for w in getattr(res, "_warnings", ())]
         for n in res.not_proven:
             lines.append(f"  NOT PROVEN  {n}")
         for n in getattr(res, "_evidence_lines", ()):
@@ -681,19 +685,29 @@ def _summary(res: Result, path, quiet: bool) -> str:
             from semantic_crosscheck import coverage_matrix
             lines.append(coverage_matrix.format_coverage_summary(coverage))
         if res.next_safe_action:
-            lines.append(f"  next: {res.next_safe_action}")
+            lines.append(f"  next: {expand(res.next_safe_action)}")
     text = "\n".join(lines)
-    return text if standalone else expand(text)
+    return text if literal else expand(text)
 
 
-PLUGIN_ROOT = Path(__file__).resolve().parents[3]
+expand = console.expand
 
 
-def expand(text: str) -> str:
-    """Console-only expansion of the path tokens that results use instead of local paths: <python> is the running
-    interpreter and <plugin> the plugin root, so a printed hint can be pasted while result.json stays path-free."""
-    python = f'"{sys.executable}"' if sys.executable else "python"
-    return text.replace("<python>", python).replace("<plugin>", str(PLUGIN_ROOT))
+def _absolute_out(argv) -> list[str]:
+    """argv with the folder of --out as an absolute path without `..`, so that every stage works in the same folder: some
+    refuse a path that holds `..`. --o and --ou are its short forms; argparse refuses them where they fit another option."""
+    argv, follows = list(argv), False
+    for i, token in enumerate(argv):
+        if token == "--":
+            break
+        name, equals, value = token.partition("=")
+        out = name in ("--o", "--ou", "--out")
+        if out and value:
+            argv[i] = f"{name}={os.path.abspath(value)}"
+        elif follows and token and not token.startswith("-"):
+            argv[i] = os.path.abspath(token)
+        follows = out and not equals
+    return argv
 
 
 def _db_error_code(e: BaseException) -> str:
@@ -809,7 +823,7 @@ def _audit_cli_inputs(argv, cli):
     return argparse.Namespace(**values)
 
 
-def _audit_usage_failure(args, raw_argv=()):
+def _audit_usage_failure(args, raw_argv=(), message=""):
     from semantic_crosscheck import constraint_audit
     out = Path(args.out) if args.out else Path.cwd() / '.sxc'
     try:
@@ -818,7 +832,9 @@ def _audit_usage_failure(args, raw_argv=()):
         discard_own_verdict(out, 'counterexample', protected_paths=raw_argv, config_hint=args.config)
         out = None  # Unsafe aliases or output errors must not overwrite a source.
     res = Result('counterexample', inputs={'constraint_audit': {'mode': 'constraint_audit'}})
-    res.add('stage', 'error', '', reason='invalid_constraint_audit_arguments')
+    stop = _refused('counterexample', message, raw_argv)
+    res.add('stage', 'error', stop.ref, reason='invalid_constraint_audit_arguments', **stop.names)
+    res.next_safe_action = stop.next_step
     print(_summary(res, _write(res, out), args.quiet), file=sys.stderr)
     return EXIT_CONFIG
 
@@ -899,7 +915,7 @@ def _diagnostic_prepare(args, out):
     stage_dir = Path(out) / args.stage.replace("-", "_")
     for directory in (Path(out), stage_dir):
         if directory.exists() and not directory.is_dir():
-            raise StageError("diagnostic output unavailable", EXIT_CONFIG)
+            raise StageError("--out: a file stands where the output directory belongs", EXIT_CONFIG)
     outputs = [stage_dir / name for name in ("result.json", "result.json.part")]
     for value in (getattr(args, 'spec', None), args.config):
         if not value:
@@ -907,7 +923,7 @@ def _diagnostic_prepare(args, out):
         source = Path(value)
         for target in outputs:
             if source.resolve() == target.resolve() or (source.exists() and target.exists() and source.samefile(target)):
-                raise StageError("diagnostic output aliases an input", EXIT_CONFIG)
+                raise StageError("--out: the stage would write over one of its input files", EXIT_CONFIG)
     mod = importlib.import_module(f"semantic_crosscheck.{STAGES[args.stage]}")
     mod.prepare_run(args, out)
     if args.stage != "grain":
@@ -924,9 +940,9 @@ def _diagnostic_prepare(args, out):
     for source in sources:
         for target in outputs:
             if mod._alias(source, target):
-                raise StageError("diagnostic output aliases an input", EXIT_CONFIG)
+                raise StageError("--out: the stage would write over one of its input files", EXIT_CONFIG)
     if hashlib.sha256(cfg_path.read_bytes()).hexdigest() != before:
-        raise StageError("diagnostic input changed", EXIT_CONFIG)
+        raise StageError("--config: the configuration changed while the stage was starting", EXIT_CONFIG)
     return cfg, before
 
 
@@ -942,19 +958,21 @@ def _diagnostic_write(res, out, args=None):
             (Path(out) / res.stage / "result.json.part").unlink(missing_ok=True)
         return _write(res, out)
     except Exception:
-        res.add("diagnostic:output", "error", "", reason="output_unavailable")
+        res.add("diagnostic:output", "error", "", reason="output_unavailable", option="--out")
         return None
 
 
-def _diagnostic_usage_failure(args, raw_argv=()):
+def _diagnostic_usage_failure(args, raw_argv=(), message=""):
     stage_name = args.stage.replace("-", "_")
+    stop = _refused(args.stage, message, raw_argv)
     candidate = _diagnostic_output(args)
     if args.stage in {'boundary-schema', 'mapping-evidence', 'sssom'}:
         # Unsupported argv may conceal an input path. Remove only an unlinked,
         # non-aliased own v1 receipt; perform no new writes.
         discard_own_verdict(candidate, stage_name, protected_paths=raw_argv, config_hint=args.config)
         res = Result(stage_name)
-        res.add('stage', 'error', reason='invalid_diagnostic_arguments')
+        res.add('stage', 'error', stop.ref, reason='invalid_diagnostic_arguments', **stop.names)
+        res.next_safe_action = stop.next_step
         print(_summary(res, None, args.quiet), file=sys.stderr)
         return EXIT_CONFIG
     out = None
@@ -967,7 +985,8 @@ def _diagnostic_usage_failure(args, raw_argv=()):
         discard_own_verdict(candidate, stage_name, protected_paths=raw_argv, config_hint=args.config)
         out = None
     res = Result(args.stage.replace("-", "_"))
-    res.add("stage", "error", "", reason="invalid_diagnostic_arguments")
+    res.add("stage", "error", stop.ref, reason="invalid_diagnostic_arguments", **stop.names)
+    res.next_safe_action = stop.next_step
     try:
         path = _diagnostic_write(res, out)
     except (OSError, ValueError):
@@ -1024,7 +1043,9 @@ def _expect_write(res, out, cfg, configuration_sha):
 
 
 def main(argv=None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
+    if hasattr(sys.stdout, "reconfigure"):   # a pipe's encoding can lack a character of a path: print its code instead
+        sys.stdout.reconfigure(errors="backslashreplace")
+    argv = _absolute_out(sys.argv[1:] if argv is None else argv)
     first_stage = next((token for token in argv if token in STAGES), None)
     if first_stage in {'measure-oracle', 'plan-compare'}:
         from semantic_crosscheck import bounded_diagnostics
@@ -1045,9 +1066,9 @@ def main(argv=None) -> int:
     diagnostic_inputs = _diagnostic_cli_inputs(argv)
     try:
         args = (parser(audit_errors=True) if audit_inputs is not None or diagnostic_inputs is not None else cli).parse_args(argv)
-    except _AuditUsageError:
-        return (_diagnostic_usage_failure(diagnostic_inputs, argv) if diagnostic_inputs is not None
-                else _audit_usage_failure(audit_inputs, argv))
+    except _AuditUsageError as refusal:
+        return (_diagnostic_usage_failure(diagnostic_inputs, argv, str(refusal)) if diagnostic_inputs is not None
+                else _audit_usage_failure(audit_inputs, argv, str(refusal)))
     except SystemExit as exc:
         if exc.code:
             known = next((tok for tok in argv if tok in STAGES), None)
@@ -1074,6 +1095,9 @@ def main(argv=None) -> int:
                     discard_own_report(cand, protected_paths=argv, config_hint=cfg_hint)
                 else:
                     discard_own_verdict(cand, known.replace("-", "_"), protected_paths=argv, config_hint=cfg_hint)
+                typed = [name for name in stops.FROM_CONFIG if any(token.partition("=")[0] == name for token in argv)]
+                if typed and known in _STANDALONE_NO_CFG:   # argparse stopped at something else: say this in the same run
+                    print(f"  next: {stops.not_taken(known, typed, False).next_step}", file=sys.stderr)
         raise
     stage = args.stage
     if stage == 'boundary-schema':
@@ -1094,6 +1118,7 @@ def main(argv=None) -> int:
         args.max_examples = 64   # the exhaustive scenario has no sample size: its case count is fixed
     result_name = stage.replace("-", "_")
     cfg = None
+    hidden = None   # the exception behind a refusal whose own text says nothing
     diagnostic_cfg = diagnostic_cfg_sha = None
     expect_cfg = expect_cfg_sha = None
     expect_legacy_error = False
@@ -1129,25 +1154,25 @@ def main(argv=None) -> int:
                 pass
             try:
                 expect_cfg, expect_cfg_sha, out, cfg_file = _expect_prepare(args, out)
-            except StageError:
+            except StageError as cause:
                 discard_own_verdict(cand_out, result_name, protected_paths=argv, config_hint=cfg_file)
                 if legacy_candidate:
                     expect_legacy_error = True
                     out = None
                     raise
-                out = None
+                out, hidden = None, cause
                 raise StageError('expect: invalid_or_protected_inputs', EXIT_CONFIG) from None
-            except Exception:
+            except Exception as cause:
                 discard_own_verdict(cand_out, result_name, protected_paths=argv, config_hint=cfg_file)
-                out = None
+                out, hidden = None, cause
                 raise StageError('expect: invalid_or_protected_inputs', EXIT_CONFIG) from None
         if diagnostic_mode:
             out = _diagnostic_output(args)
             try:
                 diagnostic_cfg, diagnostic_cfg_sha = _diagnostic_prepare(args, out)
-            except Exception:
+            except Exception as cause:
                 discard_own_verdict(out, result_name, protected_paths=argv, config_hint=args.config)
-                out = None
+                out, hidden = None, cause
                 raise StageError("invalid diagnostic inputs", EXIT_CONFIG) from None
         if audit_mode:
             from semantic_crosscheck import constraint_audit
@@ -1166,6 +1191,9 @@ def main(argv=None) -> int:
             discard(out, result_name)
         if stage != 'expect':
             cfg_file = config_path(stage, args.config)
+        if cfg_file is None and getattr(args, "universe", None):
+            raise StageError("--universe selects a [universes.<id>] table of crosscheck.toml, and there is no "
+                             "configuration here: pass --config PATH or leave --universe out", EXIT_CONFIG)
         if out is None:
             out = (cfg_file.resolve().parent if cfg_file else Path.cwd()) / ".sxc"
         if stage == 'report':
@@ -1183,7 +1211,7 @@ def main(argv=None) -> int:
             except Exception:
                 discard_own_report(out, protected_paths=argv, config_hint=cfg_file)
                 out = None
-                raise StageError('report: invalid_or_protected_inputs', EXIT_CONFIG) from None
+                raise StageError(contract_evidence.PROTECTED, EXIT_CONFIG) from None
             # Legacy parse/validation errors still clear old PASS summaries.
             # Explicit selections were protected above before that can happen.
             report_cfg = config.loads(report_raw, cfg_file)
@@ -1194,7 +1222,7 @@ def main(argv=None) -> int:
             except Exception:
                 discard_own_report(out, protected_paths=argv, config_hint=cfg_file)
                 out = None
-                raise StageError('report: invalid_or_protected_inputs', EXIT_CONFIG) from None
+                raise StageError(contract_evidence.PROTECTED, EXIT_CONFIG) from None
         if stage == 'expect' and not _expect_verified(expect_cfg, expect_cfg_sha):
             raise StageError('expect: configuration_changed', EXIT_CONFIG)
         ensure_out(out)
@@ -1224,7 +1252,7 @@ def main(argv=None) -> int:
                 cfg = report_cfg
             elif diagnostic_mode and stage == "grain":
                 if before != diagnostic_cfg_sha:
-                    raise StageError("diagnostic input changed", EXIT_CONFIG)
+                    raise StageError("--config: the configuration changed while the stage was starting", EXIT_CONFIG)
                 cfg = diagnostic_cfg
             else:
                 cfg = config.load(cfg_file)
@@ -1260,7 +1288,7 @@ def main(argv=None) -> int:
         if stage == "grain":
             if (hashlib.sha256(Path(cfg.path).read_bytes()).hexdigest() != diagnostic_cfg_sha
                     or res.inputs.get("grain_config_sha256") != diagnostic_cfg_sha):
-                raise StageError("diagnostic input changed", EXIT_CONFIG)
+                raise StageError("--config: the configuration changed while the stage ran", EXIT_CONFIG)
         if stage not in {"cube-replay", "tlp", "shacl-corpus"} and not audit_mode and not diagnostic_mode:
             sources = res.inputs.get('spec_sources') if stage == 'expect' else None
             rules_sha = res.inputs.get('data_rules_sha256') if stage == 'data-rules' else None
@@ -1305,19 +1333,25 @@ def main(argv=None) -> int:
         elif out is None:
             discard_own_verdict(cand_out, result_name, protected_paths=argv, config_hint=args.config or DEFAULT_CONFIG)
         res = Result(result_name)
+        where = {"command": stops.command(cli, stage), "takes_config": stage not in _STANDALONE_NO_CFG,
+                 "cfg": cfg or diagnostic_cfg or expect_cfg or report_cfg}
+        stop = stops.stopped(stage, args, hidden or e, **where)
         if audit_mode:
             res.inputs = {"constraint_audit": {"mode": "constraint_audit"}}
-            res.add("stage", "error", "", reason="invalid_constraint_audit_inputs")
+            res.add("stage", "error", stop.ref, reason="invalid_constraint_audit_inputs", **stop.names)
         elif diagnostic_mode:
-            res.add("stage", "error", "", reason="diagnostic_environment_missing" if e.exit_code == 3 else "invalid_diagnostic_inputs")
+            reason = "diagnostic_environment_missing" if e.exit_code == 3 else "invalid_diagnostic_inputs"
+            res.add("stage", "error", stop.ref, reason=reason, **stop.names)
         elif stage == 'expect' and not expect_legacy_error and not _expect_legacy(expect_cfg, expect_cfg_sha):
             res._suppress_paths = True
-            res.add('stage', 'error', '', reason='expect_environment_unavailable' if e.exit_code == 3 else 'invalid_expect_inputs')
+            reason = 'expect_environment_unavailable' if e.exit_code == 3 else 'invalid_expect_inputs'
+            res.add('stage', 'error', stop.ref, reason=reason, **stop.names)
         else:
             res.add("stage", "error", "", message=str(e), **getattr(e, "detail", {}))
-        res._note_lines = getattr(e, "lines", ())      # a StageError may bring its own lines, detail and next step
-        res.next_safe_action = getattr(e, "next_action", "") or (
-            "fix the configuration or environment named in the message, then rerun this stage")
+            res._note_lines = getattr(e, "lines", ())      # a StageError may bring its own lines, detail and next step
+            stop = None   # the text above names the cause
+        res.next_safe_action = stop.next_step if stop else (getattr(e, "next_action", "")
+                                                            or stops.next_step(stage, args, str(e), **where))
         path = (_report_write(res, out, cfg or report_cfg) if stage == 'report' else
                 (_write(res, out) if expect_legacy_error and expect_cfg is None else _expect_write(res, out, expect_cfg, expect_cfg_sha)) if stage == 'expect' else
                 _diagnostic_write(res, out, args) if diagnostic_mode else _write(res, out))
@@ -1360,6 +1394,10 @@ def main(argv=None) -> int:
                 _diagnostic_write(res, out, args) if diagnostic_mode else _write(res, out))
         print(_summary(res, path, args.quiet), file=sys.stderr)
         return EXIT_FAIL
+    if stage not in ("build", "reason", "cube", "verify", "report"):   # these weigh their next step themselves
+        stop = stops.after_run(stage, args, res, stops.command(cli, stage), cfg)
+        if stop is not None:
+            res.next_safe_action = stop.next_step
     path = (_report_write(res, out, cfg) if stage == 'report' else
             _expect_write(res, out, expect_cfg, expect_cfg_sha) if stage == 'expect' else
             _diagnostic_write(res, out, args) if diagnostic_mode else res.write(out))

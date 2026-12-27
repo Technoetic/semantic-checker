@@ -31,7 +31,7 @@ from pathlib import Path
 
 from . import cube_gen, cube_run, db, naming, pair_binding
 from .cube_client import CubeError
-from .result import EXIT_CONFIG, Result, StageError, load_result, reset_append_log
+from .result import EXIT_CONFIG, Result, StageError, load_result
 
 LIST_CAP = 20
 _REF = re.compile(r"^(entities|measures|hierarchies)\.[a-z_][a-z0-9_]*$")
@@ -200,7 +200,7 @@ def run(cfg, args, out: Path) -> Result:
         res.add(f"cube:gold_members:{g.id}", status, f"gold[{i}] {g.id}", **detail)
 
     log_path = cube_dir / "server.log"
-    reset_append_log(log_path)
+    cube_run.start_log(log_path)
     meta, answered = None, False
     with cube_run.serve(cfg, cube_dir, log_path) as client:
         # only what serve() recorded about the child it started; nothing is filled in when it is missing

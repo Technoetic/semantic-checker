@@ -14,6 +14,12 @@ Four checks report closed finding enums with counts and at most 50 logical ids:
   targets and ranges, gold/config input hashes, completeness of stage rows.
 - `meta_audit:T4_numbers`: root required/status/next-safe-action, used marks, counts, staleness.
 
+Since v0.67.0 a stage result records the database, source data and generated objects it belongs to
+([design](design.md#what-a-result-belongs-to)). When `report` compared them with the database, the audit reads the
+database again, so the DSN variable must be set. Without it the audit checks the rest and says so in a NOT PROVEN line;
+when the report's own verdict rests on that comparison, all four checks are `not_run` (`database_not_contacted`).
+After a change of the database between the two runs the audit reports findings: run `report` again first.
+
 Findings: `drop_edge`, `add_edge`, `edge_flag`, `ext_drop`, `ext_add`, `ext_project`, `rename`,
 `flag_mismatch`, `kind_relabel`, `source_text`, `link_target`, `range`, `drop_stage`, `used_off`,
 `used_on`, `root`, `cone`, `dominator`, `count_mismatch`. Exit 1 when any finding exists.

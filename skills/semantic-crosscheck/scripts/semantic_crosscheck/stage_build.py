@@ -3,20 +3,22 @@
 Order of work:
   1. Everything derived from the configuration alone (every view's SQL, shapes.ttl, fk_review.sql) first, so a
      bad entry fails with exit 2 before the database is touched.
-  2. Every source table and column the shapes, hierarchies and entities name must exist (a typo is exit 2) and be
-     readable by the check role (exit 3), checked in the catalogs before anything is built. The relation of every entity
-     must hold a row as well (source:rows): an empty one is not_run (reason empty_source), because no shape, closure or
-     gold comparison over it compares anything; entities.<name>.allow_empty = true accepts it with a not_proven line.
-     The rest is built either way. A build with no shape, hierarchy or rule view does not ask, so it stays not_run.
+  2. Every source table and column the shapes, hierarchies, entities and measures name must exist (a typo is exit 2)
+     and be readable by the check role (exit 3), checked in the catalogs before anything is built.
   3. Every name this run is going to use in the output schema is looked up at once: a table or view without the mark
      that build leaves on its own objects (marks.py) stops the stage with exit 2, before anything is changed, and the
      message lists the statement that removes each of them. Every transaction below asks again under its lock.
-  4. The output schema must exist and accept new objects from the check role. It is created when missing and
+  4. Two questions to the source rows, in read-only transactions. The relation of every entity must hold a row
+     (source:rows): an empty one is not_run (reason empty_source), because no shape, closure or gold comparison over it
+     compares anything; entities.<name>.allow_empty = true accepts it with a not_proven line. One key of a node table
+     must belong to one row (node_key:<entity>, see node_keys.py). The rest is built either way. A build with no shape,
+     hierarchy or rule view asks neither, so it stays not_run.
+  5. The output schema must exist and accept new objects from the check role. It is created when missing and
      the role may create it; otherwise the stage stops with exit 3 and the statement an administrator should run.
-  5. All shape views in one write transaction, each counted (shape:<id>). A warning shape passes and reports its
+  6. All shape views in one write transaction, each counted (shape:<id>). A warning shape passes and reports its
      count. A database error in one view (a broken trusted predicate, a timeout) becomes an `error` check with
      its SQLSTATE while the other views still build (shapes.create_views).
-  6. Each hierarchy closure in its own write transaction (closure:<h>, closure_apply:<h>; see closure.py), so a
+  7. Each hierarchy closure in its own write transaction (closure:<h>, closure_apply:<h>; see closure.py), so a
      failing hierarchy leaves the others built. With --hierarchy h every other hierarchy gets closure:<other>
      not_run (reason excluded_by_option): its closure was not rebuilt with the current data, so reason and verify
      must not take a partial build for a full one, and the build itself is no pass.
@@ -41,7 +43,7 @@ violating keys stay in the views and example cycles in naming.cycles_table.
 
 from pathlib import Path
 
-from . import closure, config, db, evidence, ident, marks, naming, shapes
+from . import closure, config, db, evidence, ident, marks, naming, node_keys, shapes
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 
 BUILD_SQL_HEADER = """\
@@ -91,8 +93,9 @@ def source_columns(cfg, hierarchies) -> list[tuple[str, str, list[str]]]:
 
 def check_sources(conn, cfg, hierarchies) -> None:
     """A missing table or column is a configuration error (exit 2); a table the check role cannot read is an
-    environment error (exit 3). Columns used only inside a trusted sql_violation predicate are not checked."""
-    check_tables(conn, source_columns(cfg, hierarchies))
+    environment error (exit 3). Columns used only inside a trusted sql_violation predicate are not checked. The keys of
+    the node tables come first, so that a wrong key is named there and not at a shape that reads it."""
+    check_tables(conn, node_keys.key_columns(cfg) + source_columns(cfg, hierarchies) + node_keys.measure_columns(cfg))
 
 
 def check_tables(conn, needed, origin: str = "crosscheck.toml") -> None:
@@ -499,6 +502,7 @@ def _next_action(cfg, res: Result) -> str:
         else:
             clauses.append(f"hierarchy {name} is deeper than max_depth = {h.max_depth}: raise hierarchies.{name}.max_depth "
                            f"(at most 64) or fix the rows of {edges}")
+    clauses += node_keys.clauses(cfg, res)
     views = [c.detail["view"] for c in res.checks if c.status == "fail" and c.id.startswith("shape:")]
     if views:
         clauses.append(f"shapes failed: inspect the violating keys in {', '.join(views)}, then fix the data or the [[shapes]] entries")
@@ -649,9 +653,10 @@ def run(cfg, args, out: Path) -> Result:
     try:
         check_sources(conn, cfg, hierarchies)
         plan = prepare_rule_views(conn, cfg, rules) if rules is not None else None
-        if cfg.shapes or cfg.hierarchies or rules is not None:
-            source_rows(conn, cfg, res)      # not for a build with nothing to build: one pass would make it a pass
         marks.check(conn, cfg, planned_objects(cfg, hierarchies, rules, plan))    # exit 2 before anything is changed
+        if cfg.shapes or cfg.hierarchies or rules is not None:   # one pass would make a build with nothing to build a pass
+            source_rows(conn, cfg, res)
+            node_keys.add_checks(conn, cfg, res)
         executed += ensure_output_schema(conn, cfg)
         build_shapes(conn, cfg, res, executed)
         if rules is not None:

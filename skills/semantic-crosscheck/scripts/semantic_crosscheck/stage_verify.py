@@ -92,13 +92,14 @@ import contextlib
 import hashlib
 import json
 import re
+import sys
 import uuid
 from pathlib import Path
 from typing import Callable
 
 from . import (closure_oracle, compare, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, mutate, mutation_coverage, naming,
-               shape_q, sweep)
-from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage, reset_append_log
+               next_step, shape_q, sweep)
+from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage
 from .parameter_pairs import PairAudit
 
 PARTS = ("v1", "v2", "v3", "v4")
@@ -226,7 +227,8 @@ def run(cfg, args, out: Path) -> Result:
     require_stage(out, "cube")
     model = _model(out)
     v = _Verify(cfg, out, model, only, golds, lineage_snapshot=getattr(args, "_lineage_snapshot", None),
-                force_require=force_require, force_deployed=force_deployed)
+                force_require=force_require, force_deployed=force_deployed,
+                progress=None if getattr(args, "quiet", True) else _progress)
     conn = db.connect(cfg.source.dsn_env)
     try:
         v.run(conn)
@@ -244,8 +246,15 @@ def run(cfg, args, out: Path) -> Result:
                   gold_sha256=str(inputs.get("gold_sha256", "")))
         st = challenge_contract.verify_statement_check(cfg, spec, v.res.to_dict())
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
-    v.res.next_safe_action = _next_action(v.res)
+    v.res.next_safe_action = _next_action(v.res, cfg, v.tried)
     return v.res
+
+
+def _progress(number: int, count: int, cid: str) -> None:
+    """The line of a V4 mutant on stderr, before it is judged: V4 is the slowest part of verify."""
+    with contextlib.suppress(AttributeError, OSError, ValueError):   # no stderr, or nobody reads it: the run goes on
+        sys.stderr.write(f"V4 {number}/{count} {cid.removeprefix('v4:')}\n")
+        sys.stderr.flush()
 
 
 def _only(args) -> list[str]:
@@ -381,8 +390,9 @@ class _Sweep:
 
 class _Verify:
     def __init__(self, cfg, out: Path, model: dict, only: list[str], golds: list | None = None, *,
-                 lineage_snapshot=None, force_require: bool = False, force_deployed: bool = False):
+                 lineage_snapshot=None, force_require: bool = False, force_deployed: bool = False, progress=None):
         self.cfg, self.out, self.model, self.only = cfg, out, model, only
+        self.progress = {} if progress is None else {"progress": progress}
         self.golds = list(enumerate(cfg.gold)) if golds is None else golds
         self.res = Result("verify")
         self.known = cube_gen.members(model)
@@ -393,6 +403,8 @@ class _Verify:
         self.items: list[tuple[str, str, object]] = []   # V4 suite: (item id, check id, function(client) -> status)
         self.baseline: dict[str, str] = {}               # item id -> status against the unmutated model
         self.suite_tests: list[dict] = []                # V3 tests in the V4 suite
+        self.differing: dict[str, dict] = {}             # gold id -> its first differing bindings (next_step)
+        self.tried: dict[str, dict] = {}                 # gold id -> the change that removed a difference (next_step)
         self.empty_pairs: list[str] = []                 # passing V3 pair tests that compared no key (empty)
         # why suite items are missing (a survivor of an incomplete suite is not judged)
         self.excluded: set[str] = {"excluded_by_gold"} if len(self.golds) < len(cfg.gold) else set()
@@ -538,7 +550,7 @@ class _Verify:
         if self._needs_cube(plans, tests):
             log = self.out / "verify" / "server.log"
             log.parent.mkdir(parents=True, exist_ok=True)
-            reset_append_log(log)
+            cube_run.start_log(log)
             serving = cube_run.serve(self.cfg, self.out / "cube", log)
         else:
             serving = contextlib.nullcontext(None)
@@ -554,6 +566,8 @@ class _Verify:
                     self.v3(conn, client, t, gate)
                 self.empty_pair_line()
                 self.res.not_proven.extend(shape_q.not_applicable(self.cfg, self.model))
+            if self.differing:
+                self.tried = next_step.trials(conn, client, self.cfg, self.kinds, self.differing)
             if "v4" in self.only:
                 for iid, _cid, fn in self.items:
                     if iid not in self.baseline:
@@ -626,6 +640,7 @@ class _Verify:
         r = compare.run_binding(conn, client, self.cfg, g, first[1], cache=self.cache, types=plan["types"])
         self.baseline[cid] = compare.status(r)
         self.res.add(cid, compare.status(r), ref, stratum=first[0], **_detail(r))
+        next_step.remember(self.differing, g.id, first[1], r)
         if "error" not in r:
             self._count(g, "v1", 1, 0 if r.get("empty") else 1, r.get("value_rows", {}), r.get("filled_rows", {}))
 
@@ -650,6 +665,7 @@ class _Verify:
                 if j < self.mb:
                     self.baseline[f"{cid}[{j}]"] = compare.status(r)
                 agg.add(j, r)
+                next_step.remember(self.differing, g.id, params, r)
             self.res.add(cid, agg.status(), ref, **agg.detail())
             ran = agg.bindings - agg.errored
             self._count(g, "v2", ran, ran - agg.empty, agg.value_rows, agg.filled_rows)
@@ -729,7 +745,7 @@ class _Verify:
             mutation_coverage.Suite(evidence.order_suite(expanded, self.gold_kinds),
                                     max_items=self.cfg.verify.mutant_max_items,
                                     observation=self.cfg.verify.mutant_observation),
-            closure=self.closure, sampled_items=sampled, coverage=ledger)
+            closure=self.closure, sampled_items=sampled, coverage=ledger, **self.progress)
         self.ledger = ledger
         summaries = next((dict(detail["summary"]) for _cid, _st, _ref, detail in checks
                           if detail and "summary" in detail), None)
@@ -1163,7 +1179,7 @@ class _Verify:
 
 
 # ---- next action -------------------------------------------------------------------------------------
-def _error_action(c: Check) -> str:
+def _error_action(c: Check, cfg=None) -> str:
     d, ref = c.detail, c.config_ref or "named by the check"
     reason = d.get("reason")
     if reason == "suite_error":
@@ -1194,6 +1210,14 @@ def _error_action(c: Check) -> str:
     if d.get("sqlstate") == "57014":
         return f"{c.id} hit source.statement_timeout_ms: raise it in crosscheck.toml, then rerun verify"
     if d.get("http_status"):
+        gold = next((g for g in (cfg.gold if cfg is not None else ())
+                     if c.id == f"v1:{g.id}" or c.id.startswith(f"v2:{g.id}:")), None)
+        apart = next_step.unjoined(cfg, _members(gold)) if gold is not None else None
+        if apart is not None:
+            measure, setting, other = apart
+            return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has no {setting} that joins it "
+                    f"to {other}. Add {setting} to {measure} or take its member out of {ref}, then rerun build, cube and "
+                    "verify")
         return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
                 f"parameters of {ref}, then rerun verify")
     why = d.get("sqlstate") or d.get("error") or reason or "error"
@@ -1293,7 +1317,40 @@ def _element_action(res: Result, c: Check) -> str:
             "them in verify.accepted_gaps, then rerun verify")
 
 
-def _next_action(res: Result) -> str:
+def _model_action(c: Check) -> str:
+    """A V3 test between the Cube model and SQL of the same configuration failed: no gold SQL is involved."""
+    d, ref = c.detail, c.config_ref or "the configuration"
+    kind = c.id.split(":")[1]
+    if kind == "additive" and d.get("orphan_rows"):
+        return (f"{c.id}: the groups do not add up to the total of {ref}, because {d['orphan_rows']} of its source rows "
+                "hold a key that the joined entity lacks. Correct those rows or the table of the entity, rerun build and "
+                "cube, then rerun verify")
+    said = {"additive": f"the groups do not add up to the total of {ref}",
+            "pair": f"Cube gives other values for {ref} when they are asked together than when each is asked alone",
+            }.get(kind, f"Cube's total differs from the SQL that crosscheck.toml describes for {ref}")
+    return (f"{c.id}: {said}; no gold SQL is involved. Check that the key of every joined entity is unique and that the "
+            "source data did not change during the run, rerun build and cube, then rerun verify")
+
+
+def _fail_action(res: Result, c: Check, cfg, tried: dict | None) -> str:
+    """The step after a failed check that has no text of its own in _next_action."""
+    if c.id.startswith(("v1:", "v2:")):
+        named = next_step.after_differences(cfg, res, tried) if cfg is not None else ""
+        return named or (f"{c.id}: the gold SQL and Cube disagree. Compare {c.config_ref or 'the gold query'} and the "
+                         "entries its map names with the gold SQL, correct the wrong side, then rerun build, cube and verify")
+    if c.id.startswith("v3:"):
+        return _model_action(c)
+    if c.id == "gold_lineage:deployed_relations":
+        return (f"{c.id}: {c.detail.get('mismatched')} deployed relation(s) differ from the file named in "
+                "verify.gold_lineage.ddl. Update that file or the database, then rerun verify")
+    if c.id.startswith("challenge:"):
+        return (f"{c.id}: this run does not meet the pinned challenge file of [challenge]. Compare the gold queries, keys "
+                "and maps it declares with crosscheck.toml, then rerun verify")
+    return (f"{c.id} failed: compare the crosscheck.toml entry {c.config_ref or 'named by the check'} with the counts of "
+            "the check, rerun build and cube, then rerun verify")
+
+
+def _next_action(res: Result, cfg=None, tried: dict | None = None) -> str:
     st = res.status
     if st == "pass":
         return "run `sxc.py report` to summarise every stage"
@@ -1305,7 +1362,7 @@ def _next_action(res: Result) -> str:
                     "rerun verify without them before reporting a result")
         return "nothing was verified: add gold queries or measures to crosscheck.toml, run build and cube, then verify"
     if st == "error":
-        return _error_action(first)
+        return _error_action(first, cfg)
     if first.id.startswith("gold_evidence:"):
         return _element_action(res, first)
     if st == "fail" and first.id.startswith("v4:") and first.detail.get("reason") in ("generated_only", "unattributed"):
@@ -1325,6 +1382,5 @@ def _next_action(res: Result) -> str:
         return (f"{first.id}: raw-edge expectations disagree with the generated closure in {first.config_ref}; "
                 "inspect the source edges and generated closure, rerun build and cube, then rerun verify")
     if st == "fail":
-        return (f"{first.id} disagrees: fix the crosscheck.toml entry {first.config_ref or 'named by the check'} or its "
-                "gold SQL, rerun build and cube, then rerun verify")
+        return _fail_action(res, first, cfg, tried)
     return _not_run_action(first)

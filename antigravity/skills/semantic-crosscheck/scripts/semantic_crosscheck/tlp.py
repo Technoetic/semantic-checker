@@ -526,7 +526,7 @@ def run(cfg, args, out):
     from . import tlp_reduction
     reduction_bindings = tlp_reduction.bindings() if shrink else None
     if not isinstance(args.dsn_env, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', args.dsn_env):
-        raise StageError('tlp: invalid DSN environment variable name', EXIT_CONFIG)
+        raise StageError('tlp: --dsn-env takes the name of an environment variable', EXIT_CONFIG)
     spec = load_spec(args.spec)
     if oracle == 'norec' and spec['aggregate'] != {'function': 'count', 'column': '*'}:
         raise StageError('tlp: norec supports only count(*)', EXIT_CONFIG)
@@ -595,8 +595,9 @@ def run(cfg, args, out):
     try:
         try:
             conn = db.connect(args.dsn_env)
-        except StageError:
+        except StageError as cause:
             result.add(CHECK_IDS[oracle]['engine'], 'not_run', reason='postgresql_unavailable', oracle=oracle)
+            result._stopped_by = cause
             return result
         evaluator = lambda fixture: evaluate_evidence(conn, fixture, spec, timeout, oracle=oracle)
         replay_v2 = replay is not None and replay.get('schema_version') == 2

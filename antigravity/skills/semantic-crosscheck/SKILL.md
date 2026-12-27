@@ -28,8 +28,10 @@ A disagreement between two layers is a defect in one of them. Every failed check
 - The user wants the keys that break structural data rules over such a hierarchy, checked by two independent
   evaluations: the optional `data-rules` stage with a `[data_rules]` rule file (see Optional data rules below).
 
-Not for: designing an ontology from scratch, migrating data, PostgreSQL versions before 17, or
-databases where a read-only check role cannot be provided.
+Not for: checking a Cube model, OWL ontology or SHACL shapes file that already exists (every layer that is
+checked is generated from `crosscheck.toml`; say so instead of reporting such a file as verified), designing an
+ontology from scratch, migrating data, PostgreSQL versions before 17, or databases where a read-only check role
+cannot be provided.
 
 ## Stage order
 
@@ -93,7 +95,7 @@ For v0.51.0 and later, compare both ROBOT inputs from a single snapshot. Treat a
 
 Since v0.50.0, two more explicitly selected diagnostics are available:
 
-- `robot --config PATH --other-config FILE`: compare the ontologies two configuration files generate over the same database with `robot diff` (`robot:diff`), check the detected OWL 2 profile with `robot validate-profile` (`robot:profile`, `--profile` overrides the detected EL/QL/RL/DL), run SPARQL rules with `robot verify` (`robot:verify`, `--verify-queries FILE|DIR`), extract an SLME module with `robot extract` (`robot:extract`, `--extract-method BOT|TOP|STAR`), and run the OBO QC report with `robot report` (`robot:report`, `--report-fail-on ERROR|WARN|INFO|none`) ([command](../xc-robot/SKILL.md), [contract](../../docs/robot.md)). ROBOT is not bundled: set `SXC_ROBOT` or put `robot` on PATH. Without it every check is `not_run`. The stage is diagnostic and its checks are not part of the default report verdict.
+- `robot --config PATH --other-config FILE`: compare the ontologies two configuration files generate over the same database with `robot diff` (`robot:diff`), check the detected OWL 2 profile with `robot validate-profile` (`robot:profile`, `--profile` overrides the detected EL/QL/RL/DL), run SPARQL rules with `robot verify` (`robot:verify`, `--verify-queries FILE|DIR`), and since v0.54.0 extract an SLME module with `robot extract` (`robot:extract`, `--extract-method BOT|TOP|STAR`), and run the OBO QC report with `robot report` (`robot:report`, `--report-fail-on ERROR|WARN|INFO|none`) ([command](../xc-robot/SKILL.md), [contract](../../docs/robot.md)). ROBOT is not bundled: set `SXC_ROBOT` or put `robot` on PATH. Without it every check is `not_run`. The stage is diagnostic and its checks are not part of the default report verdict.
 - `rdfunit --config PATH [--minimum N]`: run schema-derived minimum-count tests, one per entity ("this class must have at least N rows", default N = 1), so an empty layer fails explicitly instead of passing vacuously ([command](../xc-rdfunit/SKILL.md), [contract](../../docs/rdfunit.md)). The stage is diagnostic and its `rdfunit:<entity>` checks are not part of the default report verdict.
 
 Since v0.48.0, `reason` also takes three opt-in oracle flags, each of which adds checks without changing any existing verdict: `--shacl-gold` validates each SHACL value group a second time with pySHACL under OWL-RL inference (`shacl:gold:<id>`, [SHACL engines](../../docs/shacl-engines.md)); `--elk` classifies an EL-profile ontology with ELK and cross-checks HermiT (`owl:elk`, [ELK routing](../../docs/elk.md)); `--oops` uploads the generated ontology to the OOPS! service and reports its pitfalls (`oops:<code>`, [OOPS! scan](../../docs/oops.md)). A missing engine or unreachable service leaves the new checks `not_run`.
@@ -197,7 +199,8 @@ after it.
   disclosures into statuses (`generated_only`, `unattributed`, `no_rows_compared`, `gold_evidence:<element>`), and
   a require-mode `fail` V4 check still carries `killed_by`: read `detection`.
 - `report` requires `build`, `cube` and `verify` (and `reason` with an ontology or shapes) to have run
-  after the stages they depend on, and passes only when all of them passed.
+  after the stages they depend on, and passes only when all of them passed. A `doctor` or `demo` result that
+  exists and did not pass also fails the report; one that was never run does not.
 - With `source.data_revision_sql_file`, start/end probes and report freshness checks bind evidence
   to a hashed source revision and engine fingerprint. The source owner must advance the revision
   atomically with every relevant data change and never reuse it. Without this contract, data freshness

@@ -72,7 +72,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   mutant; an item that still errors after one retry leaves the mutant unjudged (`error`,
   `reason=suite_error`). A witness query first counts the rows the mutation would change on the current
   data; a witness of 0 means the mutant is equivalent here and goes to not proven. V4 is the slowest
-  part.
+  part: before each mutant it prints a line such as `V4 12/47 measure_agg_to_max:on_hand` on stderr,
+  unless `--quiet`.
 - Since 0.23.0 the suite runs the items of authored gold queries first, then the items of gold queries whose SQL
   contains generated text, then V3, and each V4 check with `killed_by` also records `detection`, `facet` and
   `gold_comparing`. A passing `v4:<operator>:<target>` means a replayed suite item failed against the mutant, and
@@ -148,16 +149,21 @@ Since v0.67.0 verify also says when the source data changed while it ran: a NOT 
 `next:` line of a failed run starts with them. The gold SQL and Cube may then have read different rows, so repeat the
 stages on a quiet copy of the database before you change the configuration or the gold SQL.
 
-- `v1:<gold>` or `v2:<gold>:<stratum>` fails: the detail counts missing keys, extra keys, differing
-  columns and duplicate keys (counts only, no values). Common causes: a measure `filter` or
+- `v1:<gold>` or `v2:<gold>:<stratum>` fails: the line names the columns that differ with their counts
+  (`mismatched_columns: on_hand=12`) and counts missing, extra and duplicate keys, never a value. The `next:` line
+  names the entry of `crosscheck.toml` behind the differing columns or rows, and the settings of it to compare with the
+  gold SQL first. It names the gold query itself when other comparisons of the run confirm the entries that query uses,
+  or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`).
+  Either side can be the wrong one. Common causes: a measure `filter` or
   `filter_normalized` that differs from the gold SQL, a wrong `closure_join` end, a `map` entry
   pointing at the wrong member, NULL versus 0 without `zero_if_null`, or a text value whose spelling
   differs (`'1.10'` and `'1.1'` are different text).
 - `v3:total:<member>` fails: Cube's total differs from SQL computed from the configuration (filters,
   normalisation, rows whose grain column is NULL).
 - `v3:additive:<member>:<member>` fails: the groups, NULL group included, do not add up to the total
-  (`equal` false: a relationship declared many-to-one that is one-to-many in the data, such as a repeated
-  node key, or measure keys missing from the node table), or Cube's NULL group differs from the rows
+  (`equal` false: a relationship declared many-to-one that is one-to-many in the data, such as a node key repeated
+  since the last build, whose `node_key:<entity>` check counts such keys, or measure keys missing from the node table),
+  or Cube's NULL group differs from the rows
   without a classified dimension row (`null_group_equal` false; `orphan_rows` counts the rows with no
   dimension row at all).
 - `v3:pair:<member>+<member>` fails: measures queried together differ from the same measures queried
@@ -232,59 +238,11 @@ unexecuted reasons for each selected mutant instance. See [coverage](../docs/mut
 
 Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded).
 
-## A receipt for an announced run (`guardrail`)
+## Related stages
 
-Since v0.61.0, `guardrail` records that the checks ran as announced. Write the commitment before the run and the receipt
-after it:
-
-```text
-python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" guardrail commit --config crosscheck.toml --receipt commit.json
-python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" guardrail receipt --config crosscheck.toml --commit commit.json
-python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" report --config crosscheck.toml --guardrail-check .sxc/guardrail/receipt.json
-```
-
-- Run build, reason, cube and verify between the first and the second line, with the same `--config` and `--out`.
-- `--receipt` names the commitment file in `commit` and the receipt file in `receipt` (default:
-  `guardrail/receipt.json` in the output directory). A file of another kind is never overwritten.
-- For a narrowed verify run, commit the same `--only` and `--gold`. `--operators` can only name the operators that
-  `verify.mutation_operators` selects. `--challenge FILE` adds the SHA-256 of a challenge file to the commitment.
-- Since v0.67.0 a receipt passes only for the committed run. It fails (exit 1) and names what differs when the
-  configuration, the gold SQL or the plugin changed after the commitment (`commitment_mismatch`), when no check passed
-  or failed (`no_check_executed`) or a required stage has none (`stage_not_executed`), when a stage ran with other
-  inputs (`stage_inputs_differ`), and when verify or reason ran another scope (`scope_differs`).
-- A passing receipt says that the checks were executed. It does not say that they passed, that they are effective, or
-  when the commitment was written: keep the commitment in version control before the run.
-
-## A numeric error report (`error-report`)
-
-Since v0.61.0, `error-report` compares pairs of numbers from a file, offline and without a configuration: the worst
-difference between `expected` and `actual` against the differences that repeating the same calculation shows anyway.
-
-```text
-python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" error-report --spec "${CLAUDE_PLUGIN_ROOT}/examples/error-report/errors.json"
-```
-
-The [example file](../examples/error-report/errors.json):
-
-```json
-{
-  "version": 1,
-  "pairs": [
-    {"key": "on_hand/PLANT-1", "expected": 120.0, "actual": 120.0},
-    {"key": "on_hand/PLANT-2", "expected": 75.5, "actual": 75.5002},
-    {"key": "open_orders/PLANT-1", "expected": 42.0, "actual": 41.9999}
-  ],
-  "self_drift": [0.0, 0.0001, 0.0003]
-}
-```
-
-- Every pair needs `key`, a text that no other pair has (here the measure and its group), and the finite numbers
-  `expected` and `actual`.
-- `self_drift` is optional: the differences between repeated runs of the same calculation, each 0 or more. Without it
-  the verdict is `undetermined_no_baseline` and the stage does not pass.
-- `within_self_drift` passes. `exceeds_self_drift` fails: the 99.5th percentile of the differences is larger than the
-  one of `self_drift`. Since v0.67.0 the numbers are compared exactly as the file writes them, not rounded.
-- An input that breaks a rule ends in `error` with `invalid_input`. Since v0.67.0 the line names the place, such as
-  `[pairs[1].key]` for the second pair, and the rule; no value of the file is printed.
+- `guardrail` writes a commitment before a run and a receipt after it, which passes only when the checks ran as announced:
+  see [docs/guardrail.md](../docs/guardrail.md).
+- `error-report` compares pairs of numbers from a file, offline and without a configuration: see
+  [docs/error-report.md](../docs/error-report.md).
 
 Since v0.61.0, the optional offline diagnostics `sxc.py decisions`, `sxc.py claims`, `sxc.py universes`, `sxc.py census`, `sxc.py impact` and `sxc.py constant-sensitivity` are also available (see docs/reference/cli.md).

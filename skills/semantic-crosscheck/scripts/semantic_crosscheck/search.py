@@ -144,7 +144,8 @@ def run(args, out):
                        reason=generation.reason if generation else 'no_disagreement_in_bounded_search',
                        solver_checks=generation.solver_checks if generation else 0)
             result.not_proven.append('No disagreement found proves neither equivalence nor correctness on other inputs.')
-            result.next_safe_action = 'Review the supported domain, exact SQL and resource bounds.'
+            result.next_safe_action = (witness.INSTALL if generation and generation.reason == 'solver_unavailable' else
+                                       'Review the supported domain, exact SQL and resource bounds.')
             return result
         index, tables = found
         original = replay['original_tables'] if replay else tables

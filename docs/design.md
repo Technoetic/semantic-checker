@@ -19,7 +19,7 @@ follow; the configuration keys are in `skills/semantic-crosscheck/references/con
 ## 1. Stages and command line
 
 ```
-python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out DIR] [--quiet] [stage options]
+python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--universe ID] [--out DIR] [--quiet] [stage options]
 python skills/semantic-crosscheck/scripts/sxc.py --version
 ```
 
@@ -48,12 +48,19 @@ Common options:
   exist, `doctor` and `cube-install` included: `--config <name>: no such file (check the path; nothing was run)`,
   exit 2. Without it, operational stages use `./crosscheck.toml`; `doctor` and `cube-install` may run without
   one, and other operational stages stop with exit 2 (`no crosscheck.toml in the current directory: pass
-  --config PATH`). Standalone `counterexample`, `cube-replay`, `tlp` and `shacl-corpus` reject explicit
-  `--config` and never load a configuration from the working directory. `expect` needs
+  --config PATH`). The sixteen stages that work on their own inputs (`boundary-schema`, `counterexample`,
+  `cube-replay`, `error-report`, `knowledge-evolution`, `mapping-evidence`, `morph-kgc`, `oracle-ledger`,
+  `pgvector-defaults`, `plan-compare`, `shacl-corpus`, `shacl-repair`, `shacl12-profile`, `sql-structure`, `sssom`,
+  `tlp`) reject `--config` with exit 2 and never load a configuration from the working directory. `expect` needs
   the operational configuration like `build`, but connects only to its fixture database.
+- `--universe ID` runs a stage for one `[universes.<id>]` table of the configuration. Without a configuration, and in
+  every stage that does not apply it (the sixteen above, `okf`, `measure-oracle`, `semantic-preflight`), it is a usage
+  error (exit 2); it was ignored there before.
 - `--out DIR` is the output directory. Default: `.sxc` next to the configuration, or `./.sxc` in the current
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone
-  synthetic stage).
+  synthetic stage). `sxc.py` makes a relative path absolute before a stage uses it, so `--out ../x` is the same folder in
+  every stage. The stages that write the log of Cube there (`cube`, `verify`, `expect`) refuse a path that leads through a
+  symbolic link or a junction with exit 2, and the message names `--out`.
 - `--quiet` prints only the summary line.
 
 A run goes through these steps:
@@ -77,11 +84,19 @@ When the stage cannot produce its own checks, the result holds a single `stage` 
 objects it did not make), `reason=interrupted` for Ctrl-C (exit 1), or `exception` (the type)
 and `sqlstate` for an unexpected exception (exit 1). An unexpected exception prints only its type and location on
 stderr; `SXC_DEBUG=1` prints the full traceback for local debugging (its messages can quote row values).
+The optional diagnostics hold a fixed `reason` instead of the message, because an error text can quote what was typed or
+what a file holds. Beside it stand the names of the place, never a value: `option`, `table` or `variable`, or the entry of
+`crosscheck.toml` as `config_ref`. The `next:` line says what to do there; it repeats an error text only when that text
+stands word for word in the engine's code (`stops.py`).
 
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
-result.json>`, then, unless `--quiet`, every check that did not pass with its `config_ref` and a short detail,
-every `NOT PROVEN` line, the `NOTE` lines of `build` (what it replaced or deleted, and how many source tables its
-views hold in place) and a `next:` line. `cube-install` also prints progress lines on stderr.
+result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did
+not pass with its `config_ref` and a short detail, a `WARN` line for every passed check of a rule with
+`severity = "warning"` that rows violate (`violations` above 0), every `NOT PROVEN` line, the `NOTE` lines of
+`build` (what it replaced or deleted, and how many source tables its views hold in place) and a `next:` line.
+`cube-install` prints its progress on stderr, and so does `verify`, with one line before each mutant of V4
+(`V4 12/47 measure_agg_to_max:on_hand`); `--quiet` turns both off. A character that the encoding of a pipe lacks is
+printed as its code (`\u0141`), so the letters of a path never stop a stage.
 
 Exit codes:
 
@@ -105,8 +120,10 @@ exit 3, so one run lists everything to fix.
 - `detail` holds counts, ids of configuration entries and small enums only. **Never row values** (no keys,
   names, quantities from the database), never DSNs or secrets, never local paths. Messages of database errors
   are not stored (they can quote values); the SQLSTATE is. Install hints are stored with the placeholders
-  `<python>` and `<plugin>`, which `sxc.py` expands only when it prints, so a printed hint works from any
-  directory while result files stay path-free (a `--home` directory the user typed is repeated as typed).
+  `<python>` and `<plugin>`, which `sxc.py` expands only when it prints, so result files stay path-free (a `--home`
+  directory the user typed is repeated as typed) and a printed command runs from any directory. It runs as it stands in
+  cmd, PowerShell and Git Bash; only an interpreter whose path needs quotes is started through `cmd /c call`, which works
+  in cmd and PowerShell.
 - `res.not_proven` lists what the run could not prove (an empty stratum, an equivalent mutant, a shape compared
   only in SQL, a vacuous defined class, a SHACL or closure comparison of two empty sets, a pair test that compared
   no key, a sampled or chunked pair test, a join path additivity does not apply to, a component that is not
@@ -439,7 +456,8 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | demo | `demo:copy_on_error` | `COPY ... ON_ERROR ignore` skipped exactly the malformed rows (0 clean, 2 dirty) | `fail` |
 | demo | `demo:load` | never passes | `error`: the load was rolled back (SQLSTATE) |
 | build | `source:rows` | since v0.67.0: the relation of every entity holds at least one row, as the check role sees it (`EXISTS`, never a count; detail `entities`); a relation without a row whose entity has `allow_empty = true` passes, is named under `accepted_empty` and listed in `not_proven`. Runs before the output schema is touched and only when there is a shape, a hierarchy or a rule view to build | `not_run` (`empty_source`; the detail `empty` names the entities, the rest is still built); `error` (SQLSTATE) |
-| build | `shape:<id>` | no violations (a `warning` shape passes and reports its count) | `fail`; `error` (SQLSTATE; the view is dropped, the other views still build) |
+| build | `node_key:<entity>` | since v0.67.0, for every entity that is the `node` of a hierarchy or of a measure: no row whose key has a NULL (detail `null_keys`) and no key that more than one row has (`duplicate_keys`). Cube joins closures and measures to the node table by this key as one row per key. One read-only scan per entity before the output schema is touched, and only when there is a shape, a hierarchy or a rule view to build | `fail` (`reason` `null_keys` or `duplicate_keys`; the rest is still built); `error` (SQLSTATE) |
+| build | `shape:<id>` | no violations (a `warning` shape passes; its count is in the detail and in a `WARN` line) | `fail`; `error` (SQLSTATE; the view is dropped, the other views still build) |
 | build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth` | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
 | build | `build:clean` | never passes; the only check of `build --clean[=views]` (detail `scope`, `views`, `tables`, `unmarked_left`, `objects`) | `not_run` (`cleaned`: the marked objects are gone); `error` (`dependent_objects`, `not_owner`, `database_error` with the SQLSTATE: everything was rolled back) |
@@ -715,6 +733,31 @@ in `build` is `not_run`. Detail keys: `gold_rows`, `cube_rows`, `matched_rows`, 
 `extra_in_cube`, `duplicate_keys_gold`, `duplicate_keys_cube`, `mismatched_columns`, `empty`,
 `declared_null_as_zero` (V2 adds `bindings`, `failed_bindings`, `error_bindings`, `empty_bindings`,
 `rows_compared` and the positions of failed bindings).
+
+**After a difference.** The console line and `report.md` name the columns that differ with their counts, the highest
+count first and at most five (`mismatched_columns: on_hand=12, consigned=3`). `next_safe_action` names the entry of
+`crosscheck.toml` behind them, not the gold query that noticed (`next_step.py`): `map` leads from a column to its Cube
+member, and the member's cube to `measures.<m>`, `hierarchies.<h>` or `entities.<e>`. Rows on one side only lead to the
+entries that decide which rows the query returns. What the run already knows narrows the candidates:
+
+- An authored gold query of the same run confirms an entry when it returned the right rows and compared values of the
+  member without a difference, so many that a difference of this size would have shown (the chance that all of them miss
+  it is below 5%). A measure is confirmed in parts: `date_column` only by a query that filters by date, `closure_join`
+  only by a query through the closure, the other settings also by another measure with the same definition. The nodes at
+  one end of a closure confirm nothing about the node table seen from the other end, which holds other nodes; both ends
+  together confirm the table when most of its rows differ.
+- The entry that explains the most differences of the run comes first, and every entry is named once. When the same
+  member differs in two gold queries, its entry is named although a third query confirms it: one wrong entry is likelier
+  than two wrong gold queries.
+- The first differing comparison of up to five gold queries is repeated with one thing changed in memory: columns moved
+  into or out of `zero_if_null`, the members of two differing columns exchanged in `map`, one column reading another
+  member (the value of another measure, another depth or count of the closure), ancestor and descendant exchanged. When
+  that removes the difference, the step says so ("tried on one comparison"). No status depends on it. Every other member
+  costs one more Cube query, so at most six are tried per gold query, and a column has to hold at least three values
+  before its agreement counts.
+
+When the comparisons of the run confirm every entry a query uses, the step names the gold query itself. A comparison
+cannot tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.
 
 Since 0.23.0 `compare_rows` also counts `value_rows`: per mapped gold column, the matched rows whose gold value has a
 value (not NULL, a number other than 0, a non-empty string; every boolean counts, `False` included). It is a count
@@ -1325,12 +1368,18 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   unreadable `result.json` becomes a synthetic `result_file` error for that stage.
   `report.md` renders the same: a status table, missing or stale stages, the checks that did not pass, every
   not-proven line, every stage's next action and the trusted code (`sql_violation` shapes and gold SQL files).
+- **Warnings** (since 0.67.0): when rows violate a rule with `severity = "warning"` in a stage that is not stale,
+  `report.json` has `warnings` (`stage`, `id`, `config_ref`, `violations`; each rule once, from the first stage that
+  recorded it), `report.md` a `## Warnings` section and the console a `WARN` line per rule. No status changes.
 - **Evidence** (since 0.23.0, only when a verify result is among the results): `report.json` gains `evidence` (its
   last key), `report.md` a `## Evidence` section before `## Not proven`, and the console `  EVIDENCE  ` lines after
-  the NOT PROVEN lines. They change no verdict; see "Evidence kinds" below. A report without a verify result is
-  unchanged apart from the engine fingerprint (the compatibility goldens hold this).
+  the NOT PROVEN lines. Since 0.67.0 they also count the gold queries with authored expected rows (a mistake that the
+  gold SQL shares with `crosscheck.toml` passes every stage but `expect`) and name the shapes and `no_children` values,
+  up to five, because every check of such a rule reads the same entry. They change no verdict; see "Evidence kinds"
+  below. A report without a verify result has none of them (the compatibility goldens hold this).
 - Inputs: `sxc.py` records `result.inputs_fingerprint(cfg)` (SHA-256 of `crosscheck.toml` and of the gold SQL
-  files) in every result, taken before the stage runs. `report` marks build, reason and cube stale when the
+  files) in every result, taken before the stage runs. Every byte counts, comments and line ends included; the results
+  are current again when a file gets its old bytes back. `report` marks build, reason and cube stale when the
   configuration changed since they ran, and verify when the configuration or a gold file changed
   (`reason=stale`, `why=inputs_changed`); a result without a fingerprint cannot be shown to be current.
 
@@ -1428,7 +1477,7 @@ more id segments.
 |---|---|---|---|---|
 | 1 | any | `stage`, `data_revision:stable`, `data_revision:current`, `runtime_evidence:stable`, `runtime_evidence:current` | structural | the stage run and its data and runtime revisions: one side |
 | 2 | doctor, demo, cube, semantic-preflight, report | every id | structural | the environment, the demo load, the served model, an offline preflight, report bookkeeping: one side |
-| 3 | build | `source:rows`, `shape:<id>`, `closure:<h>`, `rule_view:<id>`, `rule_subjects:view`, `build:clean` | structural | a rule on the source data, or the build's own outcome: one side |
+| 3 | build | `source:rows`, `node_key:<entity>`, `shape:<id>`, `closure:<h>`, `rule_view:<id>`, `rule_subjects:view`, `build:clean` | structural | a rule on the source data, or the build's own outcome: one side |
 | 4 | build | `closure_apply:<h>` | generated | the closure table against a recomputation by the same builder in the same transaction |
 | 5 | reason | `shacl:meta:generated`, `owl:consistency`, `owl:explanation`, `scope:shacl`, `scope:owl`, `v5:witness:<name>`, `oops:<code>`, `oops:scan` | structural | the generated shapes' syntax, the ontology's consistency, parts left out, synthetic graphs the engine wrote, and an external pitfall scan's judgement on the generated ontology: one side, not this data |
 | 6 | reason | `shacl:pair:<id>`, `shacl:<id>`, `shacl:gold:<id>`, `shacl:astrea:<id>`, `shacl:jena:<group>`, `owl:elk`, `owl:owlrl`, `v5:defined:<name>`, `v5:closure:<h>` | generated | both sides come from one shape entry or one ontology definition; the OWL closure is built by the ontology generator and compared with the generated closure table (a second engine is not an independent side) |
@@ -2019,7 +2068,7 @@ locks and reports byte-identically to v0.60.0 (compat goldens unchanged).
   (`measures.<m>.agg|closure_join`, `hierarchies.<h>.on_cycle|max_depth`, `shapes.<id>.severity`,
   `verify.seed|sweep_k|mutant_bindings|mutant_max_items|shacl_pairs|existence_witness`). Diagnostics: `decisions`,
   `claims`, `universes` (see section 6). `contracts.build_lock` adds `astra.decisions`, `astra.claims`,
-  `astra.universes` tokens only when those tables are present. Stages accept `--universe ID` to run with the
+  `astra.universes` tokens only when those tables are present. Stages that load a configuration accept `--universe ID` to run with the
   universe's effective configuration and record `inputs.universe = {id, derived_from, selection_sha256, delta_sha256}`.
 - **FlashProve (2026-12-17)**: `error-report --spec FILE` reports L-inf worst-case error beside a self-drift
   baseline (`error_report:*`); threshold/tolerance passes carry `tolerance_basis`/`tolerance_kind`/

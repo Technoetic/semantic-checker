@@ -39,8 +39,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   cannot be combined with `--hierarchy`.
 - Everything derived from the configuration alone is generated first, so a bad entry fails with exit
   code 2 before the database is touched. Then every table and column the shapes, hierarchies and entities name
-  must exist (exit 2) and be readable by the check role (exit 3), and every entity's table must hold a row
-  (`source:rows`).
+  must exist (exit 2) and be readable by the check role (exit 3). Since v0.67.0 this includes every column that a
+  `[measures.<name>]` entry names (`column`, `by`, `date_column`, `filter`, `filter_normalized`); the message names
+  the setting, for example `[measures.on_hand.by]`. Every entity's table must hold a row (`source:rows`).
 - The stage connects with the check role and writes only to `source.output_schema` and to temporary
   tables: one `v_shape_<id>` view per shape, one `<h>_closure` table per hierarchy (applied with
   `MERGE`) and `<h>_cycles` with example cycle paths when cycles exist. It reads the source tables inside
@@ -83,11 +84,14 @@ Exit code 0 with:
 
 - `source:rows`: the table or view of every entity holds at least one row (the detail counts the entities). An empty
   one whose entry has `allow_empty = true` passes with a NOT PROVEN line.
-- `shape:<id>`: no violations. A shape with `severity = "warning"` passes and reports its count.
+- `shape:<id>`: no violations. A shape with `severity = "warning"` passes even when rows violate it; then a `WARN`
+  line gives the count and the view, and `report` repeats it. Tell the user about every `WARN` line.
 - `closure:<h>`: the hierarchy is acyclic (or `on_cycle = "report"`) and fits within `max_depth`. The
   detail has edge, pair, path and depth counts.
 - `closure_apply:<h>`: after the `MERGE`, the table equals the recomputation in both directions
   (inserted, updated and deleted counts are reported).
+- `node_key:<entity>` (since v0.67.0): in the table of every entity that is the `node` of a hierarchy or of a measure,
+  one key belongs to one row (`duplicate_keys` is 0) and no key is NULL (`null_keys` is 0).
 - `rule_view:<id>` (with `[data_rules]` and `views = true`): `v_rule_<id>` was created or replaced from the
   current rule file (detail `kind`, `view`). `rule_subjects:view`: `v_rules_subjects` was created over the
   views of every rule that names a subject. A pass says the view exists, not that its rows are right:
@@ -123,6 +127,12 @@ views: they are rewritten on every run.
   `23505`, `40001`, `40P01`, `42P06` or `42P07`: another run wrote the same output schema, rerun build).
 - `closure_apply:<h>` fails: the table differs from the recomputation, typically because something
   else writes to it. Rerun `build`; never edit the closure table by hand.
+- `node_key:<entity>` fails: `duplicate_keys` counts the keys that more than one row of the node table has,
+  `null_keys` the rows without a key. The Cube model joins closures and measures to this table by the key and expects
+  one row, so a repeated key would count everything joined to it twice. The key in `[entities.<entity>]` names the
+  wrong column, or the table keeps several rows per item (revisions, plants): name the column that identifies one row,
+  or set `table` to a database view with one row per key. Ask the user which row counts. `error`: PostgreSQL could not
+  compare the key (the detail has the SQLSTATE).
 - A NOT PROVEN line `hierarchies.<h>: N line(s) of ... have no quantity`: the closure sums the quantities it
   knows and leaves these lines out. A path over a parent/child pair without any quantity adds nothing to `qty`
   (`path_count` counts it), and `qty` is NULL only where no path has all its quantities, so a number can be the
@@ -139,9 +149,10 @@ views: they are rewritten on every run.
 - `build:clean` is `error` (`--clean` only): an object could not be dropped, so nothing was. `dependent_objects`:
   a view or table of yours reads it; run the printed statement in psql, which names the dependent object.
   `not_owner`: another role made it.
-- Exit code 2: unknown entity, column or identifier in the configuration, a table or column that does
-  not exist in the database, or a table or view in the output schema that has a name build uses but not its
-  mark (`unmarked_objects`); with `[data_rules]` and `views = true` also an invalid rule file or a rule
+- Exit code 2: unknown entity, column or identifier in the configuration, a table or column named by a shape, a
+  hierarchy, an entity or a measure that does not exist in the database, or a table or view in the output schema
+  that has a name build uses but not its mark (`unmarked_objects`); with `[data_rules]` and `views = true` also an
+  invalid rule file or a rule
   whose constants do not suit its column types. Exit code 3: no connection, PostgreSQL older than 17, a
   source table the check role cannot read, or an output schema it cannot create or use.
 

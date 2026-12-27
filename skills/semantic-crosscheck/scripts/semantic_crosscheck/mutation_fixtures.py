@@ -184,7 +184,7 @@ def run(cfg, args, out):
     budget = ce._int(args.max_shrink_steps, 0, 10000, 'max_shrink_steps')
     timeout = ce._int(getattr(args, 'statement_timeout_ms', 10000), 1000, 120000, 'statement_timeout_ms')
     if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', args.dsn_env):
-        raise StageError('counterexample: invalid DSN environment variable name', EXIT_CONFIG)
+        raise StageError('counterexample: --dsn-env takes the name of an environment variable', EXIT_CONFIG)
     profile_path = getattr(args, 'constraints', None)
     profile = constraints.load(profile_path, ce.SCHEMA) if profile_path is not None else None
     paths = {'reference': args.reference_sql, 'candidate': args.candidate_sql}

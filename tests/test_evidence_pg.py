@@ -57,7 +57,7 @@ AGG_TO_MAX = ["v4:measure_agg_to_max:firm_open", "v4:measure_agg_to_max:on_hand"
 CLEAN_KINDS = {"authored": {"pass": 17, "fail": 0, "error": 0, "not_run": 0, "zero_row": 2},
                "recomputed": {"pass": 1, "fail": 0, "error": 0, "not_run": 0},
                "generated": {"pass": 26, "fail": 0, "error": 0, "not_run": 0},
-               "structural": {"pass": 42, "fail": 0, "error": 0, "not_run": 0},
+               "structural": {"pass": 43, "fail": 0, "error": 0, "not_run": 0},
                "mutation": {"pass": 12, "fail": 0, "error": 0, "not_run": 0}}
 CLEAN_MUTATION = {"operators_selected": 9, "operators_not_selected": [], "killed_authored": 9,
                   "killed_generated_only": 3, "unattributed": 0, "accepted": 0, "survived": 0, "not_judged": 0,

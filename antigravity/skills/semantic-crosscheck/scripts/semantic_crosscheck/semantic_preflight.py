@@ -12,7 +12,7 @@ from pathlib import Path
 import stat
 import sys
 
-from . import business_contracts, config
+from . import business_contracts, config, stops
 from .result import EXIT_CONFIG, Result, StageError
 
 FILE_LIMIT = 256 * 1024
@@ -26,8 +26,8 @@ class _Invalid(Exception):
 
 
 class _Parser(argparse.ArgumentParser):
-    def error(self, _message):
-        raise _Invalid()
+    def error(self, message):
+        raise _Invalid(message)   # it quotes what was typed: only stops.refused reads it
 
 
 def _identity(meta):
@@ -166,9 +166,7 @@ def _decode(raw):
     return doc
 
 
-def _arguments(argv):
-    if not argv or argv[0] != 'semantic-preflight':
-        raise _Invalid()
+def _options():
     parser = _Parser(prog='sxc.py semantic-preflight', allow_abbrev=False,
                      description='Check explicitly authored business definitions and a structured plan offline.')
     for name in ('config', 'contract', 'plan'):
@@ -176,7 +174,13 @@ def _arguments(argv):
     parser.add_argument('--out', action='append', metavar='DIR')
     parser.add_argument('--quiet', action='count', default=0)
     parser.add_argument('--reject-semi-additive', action='count', default=0)
-    args = parser.parse_args(argv[1:])
+    return parser
+
+
+def _arguments(argv):
+    if not argv or argv[0] != 'semantic-preflight':
+        raise _Invalid()
+    args = _options().parse_args(argv[1:])
     for name in ('config', 'contract', 'plan', 'out'):
         values = getattr(args, name)
         if values is not None:
@@ -246,9 +250,10 @@ def cli(argv, _parser, summary):
         if exc.code:
             discard_own_verdict(_candidate_out(argv), STAGE, protected_paths=argv, config_hint=cfg_hint)
         return exc.code
-    except Exception:
+    except Exception as refusal:
         discard_own_verdict(_candidate_out(argv), STAGE, protected_paths=argv, config_hint=cfg_hint)
-        sys.stderr.write('[sxc semantic_preflight] ERROR invalid_arguments\n')
+        stop = stops.refused('semantic-preflight', str(refusal), _options(), argv)
+        sys.stderr.write(stops.console(STAGE, 'invalid_arguments', stop, quiet='--quiet' in argv))
         return EXIT_CONFIG
     try:
         inputs = [_Captured.read(getattr(args, name)) for name in ('config', 'contract', 'plan')]
@@ -274,11 +279,12 @@ def cli(argv, _parser, summary):
         res.runtime_evidence = {'schema_version': 1, 'binding': 'not_applicable'}
         res._suppress_paths = True
         _publish(res, inputs, out)
-    except Exception:
+    except Exception as cause:
         if not cleared_prior:
             cand = Path(args.out) if getattr(args, 'out', None) else _candidate_out(argv)
             discard_own_verdict(cand, STAGE, protected_paths=argv, config_hint=getattr(args, 'config', None) or cfg_hint)
-        sys.stderr.write('[sxc semantic_preflight] ERROR invalid_input\n')
+        stop = stops.stopped('semantic-preflight', args, cause, _options())
+        sys.stderr.write(stops.console(STAGE, 'invalid_input', stop, quiet=bool(args.quiet)))
         return EXIT_CONFIG
-    print(summary(res, None, bool(args.quiet)))
+    print(summary(res, out / STAGE / 'result.json', bool(args.quiet)))
     return EXIT_CONFIG if res.status == 'error' else res.exit_code()

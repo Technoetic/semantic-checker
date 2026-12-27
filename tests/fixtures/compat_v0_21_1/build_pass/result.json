@@ -10,6 +10,15 @@
    "config_ref": ""
   },
   {
+   "id": "node_key:part",
+   "status": "pass",
+   "detail": {
+    "null_keys": 0,
+    "duplicate_keys": 0
+   },
+   "config_ref": "entities.part.key"
+  },
+  {
    "id": "shape:child_exists",
    "status": "pass",
    "detail": {

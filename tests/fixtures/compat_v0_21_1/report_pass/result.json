@@ -5,7 +5,7 @@
    "id": "stage:build",
    "status": "pass",
    "detail": {
-    "pass": 7,
+    "pass": 8,
     "fail": 0,
     "error": 0,
     "not_run": 0,

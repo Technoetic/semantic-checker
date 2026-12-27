@@ -100,15 +100,20 @@ gold SQL and `crosscheck.toml` avoid them too.
 - **Read-only sessions come from `PGOPTIONS`.** The check role can write to the output schema, so Cube
   is not read-only by privilege alone. The runner removes every inherited `PG*`, `CUBEJS_*` and `SXC_*`
   variable, `NODE_OPTIONS` and every variable holding a `postgres://` URL, and sets
-  `PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=...`, which makes every Cube
-  transaction read-only. Starting the adapter by hand without it, or with another role, loses that
-  guarantee.
+  `PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=...` (since v0.67.0 after the
+  `options` of the DSN, so the runner's values win), which makes every Cube transaction read-only.
+  Starting the adapter by hand without it, or with another role, loses that guarantee.
 - **The SQL planner is pinned by the runner.** Cube 1.8.47 chooses between its Tesseract and legacy SQL
   planners from `CUBEJS_TESSERACT_SQL_PLANNER` (default `true`). The runner always sets `true` and drops an
   inherited value with the other `CUBEJS_*` variables, and `cube:meta` records `cube_version` and
   `sql_planner`. A cube result that recorded another planner or version, or none, is stale in `report`
   (`cube_runtime_changed`, `cube_runtime_missing`): rerun cube and verify. Starting the adapter by hand
   without the variable leaves the choice to Cube's default.
+- **A quoted text in a model is not literal.** Cube compiles the `sql` texts of a YAML model: a backslash
+  is an escape and `{...}` a template there, also inside quotes. A filter on `back\slash` selected the rows
+  with `backslash`, and one on `{x}` gave HTTP 500, while the model loaded without a complaint. Since
+  v0.67.0 the configuration refuses filter values with a backslash, `{` or `}`; quotes, `%`, other scripts
+  and empty texts arrive unchanged.
 - **Cube overrides `statement_timeout`.** Cube's Postgres driver runs `SET statement_timeout` on every
   connection from `CUBEJS_DB_QUERY_TIMEOUT` (default 10 minutes, also its queue's execution timeout),
   which replaces the value from `PGOPTIONS`. The runner sets both from `cube.query_timeout_s`, so a query
@@ -148,6 +153,14 @@ gold SQL and `crosscheck.toml` avoid them too.
   the column types (text and CSV formats only) and reports how many were skipped. Rows with the wrong
   number of columns and other errors still abort the `COPY`. Keep the default `LOG_VERBOSITY`:
   `verbose` reports each skipped row and can quote its input.
+- **A role can write without holding a write privilege.** A membership granted `WITH INHERIT FALSE` still allows
+  `SET ROLE`, `ADMIN OPTION` lets the role grant itself the membership, a partition or the table under a view
+  has privileges of its own, and a `SECURITY DEFINER` function (executable by PUBLIC unless revoked) writes
+  with its owner's rights. `doctor` follows these ways since v0.67.0; `\drg` in psql lists the memberships.
+- **A view holds the columns it reads.** PostgreSQL refuses `ALTER COLUMN ... TYPE` and `DROP COLUMN` on a
+  column that a view reads and `DROP TABLE` on its table, and CASCADE would drop the view. After a build this
+  concerns every source column that a `v_shape_<id>` or `v_rule_<id>` view reads: run `sxc.py build
+  --clean=views` before such a migration, then build again. Closure tables are copies and hold nothing.
 - **Prefer PostgreSQL 17 built-in `C.UTF-8` collation for deterministic text order.** OS `libc` and
   external ICU collations can drift across operating-system upgrades and break index or sort order, and
   nondeterministic ICU collations are refused by `data-rules`. For new dedicated databases or view casts,
@@ -170,6 +183,17 @@ gold SQL and `crosscheck.toml` avoid them too.
   of the `java` executable when it is not on `PATH`; Java 11 or later. The JVM heap is limited, so keep
   `verify.owl_max_individuals` bounded. HermiT runs in a private temporary directory that is removed
   afterwards.
+- **HermiT can end normally without having read anything.** owlready2 0.51 writes the bare path into the
+  `file:` address of its input. With a space, `%`, `[` or `]` in it, HermiT prints that the name is not valid, exits
+  with code 0 and infers nothing, and owlready2 raises no error, so "no exception" is not "consistent". Encode the
+  address and ask for an inference that only a reasoner that read the file can give, as `owl.hermit` does.
+- **Swapped parent and child look like contradictory rows.** With `parent` and `child` of a hierarchy exchanged,
+  every leaf item gets children, and `owl:consistency` fails as it does for one wrong row. Read the counts in its
+  detail before changing rows: when `no_children_with_children` is (nearly) as large as `no_children_in_hierarchy`,
+  the entry is wrong, not the data.
+- **A class value no item has switches its rules off.** `ontology.classes` and `ontology.no_children` compare text
+  with `ontology.class_column`. After a typing error or a renamed code the rule meets no item and nothing can fail.
+  `reason` lists such a value, and the number of items without a configured class, as NOT PROVEN.
 - **Never call the bundled Pellet.** owlready2 also ships the Pellet reasoner (AGPL-3.0) with
   different defaults and reasoning behaviour. semantic-crosscheck only calls HermiT; do not switch the
   reasoner to make a check pass.
@@ -219,9 +243,10 @@ gold SQL and `crosscheck.toml` avoid them too.
   gold query that formats a number differently from the source fails. Cast in the gold SQL rather than
   relying on a numeric reading. `number` columns compare exact decimals (`2.50` equals `2.5`); there is
   no tolerance.
-- **Times are compared in UTC.** `time` members are compared as UTC timestamps at microsecond precision:
-  a date equals its midnight, an aware timestamp is converted to UTC, and Cube's
-  `YYYY-MM-DDTHH:MM:SS.mmm` output is read as UTC (which is how the generated time members render).
+- **Times are compared in UTC, to the millisecond.** Cube answers `YYYY-MM-DDTHH:MM:SS.mmm`, so finer digits of a
+  gold value are cut off before the comparison and two timestamps within one millisecond count as equal. A date
+  equals its midnight, an aware timestamp is converted to UTC, and Cube's output is read as UTC (which is how the
+  generated time members render).
 
 ## Data rules
 

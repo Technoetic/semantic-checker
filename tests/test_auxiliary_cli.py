@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pgfixture
 import sxc
+from consoletext import without_result_path
 from semantic_crosscheck.result import EXIT_ENV, Result, StageError
 
 
@@ -107,7 +108,7 @@ class AuxiliaryCLI(unittest.TestCase):
                 actual = json.loads((Path(tmp) / stage.replace('-', '_') / 'result.json').read_text())
                 self.assertEqual(actual['inputs'], bindings)
 
-    def test_standalone_console_does_not_disclose_output_directory(self):
+    def test_standalone_console_names_the_result_file_and_no_other_path(self):
         for stage in self.STAGES:
             for error in (False, True):
                 with self.subTest(stage=stage, error=error), tempfile.TemporaryDirectory(prefix='private-output-') as tmp:
@@ -121,8 +122,10 @@ class AuxiliaryCLI(unittest.TestCase):
                     with patch.object(sxc.importlib, 'import_module', return_value=SimpleNamespace(run=run)), \
                          contextlib.redirect_stdout(console), contextlib.redirect_stderr(console):
                         sxc.main([stage, *self.arguments(stage), '--out', tmp])
-                    self.assertNotIn('private-output-', console.getvalue())
-                    self.assertNotIn(tmp, console.getvalue())
+                    shown = without_result_path(console.getvalue(), tmp, stage)
+                    self.assertNotEqual(shown, console.getvalue(), 'the summary line names the result file')
+                    self.assertNotIn('private-output-', shown)
+                    self.assertNotIn(tmp, shown)
 
     def test_forbidden_config_replaces_default_output_stale_pass(self):
         for stage in self.STAGES:

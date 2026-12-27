@@ -26,14 +26,16 @@ flowchart TD
 | `not_run` | 실행하지 못했거나 제외된 검사 · **통과로 바뀌지 않음** |
 | `not_proven` | 통과한 검사가 증명하지 못한 부분 · 판정과 함께 제시 |
 | `config_ref` | 점검·수정할 `crosscheck.toml` 위치 |
-| `next_safe_action` | 원인을 처리하고 다음에 수행할 행동 |
+| `WARN` | `severity = "warning"`인 규칙을 어긴 행이 있음(`violations=<건수>`). 검사는 통과이고 종료 코드도 그대로이며, 규칙을 검사한 단계와 `report`가 콘솔에, `report.md`가 `## Warnings`에 한 줄로 알림 |
+| `mismatched_columns` | gold 질의와 Cube의 값이 다른 열과 행 수. 콘솔과 `report.md`에 `on_hand=12, consigned=3`처럼 많은 순서로 다섯 개까지 표시 |
+| `next_safe_action` | 원인을 처리하고 다음에 수행할 행동. gold 비교가 실패하면 다른 열이 가리키는 설정 항목(`measures.<m>`, `hierarchies.<h>`, `entities.<e>`)과 gold SQL에 먼저 견줄 설정 키를 말하고, 다른 gold 질의가 그 항목을 확인했으면 `gold[i]`를 말함. 어느 쪽이 틀렸는지는 비교만으로 알 수 없음 |
 
 판정 우선순위는 **error → fail → not_run → 모두 pass**입니다. 자원 제한을 넘긴 SHACL·OWL도 `reason=resource_limit`과 명시적 `not_run`을 남깁니다. `--only`·`--gold`·`--hierarchy`·`--rule`로 좁힌 실행을 전체 검증의 완료 근거로 사용하지 않습니다.
 
 `report`는 `build`·`cube`·`verify`를 요구합니다. 설정에 `[ontology]` 또는 `[[shapes]]`가 있으면 `reason`도 필요합니다. 의존 단계보다 먼저 실행한 결과는 오래된 것으로 처리합니다: `build`는 `demo` 뒤, `reason`·`cube`는 `build` 뒤, `verify`는 `build`·`cube` 뒤에 실행합니다. 선택 단계인 `doctor`·`demo`도 실행 결과가 실패이면 보고서를 실패시킵니다.
 
 > [!IMPORTANT]
-> 설정과 gold SQL의 fingerprint가 바뀌면 관련 결과는 `why=inputs_changed`로 오래된 상태가 됩니다. 데이터 버전은 선택 설정 [`source.data_revision_sql_file`](../../skills/semantic-crosscheck/references/config.md#source)로 연결할 수 있지만, **PostgreSQL·Cube의 모든 세션이 하나의 MVCC snapshot을 공유하지는 않습니다.** 한 번의 검증 동안 입력 데이터를 안정적으로 유지해야 합니다.
+> 설정과 gold SQL의 fingerprint가 바뀌면 관련 결과는 `why=inputs_changed`로 오래된 상태가 됩니다. fingerprint는 파일의 모든 바이트로 계산하므로 주석이나 줄 끝 문자(CRLF·LF)만 바뀌어도 해당합니다. 파일을 이전 내용으로 되돌리면 다시 실행하지 않아도 그 결과가 유효합니다. 데이터 버전은 선택 설정 [`source.data_revision_sql_file`](../../skills/semantic-crosscheck/references/config.md#source)로 연결할 수 있지만, **PostgreSQL·Cube의 모든 세션이 하나의 MVCC snapshot을 공유하지는 않습니다.** 한 번의 검증 동안 입력 데이터를 안정적으로 유지해야 합니다.
 
 <a id="changed-after-the-check"></a>
 ## 통과한 뒤에 바뀐 것
@@ -86,6 +88,8 @@ gold SQL에 생성한 텍스트가 그대로 있으면(출력 스키마 이름, 
 - 종류별 검사 수(통과/전체)와, authored 검사 중 양쪽 모두 0행을 비교한 수
 - 변이: 선택한 연산자 수, 사람이 쓴 항목이 검출한 수, 생성 계층끼리의 검사만 검출한 수와 그 검사 ID, 귀속하지 못한 수, `verify.accepted_gaps`로 허용한 수, 살아남은 수, 판정하지 못한 수, 이 데이터에서 동등한 수, 적용할 수 없는 수
 - facet: 사람이 쓴 gold SQL이 값이 있는 행으로 비교한 수, 사람이 쓴 항목의 변이 검출로 더해진 수, 사람이 쓴 근거가 없는 facet과 그 이유
+- 사람이 기대 행(`[[gold.expect]]`, `source = "authored"`)을 적은 gold 질의 수. 이 행은 별도 단계 `expect`가 비교합니다. gold SQL과 `crosscheck.toml`이 같은 실수를 담고 있으면 다른 단계는 모두 통과하므로, 그런 실수는 기대 행으로만 드러납니다
+- 독립된 근거가 없는 규칙: `[[shapes]]`와 `ontology.no_children` 항목의 수와 이름(다섯 개까지). 한 규칙의 SQL 뷰·SHACL·OWL 검사가 모두 같은 항목을 읽으므로, 규칙이 너무 느슨하거나 빠져 있어도 통과합니다
 - 0행: 양쪽 모두 0행을 비교한 authored 검사(이름이 `empty`인 층의 것은 따로), 모든 비교가 0행이었던 gold 질의, 생성한 텍스트가 있는 gold SQL
 
 facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 수 있는 한 부분입니다(예: `m_<m>.value`, `m_<m>.ts`, `<h>_closure.qty`, 노드 cube와 지표의 조인 `<node>+m_<m>`; 모델의 어느 엔터티 cube에도 분류 열이 없으면 `*.<class_column>` 하나가 `not_in_model` 빈틈으로 남음). 행을 비교했어도 gold 쪽 값이 모두 NULL·0·빈 문자열이면 비교한 것으로 세지 않습니다. 값이 있는 행을 비교했다는 것도 틀린 값을 잡아낸다는 뜻은 아니며, 변화를 보았다는 근거는 사람이 쓴 항목의 변이 검출뿐입니다. facet은 범위를 좁히지 않은 verify 실행에서만 판정하고, 좁힌 실행에서는 `not judged (narrowed verify run)`으로 나옵니다.
@@ -103,6 +107,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 [sxc build] FAIL  checks: 5 pass, 2 fail, 0 error, 0 not_run  -> <out>/build/result.json
   FAIL    shape:child_exists  [shapes[0] child_exists]  violations=2 severity=violation kind=class view=sxc_out.v_shape_child_exists
   FAIL    shape:open_le_total  [shapes[3] open_le_total]  violations=3 severity=violation kind=sql view=sxc_out.v_shape_open_le_total trusted_sql=True
+  WARN    shape:stock_nonnegative  [shapes[2] stock_nonnegative]  violations=1 severity=warning kind=bound view=sxc_out.v_shape_stock_nonnegative
   NOT PROVEN  runtime evidence is unbound: actual PostgreSQL, Node, Java, HermiT and selected Cube installation were not bound; local engine/package metadata alone does not establish the executing runtime
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
   NOTE  sxc_out: 4 view(s) now depend on 4 source table(s), so PostgreSQL refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on what they read. Run `sxc.py build --clean=views` before such a change; the next build creates the views again
@@ -111,11 +116,12 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 
 | 출력에서 볼 곳 | 읽는 법 |
 |---|---|
-| 첫 줄의 `5 pass, 2 fail, 0 error, 0 not_run` | 단계 판정과 검사 수입니다. 실패한 검사가 있어 단계가 FAIL이고 종료 코드는 1입니다. 통과한 검사 5개는 화면에 나오지 않으며(경고 등급이라 위반 1건을 보고하고 통과한 `shape:stock_nonnegative` 포함) 전체 목록은 `result.json`에 있습니다. |
+| 첫 줄의 `5 pass, 2 fail, 0 error, 0 not_run` | 단계 판정과 검사 수입니다. 실패한 검사가 있어 단계가 FAIL이고 종료 코드는 1입니다. 통과한 검사 5개 가운데 경고 등급이라 위반 1건을 보고하고 통과한 `shape:stock_nonnegative`만 `WARN` 줄로 나옵니다. 전체 목록은 `result.json`에 있습니다. |
 | `shape:child_exists` | 실패한 검사의 ID입니다. |
 | `[shapes[0] child_exists]` | `config_ref`, 곧 점검할 설정 위치입니다. `crosscheck.toml`의 `[[shapes]]` 항목을 0부터 세어 0번(첫 번째)이고 `id`가 `child_exists`입니다. |
 | `violations=2`, `view=sxc_out.v_shape_child_exists` | 규칙을 어긴 행이 2건입니다. 행 값은 출력하지 않습니다. 어긴 행은 출력 스키마의 이 뷰에 있으므로 DB에서 조회합니다. |
 | `kind=sql`, `trusted_sql=True` | 설정에 적은 `sql_violation` 조건으로 검사한 규칙이라는 표시입니다. |
+| `WARN`, `severity=warning` | 규칙을 어긴 행이 1건 있지만 설정에서 경고로 정한 규칙이라 판정과 종료 코드는 바뀌지 않습니다. |
 | `NOT PROVEN` 두 줄 | 이 실행이 증명하지 못한 범위입니다. 통과한 실행에도 나오며 판정을 바꾸지 않습니다. |
 | `NOTE` | 0.67.0부터 나오는 알림이며 판정과 관계없습니다. build가 만든 뷰 4개가 원본 표 4개를 읽고 있어, 그 열의 형식 변경·삭제와 표 삭제를 PostgreSQL이 거절합니다. 그런 변경 전에는 `build --clean=views`로 뷰를 지웁니다. |
 | `next:` | 다음에 할 일입니다. 두 뷰에서 어긴 행의 키를 확인하고, 데이터나 `[[shapes]]` 항목을 고친 뒤 `build`를 다시 실행하라고 합니다. |
@@ -128,6 +134,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
   NOT_RUN stage:reason  reason=missing required=True
   NOT_RUN stage:cube  reason=missing required=True
   NOT_RUN stage:verify  reason=missing required=True
+  WARN    shape:stock_nonnegative  [shapes[2] stock_nonnegative]  violations=1 stage=build
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
   NOT PROVEN  stage doctor was not run, so the check role's privileges (read-only on the source tables) and the optional components were not verified
   next: fix build first (fail): shapes failed: inspect the violating keys in sxc_out.v_shape_child_exists, sxc_out.v_shape_open_le_total, then fix the data or the [[shapes]] entries; then rerun build
@@ -135,6 +142,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 
 - `report`는 필수 단계마다 `stage:<name>` 검사를 하나씩 둡니다(선택 단계 `doctor`·`demo`는 판정에 쓸 결과가 있을 때만). `stage:build`는 build 결과의 검사 수를 다시 세어 FAIL로 판정하고, 대괄호에는 그 단계에서 처음으로 통과하지 못한 검사의 `config_ref`를 보여 줍니다.
 - `NOT_RUN`과 `reason=missing`은 필수 단계 `reason`·`cube`·`verify`의 결과가 없다는 뜻입니다. 실행하지 않은 단계는 통과로 세지 않습니다.
+- `WARN`은 앞 단계에서 통과한 경고 규칙의 위반 건수를 되풀이합니다. `stage=`는 그 규칙을 검사한 단계입니다. 여러 단계가 같은 규칙을 검사했어도 한 번만 나오고, 오래된 단계의 건수는 나오지 않습니다.
 - `next:`는 먼저 고칠 단계를 알려 줍니다. 여기서는 build의 `next:`를 그대로 되풀이합니다.
 
 **다음에 할 일**

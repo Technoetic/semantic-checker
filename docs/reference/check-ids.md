@@ -19,6 +19,7 @@
 | build | `source:rows` | 0.67.0부터: 모든 엔터티의 테이블(또는 뷰)에 행이 하나 이상 있음(`EXISTS`로 물으며 건수는 세지 않음). 비어 있으면 `not_run`(`empty_source`)이고 엔터티 이름을 보여 줌. `[entities.<name>]`에 `allow_empty = true`를 적으면 통과하고 NOT PROVEN 줄이 남음 |
 | build | `shape:<id>` | 위반 없음; warning 규칙은 건수를 보고하고 통과 |
 | build | `closure:<h>`, `closure_apply:<h>` | 순환 정책·최대 깊이 충족, 적용한 폐포가 재계산과 일치 |
+| build | `node_key:<entity>` | 0.67.0부터: 계층이나 지표의 `node`로 쓰이는 엔터티마다, 키가 비어 있는 행(`null_keys`)과 두 행 이상이 함께 쓰는 키(`duplicate_keys`)가 없음. Cube는 이 키 하나에 행 하나라는 전제로 폐포와 지표를 조인하므로, 키가 겹치면 합계에 같은 행이 두 번 들어감 |
 | build | `build:clean` | 0.67.0부터, `--clean`일 때만 나오며 통과하지 않음: build의 표식이 있는 뷰·표를 지웠으면 `not_run`(`cleaned`), 하나라도 지우지 못해 모두 되돌렸으면 `error`(`dependent_objects`, `not_owner`, `database_error`) |
 | build | `rule_view:<id>`, `rule_subjects:view` | 0.22.0부터, `[data_rules]`의 `views = true`일 때만: 현재 규칙 파일로 규칙별 조회 뷰 `v_rule_<id>`와 문제 키 뷰 `v_rules_subjects`를 생성. 뷰의 행이 맞는지는 data-rules가 확인 |
 | reason | `shacl:<id>` | pySHACL의 위반 대상과 SQL 위반 키 일치. 0.67.0부터 설정이 요구하는 검사가 결과에서 빠지면 그 ID가 `error`(`expected_check_missing`)로 추가됨(아래 OWL 검사와 `scope:shacl`·`scope:owl`도 같음) |

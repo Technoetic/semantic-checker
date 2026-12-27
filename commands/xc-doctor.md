@@ -61,7 +61,8 @@ role, no CREATE on the schema; since v0.67.0 also none through the ways listed b
 entity names; only such queries have this check), `output_schema` (it can create objects in the output
 schema, or create that schema), plus
 `reason:owlready2`, `reason:pyshacl`, `reason:java`, `cube:node`, `cube:adapter` and `cube:native` for the
-required components. The `next:` line then reads `ready: run sxc.py build`.
+required components. The `next:` line then reads `ready: run sxc.py build`. doctor looks at tables and rights, not at
+columns: `build` stops with exit 2 when a column that the configuration names does not exist.
 
 Since v0.67.0 the `no_write` checks also follow, from the catalogs:
 
@@ -89,7 +90,7 @@ using a more privileged role.
 | Check | What to do |
 |---|---|
 | `python` | Use Python 3.11 or later. `sxc.py` refuses older versions itself, with exit 3, before doctor runs. |
-| `pg8000` | Run the command on the `next:` line: it installs `${CLAUDE_PLUGIN_ROOT}/requirements/core.txt` into the interpreter that runs doctor, both by absolute path. |
+| `pg8000` | Run the command on the `next:` line as it stands, in cmd, PowerShell or another shell: it installs `${CLAUDE_PLUGIN_ROOT}/requirements/core.txt` into the interpreter that runs doctor, both by absolute path. When a required package of the reason stage is missing too, the line names `${CLAUDE_PLUGIN_ROOT}/requirements/reason.txt`, which includes `core.txt`. An interpreter whose path needs quotes is started through `cmd /c call` on Windows, which works in cmd and PowerShell but not in Git Bash. |
 | `dsn`, `connect` | Set `SXC_PG_DSN` to `postgresql://user@host:port/database` (TLS settings such as `?sslmode=verify-full` go in the DSN); the password goes in the URL (percent-encoded) or in `PGPASSWORD`. The detail `reason` is `bad_dsn` (the `next:` line says why: a malformed DSN, in which reserved characters such as `/ # ? @ : %` in the user name and password have to be percent-encoded, or a parameter that is refused, unknown, given twice or has a wrong value; `parameter` names it), `no_password` (the server asks for a password, and neither the DSN nor `PGPASSWORD` has one), `rejected` (the server refused the connection; see the SQLSTATE) or `unreachable`. The parameters a DSN may have are in [config.md](../skills/semantic-crosscheck/references/config.md#dsn-parameters). Never put a DSN or password in `crosscheck.toml` (the configuration refuses credentials). |
 | `pg_version` | PostgreSQL 17 or later is required (`MERGE ... WHEN NOT MATCHED BY SOURCE`, `merge_action()`, `COPY ... ON_ERROR`). There is no fallback for older servers. |
 | `privileges:temporary` | Grant the check role `TEMPORARY` on the database (`GRANT TEMPORARY ON DATABASE <database> TO <check role>`; [docs/setup-roles.sql](../docs/setup-roles.sql) does). |
@@ -106,8 +107,9 @@ using a more privileged role.
   not exist: fix what the message names.
 - Read every NOT PROVEN line to the user. A component listed there is not verified, even when the
   stage passed.
-- The install hints are the only place where doctor writes local paths (the interpreter, the
-  requirements file, `sxc.py`). Leave them out when you quote the result in an issue or a commit.
+- doctor prints local paths in two places: at the end of the summary line (`result.json`) and in the install
+  hints (the interpreter, the requirements file, `sxc.py`). Leave them out when you quote the console in an
+  issue or a commit; the result file holds none.
 
 ### Which object is it?
 
@@ -131,4 +133,4 @@ WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')
   AND has_function_privilege(p.oid, 'EXECUTE') AND has_schema_privilege(n.oid, 'USAGE');
 ```
 
-Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded).
+Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded). It needs a configuration: without one the stage stops with exit code 2 and names the option.

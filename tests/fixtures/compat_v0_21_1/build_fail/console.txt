@@ -1,7 +1,8 @@
 exit 1
-[sxc build] FAIL  checks: 5 pass, 2 fail, 0 error, 0 not_run  -> <out>/build/result.json
+[sxc build] FAIL  checks: 6 pass, 2 fail, 0 error, 0 not_run  -> <out>/build/result.json
   FAIL    shape:child_exists  [shapes[0] child_exists]  violations=2 severity=violation kind=class view=sxc_out.v_shape_child_exists
   FAIL    shape:open_le_total  [shapes[3] open_le_total]  violations=3 severity=violation kind=sql view=sxc_out.v_shape_open_le_total trusted_sql=True
+  WARN    shape:stock_nonnegative  [shapes[2] stock_nonnegative]  violations=1 severity=warning kind=bound view=sxc_out.v_shape_stock_nonnegative
   NOT PROVEN  runtime evidence is unbound: actual PostgreSQL, Node, Java, HermiT and selected Cube installation were not bound; local engine/package metadata alone does not establish the executing runtime
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
   NOTE  sxc_out: 4 view(s) now depend on 4 source table(s), so PostgreSQL refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on what they read. Run `sxc.py build --clean=views` before such a change; the next build creates the views again

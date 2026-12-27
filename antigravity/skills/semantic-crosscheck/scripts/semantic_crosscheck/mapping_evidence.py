@@ -342,7 +342,8 @@ def prepare_run(args, out):
                                                              and source.samefile(target)):
                     raise ValueError("output alias")
     except (OSError, ValueError, TypeError, RuntimeError):
-        raise StageError("mapping-evidence: invalid or protected inputs", EXIT_CONFIG) from None
+        raise StageError("mapping-evidence: the file of --spec or the directory of --out is a link or of the wrong kind, "
+                         "or the stage would write over its input", EXIT_CONFIG) from None
 
 
 def run(cfg, args, out):

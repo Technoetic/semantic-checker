@@ -287,7 +287,8 @@ def prepare_run(args, out, *, protected_paths=()):
             if any(_aliases(path, target) for target in (Path(out), directory, *targets)):
                 raise ValueError('output alias')
     except Exception:
-        raise StageError('measure-oracle: invalid_or_protected_inputs', EXIT_CONFIG) from None
+        raise StageError('measure-oracle: the file of --spec or the directory of --out is a link or of the wrong kind, or '
+                         'the stage would write over one of its inputs', EXIT_CONFIG) from None
 
 
 def load_spec(path):
@@ -338,7 +339,8 @@ def load_spec(path):
         _query(spec['cube_query'], grouped='group_by' in spec, dated='time_window' in spec)
         return dict(spec, max_rows=max_rows, spec_sha256=hashlib.sha256(raw).hexdigest())
     except Exception:
-        raise StageError('measure-oracle: invalid_spec', EXIT_CONFIG) from None
+        raise StageError('measure-oracle: the file of --spec holds no specification in one of the documented versions',
+                         EXIT_CONFIG) from None
 
 
 def _raw(value, kind):
@@ -757,8 +759,9 @@ def run(cfg, args, out: Path) -> Result:
         res.add('measure_oracle', 'not_run', reason=exc.reason)
     except _Invalid as exc:
         res.add('measure_oracle', 'error', reason=exc.reason)
-    except StageError:
+    except StageError as exc:
         res.add('measure_oracle', 'error', reason='invalid_spec' if not captured else 'execution_failed')
+        res._stopped_by = exc
     except Exception:
         res.add('measure_oracle', 'error', reason='execution_failed')
     return res

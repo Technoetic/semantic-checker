@@ -113,7 +113,7 @@ def view_statements(cfg, spec, plan) -> tuple:
 
 def attempt(conn, statements) -> tuple:
     """Run (sql, params) pairs under a savepoint: ('', rows of the last) or (SQLSTATE, []) after rolling the savepoint
-    back, so one failing statement leaves the caller's transaction usable (shapes._attempt with bound parameters)."""
+    back, so one failing statement leaves the caller's transaction usable (shapes.attempt with bound parameters)."""
     conn.run(f"SAVEPOINT {SAVEPOINT}")
     try:
         rows = []

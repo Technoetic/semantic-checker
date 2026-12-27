@@ -93,7 +93,8 @@ stages it depends on and passed.
    Identify which facets had an authored value comparison, which had only mutation or generated
    evidence, and which still need an exercised case or a current verify run.
 2. List each failed or errored check with its `config_ref` (the `crosscheck.toml` entry to fix) and the
-   `next` action from the stage result.
+   `next` action from the stage result. List each `WARN` line too (also under `## Warnings` in `report.md`): rows
+   violate a rule with `severity = "warning"`, which passes and changes neither the verdict nor the exit code.
 3. List every missing or stale stage, and every not proven item as written (empty strata, equivalent
    mutants, shapes compared only in SQL, sampled pair tests, components that are not installed). Do not
    call those parts verified.
@@ -105,8 +106,10 @@ stages it depends on and passed.
    generated from the same `crosscheck.toml` (`generated`) and how many compare them with hand-written gold SQL
    (`authored`) or an independent recomputation (`recomputed`). Never call a mutant "killed by generated checks
    only" (`generated_only`) a gold detection: only `detection = authored` means a gold item failed against it. If
-   the lines say "not judged" or "observation not recorded", say so; do not fill in numbers. The lines change no
-   verdict.
+   the lines say "not judged" or "observation not recorded", say so; do not fill in numbers. Say how many gold queries
+   have authored expected rows: only those rows, compared by [/xc-expect](xc-expect.md), can show a mistake that the gold
+   SQL shares with `crosscheck.toml`. Name the rules without independent evidence and ask the user whether they are
+   strict enough, because no check can tell. The lines change no verdict.
 6. Use counts and ids only. Never paste row values (keys, names, quantities) into the report, a
    message, an issue or a commit.
 
@@ -155,4 +158,4 @@ Since v0.61.0: opt-in `--blast-radius` is available (see docs/reference/cli.md).
 Since v0.61.0: opt-in `--guardrail-check FILE` compares a receipt of `guardrail receipt` with its commitment, the current
 files and the results in `--out` (`guardrail:receipt`). Since v0.67.0 it judges the results by the rules of the receipt
 again, so missing, stale or narrowed results fail it: see
-[a receipt for an announced run](xc-verify.md#a-receipt-for-an-announced-run-guardrail).
+[a receipt for an announced run](../docs/guardrail.md).

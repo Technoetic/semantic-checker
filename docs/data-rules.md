@@ -97,7 +97,7 @@ in the output schema (shape views, closure and cycle tables).
 
 - `id` and `kind` (`row`, `duplicate`, `mode_outlier`, `same_signature`, `stored_metric` or `text_quantity`): required.
 - `severity`: required, `violation` or `warning`. There is no default, so the choice is explicit. A `warning` rule
-  passes and still reports its count.
+  passes, and a `WARN` line on the console gives its count when it found rows.
 - `subject`: optional. It names an output column holding node keys: the node key column (rules on the node entity,
   and `stored_metric`), the hierarchy parent or child column (rules on the edge entity), or `member` or `group_id`
   (`same_signature`). Its column must have the type class of the node key. Only rules with a subject feed

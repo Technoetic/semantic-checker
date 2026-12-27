@@ -34,12 +34,16 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" reason --config
 - OWL: an in-memory ontology (node class, one pairwise disjoint subclass per `ontology.classes`
   value, the edge property `<h>` and its transitive super-property `<h>_plus`, `no_children` axioms
   and the `ontology.defined` classes) is checked by HermiT in a private temporary directory. The
-  Pellet reasoner bundled with owlready2 is never called.
+  Pellet reasoner bundled with owlready2 is never called. Since v0.67.0 a run counts as an answer only when
+  HermiT returns two inferences from a few axioms the stage adds to the file for this purpose (they are in no
+  count, answer or export), and the temporary folder may have any name.
 - `--only shacl` (or `--only owl`) runs one part and adds the check `scope:owl` (or `scope:shacl`) as
   `not_run`, so a narrowed run exits 1 and is never a result. Without Java, `--only shacl` still
   compares the shapes; report the OWL checks as not run, not as passed.
 - Database reads are read-only transactions. Results go to `.sxc/reason/result.json` next to the
   configuration (or under `--out DIR`); `--quiet` prints only the summary line.
+- Since v0.67.0 the result also records the database, the source data and the generated tables and views it read
+  (`origin`), and `report` compares them with the current state: see [/xc-report](../xc-report/SKILL.md), "Failures".
 - Codex: replace `<PLUGIN_ROOT>` as described in
   [references/codex.md](../semantic-crosscheck/references/codex.md).
 
@@ -81,6 +85,11 @@ Without a colliding shape there is one group, `main`. `verify.shacl_max_rows` bo
 groups together. If validating one group fails (pySHACL returns no results graph or raises), only that
 group's shapes are `error` (`validation_failure`, with the exception type only).
 
+Since v0.67.0 the detail of `owl:consistency` also counts, in SQL, the items per `ontology.classes` value
+(`items_by_class`) and those without one (`items_without_class`). A class value that no item has gives a NOT PROVEN
+line that names it, and so does the number of items without a configured class: their rules, such as
+`ontology.no_children`, were checked on nothing. Compare the spelling with the values of `ontology.class_column`.
+
 A defined class without members in OWL or in SQL passes vacuously and is listed as not proven. Since 0.25.0 so is
 a `v5:closure:<h>` check without a closure pair on either side, on a NOT PROVEN line of its own, and a `shacl:<id>`
 or `shacl:pair:<id>` check where neither pySHACL nor the SQL view flagged a key: one NOT PROVEN line names these
@@ -117,9 +126,30 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
 - `shacl:pair:<id>` fails: pySHACL and the view flag different rows for the same column comparison; compare
   the keys in `v_shape_<id>` with the rule. `not_run`: see its `reason`; reason and report cannot pass; fix the
   column type or the data, or set `verify.shacl_pairs = false`.
-- `owl:consistency` fails: the data contradicts an axiom, for example an item whose class is listed in
-  `ontology.no_children` has a child. Fix the data or the `ontology` entry. While the ontology is
-  inconsistent the V5 checks cannot prove anything and are `not_run` (`inconsistent`).
+- `owl:consistency` fails: the data contradicts the ontology. It can do so in two ways, which the detail counts
+  since v0.67.0: `no_children_with_children` (items of a class listed in `ontology.no_children` that have a child)
+  and `items_with_two_classes`. When nearly every item of a `no_children` class in the hierarchy
+  (`no_children_in_hierarchy`) has a child, `parent` and `child` of `hierarchies.<h>` are probably swapped: compare
+  them with the columns of the edge table, correct the entry and rerun [/xc-build](../xc-build/SKILL.md). Otherwise fix the
+  data or the `ontology` entry. While the ontology is inconsistent the V5 checks cannot prove anything and are
+  `not_run` (`inconsistent`). For the demo, this lists the items with a forbidden child:
+
+  ```sql
+  SELECT DISTINCT p.part_id FROM sxc_demo.part p JOIN sxc_demo.bom_line b ON b.parent_id = p.part_id
+  WHERE p.part_class = 'raw' AND b.child_id IS NOT NULL;
+  ```
+- `owl:consistency` fails with `sql_disagrees` (since v0.67.0): only one of HermiT and SQL finds a contradiction. If
+  it is SQL, compare the types of the node key and of the parent and child columns: a `char` key keeps its blanks in
+  the ontology, while PostgreSQL finds it equal to the `varchar` value. If the types are equal, or if only HermiT
+  finds a contradiction, report it as a defect with the counts.
+- `owl:consistency` is `error`: `reasoner_error` means that Java is missing or failed (check it with
+  `sxc.py doctor --require reason`). `ontology_not_read` (since v0.67.0) means that HermiT ended normally but had
+  not read the file with the ontology, most likely because of the path of the temporary folder: set `TMPDIR` to an
+  existing folder whose path has only plain letters, digits, `-` and `_`, then rerun (a folder that does not exist is
+  ignored without a message). The V5 checks are `not_run`.
+- A check is `error` with `expected_check_missing` (since v0.67.0): the configuration asks for this check, or for the
+  `ontology.no_children` rule named in the detail, but the run left it out. That is a defect in semantic-crosscheck, not
+  in your data: reinstall the plugin and rerun, and report it if it stays.
 - `v5:closure:<h>` fails: the OWL transitive closure and the SQL closure table differ. Rerun
   [/xc-build](../xc-build/SKILL.md) and then this stage; if it persists, report it as a defect with the counts.
 - `v5:closure:<h>` or a `contains_class` definition is `not_run`: build's `closure:<h>` did not pass
@@ -136,6 +166,8 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
   `not_run` checks and an explanation in `not_proven`, so neither reason nor report can pass.
 
 ## Optional inconsistency explanation
+
+Read the two counts of `owl:consistency` first. The explanation starts HermiT at least once per axiom group, and every item and every edge is a group, so it only finishes on small data: the demo, with 5,246 groups, is above its highest limit.
 
 `--explain-inconsistency` invokes bounded same-HermiT localization only after `owl:consistency` fails. `--explain-max-axioms` defaults 128 and `--explain-max-checks` defaults 64 (both 1–4096); `--explain-timeout-ms` defaults 10000 (1–300000). Excluding OWL or omitting the ontology while requesting it is a configuration error. A consistent ontology does not start this diagnostic.
 

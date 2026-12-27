@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "pairs": [
+    {"key": "on_hand/PLANT-1", "expected": 120.0, "actual": 120.0},
+    {"key": "on_hand/PLANT-2", "expected": 75.5, "actual": 75.5002},
+    {"key": "open_orders/PLANT-1", "expected": 42.0, "actual": 41.9999}
+  ],
+  "self_drift": [0.0, 0.0001, 0.0003]
+}

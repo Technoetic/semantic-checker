@@ -14,7 +14,9 @@ Validation runs before any stage does work. An invalid entry stops the run with 
 message that names the entry where it can, for example `crosscheck.toml [measures.on_hand]: ...`.
 Unknown option keys are rejected at the top level (only the tables below exist) and in `[source]`,
 `[entities.*]`, `[hierarchies.*]`, `[[shapes]]`, `[measures.*]`, `[ontology]`, `[[ontology.defined]]`,
-`[cube]`, `[verify]`, `[[gold]]`, `[gold.params.*]`, `[[gold.expect]]` and `[data_rules]`. User-defined keys in mappings such as
+`[cube]`, `[verify]`, `[[gold]]`, `[gold.params.*]`, `[[gold.expect]]` and `[data_rules]`. The message lists the keys
+that table allows (`unknown configuration key (allowed: ...)`), and a key that is required but absent is named
+(`missing required key(s): ...`). User-defined keys in mappings such as
 `ontology.classes`, measure filters, `gold.map` and parameter bindings remain supported; they are not option
 names. The file is read as UTF-8, with or without a byte order mark.
 
@@ -44,6 +46,8 @@ names. The file is read as UTF-8, with or without a byte order mark.
 The other top-level keys are the tables `source`, `entities`, `hierarchies`, `shapes`, `measures`,
 `ontology`, `cube`, `verify` and `gold`, and the optional `semantic_preflight`, `data_rules`, `decisions`,
 `prior_insights`, `findings`, `claims`, `universes`, `census`, `challenge` and `pairs`; any other key is exit 2.
+`entities`, `hierarchies` and `measures` hold one table per entry with its name (`[measures.on_hand]`), `shapes` and
+`gold` one `[[shapes]]` or `[[gold]]` table per entry.
 
 ## `[source]`
 
@@ -174,7 +178,7 @@ One table per entity. `<name>` is an identifier and becomes the entity's Cube na
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `table` | string | required | `"schema.table"`; the schema must be listed in `source.schemas`. |
-| `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. |
+| `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. In the table of a node entity one key must belong to one row and never be NULL: `build` counts both (`node_key:<entity>`, since v0.67.0). |
 | `allow_empty` | boolean | `False` | Since 0.67.0. By default `build` is `not_run` (`source:rows`, reason `empty_source`, exit 1) while the table holds no row, because every check over an empty table passes without comparing anything. `true` accepts an empty table and leaves a not_proven line in its place; it changes nothing while the table has rows. The measures over an accepted table hold no value either, so `verify` names them in `gold_values` until they are listed in `verify.accepted_gaps`. Any other type is exit 2. |
 
 ## `[hierarchies.<name>]`
@@ -229,7 +233,7 @@ not only the new shape's, is `not_run` (`resource_limit`).
 | `min_inclusive` | number | none | `path` must be at least this. SHACL form: `sh:minInclusive`. |
 | `max_inclusive` | number | none | `path` must be at most this. SHACL form: `sh:maxInclusive`. |
 | `sql_violation` | string | `""` | Trusted SQL predicate over the alias `t` that is true for violating rows, for example `"t.qty_open > t.qty_total"`. It has no SHACL form, so `reason` lists the shape as not proven. Since 0.11.0, with `verify.shacl_pairs = true` a predicate of exactly `t.<a> <op> t.<b>` is also compared (`shacl:pair:<id>`). Reports label it as trusted SQL. |
-| `severity` | string | `"violation"` | `"violation"` fails `shape:<id>` when rows violate it; `"warning"` passes and reports the count. |
+| `severity` | string | `"violation"` | `"violation"` fails `shape:<id>` when rows violate it; `"warning"` passes and prints a `WARN` line with the count in build, reason and report (exit code unchanged). |
 | `fk_ddl` | string | `"none"` | `"review_only"` writes a `NOT VALID` foreign-key statement for a `class` shape to `build/fk_review.sql`, for a person to review. It is never executed. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
 
@@ -420,7 +424,7 @@ positions, never values.
 | `SXC_JAVA` | `doctor`, `reason` | Absolute path of the `java` executable for HermiT, or a command name on `PATH`, when `java` itself is not on `PATH`. |
 | `SXC_CUBE_HOME` | `cube-install`, `doctor`, `cube`, `verify`, `expect` | Install directory of the Cube adapter (default: a per-user cache); a relative value is resolved against the current directory. |
 | `SXC_CUBE_DEBUG` | `cube`, `verify`, `expect` | `1` writes the full Cube error text to `server.log` for local debugging; the log can then hold row values. |
-| `SXC_DEBUG` | `doctor`, `demo`, `build`, `reason`, `cube`, `verify`, `report`, `cube-install`, `counterexample`, `cube-replay`, `tlp`, `shacl-corpus`, `data-rules`, `expect` | `1` prints the full traceback of an unexpected exception for local debugging. The diagnostic stages `shacl-repair`, `grain`, `okf`, `knowledge-evolution`, `boundary-schema`, `semantic-preflight` and `sql-structure`, `counterexample --constraint-audit`, and `expect` when a case declares `spec_source` do not read it: they print a fixed reason code only. |
+| `SXC_DEBUG` | `doctor`, `demo`, `build`, `reason`, `cube`, `verify`, `report`, `cube-install`, `counterexample`, `cube-replay`, `tlp`, `shacl-corpus`, `data-rules`, `expect` | `1` prints the full traceback of an unexpected exception for local debugging. The diagnostic stages `shacl-repair`, `grain`, `okf`, `knowledge-evolution`, `boundary-schema`, `semantic-preflight` and `sql-structure`, `counterexample --constraint-audit`, and `expect` when a case declares `spec_source` do not read it: they print a fixed reason code and, in the `next:` line, the name of the option, table, file argument or variable to correct, never a value. |
 | `SXC_EXPECT_DSN` | `expect` | DSN of the dedicated fixture database for `[[gold.expect]]` (name configurable with `--dsn-env`); refused when it equals, or names the same host, port and database as, an operational DSN variable (`source.dsn_env`, `source.owner_dsn_env` or `cube.dsn_env`) set in this environment; another name for the same server is not detected, so the fixture must be a dedicated database. |
 
 ## `[semantic_preflight]`

@@ -113,7 +113,8 @@ class VerifyRun(unittest.TestCase):
         otherwise)."""
         return "pass", {}
 
-    def verify(self, only=None, gold=None, closure_status: str | None = "pass", closure_cubes: bool = True) -> Result:
+    def verify(self, only=None, gold=None, closure_status: str | None = "pass", closure_cubes: bool = True,
+               **options) -> Result:
         if not (self.out / "cube" / "model.json").is_file():
             self.write_stages(closure_status, closure_cubes)
         with mock.patch.object(stage_verify.db, "connect", return_value=FakeConn()), \
@@ -124,7 +125,7 @@ class VerifyRun(unittest.TestCase):
                 mock.patch.object(stage_verify.shape_q, "replay_test", lambda *a, **k: ("pass", {})), \
                 mock.patch.object(stage_verify.closure_oracle, "run", lambda *a, **k: ("pass", {})), \
                 mock.patch.object(stage_verify.mutate, "run_mutants", self._run_mutants):
-            return stage_verify.run(self.cfg, argparse.Namespace(only=only, gold=gold or []), self.out)
+            return stage_verify.run(self.cfg, argparse.Namespace(only=only, gold=gold or [], **options), self.out)
 
     @staticmethod
     def facet(res: Result, fid: str) -> dict:

@@ -12,7 +12,7 @@ import datetime
 import re
 import tomllib
 import urllib.parse
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PureWindowsPath
 
@@ -40,6 +40,7 @@ _SCALARS = (str, int, float, datetime.date, datetime.time)   # bool is an int an
 _MEMBER = re.compile(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _IRI = re.compile(r"https?://[^\s\x00-\x1f\x7f<>\"{}|\\^`]+[#/]")
+_PLAIN_KEY = re.compile(r"[a-z_]{1,40}")   # an unknown key of this form is repeated in the message; a pasted secret is not
 
 
 def _err(ref: str, msg: str):
@@ -86,12 +87,42 @@ def _top_level(raw: dict):
         _err(unknown[0], f"unknown top-level key (expected {', '.join(TABLES)})")
 
 
-def _known_keys(table: dict, allowed: tuple[str, ...], ref: str):
-    """Reject unimplemented options without echoing values or arbitrary quoted key text."""
+def _known_keys(table: dict, allowed: tuple[str, ...], ref: str, required: tuple[str, ...] = ()):
+    """Reject unimplemented options without echoing values or arbitrary quoted key text, then missing required keys."""
     if not isinstance(table, dict):
         _err(ref, "must be a table")
-    if set(table) - set(allowed):
-        _err(ref, f"unknown configuration key (allowed: {', '.join(allowed)})")
+    unknown = sorted(set(table) - set(allowed))
+    if unknown:
+        plain = [key for key in unknown if _PLAIN_KEY.fullmatch(key)]
+        _err(ref, f"unknown configuration key (allowed: {', '.join(allowed)})"
+                  + (f"; remove or rename {', '.join(plain)}" if plain else ""))
+    missing = [key for key in required if key not in table]
+    if missing:
+        _err(ref, f"missing required key(s): {', '.join(missing)}")
+
+
+def _check_keys(table: dict, cls, ref: str):
+    """_known_keys for a table whose keys are the fields of a dataclass; a [<table>.<name>] entry has its name outside."""
+    named = () if cls in (Shape, Gold) else ("name",)
+    keys = {f.name: f.name.rstrip("_") for f in fields(cls) if f.name not in named}
+    required = [keys[f.name] for f in fields(cls) if f.name in keys and f.default is MISSING and f.default_factory is MISSING]
+    _known_keys(table, tuple(keys.values()), ref, tuple(required))
+
+
+def _named_tables(raw: dict, section: str) -> dict:
+    """[<section>.<name>] entries as {name: table}."""
+    found = raw.get(section, {})
+    if not isinstance(found, dict):
+        _err(section, f"write each entry as a table with its name, [{section}.<name>]")
+    return found
+
+
+def _table_array(raw: dict, section: str) -> list:
+    """[[<section>]] entries as a list of tables."""
+    found = raw.get(section, [])
+    if not isinstance(found, list) or not all(isinstance(entry, dict) for entry in found):
+        _err(section, f"write each entry as [[{section}]]")
+    return found
 
 
 def _decimal(ref: str, v) -> Decimal:
@@ -330,8 +361,6 @@ class Challenge:
 
 def _challenge(raw) -> Challenge:
     _known_keys(raw, ("spec", "sha256"), "challenge")
-    if not isinstance(raw, dict):
-        _err("challenge", "must be a table with spec and sha256")
     spec = raw.get("spec", "")
     _relative_file("challenge.spec", spec)
     pin = raw.get("sha256", "")
@@ -348,8 +377,6 @@ class Pairs:
 
 def _pairs(raw) -> Pairs:
     _known_keys(raw, ("bind",), "pairs")
-    if not isinstance(raw, dict):
-        _err("pairs", "must be a table with bind")
     bind = raw.get("bind", False)
     if type(bind) is not bool:
         _err("pairs.bind", "must be a boolean (true or false)")
@@ -588,10 +615,8 @@ def _parse(text: str, p: Path) -> Config:
         _err("version", "only version = 1 is supported")
     _top_level(raw)
     _credentials(raw)
-    try:
-        src = Source(**raw.get("source", {}))
-    except TypeError as e:
-        _err("source", str(e))
+    _check_keys(raw.get("source", {}), Source, "source")
+    src = Source(**raw.get("source", {}))
     _env_name("source.dsn_env", src.dsn_env)
     _env_name("source.owner_dsn_env", src.owner_dsn_env)
     if not isinstance(src.data_revision_sql_file, str):
@@ -609,10 +634,10 @@ def _parse(text: str, p: Path) -> Config:
         _err("source.output_schema", "the output schema must differ from the source schemas")
 
     entities = {}
-    for name, e in raw.get("entities", {}).items():
+    for name, e in _named_tables(raw, "entities").items():
         ref = f"entities.{name}"
         ident.check(name)
-        _known_keys(e, ("table", "key", "allow_empty"), ref)
+        _known_keys(e, ("table", "key", "allow_empty"), ref, ("table", "key"))
         if not e.get("key"):
             _err(ref, "key is required")
         if type(e.get("allow_empty", False)) is not bool:
@@ -624,11 +649,10 @@ def _parse(text: str, p: Path) -> Config:
             ident.check(k)
         entities[name] = Entity(name, e["table"], list(e["key"]), e.get("allow_empty", False))
 
-    try:
-        cube = Cube(**raw.get("cube", {}))
-        verify = Verify(**raw.get("verify", {}))
-    except TypeError as e:
-        _err("cube/verify", str(e))
+    _check_keys(raw.get("cube", {}), Cube, "cube")
+    cube = Cube(**raw.get("cube", {}))
+    _check_keys(raw.get("verify", {}), Verify, "verify")
+    verify = Verify(**raw.get("verify", {}))
     if cube.version != CUBE_VERSION:
         _err("cube.version", f"this release pins Cube {CUBE_VERSION}")
     if cube.dsn_env != "":
@@ -707,13 +731,11 @@ def _parse(text: str, p: Path) -> Config:
     if "pairs" in raw:
         cfg.pairs = _pairs(raw["pairs"])
 
-    for name, h in raw.get("hierarchies", {}).items():
+    for name, h in _named_tables(raw, "hierarchies").items():
         ref = f"hierarchies.{name}"
         ident.check(name)
-        try:
-            hh = Hierarchy(name=name, **h)
-        except TypeError as e:
-            _err(ref, str(e))
+        _check_keys(h, Hierarchy, ref)
+        hh = Hierarchy(name=name, **h)
         cfg.entity(hh.edge, ref)
         node = cfg.entity(hh.node, ref)
         if len(node.key) != 1:
@@ -728,14 +750,9 @@ def _parse(text: str, p: Path) -> Config:
         cfg.hierarchies[name] = hh
 
     seen = set()
-    for i, s in enumerate(raw.get("shapes", [])):
-        s = dict(s)
-        if "class" in s:
-            s["class_"] = s.pop("class")
-        try:
-            sh = Shape(**s)
-        except TypeError as e:
-            _err(f"shapes[{i}]", str(e))
+    for i, s in enumerate(_table_array(raw, "shapes")):
+        _check_keys(s, Shape, f"shapes[{i}]")
+        sh = Shape(**{"class_" if key == "class" else key: value for key, value in s.items()})
         ref = f"shapes[{i}] {sh.id}"
         ident.check(sh.id)
         ident.check("v_shape_" + sh.id)
@@ -766,14 +783,12 @@ def _parse(text: str, p: Path) -> Config:
             astra_spec.decision_ref(f"{ref}.decision", sh.decision, cfg.decisions)
         cfg.shapes.append(sh)
 
-    for name, m in raw.get("measures", {}).items():
+    for name, m in _named_tables(raw, "measures").items():
         ref = f"measures.{name}"
         ident.check(name)
         ident.check("m_" + name)
-        try:
-            mm = Measure(name=name, **m)
-        except TypeError as e:
-            _err(ref, str(e))
+        _check_keys(m, Measure, ref)
+        mm = Measure(name=name, **m)
         cfg.entity(mm.entity, ref)
         for c in [mm.column, mm.by] + ([mm.date_column] if mm.date_column else []):
             ident.check(c)
@@ -818,7 +833,7 @@ def _parse(text: str, p: Path) -> Config:
         if len(set(ont.no_children)) != len(ont.no_children):
             _err("ontology.no_children", "list each class value at most once")
         for j, d in enumerate(o.get("defined", [])):
-            _known_keys(d, ("name", "kind", "class"), f"ontology.defined[{j}]")
+            _known_keys(d, ("name", "kind", "class"), f"ontology.defined[{j}]", ("name", "kind"))
             dd = Defined(name=d["name"], kind=d["kind"], cls=d.get("class", ""))
             if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", dd.name) or dd.name in ont.classes.values():
                 _err(f"ontology.defined[{j}]", f"bad or duplicate defined class name {dd.name!r}")
@@ -831,17 +846,15 @@ def _parse(text: str, p: Path) -> Config:
 
     gold_ids = set()
     pair_domains = 0
-    for i, g in enumerate(raw.get("gold", [])):
+    for i, g in enumerate(_table_array(raw, "gold")):
         g = dict(g)
         ref = f"gold[{i}] {g.get('id', '?')}"
+        _check_keys(g, Gold, ref)
         if isinstance(g.get("key"), str):
             g["key"] = [g["key"]]
         params = g.pop("params", {}) or {}
         expects = g.pop("expect", [])
-        try:
-            gg = Gold(**g)
-        except TypeError as e:
-            _err(ref, str(e))
+        gg = Gold(**g)
         ident.check(gg.id)
         if gg.id in gold_ids:
             _err(ref, "duplicate gold id")

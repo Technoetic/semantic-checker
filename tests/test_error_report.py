@@ -27,7 +27,7 @@ from semantic_crosscheck.result import EXIT_FAIL, EXIT_PASS
 
 ROOT = pgfixture.ROOT
 EXAMPLE = ROOT / "examples" / "error-report" / "errors.json"
-COMMAND = ROOT / "commands" / "xc-verify.md"
+DOCUMENT = ROOT / "docs" / "error-report.md"
 SECRET = "a value of the file"
 
 
@@ -124,14 +124,13 @@ class ExampleTest(ErrorReportCase):
         code, console, check = self.go(EXAMPLE)
         self.assertEqual((code, check["detail"]["verdict"]), (EXIT_PASS, "within_self_drift"), console)
 
-    def test_help_and_command_document_name_every_field(self):
+    def test_help_and_document_name_every_field(self):
         spec = next(a for a in sxc.parser()._actions if a.dest == "stage").choices["error-report"]
         text = next(a for a in spec._actions if a.dest == "spec").help
         for name in ("version", "pairs", "key", "expected", "actual", "self_drift"):
             self.assertRegex(text, rf"\b{name}\b")
         self.assertIn("examples/error-report/errors.json", text)
-        section = COMMAND.read_text(encoding="utf-8").split("\n## A numeric error report (`error-report`)\n", 1)[1]
-        section = section.split("\n## ", 1)[0]
+        section = DOCUMENT.read_text(encoding="utf-8")
         shown = re.search(r"```json\n(.*?)```", section, re.S).group(1)
         self.assertEqual(shown, EXAMPLE.read_text(encoding="utf-8"), "the document shows the shipped file")
         for name in ("key", "expected", "actual", "self_drift"):

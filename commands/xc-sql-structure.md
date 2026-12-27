@@ -12,7 +12,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" sql-str
 The optional pinned `${CLAUDE_PLUGIN_ROOT}/requirements/sql-structure.txt` dependency must be installed
 separately. Do not automatically install it or rewrite/generate SQL. No database,
 network, model or operational configuration is used by this command. A missing or
-incompatible parser is `not_run` (exit 3). Supported mismatches fail; unsupported
+incompatible parser is `not_run` (exit 3), and the `next:` line holds the command
+that installs it. Supported mismatches fail; unsupported
 SQL or missing expectation fields remain `not_run` and require clarification.
 
 Use [docs/sql-structure.md](../docs/sql-structure.md) for the exact narrow subset
@@ -28,5 +29,3 @@ identifiers, literals or parser exceptions into commentary or external services.
 
 Codex: replace `${CLAUDE_PLUGIN_ROOT}` as described in
 [references/codex.md](../skills/semantic-crosscheck/references/codex.md).
-
-Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded).

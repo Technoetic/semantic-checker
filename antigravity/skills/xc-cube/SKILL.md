@@ -26,7 +26,8 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" cube --config c
 ```
 
 - The model is generated from the configuration and the live catalog (read in a read-only transaction)
-  into `.sxc/cube/model/*.yml` (one file per cube) and `.sxc/cube/model.json`.
+  into `.sxc/cube/model/*.yml` (one file per cube) and `.sxc/cube/model.json`. It exists for the comparison (few
+  joins, no titles, descriptions or access rules) and does not replace a Cube model used for reports.
 - The pinned Cube adapter runs as a child process on 127.0.0.1 (port from `cube.port`, 0 picks a free
   one) with a random per-run API secret, development mode and telemetry off, and the Tesseract SQL
   planner (`CUBEJS_TESSERACT_SQL_PLANNER=true`, set by the runner whatever the environment says). Every
@@ -38,6 +39,9 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" cube --config c
   coarse category (`SXC_CUBE_ERROR`, `SXC_ERROR`; model compile errors keep their text); request logs and console output
   of the Cube packages are dropped because they contain values. Cube is stopped when the stage ends.
 - `--out DIR` changes the output directory; `--quiet` prints only the summary line.
+- Since v0.67.0 the result also records the database, the source data and a digest of every generated model file
+  (`origin`). `report` compares them with the current state, so an edited file in `cube/model/` is no pass: see
+  [/xc-report](../xc-report/SKILL.md), "Failures".
 - Codex: replace `<PLUGIN_ROOT>` as described in
   [references/codex.md](../semantic-crosscheck/references/codex.md).
 

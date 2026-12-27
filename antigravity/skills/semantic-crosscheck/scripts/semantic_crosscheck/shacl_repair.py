@@ -136,7 +136,7 @@ def prepare_run(args, out):
 
     def protect(path):
         if any(_same_file(path, target) for target in outputs):
-            raise StageError('shacl-repair: output artifact aliases an input; choose another output directory', EXIT_CONFIG)
+            raise StageError('shacl-repair: --out: the stage would write over one of its input files', EXIT_CONFIG)
 
     protect(source)
     try:
@@ -170,7 +170,7 @@ def _discard(out):
         for path in _owned(out):
             path.unlink(missing_ok=True)
     except OSError:
-        raise StageError('shacl-repair: cannot clear prior output artifacts', EXIT_CONFIG) from None
+        raise StageError('shacl-repair: --out: an earlier result there cannot be removed', EXIT_CONFIG) from None
 
 
 def _json(raw):

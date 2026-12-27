@@ -6,7 +6,12 @@
 files, ``crosscheck.toml``, the gold SQL files and the current input
 fingerprint. Every stage status, count, stale entry, evidence kind tally,
 assumption code, trusted SQL list and rendered report line is recomputed
-independently and compared with the view.
+independently and compared with the view. Only the comparison of the recorded
+database, source data and generated objects with the current ones is shared
+with report (origin.py). It reads the database when report did and the variable
+with the DSN is set. Where the view says that report read it and the variable is
+not set here, that part cannot be repeated: it is not proven, and a view whose
+verdict rests on it is not judged (reason=database_not_contacted).
 
 Four checks are emitted with closed finding enums only:
 
@@ -18,8 +23,8 @@ Four checks are emitted with closed finding enums only:
   meta_audit:T4_numbers       root verdict, used marks, counts, staleness
 
 Results record counts, closed enums and at most MAX_IDS logical ids; never a
-path or a value. Exit code is 1 when any finding exists. Offline, standard
-library only, no network call.
+path or a value. Exit code is 1 when any finding exists. Standard library only;
+apart from the database probes named above, no network call.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ import stat
 from datetime import datetime
 from pathlib import Path
 
-from . import config, cube_run, evidence as kinds, metric_evidence, provenance, runtime_provenance
+from . import config, console, cube_run, evidence as kinds, metric_evidence, origin, provenance, runtime_provenance
 from .result import Result, inputs_fingerprint
 from .result_contract import ResultContractError, decode_result, invalid_result, validate_result
 
@@ -44,9 +49,9 @@ SEVERITY = {"pass": 0, "not_run": 1, "fail": 2, "error": 3}
 STATUSES = ("pass", "fail", "error", "not_run")
 ASSUMPTION_CODES = (
     "accepted_gaps_present", "catalog_hygiene_warnings", "collation_version_mismatch",
-    "data_rules_not_counted", "deployed_view_relations_unverified", "doctor_not_run",
+    "data_rules_not_counted", "database_not_contacted", "deployed_view_relations_unverified", "doctor_not_run",
     "facet_gaps_present", "generated_only_mutant_kills", "gold_generated_text", "gold_no_rows",
-    "narrowed_mutation_operators", "trusted_sql_present", "unattributed_mutant_kills",
+    "narrowed_mutation_operators", "source_data_not_compared", "trusted_sql_present", "unattributed_mutant_kills",
     "unbound_data_revision", "unbound_runtime_evidence", "verification_evidence_missing",
     "view_security_definer", "zero_row_authored_checks",
 )
@@ -77,6 +82,12 @@ STALE_WHY = {
     "cube_runtime_missing": "{stage} recorded no Cube version and SQL planner, so it cannot be shown to have been "
                             "served by the pinned ones",
     "contract_evidence_changed": "{stage} has no current binding to the configured contract, plan and generator",
+    "database_changed": "{stage} ran on another database than the one of {names}",
+    "database_unreachable": "the database of {names} cannot be reached, so {stage} cannot be shown to be current",
+    "generated_files_changed": "generated files are not those that {stage} left or used: {names}",
+    "generated_tables_changed": "generated tables or views are not those that {stage} left or used: {names}",
+    "data_changed": "the source data is not the data that {stage} read: {names}",
+    "data_unverified": "the source data of {stage} could not be compared: {cause}",
 }
 INPUTS = {stage: ("config_sha256", "engine_sha256", "revision_query_sha256") for stage in ("build", "reason", "cube")}
 INPUTS["verify"] = ("config_sha256", "gold_sha256", "engine_sha256", "revision_query_sha256")
@@ -221,7 +232,7 @@ def _cube_runtime_staleness(r: dict, current: dict):
 
 
 def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_runtime: dict, current_cube: dict,
-               required: list[str]) -> dict:
+               required: list[str], origin_stale: dict) -> dict:
     stale = {}
     for stage in PIPELINE:
         if stage not in results:
@@ -248,6 +259,9 @@ def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_
             if why:
                 stale[stage] = {"after": "actual runtime", "why": why}
                 continue
+        if stage in origin_stale:
+            stale[stage] = dict(origin_stale[stage])
+            continue
         started = _when(results[stage].get("started_at"))
         for dep in DEPENDS.get(stage, ()):
             if dep not in results:
@@ -267,7 +281,9 @@ def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_
 
 
 def _stale_text(stage: str, info: dict) -> str:
-    return STALE_WHY[info["why"]].format(stage=stage, dep=info["after"])
+    names = info.get("names", [])
+    return STALE_WHY[info["why"]].format(stage=stage, dep=info["after"], names=origin.listed(names),
+                                         cause=origin.cause(info.get("reason", ""), names))
 
 
 def _counted(status: str, required: bool, stale: dict | None):
@@ -278,12 +294,6 @@ def _counted(status: str, required: bool, stale: dict | None):
     return status
 
 
-def _brief(detail) -> str:
-    if not isinstance(detail, dict):
-        return ""
-    return " ".join(f"{k}={v}" for k, v in detail.items() if not isinstance(v, (dict, list)))[:200]
-
-
 def _stage_summary(r: dict, status: str, required: bool, stale: dict | None, counted) -> dict:
     return {
         "status": status,
@@ -292,7 +302,7 @@ def _stage_summary(r: dict, status: str, required: bool, stale: dict | None, cou
         "stale": dict(stale) if stale else None,
         "counts": _counts(r),
         "failing": [{"id": str(c.get("id", "")), "status": str(c.get("status", "")),
-                     "config_ref": str(c.get("config_ref", "")), "detail": _brief(c.get("detail"))}
+                     "config_ref": str(c.get("config_ref", "")), "detail": console.brief(c.get("detail"), 200)}
                     for c in _checks(r) if c.get("status") != "pass"],
         "not_proven": [str(n) for n in (r.get("not_proven") if isinstance(r.get("not_proven"), list) else [])],
         "next_safe_action": str(r.get("next_safe_action", "")),
@@ -478,6 +488,7 @@ def _active_assumptions(summary: dict, results: dict, cfg) -> list[str]:
         found.add("trusted_sql_present")
     if getattr(cfg, "data_rules", None) is not None:
         found.add("data_rules_not_counted")
+    found.update(origin.assumptions(summary.get("origin")))
     return sorted(found)
 
 
@@ -494,7 +505,11 @@ def _derive(cfg, out: Path, view: dict) -> dict:
     except runtime_provenance.RuntimeEvidenceError as problem:
         current_runtime = {"schema_version": 1, "binding": "error", "reason": problem.reason}
     cube_version = cfg.cube.version if cfg is not None else config.CUBE_VERSION
-    stale = _staleness(results, fingerprint, current_prov, current_runtime, cube_run.runtime_facts(cube_version), required)
+    claimed = view["origin"] if isinstance(view.get("origin"), dict) else {}
+    found = origin.current(cfg, out, results, contact=claimed.get("database") != "not_contacted")
+    repeated = claimed.get("database") not in ("ok", "unreachable") or found["contact"] != "not_contacted"
+    stale = _staleness(results, fingerprint, current_prov, current_runtime, cube_run.runtime_facts(cube_version), required,
+                       origin.staleness(results, found))
     statuses = {stage: _stage_status(r) for stage, r in results.items()}
     counted = {stage: _counted(statuses[stage], stage in required, stale.get(stage)) for stage in results}
     stages = {stage: _stage_summary(results[stage], statuses[stage], stage in required, stale.get(stage), counted[stage])
@@ -516,6 +531,7 @@ def _derive(cfg, out: Path, view: dict) -> dict:
     not_proven = [provenance.UNBOUND_NOTE if current_prov.get("binding") == "unbound" else provenance.BOUND_NOTE]
     if current_runtime.get("binding") != "unbound":
         not_proven.append(runtime_provenance.BOUND_NOTE)
+    not_proven.extend(origin.notes(results, found, stale, say_not_contacted=repeated))
     if getattr(cfg, "data_rules", None) is not None:
         not_proven.append(DATA_RULES_NOTE)
     for stage in _order(required):
@@ -533,10 +549,18 @@ def _derive(cfg, out: Path, view: dict) -> dict:
         "status": overall, "required": required, "stages": stages, "not_run": not_run,
         "missing_required": missing_required, "stale": [{"stage": s, **info} for s, info in stale.items()],
         "not_proven": not_proven, "trusted_sql": _trusted(cfg), "provenance": current_prov,
-        "runtime_evidence": current_runtime, "next_safe_action": _next_action(results, counted, required, stale),
+        "runtime_evidence": current_runtime,
+        "next_safe_action": origin.next_action(stale, _next_action(results, counted, required, stale)),
     }
+    if found["contact"] != "not_recorded":
+        derived["origin"] = origin.summary(results, found)
+        if not repeated and all(claimed.get(k) == derived["origin"][k] for k in ("mode", "files")):
+            derived["origin"] = claimed
+    warnings = console.warnings({stage: _checks(r) for stage, r in results.items() if stage not in stale})
+    if warnings:
+        derived["warnings"] = warnings
     if "verify" in results:
-        derived["evidence"] = _evidence(results, counted, required, stale)
+        derived["evidence"] = {**_evidence(results, counted, required, stale), **kinds.from_configuration(cfg)}
         if cfg is not None and cfg.measures:
             derived["metric_evidence"] = metric_evidence.summarize(
                 cfg, results.get("verify"), derived["evidence"], "verify" in stale)
@@ -558,7 +582,7 @@ def _derive(cfg, out: Path, view: dict) -> dict:
         else:
             derived["status"] = _worst(derived["status"], "pass") if derived["status"] == "not_run" else derived["status"]
     return {"results": results, "fingerprint": fingerprint, "stale": stale, "statuses": statuses, "counted": counted,
-            "summary": derived}
+            "summary": derived, "repeated": repeated, "disclosed": origin.summary(results, found)["disclosed"] if not repeated else []}
 
 
 # ---- independent report.md renderer -------------------------------------------------------------
@@ -614,6 +638,8 @@ def _render_md(summary: dict, generated_at: str, config_name: str) -> str:
         lines.append(f"- {stage}: `{f['status']}` `{_md(f['id'])}`{fix}{brief}")
     if not failing:
         lines.append("None.")
+    if "warnings" in summary:
+        lines += [""] + console.warnings_md(summary["warnings"])
     if "evidence" in summary:
         lines += [""] + kinds.render_md(summary["evidence"])[:-1]
     if "assumption_policy" in summary:
@@ -636,6 +662,8 @@ def _render_md(summary: dict, generated_at: str, config_name: str) -> str:
                   f"hashes are retained."]
     if runtime_binding == "unbound":
         lines += ["", runtime_provenance.UNBOUND_NOTE + "."]
+    if "origin" in summary:
+        lines += ["", origin.markdown(summary["origin"])]
     lines += ["", "## Next safe actions", ""]
     actions = [f"{stage}: {s['next_safe_action']}" for stage, s in summary["stages"].items()
                if s["next_safe_action"]]
@@ -744,6 +772,16 @@ def audit(cfg, out: Path) -> Result:
     derived = _derive(cfg, out, view)
     dsum = derived["summary"]
     results = derived["results"]
+    if not derived["repeated"]:
+        ours, theirs = ({(s.get("stage"), s.get("why")) for s in stale if isinstance(s, dict) and s.get("why") in origin.FROM_DATABASE}
+                        for stale in (dsum["stale"], view["stale"] if isinstance(view.get("stale"), list) else []))
+        if ours != theirs or view["origin"].get("disclosed") != derived["disclosed"]:
+            for cid, _enums in CHECKS:
+                res.add(cid, "not_run", "", reason="database_not_contacted")
+            res.next_safe_action = f"set {cfg.source.dsn_env} as for report, then rerun report-audit"
+            return res
+        res.not_proven.append(f"report-audit: {cfg.source.dsn_env} is not set, so what report.json says about its comparison with "
+                              "the database was taken as it is")
     findings = {cid: [] for cid, _ in CHECKS}
 
     def add(check_id: str, enum: str, ident: str) -> None:
@@ -893,6 +931,8 @@ def audit(cfg, out: Path) -> Result:
         add(t4, "root", "status")
     if view.get("next_safe_action") != dsum["next_safe_action"]:
         add(t4, "root", "next_safe_action")
+    if view.get("origin") != dsum.get("origin"):
+        add(t4, "root", "origin")
     if "evidence" in dsum and isinstance(view.get("evidence"), dict):
         d_inc = [s for s in dsum["evidence"]["included_stages"]]
         v_inc_raw = view["evidence"].get("included_stages")
@@ -926,12 +966,17 @@ def audit(cfg, out: Path) -> Result:
                     if isinstance(a, (int, str)) and isinstance(b, (int, str)) and not isinstance(a, bool) \
                             and not isinstance(b, bool) and a != b:
                         add(t4, "cone", f"evidence.{key}.{sub}")
+        for key, value in kinds.from_configuration(cfg).items():
+            if view["evidence"].get(key) != value:
+                add(t4, "cone", f"evidence.{key}")
     for stage, ds in derived_stages.items():
         if stage in view_stages and isinstance(view_stages[stage], dict):
             if view_stages[stage].get("counts") != ds["counts"]:
                 add(t4, "cone", f"{stage}.counts")
     if "metric_evidence" in dsum and view.get("metric_evidence") != dsum["metric_evidence"]:
         add(t4, "cone", "metric_evidence")
+    if view.get("warnings") != dsum.get("warnings"):
+        add(t4, "cone", "warnings")
     d_stale = {(item["stage"], item["after"], item["why"]) for item in dsum["stale"]}
     v_stale_raw = view.get("stale")
     if isinstance(v_stale_raw, list):

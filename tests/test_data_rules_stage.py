@@ -29,7 +29,8 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, data_rules, data_rules_eval as ev, data_rules_sql as dsql, db, marks, stage_build
+from semantic_crosscheck import config, data_rules, data_rules_eval as ev, data_rules_sql as dsql, db, marks, node_keys, \
+    stage_build
 from semantic_crosscheck import stage_data_rules as sdr
 from semantic_crosscheck.result import Result, StageError
 
@@ -349,6 +350,8 @@ class World:
             return [[True, True]]
         if sql.startswith("SELECT EXISTS (SELECT 1 FROM "):
             return [[True]]                                               # build's source:rows: every relation has rows
+        if sql in {node_keys.statement(self.cfg.entities[name]) for name in node_keys.node_entities(self.cfg)}:
+            return [[0, 0]]                                               # build's node_key: every key has one row
         if self.spec is not None and sql == dsql.orphan_statement(self.cfg).text:
             return [list(r) for r in self.orphans]
         if sql == stage_build.SOURCE_SQL:

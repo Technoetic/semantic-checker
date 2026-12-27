@@ -14,7 +14,7 @@ TBox triples and reads back what RL infers, so the RL route has an
 answer to compare with HermiT's instead of a syntactic claim.
 
 owlrl is NOT a runtime dependency: it is an optional external oracle
-(``pip install owlrl rdflib``), exactly like pySHACL. The adapter:
+(requirements/reason.txt), exactly like pySHACL. The adapter:
 
   - ``available()``: True only when both ``owlrl`` and ``rdflib``
     import;
@@ -56,7 +56,7 @@ def closure(graph):
     which no caller compares. Raises RuntimeError when owlrl or
     rdflib is not installed; the input graph is not mutated."""
     if not available():
-        raise RuntimeError("owlrl is not installed: pip install owlrl rdflib")
+        raise RuntimeError("owlrl is not installed (requirements/reason.txt)")
     import copy
     import owlrl
     work = copy.deepcopy(graph)

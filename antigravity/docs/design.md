@@ -19,7 +19,7 @@ follow; the configuration keys are in `skills/semantic-crosscheck/references/con
 ## 1. Stages and command line
 
 ```
-python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out DIR] [--quiet] [stage options]
+python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--universe ID] [--out DIR] [--quiet] [stage options]
 python skills/semantic-crosscheck/scripts/sxc.py --version
 ```
 
@@ -27,7 +27,7 @@ python skills/semantic-crosscheck/scripts/sxc.py --version
 |---|---|---|---|
 | `doctor` | Python, pg8000, the check-role DSN, PostgreSQL >= 17, the check role's privileges, optional components | `--require core,reason,cube` (default `core`) | `doctor/result.json` |
 | `demo` | loads the synthetic demo with the loader role | `--variant clean\|dirty` (default `clean`), `--seed N` (default 20261013), `--scale N` (default 1) | `demo/result.json`, `demo/expected.json` |
-| `build` | shape violation views and hierarchy closures in the output schema; with `[data_rules]` and `views = true` also the data rule views (section 7, Data rules) | `--hierarchy NAME` | `build/result.json`, `build/build.sql`, `build/shapes.ttl`, `build/fk_review.sql` (only while a shape has `fk_ddl = "review_only"`) |
+| `build` | shape violation views and hierarchy closures in the output schema; with `[data_rules]` and `views = true` also the data rule views (section 7, Data rules); with `--clean` it drops them instead (section 5) | `--hierarchy NAME`, `--clean[=views]` | `build/result.json`, `build/build.sql`, `build/shapes.ttl`, `build/fk_review.sql` (only while a shape has `fk_ddl = "review_only"`) |
 | `reason` | SHACL against SQL, OWL consistency, OWL against SQL (V5) | `--only shacl,owl` (default both) | `reason/result.json` |
 | `cube` | generates the Cube model, serves it, checks gold members and metadata | none | `cube/result.json`, `cube/model/*.yml`, `cube/model.json`, `cube/server.log` |
 | `verify` | V1 strict compare, V2 strata sweep, V3 query shapes, V4 mutation tests | `--only v1,v2,v3,v4` (default all), `--gold ID` (repeatable) | `verify/result.json`, `verify/server.log`, `verify/mutants/<operator>__<target>/` (`model/*.yml`, `model.json`, `server.log`) |
@@ -48,12 +48,19 @@ Common options:
   exist, `doctor` and `cube-install` included: `--config <name>: no such file (check the path; nothing was run)`,
   exit 2. Without it, operational stages use `./crosscheck.toml`; `doctor` and `cube-install` may run without
   one, and other operational stages stop with exit 2 (`no crosscheck.toml in the current directory: pass
-  --config PATH`). Standalone `counterexample`, `cube-replay`, `tlp` and `shacl-corpus` reject explicit
-  `--config` and never load a configuration from the working directory. `expect` needs
+  --config PATH`). The sixteen stages that work on their own inputs (`boundary-schema`, `counterexample`,
+  `cube-replay`, `error-report`, `knowledge-evolution`, `mapping-evidence`, `morph-kgc`, `oracle-ledger`,
+  `pgvector-defaults`, `plan-compare`, `shacl-corpus`, `shacl-repair`, `shacl12-profile`, `sql-structure`, `sssom`,
+  `tlp`) reject `--config` with exit 2 and never load a configuration from the working directory. `expect` needs
   the operational configuration like `build`, but connects only to its fixture database.
+- `--universe ID` runs a stage for one `[universes.<id>]` table of the configuration. Without a configuration, and in
+  every stage that does not apply it (the sixteen above, `okf`, `measure-oracle`, `semantic-preflight`), it is a usage
+  error (exit 2); it was ignored there before.
 - `--out DIR` is the output directory. Default: `.sxc` next to the configuration, or `./.sxc` in the current
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone
-  synthetic stage).
+  synthetic stage). `sxc.py` makes a relative path absolute before a stage uses it, so `--out ../x` is the same folder in
+  every stage. The stages that write the log of Cube there (`cube`, `verify`, `expect`) refuse a path that leads through a
+  symbolic link or a junction with exit 2, and the message names `--out`.
 - `--quiet` prints only the summary line.
 
 A run goes through these steps:
@@ -73,21 +80,31 @@ A run goes through these steps:
    (`result.json.part`, then a rename) and prints the summary.
 
 When the stage cannot produce its own checks, the result holds a single `stage` check with status `error`:
-`message` for a `StageError` (exit 2 or 3), `reason=interrupted` for Ctrl-C (exit 1), or `exception` (the type)
+`message` for a `StageError` (exit 2 or 3; `build` adds `reason=unmarked_objects` and the `statements` that remove
+objects it did not make), `reason=interrupted` for Ctrl-C (exit 1), or `exception` (the type)
 and `sqlstate` for an unexpected exception (exit 1). An unexpected exception prints only its type and location on
 stderr; `SXC_DEBUG=1` prints the full traceback for local debugging (its messages can quote row values).
+The optional diagnostics hold a fixed `reason` instead of the message, because an error text can quote what was typed or
+what a file holds. Beside it stand the names of the place, never a value: `option`, `table` or `variable`, or the entry of
+`crosscheck.toml` as `config_ref`. The `next:` line says what to do there; it repeats an error text only when that text
+stands word for word in the engine's code (`stops.py`).
 
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
-result.json>`, then, unless `--quiet`, every check that did not pass with its `config_ref` and a short detail,
-every `NOT PROVEN` line and a `next:` line. `cube-install` also prints progress lines on stderr.
+result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did
+not pass with its `config_ref` and a short detail, a `WARN` line for every passed check of a rule with
+`severity = "warning"` that rows violate (`violations` above 0), every `NOT PROVEN` line, the `NOTE` lines of
+`build` (what it replaced or deleted, and how many source tables its views hold in place) and a `next:` line.
+`cube-install` prints its progress on stderr, and so does `verify`, with one line before each mutant of V4
+(`V4 12/47 measure_agg_to_max:on_hand`); `--quiet` turns both off. A character that the encoding of a pipe lacks is
+printed as its code (`\u0141`), so the letters of a path never stop a stage.
 
 Exit codes:
 
 | Code | Meaning | Typical causes |
 |---|---|---|
 | 0 | the stage status is `pass` | every check passed |
-| 1 | a check failed, errored or did not run | a `fail`, `error` or `not_run` check; a run narrowed by `--only`, `--gold`, `--hierarchy` or `--rule`; `report` with a missing or stale required stage; Ctrl-C; an unexpected exception |
-| 2 | configuration or usage error | a malformed `crosscheck.toml` entry, an explicit `--config` that does not exist, no `./crosscheck.toml` for a stage that needs one, an unknown `--require`, `--only`, `--gold`, `--rule` or `verify.mutation_operators` value, `data-rules` without a `[data_rules]` table, an invalid data rule file or a data rule whose constants or example values do not suit the column types, `--scale` below 1, a missing prerequisite result (`run sxc.py <stage> first`), `build/shapes.ttl` older than the shapes in the configuration, a configured table or column that does not exist, demo tables with other columns than the demo defines, a `--native-file` that does not exist, a `--home` directory that is neither empty nor an adapter install, `expect` with cases but without `--allow-fixture-database`, with a `--dsn-env` that is not a variable name, or with a fixture DSN that equals, or names the same host, port and database as, an operational DSN variable set in this environment (another name for the same server is not detected) |
+| 1 | a check failed, errored or did not run | a `fail`, `error` or `not_run` check; a run narrowed by `--only`, `--gold`, `--hierarchy` or `--rule`; `build --clean`; `report` with a missing or stale required stage; Ctrl-C; an unexpected exception |
+| 2 | configuration or usage error | a malformed `crosscheck.toml` entry, an explicit `--config` that does not exist, no `./crosscheck.toml` for a stage that needs one, an unknown `--require`, `--only`, `--gold`, `--rule` or `verify.mutation_operators` value, an empty `verify.mutation_operators` list, `data-rules` without a `[data_rules]` table, an invalid data rule file or a data rule whose constants or example values do not suit the column types, `--scale` below 1, a missing prerequisite result (`run sxc.py <stage> first`), `build/shapes.ttl` older than the shapes in the configuration, a configured table or column that does not exist, demo tables with other columns than the demo defines, a `--native-file` that does not exist, a `--home` directory that is neither empty nor an adapter install, `expect` with cases but without `--allow-fixture-database`, with a `--dsn-env` that is not a variable name, or with a fixture DSN that equals, or names the same host, port and database as, an operational DSN variable set in this environment (another name for the same server is not detected) |
 | 3 | environment missing | a DSN variable that is not set or holds a malformed DSN, an unsupported `sslmode` or DSN parameter, an unreadable `sslrootcert`, a failed connection, PostgreSQL older than 17, pg8000 or the reason packages missing, Java missing (`reason`), Node.js missing or older than 22, the Cube adapter missing, incomplete or stale, Cube not starting, the check role unable to read a source table or to create in the output schema (`build`), an unsupported platform or a glibc too old (`cube-install`), Python older than 3.11 |
 
 `doctor` reports a missing DSN, a failed connection and an old server as failing checks (exit 1) instead of
@@ -103,8 +120,10 @@ exit 3, so one run lists everything to fix.
 - `detail` holds counts, ids of configuration entries and small enums only. **Never row values** (no keys,
   names, quantities from the database), never DSNs or secrets, never local paths. Messages of database errors
   are not stored (they can quote values); the SQLSTATE is. Install hints are stored with the placeholders
-  `<python>` and `<plugin>`, which `sxc.py` expands only when it prints, so a printed hint works from any
-  directory while result files stay path-free (a `--home` directory the user typed is repeated as typed).
+  `<python>` and `<plugin>`, which `sxc.py` expands only when it prints, so result files stay path-free (a `--home`
+  directory the user typed is repeated as typed) and a printed command runs from any directory. It runs as it stands in
+  cmd, PowerShell and Git Bash; only an interpreter whose path needs quotes is started through `cmd /c call`, which works
+  in cmd and PowerShell.
 - `res.not_proven` lists what the run could not prove (an empty stratum, an equivalent mutant, a shape compared
   only in SQL, a vacuous defined class, a SHACL or closure comparison of two empty sets, a pair test that compared
   no key, a sampled or chunked pair test, a join path additivity does not apply to, a component that is not
@@ -117,6 +136,10 @@ exit 3, so one run lists everything to fix.
   field of `Result`: `Result.to_dict` adds it only when a stage set it, and only verify does, so no other stage's
   result changes. It holds counts, check ids, gold ids, Cube member names, facet ids and small enums, never SQL text
   or row values.
+- Since 0.67.0 the results of build, reason, cube and verify also have a top-level `origin` object: the database, the
+  source data and the generated tables, views and files the stage worked on (section 8, "What a result belongs to").
+  It holds counts, names of configuration entries, names of generated objects and files, small enums and SHA-256
+  digests, never identifiers of the server, row values or relation names that only gold SQL holds.
 - `res.next_safe_action` is one sentence the agent can follow.
 - `started_at` and `finished_at` are local times with UTC offset at one-second resolution; `report` uses them
   to find stale results.
@@ -131,10 +154,32 @@ exit 3, so one run lists everything to fix.
   `demo`. The **check role** (`SXC_PG_DSN`, named by `source.dsn_env`) reads the source tables and owns the
   output schema (`source.output_schema`), where all generated tables and views live. `docs/setup-roles.sql`
   creates both with psql as a superuser.
-- **doctor proves the check role's privileges** with a configuration: `privileges:select:<entity>` (USAGE on the
+- **doctor checks the check role's privileges** with a configuration: `privileges:select:<entity>` (USAGE on the
   schema, SELECT on the table), `privileges:no_write:<entity>` (no INSERT or UPDATE on any column, no DELETE,
   TRUNCATE or TRIGGER; not the owner of the table or of its schema, nor a member of either owner's role; no
   CREATE on the schema), `privileges:temporary` (temporary tables for the closure) and `output_schema`.
+  Since v0.67.0 the `no_write` checks also follow the ways that lead to a table from elsewhere
+  (`write_access.py`, catalogs only):
+  - roles that the session can switch to (`SET ROLE`, also where the membership does not inherit) or give itself
+    (`ADMIN OPTION`), over any number of steps; a role whose privileges are only inherited does not hand its own
+    `SET` on, but its `ADMIN OPTION` counts. The start is the session's current role and its login role
+    (`ALTER ROLE ... SET role` makes them differ);
+  - partitions, inheritance children, the parents above them, and the tables under a view;
+  - SECURITY DEFINER functions outside `pg_catalog` and `information_schema` that such a role may call and whose
+    owner may change one of these tables. A function fails the check when it can be called directly, is VOLATILE
+    and its text (without comments) has a statement that writes or that is put together at run time (`EXECUTE`),
+    or when it is written in another language than SQL or PL/pgSQL. The others (no such statement, STABLE or
+    IMMUTABLE, run only as a trigger, part of an extension) are counted in a `not_proven` line: a function that
+    they call may still write;
+  - what stands above grants: superuser, CREATEROLE, owner of the database, and the predefined roles
+    `pg_execute_server_program` and `pg_write_server_files`;
+  - tables that no entity names and only gold SQL reads (`privileges:no_write_gold:<gold>`): the server prepares
+    the query and never runs it, and the locks that preparing takes name every table and view it refers to.
+
+  A pass therefore means that none of these ways was found, not that there is none: one `not_proven` line names
+  what no catalog query decides (other views, rules, triggers and foreign servers through which a write could
+  reach a source table, what functions do inside, MAINTAIN and REFERENCES). Details carry counts, never the name
+  of a role, a function or a table that the configuration does not name.
 - **Transactions.** `doctor`, `reason`, the catalog reads of `cube` and every read of `verify` (gold SQL,
   sampling, witnesses, V3 SQL) run in `READ ONLY` transactions with `source.statement_timeout_ms`
   (`db.read_only`). The SQL reads inside one check share one snapshot: where a check combines the results of
@@ -146,9 +191,10 @@ exit 3, so one run lists everything to fix.
   Catalog lookups such as `to_regclass` are not frozen by either level. No transaction stays open while Cube
   answers, and no snapshot is exported to another session: Cube's sessions, the stages, and the SQL reads
   before and after a Cube query share no snapshot, so a run relies on stable data or on the
-  `source.data_revision_sql_file` contract (section 8). `build` reads the source tables inside its write
-  transactions (it counts the shape views and copies the edges into temporary tables there) and relies on the
-  check role's privileges; it writes only to the output schema and to temporary tables. Each build transaction
+  `source.data_revision_sql_file` contract (section 8). Since 0.67.0 each data stage compares the source data at its
+  start and its end and says when it changed (section 8, "What a result belongs to"). `build` reads the source tables
+  inside its write transactions (it counts the shape views and copies the edges into temporary tables there) and
+  relies on the check role's privileges; it writes only to the output schema and to temporary tables. Each build transaction
   first takes `pg_advisory_xact_lock(hashtext('semantic-crosscheck build <output_schema>'))`, so two builds of
   one output schema wait for each other. `demo` writes with the loader role under its own advisory lock, in one
   transaction with a 10-minute statement timeout. `data-rules` runs every gate, rule, lookup and export statement of
@@ -223,25 +269,36 @@ exit 3, so one run lists everything to fix.
 | `verify-ca` | certificate checked against `sslrootcert` / `PGSSLROOTCERT` (or the system store when absent or `system`), no host name check | `CUBEJS_DB_SSL=true`, `CUBEJS_DB_SSL_REJECT_UNAUTHORIZED=true`, `CUBEJS_DB_SSL_CA=<absolute sslrootcert>`; Node.js then also checks the host name |
 | `verify-full` | certificate and host name checked | as `verify-ca` |
 
-DSN query parameter keys are matched case-insensitively and duplicate `sslmode` or `sslrootcert` keys are refused with
-exit 3. Another `sslmode` value is exit 3 (`<VAR>: sslmode must be one of disable, allow, prefer, require, verify-ca,
-verify-full`); an `sslrootcert` that cannot be loaded as a PEM file is exit 3; a relative `sslrootcert` (or
-`PGSSLROOTCERT`) is resolved against the current directory. `sslcert`, `sslkey`, `sslpassword`, `sslcrl`, `sslcrldir`,
-`sslcertmode`, `channel_binding`, `sslnegotiation`, `target_session_attrs`, `sslminprotocolversion`,
-`sslmaxprotocolversion`, `gssencmode`, `require_auth`, and their corresponding `PG*` environment variables are refused
-with exit 3 rather than silently ignored. Other non-security DSN parameters are ignored.
+DSN query parameter keys are matched case-insensitively. Since v0.67.0 every name that libpq 17 or 18 knows is in one
+of three groups in `db.py`: `HONOURED` (`sslmode`, `sslrootcert`, `application_name`, `connect_timeout`, `options`;
+given twice they are refused with exit 3), `WITHOUT_EFFECT` (TCP tuning, GSSAPI names, the client encoding: accepted,
+because they change no answer) and `REFUSED` (exit 3, with what to do instead); any other name is refused as unknown.
+A known name is refused before an unknown one, because an `&` that somebody forgot to encode in a password makes the
+rest of the password look like a name. The Cube child gets `application_name` as `PGAPPNAME` and `options` in front of
+the runner's own `PGOPTIONS`, of which the last value of a setting wins. Another `sslmode` value is exit 3 (`<VAR>:
+sslmode must be one of disable, allow, prefer, require, verify-ca, verify-full`); an `sslrootcert` that cannot be
+loaded as a PEM file is exit 3; a relative `sslrootcert` (or `PGSSLROOTCERT`) is resolved against the current
+directory. The `PG*` environment variables in `UNSUPPORTED_PG_ENV` (client certificates, revocation lists, protocol
+and authentication requirements) are refused with exit 3 as well.
+
+Messages name the variable and the parameter, never a value, and a DSN appears only as `redact` writes it: user, host,
+port and database, the user and the database name only up to the first character that such names hardly ever have. A
+password behind an encoded colon (`user%3Apassword@host`) is cut off that way (`user...`). `NoPassword` is the cause of
+the error when the server asks for a password and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 
 ## 4. Shared modules (stable contracts)
 
 | Module | Contract |
 |---|---|
-| `ident` | `check`, `quote`, `qualified('schema.table')`, `split` |
+| `ident` | `check`, `quote`, `qualified('schema.table')`, `split`, `CUBE_SPECIAL` (backslash and braces, which no text in a generated Cube model may have; `config` refuses filter values with them) |
 | `canon` | `canon(v, kind=None)`: strict canonical form; `kind` is one of `KINDS = ('string', 'number', 'time', 'boolean')`, `None` compares untyped; `same(a, b, kind=None)`; `key(v)`: text exactly, other values untyped (RDF IRIs and key sets) |
 | `config` | `load(path) -> Config` (dataclasses; see the module); `cfg.hierarchy(name='')`, `cfg.entity(name, ref)`, `cfg.cube_dsn_env()` |
 | `db` | `connect(env_name, require_pg17=True)` (doctor passes `False`), `parse_dsn`, `redact`, `rows(conn, sql, **params) -> list[dict]`, `scalar`, `read_only(conn, ms, isolation=None)` (`None` or `"repeatable read"`), `write_tx(conn, ms)`, `server_version_num` |
 | `procutil` | `which(name)`: absolute path of a program on `PATH`, never the current directory |
 | `naming` | every generated name: closure/cycles tables, shape views, cube and member names, RDF IRIs, OWL property names |
-| `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock |
+| `marks` | the comment that build puts on every table and view it creates: `planned(cfg, kind, name, *definition)`, `check(conn, cfg, objects)` (raises `ForeignObjects`, exit 2, for objects without it), `in_schema(conn, cfg)`, `kind_of(cfg, obj)`, `dependencies(conn, cfg)` |
+| `write_access` | what doctor's `no_write` checks follow: `role_attributes(conn, version)`, `to_tables(conn, version, {key: OIDs}) -> {key: Access}`, `gold_tables(conn, cfg) -> (OIDs per gold query, SQLSTATE per query that cannot be prepared)`, `findings(attributes, access)`, `hint(place, found)` |
+| `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock; the temporary tables are always written as `pg_temp.<name>` |
 | `cube_gen` | `generate(cfg, conn) -> (model, notes)`, `members(model)`, `to_yaml`, `write_model(model, dir)`, `load_model(out)`, `where_sql(measure)`, `measure_cube(cfg, m, cols)`, `columns(conn, table)` |
 | `cube_run` | `cube_home()` (absolute), `install_state(home) -> 'ok'\|'missing'\|'incomplete'\|'stale'`, `installed(home)`, `adapter_hashes()`, `serve(cfg, run_dir, log_path) -> CubeClient` (context manager; `client.runtime` is `runtime_facts` of the started child), `runtime_facts(version, env=None) -> {'cube_version', 'sql_planner'}`, `sql_planner(env) -> 'tesseract'\|'legacy'\|'unknown'`, `PLANNER_ENV`, `ADAPTER_DIR`, `MIN_NODE` |
 | `cube_client` | `CubeClient.load(query) -> list[dict]` (polls "Continue wait", explicit limit 50,000, never `renewQuery`, no proxies; accepts only Cube's load envelope, a JSON object whose `data` is a list of row objects, and raises `CubeResponseError`, a `CubeError`, for any other HTTP 2xx answer without an `error` member instead of returning no rows), `meta()` |
@@ -260,7 +317,11 @@ with exit 3 rather than silently ignored. Other non-security DSN parameters are 
 PostgreSQL, in the output schema:
 - `<h>_closure(ancestor, descendant, min_depth, max_depth, path_count, qty)`: one row per pair; `qty` is the
   sum over all paths of the product of the edge quantities; edges are (parent, child) pairs with the summed
-  quantity of their lines. Built level by level (no path enumeration); applied with MERGE.
+  quantity of their lines. Built level by level (no path enumeration); applied with MERGE. Sums leave out what is
+  empty: a line without a quantity adds nothing to its edge, a path over an edge without any quantity adds nothing
+  to `qty`, and `qty` is NULL only where no path has all its quantities. `closure:<h>` counts those lines
+  (`null_quantity_lines`), and a closure built over any of them has a NOT PROVEN line that names the table and the
+  column.
 - `<h>_cycles(start, length, path)`: example cycles (only when cycles exist).
 - `v_shape_<id>`: key columns of the target rows violating shape `<id>`.
 - Only with `[data_rules]` and `views = true` (names from `data_rules.view_name()` and `data_rules.SUBJECTS_VIEW`,
@@ -274,6 +335,27 @@ PostgreSQL, in the output schema:
   Both carry the fixed comment `semantic-crosscheck data rule view: rows are cross-checked only by sxc.py data-rules`.
   A rule id whose `v_rule_<id>` would equal a name `naming.py` generates is refused (exit 2); `v_rules_` has `s` at
   index 6, where every `v_rule_<id>` has `_`, so the subjects view never collides with a rule view.
+
+**Marks.** Every one of these tables and views carries a comment that says who made it, since v0.67.0 also the closure
+and cycle tables and the shape views: `semantic-crosscheck <closure table|cycle table|shape view>: <hierarchy|shape>
+<id>, definition <sha256>`. The digest covers what decides which rows the object holds (a closure: edge table, parent,
+child and quantity column and `on_cycle`; a shape view: its SELECT) and nothing that changes with a release, a path or
+the time. `marks.kind_of` counts an object as build's own only when the mark, the name and the kind of relation fit
+together, so a renamed copy belongs to whoever renamed it.
+- Before its first change build looks up every name it is going to use. A relation without the mark stops the run
+  (exit 2, `unmarked_objects`): all of them are listed, each with the exact `DROP` statement, and none is changed.
+  Each write transaction asks again under the build lock. Objects of v0.66 or earlier have no mark (data rule views
+  excepted), so their statements have to be run once.
+- A marked object of another definition is replaced (`other_definition_replaced`, one NOTE line for all of them). A
+  closure table is kept and brought up to date by MERGE; it is created again only when a column of the edge table has
+  another type (`table_recreated`). NOTE lines count the rows that were deleted.
+- A view holds the columns it reads: while the views exist, PostgreSQL refuses `ALTER COLUMN ... TYPE`, `DROP COLUMN`
+  and `DROP TABLE` on them. The last NOTE line of a build says how many source tables that concerns.
+- `build --clean` drops every marked object of the output schema, whichever configuration made it, and `--clean=views`
+  every marked view: one transaction, views first, never CASCADE, no source table read, no data revision asked. Unmarked
+  objects stay and are counted. Its only check is `build:clean`, and `build/shapes.ttl` and `build/fk_review.sql` are
+  removed, so `reason` stops (exit 2) and `report` cannot pass before the next build. When one object cannot be dropped
+  (another relation reads it, or another role owns it), nothing is.
 
 Cube (see `cube_gen.py` for the exact model):
 - `<entity>` cubes; `<h>_closure` with `qty` (sum) and `pairs` (count); `<h>_ancestor` / `<h>_descendant`
@@ -334,7 +416,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | counterexample | `counterexample:metamorphic:oracle` | `--metamorphic-sql --scenario bom_exhaustive` only: every admissible case of the whole bounded enumeration (1,743 structures under 2 label placements) agrees exactly with the independent closure-oracle fold (qty only) | `fail` at the first disagreeing case (replay fixture saved); `not_run` when a case was not compared (`enumeration_incomplete`, e.g. `size_bound`), the run stopped at another check's failure, in a replay (`replay_covers_one_case`) or with no admissible case |
 | counterexample | `counterexample:metamorphic:shape` | error check only | `error` when the SQL answer is not closure-shaped (`reason`: missing or duplicate columns, duplicate pair, NULL, non-text id, non-exact qty) |
 | cube-replay | `cube_replay:comparison` | actual original Cube answers equal independent gold SQL, and actual named-mutant answers differ on the same frozen synthetic fixture | `fail` when either comparison condition is false; `not_run` for an unsupported operator; errors do not count as mutation detections |
-| cube-replay | `cube_replay:runtime` | error or unavailable-runtime check only | `not_run` for missing dependencies or connection failure; `error` for runtime execution failure |
+| cube-replay | `cube_replay:runtime` | error or unavailable-runtime check only | `not_run` when Cube does not start or the database stops answering during the run; `error` for runtime execution failure. Since 0.67.0 a DSN variable that is not set, a database that cannot be used and a missing Cube adapter or Node.js end the stage before anything is created: exit 3 and a `stage` check that names what is missing, as in the other stages (exit 1 and `cube_replay:runtime` before) |
 | cube-replay | `cube_replay:cleanup` | only this invocation's recorded schemas were removed | `error` for schema ownership changes, schema cleanup or connection cleanup failure |
 | cube-replay | `cube_replay:artifact` | error check only | `error` when the bound successful replay fixture could not be written |
 | cube-replay | `cube_replay:inputs` | error check only | `error` when replay file bytes change during execution; no successful fixture is retained |
@@ -359,11 +441,12 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | doctor | `python` | Python >= 3.11 | `fail` |
 | doctor | `pg8000` | pg8000 can be imported | `fail`, with the absolute pip command as the next action |
 | doctor | `dsn` | the check-role DSN variable (`source.dsn_env`, or `SXC_PG_DSN` without a configuration) is set | `fail`; the database checks after it are `not_run` (`no_dsn`) |
-| doctor | `connect` | a connection opens | `fail` (`reason` `bad_dsn`, `rejected` with SQLSTATE, or `unreachable`; later checks `not_run`, `no_connection`); `not_run` (`no_pg8000`) |
+| doctor | `connect` | a connection opens | `fail` (`reason` `bad_dsn` (since v0.67.0 with `parameter`), `no_password` (since v0.67.0), `rejected` with SQLSTATE, or `unreachable`; later checks `not_run`, `no_connection`); `not_run` (`no_pg8000`) |
 | doctor | `pg_version` | server_version_num >= 170000 | `fail` |
 | doctor | `privileges:temporary` | the check role may create temporary tables in the database | `fail` |
 | doctor | `privileges:select:<entity>` | USAGE on the schema and SELECT on the table | `fail` (a missing table gets a load hint, not a grant hint) |
-| doctor | `privileges:no_write:<entity>` | no write privilege, no ownership or owner membership of the table or its schema, no CREATE on the schema | `fail` (detail `held`, `member_of_owner`, `schema_owner`, `schema_create`); `not_run` (`table_missing`) |
+| doctor | `privileges:no_write:<entity>` | no write privilege, no ownership or owner membership of the table or its schema, no CREATE on the schema; since v0.67.0 also none for a role that the session can switch to or give itself, on a related table or through a SECURITY DEFINER function, and no attribute above grants (section 3) | `fail` (detail `held`, `member_of_owner`, `schema_owner`, `schema_create`; since v0.67.0 also `role_attributes`, `by_set_role`, `related_tables`, `definer_functions`, each only when it is a finding); `not_run` (`table_missing`) |
+| doctor | `privileges:no_write_gold:<gold>` | since v0.67.0, only for a gold query that reads a table no entity names: the same for these tables | `fail` (detail `tables`, `held` and the same findings); a query that PostgreSQL cannot prepare has a `not_proven` line instead |
 | doctor | `output_schema` | the output schema exists with CREATE and USAGE, or the role may create it | `fail` |
 | doctor | `database` | never passes | `error`: a catalog query failed (exception type, SQLSTATE) |
 | doctor | `maturity:<level>` | since v0.64.0, opt-in `--maturity`: stage maturity registry listing (`stable`/`beta`/`experimental` stage names) | descriptive pass only; a label states interface stability, not a quality grade |
@@ -372,9 +455,12 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | demo | `demo:rows:<table>` | the table holds exactly the generated rows (for `sales_order`: the valid orders) | `fail` |
 | demo | `demo:copy_on_error` | `COPY ... ON_ERROR ignore` skipped exactly the malformed rows (0 clean, 2 dirty) | `fail` |
 | demo | `demo:load` | never passes | `error`: the load was rolled back (SQLSTATE) |
-| build | `shape:<id>` | no violations (a `warning` shape passes and reports its count) | `fail`; `error` (SQLSTATE; the view is dropped, the other views still build) |
+| build | `source:rows` | since v0.67.0: the relation of every entity holds at least one row, as the check role sees it (`EXISTS`, never a count; detail `entities`); a relation without a row whose entity has `allow_empty = true` passes, is named under `accepted_empty` and listed in `not_proven`. Runs before the output schema is touched and only when there is a shape, a hierarchy or a rule view to build | `not_run` (`empty_source`; the detail `empty` names the entities, the rest is still built); `error` (SQLSTATE) |
+| build | `node_key:<entity>` | since v0.67.0, for every entity that is the `node` of a hierarchy or of a measure: no row whose key has a NULL (detail `null_keys`) and no key that more than one row has (`duplicate_keys`). Cube joins closures and measures to the node table by this key as one row per key. One read-only scan per entity before the output schema is touched, and only when there is a shape, a hierarchy or a rule view to build | `fail` (`reason` `null_keys` or `duplicate_keys`; the rest is still built); `error` (SQLSTATE) |
+| build | `shape:<id>` | no violations (a `warning` shape passes; its count is in the detail and in a `WARN` line) | `fail`; `error` (SQLSTATE; the view is dropped, the other views still build) |
 | build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth` | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
+| build | `build:clean` | never passes; the only check of `build --clean[=views]` (detail `scope`, `views`, `tables`, `unmarked_left`, `objects`) | `not_run` (`cleaned`: the marked objects are gone); `error` (`dependent_objects`, `not_owner`, `database_error` with the SQLSTATE: everything was rolled back) |
 | build | `rule_view:<id>` | with `[data_rules] views = true`: `v_rule_<id>` was created or replaced from the current rule file and marked by the fixed comment (detail `kind`, `view`) | `error` (SQLSTATE; the view is dropped and the other views still build; every rule view after an error outside the savepoints); `not_run` (`column_type`, `collation`: the rule reads a column of an unsupported type or a nondeterministic collation, so it gets no view) |
 | build | `rule_subjects:view` | `v_rules_subjects` was created over the views of every rule that names a subject | `not_run` (`rule_view_missing`; `column_type` when the node key has no supported type); `error` (SQLSTATE) |
 | data-rules | `data_rules:snapshot` | the row budget was counted, the gates were read and the export was complete in one READ ONLY REPEATABLE READ snapshot (detail `rows_<entity>`, `rows_total`, `limit`) | `not_run` (`resource_limit`, with a `not_proven` line: no rule, lookup or export statement ran; `server_encoding`); `error` (SQLSTATE outside the rule savepoints; `export_incomplete`) |
@@ -406,7 +492,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | rdfunit | `rdfunit:<entity>` | since 0.50.0, optional diagnostic stage: the entity's table holds at least `--minimum` rows (default 1) | `fail` when the count is below the minimum; a count of 0 is listed in `not_proven` (any comparison over an empty layer holds vacuously); `error` (SQLSTATE) when the count cannot be read |
 | contracts | `contracts:snapshot`, `contracts:integrity`, `contracts:drift`, `contracts:move`, `contracts:graph_digest` | since 0.52.0, optional diagnostic stage: atomic SHA-256 specification lock snapshot, lock self-digest integrity, zero declaration drift against `--config` and gold SQL, and digest-preserving gold path move; since 0.53.0 also the RDFC-1.0 canonical digest of the lock declaration graph via the Oxigraph oracle | `fail` on unreadable/tampered lock, drifted/removed/added/unapproved relocated declarations, or changed statement during `--move`; `contracts:drift` is `not_run` when lock integrity failed; `contracts:graph_digest` is `not_run` (`pyoxigraph_unavailable`) without pyoxigraph and never fails the stage |
 | self-audit | `self_audit:falsify`, `self_audit:stratified_falsify`, `self_audit:ast_no_assert`, `self_audit:optimize_guard`, `self_audit:sql_anti_cheat`, `self_audit:seam_assembly`, `self_audit:shacl_preflight`, `self_audit:revisit_diff`, `self_audit:control_balance`, `self_audit:representation_provenance`, `self_audit:query_provenance`, `self_audit:sql_refutation`, `self_audit:ddl_equivalence`, `self_audit:epistemic_contracts` | since 0.52.0 (extended in 0.55.0, 0.57.0, 0.60.0, 0.63.0), optional diagnostic stage: offline negative-control tamper-rejection suite, 4x3 stratified error-class x severity matrix with clean-input FPR (`--stratified-falsify`), zero bare `assert` statements in runtime package modules, opt-in `python -O` refusal guard, lexical SQL anti-cheat scan with optional pinned allowlist, cross-stage seam continuity across `build`/`reason`/`cube`/`verify`, offline SHACL static satisfiability/pair-cycle/subsumption and OWL x SHACL OWA-vs-CWA hazard preflight (`--shacl-preflight`), generational revisit diff (`--revisit-before`/`--revisit-after`), covariate control-balance audit (`--control-balance`), representation provenance audit (`--representation-audit`), query provenance/truncation/binding audit (`--query-provenance`), SQL refutation saturation/branch-coverage/order-mode audit (`--refutation-audit`), DDL evolution equivalence audit (`--ddl-equivalence`), and v1 BioQ/AstroQ epistemic contract bundle audit (`--epistemic-contracts`) | `fail` when any negative control fails or clean positive control produces a false positive, any bare `assert` is found, `python -O` is active with `--forbid-optimize`, any forbidden or non-allowlisted restricted SQL token is found, any seam/timestamp/fingerprint gap is detected, any unsatisfiable numeric bound or strict property-pair inequality cycle is detected, `--fail-on-regression` observes a regressed check, `--fail-on-coverage-loss` observes lost required-stage coverage, SQL refutation finds a distinguishing witness or order asymmetry risk, DDL evolution diverges or drifts physically, or an offline contract reports violation/imbalance/shortfall/mismatch; `not_run` for underpowered pool, vacuous/incomplete refutation, policy-locked/unavailable layer or unavailable coverage mode; `error` on unreadable/malformed input JSON |
-| reason | `owl:consistency` | HermiT finds the ontology consistent | `fail`; `error` (SQLSTATE or `reasoner_error`); `not_run` (`resource_limit`) |
+| reason | `owl:consistency` | HermiT finds the ontology consistent; since 0.67.0 only when it also returned the inferences that show it read the file, and SQL counts no item of a `no_children` class with a child and none with two classes | `fail` (`sql_disagrees` when only one of HermiT and SQL finds a contradiction); `error` (SQLSTATE, `reasoner_error`, `ontology_not_read` or `expected_check_missing`); `not_run` (`resource_limit`) |
 | reason | `owl:explanation` | requested same-HermiT explanation completed all retained-deletion checks over generated axiom groups; original consistency failure remains; since 0.14.0, detail `uniqueness` is `unique` only when removing each retained group alone from the full set is consistent, `not_unique` when one removal stays inconsistent | `not_run` on caps, deadline, initial-consistent disagreement or reasoner/worker errors; no independent or global-minimum proof; `uniqueness` stays `not_proven` when its checks hit caps, deadline or errors, or a repeated `ontology.no_children` value or edge would generate one axiom twice |
 | grain | `grain:c` | composition prefix only; never emitted as a standalone check | Adding an ordinal and obligation produces the contract/evidence families below |
 | grain | `grain:c<case>:contract` | independently authored source/group/output/key/filter/null-policy operation agrees with the supported derived fragment | `fail` on a declared mismatch; malformed or unsupported requests are configuration errors |
@@ -446,9 +532,10 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | verify | `v4:<operator>:<target>` | the mutant was killed: a replayed suite item failed against it (`killed_by`). The item can be a gold item or a V3 item; `detection` says which kind (`authored` only when a gold item a person wrote failed). With `verify.gold_observation = "require"` only an `authored` kill passes, or a kill `verify.accepted_gaps` lists | `fail` (it survived; in require mode also a kill whose `detection` is `generated_only` or `unattributed`, with that `reason` and `killed_by` kept); `error` (`suite_error`, `startup`, `cube`, `write`, `model_mismatch`, `witness`); `not_run` (`closure_not_passed`, `suite_incomplete`: a survivor of a suite with items left out, and in require mode also such a kill). Equivalent and not applicable mutants get no check, only a `not_proven` line |
 | verify | `v4:suite` | never passes | `not_run` (`no_passing_suite_item`): no suite item passes on the unmutated model |
 | verify | `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>` | never pass | `not_run` (`excluded_by_only`, `excluded_by_gold`): the part or gold query a narrowed run left out |
+| verify | `gold_values` | since 0.67.0, in both modes, one check on a full-scope run in which a gold query ran: every measure those gold queries compare had a value in at least one comparison, and at least one comparison had a row. A value is a Cube value that is not NULL, read before `zero_if_null` makes it 0, or a gold value other than NULL and 0; for a `count` measure 0 is no value, because nothing was counted. The detail counts `measures` and `gold_queries`; what `verify.accepted_gaps` lists is named in `accepted_empty` or `accepted_empty_gold` and in `not_proven` | `not_run`: `no_values_compared` names the measures (`empty`); `no_rows_compared` names the gold queries (`empty_gold`) when every comparison of the run had zero rows on both sides. Never `fail`: nothing was found wrong, nothing was compared. A measure that no gold query compares, or whose gold queries did not run, is not judged here (N4, or the check of that gold query, names it) |
 | verify | `gold_lineage:deployed_relations` | optional PG17 check of declared base relation kinds and direct view-to-relation edges against one catalog snapshot | `fail` for a mismatch, `not_run` for incomplete coverage without a known mismatch; details contain counts only |
 | verify | `gold_evidence:<element>` | opt-in (`verify.gold_observation = "require"`), full-scope runs only, one per measure, hierarchy and `ontology.class_column` (`<element>` is `measures.<m>`, `hierarchies.<h>` or `ontology.class_column`): no facet of the element is a gap (each is compared with rows holding values by an authored gold query, detected by an authored V4 kill, or accepted by `verify.accepted_gaps`); the detail counts `facets`, `with_evidence`, `accepted`, `gaps` and names `operators_not_selected` | `fail` with the reason of the first gap that is not `gold_not_run` or `not_in_model` (`no_values`, `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`); `not_run` when every gap is `gold_not_run` or `not_in_model` (reason: the first of them), or the element has no facet in the model (`not_in_model`) |
-| report | `stage:<name>` | the stage (`doctor`, `demo`, `build`, `reason`, `cube`, `verify`) ran, is current and passed | its own status; `not_run` with `reason` `missing` (a required stage without a result) or `stale` |
+| report | `stage:<name>` | the stage (`doctor`, `demo`, `build`, `reason`, `cube`, `verify`) ran, is current and passed | its own status; `not_run` with `reason` `missing` (a required stage without a result) or `stale` (`after`, `why`; since 0.67.0 also `names`, when the database, the source data or a generated table, view or file is not the one the stage worked on) |
 | report | `assumptions:permitted` | opt-in (`--permitted-assumptions`): every active closed-enum trust assumption derived from structured stage receipts belongs to the caller's allowlist | `fail` (`disallowed`, `active`, `permitted`); omitted when `--permitted-assumptions` is not passed |
 | report | `epistemic:wiring` | opt-in (`--epistemic-audit`): no unknown unwired stage directory under `--out` and no check ID in a verdict-included stage missing from `evidence.RULES` | `fail` (`unwired_unknown`, `unclassified_check_ids`, `complete`); omitted when `--epistemic-audit` is not passed |
 | report | `contracts:lock` | since 0.52.0, opt-in (`--spec-lock FILE`): current `--config` and gold SQL declarations match the pinned specification lock | `fail` on lock integrity failure or declaration drift; `not_run` (`config_required`) when no configuration is loaded; omitted when `--spec-lock` is not passed |
@@ -460,8 +547,8 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | universes | `universes:derivation`, `universes:stale` | since v0.61.0, ASTRA `[universes.<id>]`: `derived_from` inheritance covers every decision without cycles and only non-excluded options; under `--out-root`, checks whose recorded `selection_sha256`/`delta_sha256` changed are `NOT_RUN:stale` (`universe_base_changed`) | `fail`/exit 2 on cycles, unknown universes, excluded options or missing decisions; `not_run` (`no_universes`, `out_root_missing`) |
 | census | `census:scan`, `census:name_collision`, `census:reference_scope`, `census:output` | since v0.61.0, SpannerCG-style repository census: closed exclusion buckets (fixtures and generated outputs excluded by default, `--include-fixtures` opt-in), no collision between authored and fixture/generated names, gold SQL fixture-only references disclosed | `fail` on a name collision; `error` when `census.json` cannot be written; results and census.json hold logical labels, sizes, SHA-256 and bucket counts only, never paths |
 | impact | `impact:config`, `impact:output` | since v0.61.0, blast-radius diff of `--config` against `--config-new`: changed closed path addresses mapped to stages, check id prefixes and gold ids | `error` when `blast_radius.json` cannot be written; no configuration value text is recorded |
-| error-report | `error_report:worst_case`, `error_report:self_drift`, `error_report:verdict` | since v0.61.0, FlashProve numeric error report: L-inf worst-case error (`max_abs_error`, `p50`/`p95`/`p99`/`p99_5`) beside a self-drift baseline; `within_self_drift` or `exceeds_self_drift` | `fail` when worst-case `p99_5` exceeds the self-drift `p99_5`; `not_run` (`undetermined_no_baseline`); `error` (`invalid_input`) on malformed, duplicate-key or non-finite input |
-| guardrail | `guardrail:commit`, `guardrail:receipt` | since v0.61.0, FlashProve Proof of Safeguards: pre-commit config/engine/rules/safeguard-spec/scope hashes, then bind executed check ids, outcome counts and stage inputs to that commitment | `fail` on a changed rule/config/engine/safeguard hash or commitment mismatch; a receipt proves execution, not safeguard effectiveness |
+| error-report | `error_report:worst_case`, `error_report:self_drift`, `error_report:verdict` | since v0.61.0, FlashProve numeric error report: L-inf worst-case error (`max_abs_error`, `p50`/`p95`/`p99`/`p99_5`) beside a self-drift baseline; `within_self_drift` or `exceeds_self_drift`. Since 0.67.0 the numbers are compared exactly as the file writes them; only the reported figures are rounded | `fail` when worst-case `p99_5` exceeds the self-drift `p99_5`; `not_run` (`undetermined_no_baseline`); `error` (`invalid_input`) on malformed, duplicate-key or non-finite input. Since 0.67.0 `config_ref` holds the place in the file (`pairs[1].key`, `self_drift[0]`, `line 3, column 7`) and `problem` the rule it breaks, never a value |
+| guardrail | `guardrail:commit`, `guardrail:receipt` | since v0.61.0, FlashProve Proof of Safeguards: `commit` writes down the hashes of the configuration, gold SQL, engine, rules and safeguard rules and the scope of the run that follows; `receipt` binds executed check ids, outcome counts and stage inputs to that commitment. Since 0.67.0 it passes only for the committed run: the current files match the commitment, every required stage has a check that passed or failed, every recorded stage ran with the committed configuration, gold SQL and engine, and `verify` and `reason` ran the committed scope | `fail` with the reason: `commitment_mismatch`, `no_check_executed`, `stage_not_executed`, `stage_inputs_differ`, `scope_differs`, `commit_format_invalid`, `file_of_another_kind` or `receipt_unwritable`; `commit` is an `error` for a scope that no run of the configuration can have (`scope_unknown`, `operators_not_configured`). A receipt proves execution, not that a check passed, not safeguard effectiveness and not when the commitment was written; the console says so for a passing receipt only |
 | constant-sensitivity | `constant_sensitivity:plan`, `constant_sensitivity:output` | since v0.61.0, PFE altered-constant case plan: deterministic straddling cases per configuration constant (closed kinds `shape_bound_shift`, `filter_scale`, `date_window_shift`, `ratio_scale`, `inequality_flip`) | `not_run` (`no_mutable_constants`); `error` when `plan.json` cannot be written; constant values are hashed only |
 | constant-sensitivity | `alter:<kind>:<target>` | since v0.61.0: `<kind>` is `hardcoded_constant` (`fail` when gold SQL hardcodes the original constant literal in a comparison with the target column), `sensitive` (`pass`), or `inert_expectation` (pass, disclosed when a `[[gold.expect]]` on a hardcoded query cannot react to the altered constant) | `fail` on `hardcoded_constant`; never changes default V4 mutation operators |
 | reason | `reason:subset:jena:<group>` | since v0.61.0, opt-in `reason --subset-acceptance` with `--jena`: pySHACL's accepted set is a subset of Jena's accepted set over the same value group | `fail` when Jena flags a violation pySHACL accepted (`fast_accepts_not_in_reference > 0`); reference-only acceptance is disclosed in `not_proven`, not a failure |
@@ -505,7 +592,7 @@ expectations for class, bounds, NULL/no-triple, decimal, combined class+bounds a
 cases. Actual pySHACL and Jena must each match focus/path/component/severity/value multisets; result
 blank-node names, source-shape labels and diagnostic messages are ignored. Missing reports are distinct
 from valid conforming empty reports. Both engines have bounded stdout/stderr, a per-case deadline and
-owned descendant cleanup. Jena is an external optional runtime; the verified Jena 6.2.0 test distribution
+owned descendant cleanup. Jena is an external optional runtime; the verified Jena 6.3.0 test distribution
 uses a Java 21-compatible runtime, while HermiT's main Java 11 minimum is unchanged. Since
 0.9.0, `--w3c-suite` takes expected reports from the W3C SHACL core test suite instead, so they cannot
 share a mistake with the fixed corpus. Both engines validate the suite's own shapes and data graphs: the mode
@@ -633,7 +720,7 @@ compared in the form of its Cube member type in `cube/model.json`:
 |---|---|
 | `string` | text exactly as written: `'1.10'` differs from `'1.1'`, `'1e3'` from `'1000'`, `'true'` stays text; a gold value that is not text takes its untyped form |
 | `number` | exact decimals: `'2.50'` equals `2.5`, `'1e3'` equals `1000`; no tolerance |
-| `time` | `YYYY-MM-DDTHH:MM:SS.ffffff` in UTC: a date equals its midnight, an aware timestamp is converted to UTC, Cube's `YYYY-MM-DDTHH:MM:SS.mmm` is parsed (naive values count as UTC) |
+| `time` | `YYYY-MM-DDTHH:MM:SS.mmm` in UTC: a date equals its midnight, an aware timestamp is converted to UTC, Cube's `YYYY-MM-DDTHH:MM:SS.mmm` is parsed (naive values count as UTC); digits finer than a millisecond are cut off on both sides, because Cube does not return them |
 | `boolean` | booleans; the texts `true`/`false` and `t`/`f` become booleans |
 
 Measures are numbers unless their type is `string`, `time` or `boolean`; members without a known type are
@@ -647,6 +734,31 @@ in `build` is `not_run`. Detail keys: `gold_rows`, `cube_rows`, `matched_rows`, 
 `declared_null_as_zero` (V2 adds `bindings`, `failed_bindings`, `error_bindings`, `empty_bindings`,
 `rows_compared` and the positions of failed bindings).
 
+**After a difference.** The console line and `report.md` name the columns that differ with their counts, the highest
+count first and at most five (`mismatched_columns: on_hand=12, consigned=3`). `next_safe_action` names the entry of
+`crosscheck.toml` behind them, not the gold query that noticed (`next_step.py`): `map` leads from a column to its Cube
+member, and the member's cube to `measures.<m>`, `hierarchies.<h>` or `entities.<e>`. Rows on one side only lead to the
+entries that decide which rows the query returns. What the run already knows narrows the candidates:
+
+- An authored gold query of the same run confirms an entry when it returned the right rows and compared values of the
+  member without a difference, so many that a difference of this size would have shown (the chance that all of them miss
+  it is below 5%). A measure is confirmed in parts: `date_column` only by a query that filters by date, `closure_join`
+  only by a query through the closure, the other settings also by another measure with the same definition. The nodes at
+  one end of a closure confirm nothing about the node table seen from the other end, which holds other nodes; both ends
+  together confirm the table when most of its rows differ.
+- The entry that explains the most differences of the run comes first, and every entry is named once. When the same
+  member differs in two gold queries, its entry is named although a third query confirms it: one wrong entry is likelier
+  than two wrong gold queries.
+- The first differing comparison of up to five gold queries is repeated with one thing changed in memory: columns moved
+  into or out of `zero_if_null`, the members of two differing columns exchanged in `map`, one column reading another
+  member (the value of another measure, another depth or count of the closure), ancestor and descendant exchanged. When
+  that removes the difference, the step says so ("tried on one comparison"). No status depends on it. Every other member
+  costs one more Cube query, so at most six are tried per gold query, and a column has to hold at least three values
+  before its agreement counts.
+
+When the comparisons of the run confirm every entry a query uses, the step names the gold query itself. A comparison
+cannot tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.
+
 Since 0.23.0 `compare_rows` also counts `value_rows`: per mapped gold column, the matched rows whose gold value has a
 value (not NULL, a number other than 0, a non-empty string; every boolean counts, `False` included). It is a count
 only, kept out of the V1 and V2 check details and summed per gold query into verify's `evidence` object, because a
@@ -656,6 +768,14 @@ no value of a measure was seen. A V1 check with `empty = true`, and a V2 check w
 (`zero_row_checks`, or `empty_stratum_zero_row_checks` for a stratum named `empty`). A gold query whose every
 comparison that ran had zero rows on both sides gets the not_proven line `gold:<g>: every comparison that ran (<n>)
 had zero rows on both sides; ...` (section 8, "Evidence kinds"), whatever its statuses.
+
+Since 0.67.0 it counts `filled_rows` as well: per mapped gold column, the rows of either side, matched or not, that
+hold a value. On the Cube side that is any value but NULL, read before `zero_if_null` makes a NULL 0; on the gold side
+a value in the sense of `value_rows`. A 0 that Cube returns is a value (the measure had rows and they add up to 0), a
+NULL is not (the measure selected no row), and a 0 of the gold SQL alone is not, because it may be a coalesced NULL.
+The counts stay out of the check details and of the `evidence` object; the check `gold_values` (section 6) reads them.
+Until 0.66.0 an emptied stock table, or a measure filter that selected no row, passed every check and left only
+not_proven lines.
 
 **Malformed Cube answers.** `CubeClient.load` accepts an answer only in Cube's load envelope, a JSON object whose
 `data` is a list of row objects, and raises `CubeResponseError` for any other HTTP 2xx answer without an `error`
@@ -911,11 +1031,11 @@ puts every selected mutant in exactly one bucket, the first that applies: `not_j
 check `fail`), `accepted` (a `generated_only` or `unattributed` kill `verify.accepted_gaps` lists),
 `killed_authored`, `killed_generated_only`, `unattributed` (also a pass without a `killed_by` key); a mutant without a
 check is `equivalent` or `not_applicable` from its coverage row. It also records `operators_selected` (of the 9) and
-`operators_not_selected`; `verify.mutation_operators = []` therefore shows "0 of 9 operators selected", never a
-clean split.
+`operators_not_selected`, so a shorter `verify.mutation_operators` is visible in the split and in the not_proven line
+N7. Since 0.67.0 an empty list is exit 2: it left V4 out of every run, and such a run passed.
 
 **Require mode** (`verify.gold_observation = "require"`, opt-in; the default `"disclose"` changes no status apart from
-the suite order above). In the V4 loop, after the attribution, a `pass` check whose detection is `generated_only` or
+the suite order above, and `gold_values` belongs to both modes). In the V4 loop, after the attribution, a `pass` check whose detection is `generated_only` or
 `unattributed` and whose id `verify.accepted_gaps` does not list becomes `fail` with `reason` set to the detection, or,
 when suite items were left out (the `suite_incomplete` condition), `not_run` with `reason=suite_incomplete` and
 `excluded`, the line N5b and its own next action (the survivor next action is not used: the mutant was killed).
@@ -923,8 +1043,10 @@ when suite items were left out (the `suite_incomplete` condition), `not_run` wit
 `killed_by`: read `detection`. The run's `summary` moves the mutant from `killed` to `survived` (fail) or `not_run`
 (not_run), and its coverage row gets that `outcome` and `reason` (and `excluded`); the mutant split keeps a rewritten
 fail in its detection bucket and a rewritten not_run in `not_judged`. An `error` is never rewritten, and no rewrite
-makes a status less severe. Require mode also writes N7 when `verify.mutation_operators` leaves operators out (also
-on narrowed runs; the line is about the configuration).
+makes a status less severe.
+
+Both modes write N7 when `verify.mutation_operators` leaves operators out (until 0.66.0 only require mode did; also on
+narrowed runs, because the line is about the configuration), and report repeats it next to its verdict.
 
 | Operator | Facet it changes (`facet`) |
 |---|---|
@@ -1078,7 +1200,29 @@ fingerprint marks the earlier results stale in `report`.
 | `class_used_as_part` | C and (inverse `<h>` some Thing) | children of class C |
 
 HermiT runs with `infer_property_values=True` in a private temporary directory that is removed afterwards; the
-Pellet reasoner bundled with owlready2 is never called. The OWL closure is the inferred `<h>_plus` values united
+Pellet reasoner bundled with owlready2 is never called.
+
+HermiT ends normally, with exit code 0 and no inference, when it cannot use the address of its input file. Until
+0.66.0 such a run counted as "consistent": with a space, `%`, `[` or `]` in the path of the temporary folder,
+contradictory rows passed `owl:consistency` and correct rows failed V5. Since 0.67.0 `owl.hermit` percent-encodes the
+address, and each run adds a few axioms of its own to the file (`owl._Canary`, in a namespace with a random part that
+shares no name with the ontology): `a step b`, `b step c`, `step` below a transitive `reach`, and a class equivalent
+to `step some Thing`. HermiT must return `a reach c` and the membership of `a`, which the file does not state. They are
+the two kinds of inference V5 reads. A consistent answer without them is `error` (`ontology_not_read`), whatever the
+cause; an inconsistent answer is its own proof, because an ontology that was not read is never inconsistent. The added
+axioms are removed before the answers are read, so counts, members and exports never hold them.
+
+Rows can contradict this ontology in two ways only: an item of a `no_children` class has a child, or an item has two
+different configured classes. Since 0.67.0 the snapshot that reads the graph also counts both in SQL
+(`owl.class_counts_sql`), together with the items per `ontology.classes` value and the items without one. The counts
+stand in the detail of `owl:consistency`, and they decide what the next step names: `hierarchies.<h>` when at least
+90 % of the `no_children` items that occur in an edge have a child (swapped `parent` and `child` look like this),
+otherwise the tables and the class column. They are also a second opinion. A contradiction that only one side finds
+is `fail` with the reason `sql_disagrees`: an axiom was lost, or PostgreSQL finds keys equal that differ in the
+ontology (`char` against `varchar`). A class value that no item has switches its rules off without a contradiction,
+so it gets a `not_proven` line, and so does the number of items without a configured class; neither changes a status.
+
+The OWL closure is the inferred `<h>_plus` values united
 with the asserted `<h>` edges. `v5:closure:<h>` and `contains_class` need build's `closure:<h>` to have passed
 with no cycle edges dropped; an inconsistent ontology entails everything, so the V5 checks are then `not_run`.
 A `v5:closure:<h>` pass with no pair in OWL or in SQL carries `empty = true` and the `not_proven` line
@@ -1087,6 +1231,18 @@ A `v5:closure:<h>` pass with no pair in OWL or in SQL carries `empty = true` and
 class has no members in OWL or in SQL, so the comparison holds vacuously`.
 Above `verify.owl_max_individuals`, `owl:consistency` and every configured V5 comparison are `not_run` with
 `reason=resource_limit`. Size limits never turn a selected engine into a successful untested part of a run.
+
+**The checks a run must have.** A check that the code forgets leaves no trace in a result, so a pass could be a shorter
+list. Since 0.67.0 `reason` ends by comparing its checks with `stage_reason.expected_checks`, which reads the ids off
+the configuration and the options and uses none of the code that plans or adds checks: `shacl:meta:generated` and
+`shacl:<id>` for every shape with a SHACL form, `owl:consistency`, `v5:closure:<h>`, `v5:defined:<name>` for every
+definition (with `--synthetic-witnesses` also `v5:witness:<name>`), and `scope:shacl` or `scope:owl` for the part
+`--only` left out. A missing one is added as `error` with the reason `expected_check_missing`. A lost rule is as silent
+as a lost check, because no row can contradict a rule the ontology does not hold. `owl.missing_axioms` therefore looks
+up the axiom of every `ontology.no_children` entry in the generated ontology before HermiT starts; without it
+`owl:consistency` is `error` with the same reason and the entry in `missing`. The optional comparisons
+(`shacl:pair:<id>`, `shacl:gold:<id>`, `shacl:jena:<group>`, `owl:elk` and the others with an option of their own) are
+not covered.
 
 ### Data rules
 
@@ -1143,8 +1299,8 @@ longer generates (never an unmarked object, never CASCADE; a drop that fails lea
 `rule_view_missing`). An error outside the savepoints makes every `rule_view:<id>` an `error`. A rule that reads an
 unusable column gets no view (`not_run`, `column_type` or `collation`). `build.sql` records the statements in
 literal form and `next_safe_action` adds the data-rules step only when rule views were built. Without `[data_rules]`
-build sends and writes exactly what v0.21.1 did (compatibility goldens), and `expect` builds its fixture without rule
-views.
+nothing of this runs (compatibility goldens: the statements and files of v0.21.1 with the marks and the `pg_temp` names
+of v0.67.0), and `expect` builds its fixture without rule views.
 
 **Lookups.** `rule_lookup:<id>` compares the rows of `v_rule_<id>` with the agreed multiset and requires `ord` to be
 1..N in canonical order: NULL < false < true < numbers by value < text by code point, which equals UTF-8 byte order
@@ -1172,8 +1328,9 @@ output-schema views, as in `v_shape_<id>`; rule constants appear as literals in 
 
 ## 8. Report
 
-`report` reads the results of `doctor`, `demo`, `build`, `reason`, `cube` and `verify` in the output directory and
-never touches the database.
+`report` reads the results of `doctor`, `demo`, `build`, `reason`, `cube` and `verify` in the output directory. It
+writes nothing to the database. Since 0.67.0 it reads it, in one read-only transaction, when a result records its
+origin and the variable named by `source.dsn_env` is set ("What a result belongs to" below).
 
 - **Required stages** are `build`, `cube` and `verify`, plus `reason` when the configuration has an `[ontology]`
   or any `[[shapes]]`, plus `semantic_preflight` when `[semantic_preflight]` is configured, and (since 0.26.0)
@@ -1199,24 +1356,92 @@ never touches the database.
   line (data rules run in the separate data-rules stage; report does not read `data_rules/result.json`, so data-rule
   findings do not change its verdict). Required stages, inputs and staleness rules are unchanged, and a configuration
   without `[data_rules]` gets byte-identical reports apart from the engine fingerprint.
-- Each stage's status is recomputed from its checks (fail-closed; a hand-edited `status` can only make it
-  worse). A stage whose own status is `not_run` (a run narrowed with `--only`, `--gold` or `--hierarchy`) is
-  `stage:<name>` `not_run`.
+- Each stage's status is recomputed from its checks (fail-closed; an edited `status` alone can only make it
+  worse). The result files themselves are not signed: whoever can write to the output directory can write a passing
+  result with matching fingerprints, so a result folder that somebody sends is no evidence. A stage whose own status is
+  `not_run` (a run narrowed with `--only`, `--gold` or `--hierarchy`) is `stage:<name>` `not_run`.
 - The overall status (and exit 0) is `pass` only when every required stage ran, is current and passed.
 - `report.json` holds `status`, `generated_at`, `config` (file name), `required`, `missing_required`, `stages`
   (per stage: `status`, `counted_as`, `required`, `stale`, `counts`, `failing`, `not_proven`,
   `next_safe_action`, `started_at`, `finished_at`), `not_run`, `stale`, `not_proven`, `trusted_sql` and
-  `next_safe_action`. An unreadable `result.json` becomes a synthetic `result_file` error for that stage.
+  `next_safe_action`, and since 0.67.0 `origin` when a stage recorded one (how it was compared, in counts). An
+  unreadable `result.json` becomes a synthetic `result_file` error for that stage.
   `report.md` renders the same: a status table, missing or stale stages, the checks that did not pass, every
   not-proven line, every stage's next action and the trusted code (`sql_violation` shapes and gold SQL files).
+- **Warnings** (since 0.67.0): when rows violate a rule with `severity = "warning"` in a stage that is not stale,
+  `report.json` has `warnings` (`stage`, `id`, `config_ref`, `violations`; each rule once, from the first stage that
+  recorded it), `report.md` a `## Warnings` section and the console a `WARN` line per rule. No status changes.
 - **Evidence** (since 0.23.0, only when a verify result is among the results): `report.json` gains `evidence` (its
   last key), `report.md` a `## Evidence` section before `## Not proven`, and the console `  EVIDENCE  ` lines after
-  the NOT PROVEN lines. They change no verdict; see "Evidence kinds" below. A report without a verify result is
-  unchanged apart from the engine fingerprint (the compatibility goldens hold this).
+  the NOT PROVEN lines. Since 0.67.0 they also count the gold queries with authored expected rows (a mistake that the
+  gold SQL shares with `crosscheck.toml` passes every stage but `expect`) and name the shapes and `no_children` values,
+  up to five, because every check of such a rule reads the same entry. They change no verdict; see "Evidence kinds"
+  below. A report without a verify result has none of them (the compatibility goldens hold this).
 - Inputs: `sxc.py` records `result.inputs_fingerprint(cfg)` (SHA-256 of `crosscheck.toml` and of the gold SQL
-  files) in every result, taken before the stage runs. `report` marks build, reason and cube stale when the
+  files) in every result, taken before the stage runs. Every byte counts, comments and line ends included; the results
+  are current again when a file gets its old bytes back. `report` marks build, reason and cube stale when the
   configuration changed since they ran, and verify when the configuration or a gold file changed
   (`reason=stale`, `why=inputs_changed`); a result without a fingerprint cannot be shown to be current.
+
+### What a result belongs to
+
+Since 0.67.0 (`origin.py`). A saved pass says that the checks held, not where and when. `origin.begin` and
+`origin.finish` run around build, reason, cube and verify, next to the data revision and runtime probes, and store the
+result's `origin`:
+
+| Key | Content |
+|---|---|
+| `database_sha256`, `database_form` | SHA-256 over the system identifier of the server (`pg_control_system()`), the oid of the database and the output schema (`control`). Where the check role may not execute that function, or the service does not offer it: over the name and the oid of the database and the output schema (`catalog`) |
+| `source` | `mode` (`source.data_fingerprint`), `status` (`stable`, `changed`, `unavailable`), `reason`, `relations` with `rows` and `sha256` per relation, `changed` (names of the entries whose data changed while the stage ran); `names`, `unreadable` and `unexplained` only when they say something |
+| `generated` | `rows` and `sha256` of every closure table (`closure:<h>`), `sha256` of the definition of every generated view (`view:shape:<id>`, `view:rule:<id>`, `view:rules_subjects`). build records them when it ends, reason and verify when they start; cube has no such key |
+| `files` | `sha256` of the files in `build/` (build) and of `cube/model.json` and everything below `cube/model/` (cube when it ends, verify when it starts, which is what Cube serves); reason has no such key |
+
+- **Digest of a relation.** SHA-256 over the relation's name, the names and types of the columns that count, the number
+  of rows and `sum(hashtextextended(ROW(columns)::text, 0))`, read with fixed session settings. The order of the rows
+  does not matter, repeated rows do. It is salted with the identifiers of the database, so a guess about a small table
+  cannot be confirmed from a result file.
+- **Relations.** `entities.<name>` is the table or view of an entity. `shapes.<n>` is a relation that only an
+  `sql_violation` reads. `gold.<n>` (verify only) is a relation that only gold SQL reads, or further columns of an
+  entity that only gold SQL names; the other stages do not depend on them. Numbered entries list the shapes or gold
+  queries in `names`. They come from `EXPLAIN (GENERIC_PLAN, VERBOSE, FORMAT JSON)`, which shows tables, and from the
+  names in the text, which show views. A view is read as a view, so a new definition that gives other rows is seen.
+  System catalogues are left out, and so is what `build` writes: that is compared as `generated`, also when gold SQL
+  reads it. Other tables and views in the output schema count, because the check role can create its own only there.
+- **Columns.** Of an entity: those the configuration names and those whose name occurs as a word in an `sql_violation`,
+  for verify also in gold SQL; every column when such a text reads columns it does not name (`*` other than `count(*)`
+  and multiplication, `NATURAL JOIN`, a whole row). Of the other relations: every readable column. Tables and columns
+  that only SQL texts name and the check role may not read are counted in a NOT PROVEN line.
+- **One reading** is one short connection with one `READ ONLY REPEATABLE READ` transaction under
+  `source.statement_timeout_ms`. A stage makes one before it opens its own connection and one after it closed it.
+- **A stage's status never changes** because of its origin. When the source data changed while it ran, it says so in a
+  NOT PROVEN line, and if it failed, its next step starts with that: the comparison may have seen two states.
+
+`report` reads the same values again. A stage whose inputs, Cube runtime, data revision and runtime evidence still match
+is judged by the first difference, in this order:
+
+| `after` | `why` | When |
+|---|---|---|
+| `database` | `database_unreachable` | the DSN variable is set, but no connection is possible |
+| `database` | `database_changed` | another `database_sha256` |
+| `generated files` | `generated_files_changed` | a file that the stage wrote or served differs or is missing, or `cube/model/` has one more |
+| `generated tables` | `generated_tables_changed` | a closure table or generated view differs from the one the stage recorded (build, reason, verify) |
+| `source data` | `data_changed` | a digest differs, or the data changed while the stage ran |
+| any | `data_unverified` | a value could not be read then or now, or a passing result does not record it |
+
+Such a stage is stale (`reason=stale`, with `names`), and the stages after it follow as `stale_dependency`. With
+`source.data_fingerprint = "disclose"` the last two rows, as far as they are about source data, give NOT PROVEN lines
+instead; with `"off"` the source data is not read. The database, the generated tables, views and files are compared in
+every mode. When the DSN variable is not set, the database is not contacted: the files are compared, the stages are
+compared with the one that finished last, and a NOT PROVEN line says that later changes are not seen. Results of an
+earlier version have no `origin`; their engine fingerprint makes them stale. When no result has one, `report` says that
+nothing was compared with the database. `report --permitted-assumptions` knows two codes for this:
+`database_not_contacted` and `source_data_not_compared`.
+
+Not seen: a change that was undone between two readings, tables that are read only inside a function, and another
+database behind `cube.dsn_env`. A view with `now()` or `random()` in a column that counts differs at every reading. A
+grant or revoke of `pg_control_system()` between two stages looks like another database. A physical copy of the server
+(a standby, a restored base backup) has the identity of the original; its data and generated tables are compared all
+the same.
 
 ### Evidence kinds
 
@@ -1252,14 +1477,14 @@ more id segments.
 |---|---|---|---|---|
 | 1 | any | `stage`, `data_revision:stable`, `data_revision:current`, `runtime_evidence:stable`, `runtime_evidence:current` | structural | the stage run and its data and runtime revisions: one side |
 | 2 | doctor, demo, cube, semantic-preflight, report | every id | structural | the environment, the demo load, the served model, an offline preflight, report bookkeeping: one side |
-| 3 | build | `shape:<id>`, `closure:<h>`, `rule_view:<id>`, `rule_subjects:view` | structural | a rule on the source data, or the build's own outcome: one side |
+| 3 | build | `source:rows`, `node_key:<entity>`, `shape:<id>`, `closure:<h>`, `rule_view:<id>`, `rule_subjects:view`, `build:clean` | structural | a rule on the source data, or the build's own outcome: one side |
 | 4 | build | `closure_apply:<h>` | generated | the closure table against a recomputation by the same builder in the same transaction |
 | 5 | reason | `shacl:meta:generated`, `owl:consistency`, `owl:explanation`, `scope:shacl`, `scope:owl`, `v5:witness:<name>`, `oops:<code>`, `oops:scan` | structural | the generated shapes' syntax, the ontology's consistency, parts left out, synthetic graphs the engine wrote, and an external pitfall scan's judgement on the generated ontology: one side, not this data |
 | 6 | reason | `shacl:pair:<id>`, `shacl:<id>`, `shacl:gold:<id>`, `shacl:astrea:<id>`, `shacl:jena:<group>`, `owl:elk`, `owl:owlrl`, `v5:defined:<name>`, `v5:closure:<h>` | generated | both sides come from one shape entry or one ontology definition; the OWL closure is built by the ontology generator and compared with the generated closure table (a second engine is not an independent side) |
 | 7 | verify | `v1:<gold>`, `v2:<gold>:<stratum>` | authored (generated when the gold SQL contains generated text, unclassified without a recorded gold kind) | one side is the rows of a gold SQL file a person wrote; authored says who wrote it, not that it is right |
 | 8 | verify | `v3:closure_oracle:<h>` | recomputed | the raw edges recomputed in Python by code that imports no generator module |
 | 9 | verify | `v3:*`, `v3w:*` | generated | Cube against SQL built from the configuration by generator code (the measure filter, the closure table), or Cube against Cube |
-| 10 | verify | `v4:suite`, `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>`, `gold_evidence:<element>`, `gold_lineage:deployed_relations` | structural | scope, suite coverage, element evidence and deployed relation structure |
+| 10 | verify | `v4:suite`, `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>`, `gold_values`, `gold_evidence:<element>`, `gold_lineage:deployed_relations` | structural | scope, suite coverage, whether a value was compared, element evidence and deployed relation structure |
 | 11 | verify | `v4:<operator>:<target>` | mutation | a broken copy of the generated model served to the suite; pass means a suite item failed against it |
 | 12 | reason | `reason:subset:jena:<group>` | generated | the fast engine's accepted set checked as a subset of the reference oracle's accepted set over one generated shape and data graph (a second engine is not an independent side) |
 | 13 | decisions, claims, universes, census, impact, error-report, guardrail, constant-sensitivity, report-audit, challenge, signature, pairs | every id | structural | an optional offline diagnostic contract over local declarations, files or receipts: one side |
@@ -1362,6 +1587,11 @@ full-scope runs (every part of `--only` and every configured gold query planned;
 scope). A narrowed run records `facets` null and `facets_reason` "narrowed", writes no facet line and never shows
 "0 of 0".
 
+In disclose mode a facet gap changes no status, with one exception that is a check of its own: `gold_values` (section
+6) is `not_run` when the gold comparisons held no value at all of a measure they compare. It does not follow the facet
+status: every kind of gold query counts, a 0 that Cube returns is a value although the facet reason is then
+`no_values`, and a facet that is `detected` through a mutant kill is still named when its measure had no value.
+
 #### The verify evidence object
 
 `verify/result.json` gains the top-level key `evidence` (only verify writes it): `schema_version` 1, `rule_version`
@@ -1384,6 +1614,7 @@ Lists hold ids only; lists in lines are cut at 10 ids with `, and <n> more`.
 | mutant split buckets | `killed_authored`, `killed_generated_only`, `unattributed`, `accepted`, `survived`, `not_judged`, `equivalent`, `not_applicable` |
 | V4 `reason` (require mode) | `generated_only`, `unattributed`, `suite_incomplete` |
 | `v1:<gold>` `reason` (require mode) | `no_rows_compared` |
+| `gold_values` `reason` | `no_values_compared`, `no_rows_compared` |
 | report.json `mutation_reason` | `not_recorded`, `not_included`, `v4_not_run` (empty when the split is shown) |
 | report.json `facets_reason` | `not_recorded`, `not_included`, `narrowed` (empty when facets are shown) |
 
@@ -1391,7 +1622,7 @@ Lists hold ids only; lists in lines are cut at 10 ids with `, and <n> more`.
 
 verify writes these lines (exact texts; `{...}` is filled in, lists are cut at 10). Order: the gold lines (per gold
 query: N1, R, N2, N3) after the V3 lines and before V4's; N5, N5a, N5b and N6 right after V4's own lines and before
-the sampled-pair line; then N7; the facet lines N4 and N4a last, before the unbound-evidence lines.
+the sampled-pair line; then G1 or G2 and N7; the facet lines N4 and N4a last, before the unbound-evidence lines.
 
 | Line | When | Text |
 |---|---|---|
@@ -1405,7 +1636,9 @@ the sampled-pair line; then N7; the facet lines N4 and N4a last, before the unbo
 | N5a | both modes: a `generated_only` or `unattributed` kill listed in `verify.accepted_gaps` | `{cid}: killed only by {item}, a check between generated layers or of no known kind; accepted by verify.accepted_gaps, so this is not proven` |
 | N5b | require mode: such a kill, not listed, with suite items left out (`not_run`, `suite_incomplete`) | `{cid}: killed only by {killer}; gold items were left out ({excluded}), which might have detected it; not judged` |
 | N6 | disclose mode: an `unattributed` kill not listed | `{cid}: killed by {item}, which no evidence rule classifies; no replayed gold item is shown to have detected this change to {config_ref}` |
-| N7 | require mode: `verify.mutation_operators` leaves operators out (also on narrowed runs) | `verify.mutation_operators leaves out {ops}; require mode judges only the selected operators, so changes of those kinds are not proven to be detected` |
+| N7 | both modes: `verify.mutation_operators` leaves operators out (also on narrowed runs); report writes the same line when it shows the mutant split | `verify.mutation_operators leaves out {ops}; V4 judges only the selected operators, so changes of those kinds are not proven to be detected` |
+| G1 | both modes, full scope: measures without a value in any gold comparison that `verify.accepted_gaps` lists | `gold_values: {refs} held no value in any gold comparison; accepted by verify.accepted_gaps, so this is not proven` |
+| G2 | both modes, full scope: every gold comparison had zero rows on both sides, and `verify.accepted_gaps` lists every facet those gold queries compare | `gold_values: every gold comparison had zero rows on both sides ({golds}); accepted by verify.accepted_gaps, so nothing they compare is proven` |
 
 `{readers}` is `gold queries that compare {facet}: {ids}` or `no authored gold query compares {facet}` (`{facet}` is
 "the changed element" for an operator without a facet). `{killer}` is `{item}, a check between generated layers` for a
@@ -1419,7 +1652,7 @@ the operator (`{m}` is `measures.<m>`):
 | `dated_shift_one_day` | `add a parameter set whose date range starts or ends on a date with rows of {m}` |
 | any other | `add a gold query, stratum or parameter set that would detect it` |
 
-Next actions (`next_safe_action`) for the checks require mode adds or rewrites, and the survivor text both modes use:
+Next actions (`next_safe_action`) for the checks require mode adds or rewrites, and the texts both modes use:
 
 | Check | Text |
 |---|---|
@@ -1429,6 +1662,8 @@ Next actions (`next_safe_action`) for the checks require mode adds or rewrites, 
 | `gold_evidence:<element>` `fail` (`no_values`) | `{cid}: no authored evidence for {facets}: compared rows held no value of them (NULL, 0 or empty); add a binding or parameter set whose rows hold values, then rerun verify` |
 | `gold_evidence:<element>` `not_run` | `{cid}: the gold queries that compare {facets} did not run, or the model lacks their cube; fix their errors or gates (rerun build and cube for a missing closure cube), then rerun verify` |
 | `v1:<gold>` `not_run` (`no_rows_compared`) | `{cid}: every comparison of this gold query had zero rows on both sides; check its parameters, strata and the data, then rerun verify` |
+| `gold_values` `not_run` (`no_values_compared`, both modes; `{its}` and `{it}` read "their" and "them" for several measures) | `{refs} held no value in any gold comparison (NULL, nothing counted, or no row at all): check {its} filter and load rows it selects, add a parameter set that reaches some, or list {it} in verify.accepted_gaps; then rerun verify` |
+| `gold_values` `not_run` (`no_rows_compared`, both modes) | `every gold comparison had zero rows on both sides ({golds}), so nothing was compared: check the data and the parameters and strata of these gold queries, then rerun verify` |
 | `v4:<operator>:<target>` `fail`, survived (both modes) | `{cid} survived: no replayed suite item detects this kind of error in {config_ref}; add a gold query, a mapped column or a stratum that would, then rerun verify (do not drop the operator)` |
 
 #### Configuration
@@ -1438,7 +1673,8 @@ accepted_gaps`: a list of strings, default `[]`; each is an element (`measures.<
 `ontology.class_column` when it is set), a facet id of the table above (class facets are accepted for every
 configured entity, since configuration validation has no model; the facet `*.<class_column>` is accepted through the
 element `ontology.class_column`), or a V4 check id `v4:<operator>:<target>` of an
-operator on a target it applies to; anything else is exit 2 naming the entry's position. Both keys live in
+operator on a target it applies to; anything else is exit 2 naming the entry's position. A measure listed as
+`measures.<m>` or `m_<m>.value` is accepted by `gold_values` too, which then passes with the line G1. Both keys live in
 `crosscheck.toml`, so changing them changes the configuration hash and makes earlier results stale. In require mode,
 on full-scope runs, every measure, hierarchy and `ontology.class_column` (when set) gets one `gold_evidence:<element>`
 check after every other check (section 6): `pass` when no facet is a gap; `not_run` when every gap is `gold_not_run` or
@@ -1452,7 +1688,8 @@ order. Its detail holds `reason` (not on a pass), `facets`, `with_evidence` (com
 
 With a verify result among the results it reads, report adds the `evidence` key to `report.json`, the
 `## Evidence` section to `report.md` (before `## Not proven`) and `  EVIDENCE  ` console lines (after the NOT PROVEN
-lines, before `next:`, not with `--quiet`); `report/result.json` gains no key and no report verdict changes. The
+lines, before `next:`, not with `--quiet`); `report/result.json` gains no key and no report verdict changes. When the
+shown mutant split leaves operators out, report also adds the line N7 to its own not_proven lines. The
 fields and the exact texts are in [report evidence](contract-report.md#evidence-kinds-in-the-report). Kinds come from
 this registry; the only recorded kind report reads is `gold[].kind`, lowered as above. Every check of an included stage
 (a stage that counts towards the verdict and is not stale) counts once.
@@ -1532,7 +1769,8 @@ Optional `source.data_revision_sql_file` supplies a trusted, read-only single-te
 The operator must advance a never-reused revision atomically with every relevant source change.
 Start/end probes bind build/reason/cube/verify evidence to the hashed revision; if Cube uses a different
 DSN, probes on both endpoints must agree. The report checks current bindings only when the probe is
-configured; otherwise revision checking remains database-free and explicitly lists data freshness as unbound.
+configured; otherwise it lists the data revision as unbound. The comparison of the content ("What a result belongs to")
+does not replace a revision: it sees the data at the start and the end of a stage, not in between.
 Missing or different bindings and changed engine/probe inputs invalidate evidence. A revision contract
 does not provide a shared MVCC snapshot, and cannot detect omitted or reused revisions. SQL probes
 and reference queries remain trusted code, not a security boundary. The engine digest covers plugin
@@ -1563,6 +1801,8 @@ or the checks it exercises without being reported). See `commands/xc-demo.md` fo
 - Unit tests need no database. Integration tests are skipped unless `SXC_TEST_ADMIN_DSN` names a superuser
   connection; `tests/pgfixture.py` creates a throw-away database, the loader/check roles, the schemas and loads
   the demo, and `tests/test_docs_setup_roles.py` runs `docs/setup-roles.sql` through a minimal psql interpreter.
+  Database and role names end in a token of the test run and are dropped when it ends, so two runs can use one
+  server. `SXC_TEST_TIME_SCALE` (1 to 10, default 1) multiplies the time limits of the tests.
   Cube tests are also skipped unless an adapter installed from this checkout is present
   (`cube_run.installed(cube_home())`), OWL tests unless Java is available (`SXC_JAVA` or `java` on `PATH`).
 - `tests/test_packaging.py` and `tests/test_docs_*.py` keep the documents, manifests and CI workflow in line with
@@ -1584,6 +1824,8 @@ or the checks it exercises without being reported). See `commands/xc-demo.md` fo
   `tests/test_verify_evidence.py` (gold accounting, facets and their reasons, zero rows, the suite order, the V4
   attribution guard `v4_pass_is_not_gold_detection`, a trace of a generated-only kill, the mutant split),
   `tests/test_require_mode.py` (every require-mode rewrite, and disclose outputs pinned by digest),
+  `tests/test_gold_values.py` (since 0.67.0: a measure without a value in any gold comparison, a 0 that is a value,
+  acceptance, narrowed runs),
   `tests/test_config.py` (the two keys), `tests/test_report_evidence.py` (report section, lines and keys, the
   compatibility goldens without them) and `tests/test_docs_evidence.py` (the line texts, codes and tables of these
   documents against the code).
@@ -1733,7 +1975,8 @@ the verdict the same under either reading.
   not used while retaining full suppression whenever `spec_source` is present.
 - **Runtime bounds and child environment allowlist:** `cube_run.child_env` passes only an explicit allowlist of OS and
   locale variables (`INHERITED_ENV_ALLOWLIST`) plus the Cube runtime variables, `db.connect` sets a bounded 30-second
-  socket timeout (`CONNECT_TIMEOUT_S`), `owl.hermit` bounds the HermiT Java subprocess (`HERMIT_TIMEOUT_S = 60`), and
+  socket timeout (`CONNECT_TIMEOUT_S`; since v0.67.0 `read_only` and `write_tx` add their statement timeout to it,
+  because it ended every statement after 30 seconds), `owl.hermit` bounds the HermiT Java subprocess (`HERMIT_TIMEOUT_S = 60`), and
   closure-table queries in `closure_oracle`, `sweep` and `shape_q` quote `naming.closure_table(...)` with
   `ident.qualified(...)`.
 - **Opt-in `doctor` gate and `expect` empty-case disclosure:** `[verify] doctor_observation = "disclose" | "require"`
@@ -1825,7 +2068,7 @@ locks and reports byte-identically to v0.60.0 (compat goldens unchanged).
   (`measures.<m>.agg|closure_join`, `hierarchies.<h>.on_cycle|max_depth`, `shapes.<id>.severity`,
   `verify.seed|sweep_k|mutant_bindings|mutant_max_items|shacl_pairs|existence_witness`). Diagnostics: `decisions`,
   `claims`, `universes` (see section 6). `contracts.build_lock` adds `astra.decisions`, `astra.claims`,
-  `astra.universes` tokens only when those tables are present. Stages accept `--universe ID` to run with the
+  `astra.universes` tokens only when those tables are present. Stages that load a configuration accept `--universe ID` to run with the
   universe's effective configuration and record `inputs.universe = {id, derived_from, selection_sha256, delta_sha256}`.
 - **FlashProve (2026-12-17)**: `error-report --spec FILE` reports L-inf worst-case error beside a self-drift
   baseline (`error_report:*`); threshold/tolerance passes carry `tolerance_basis`/`tolerance_kind`/
@@ -1833,8 +2076,10 @@ locks and reports byte-identically to v0.60.0 (compat goldens unchanged).
   `error_report:worst_case`); `epistemic_audit` maps non-exact passes to `needs_confirmation`
   (`close_variant_pass`) and surfaces `approximation`, `numeric_error_basis` (with `error_exceeds_self_drift`).
   `guardrail commit|receipt` plus `report --guardrail-check FILE` verify commit <-> receipt <-> results
-  (`guardrail:receipt`); `reason --subset-acceptance` checks fast-engine acceptance as a subset of the reference
-  oracle (`reason:subset:jena:<group>`).
+  (`guardrail:receipt`). Until 0.66.0 a receipt also passed without a single result, for another scope and over
+  results of another configuration; since 0.67.0 it passes for the committed run only (section 6), and `report`
+  judges the results by the same rules again. `reason --subset-acceptance` checks fast-engine acceptance as a subset
+  of the reference oracle (`reason:subset:jena:<group>`).
 - **SpannerCG**: `census --root DIR` scans with closed exclusion buckets (fixtures/generated excluded by default,
   `--include-fixtures`), reports name collisions and fixture-only references; `impact --config-new NEW.toml` and
   `report --blast-radius OLD.toml` produce the blast-radius block (`impact:config`, `## Blast radius`). `[census]

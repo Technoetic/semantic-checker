@@ -100,7 +100,8 @@ def prepare_run(args, out, *, protected_paths=()):
             if any(_aliases(source, target) for target in (Path(out), directory, *targets)):
                 raise ValueError('output alias')
     except Exception:
-        raise StageError('plan-compare: invalid_or_protected_inputs', EXIT_CONFIG) from None
+        raise StageError('plan-compare: the file of --spec or the directory of --out is a link or of the wrong kind, or the '
+                         'stage would write over its input', EXIT_CONFIG) from None
 
 
 def _invalid():
@@ -551,8 +552,10 @@ def run(cfg, args, out: Path):
         raise StageError('plan-compare: operational configuration is not supported', EXIT_CONFIG)
     name = getattr(args, 'dsn_env', 'SXC_TEST_ADMIN_DSN')
     if not isinstance(name, str) or not ENVIRONMENT.fullmatch(name):
-        _invalid()
-    timeout = _bounded_integer(getattr(args, 'statement_timeout_ms', 1000), 1, 120000)
+        raise StageError('plan-compare: --dsn-env takes the name of an environment variable', EXIT_CONFIG)
+    timeout = getattr(args, 'statement_timeout_ms', 1000)
+    if type(timeout) is not int or not 1 <= timeout <= 120000:
+        raise StageError('plan-compare: --statement-timeout-ms takes a whole number from 1 to 120000', EXIT_CONFIG)
     prepared_cache = bool(getattr(args, 'prepared_cache', False))
     raw_metadata = bool(getattr(args, 'raw_metadata', False))
     spec = load_spec(args.spec)
@@ -579,8 +582,9 @@ def run(cfg, args, out: Path):
     try:
         try:
             conn = db.connect(name, require_pg17=False)
-        except StageError:
+        except StageError as cause:
             result.add('plan_compare.consistency', 'not_run', reason='postgresql_unavailable')
+            result._stopped_by = cause
             return result
         if prepared_cache or raw_metadata:
             _setup(conn, spec, timeout, create_raw=raw_metadata)

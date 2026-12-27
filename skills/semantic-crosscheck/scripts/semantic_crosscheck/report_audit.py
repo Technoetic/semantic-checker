@@ -37,7 +37,7 @@ import stat
 from datetime import datetime
 from pathlib import Path
 
-from . import config, cube_run, evidence as kinds, metric_evidence, origin, provenance, runtime_provenance
+from . import config, console, cube_run, evidence as kinds, metric_evidence, origin, provenance, runtime_provenance
 from .result import Result, inputs_fingerprint
 from .result_contract import ResultContractError, decode_result, invalid_result, validate_result
 
@@ -294,12 +294,6 @@ def _counted(status: str, required: bool, stale: dict | None):
     return status
 
 
-def _brief(detail) -> str:
-    if not isinstance(detail, dict):
-        return ""
-    return " ".join(f"{k}={v}" for k, v in detail.items() if not isinstance(v, (dict, list)))[:200]
-
-
 def _stage_summary(r: dict, status: str, required: bool, stale: dict | None, counted) -> dict:
     return {
         "status": status,
@@ -308,7 +302,7 @@ def _stage_summary(r: dict, status: str, required: bool, stale: dict | None, cou
         "stale": dict(stale) if stale else None,
         "counts": _counts(r),
         "failing": [{"id": str(c.get("id", "")), "status": str(c.get("status", "")),
-                     "config_ref": str(c.get("config_ref", "")), "detail": _brief(c.get("detail"))}
+                     "config_ref": str(c.get("config_ref", "")), "detail": console.brief(c.get("detail"), 200)}
                     for c in _checks(r) if c.get("status") != "pass"],
         "not_proven": [str(n) for n in (r.get("not_proven") if isinstance(r.get("not_proven"), list) else [])],
         "next_safe_action": str(r.get("next_safe_action", "")),
@@ -562,8 +556,11 @@ def _derive(cfg, out: Path, view: dict) -> dict:
         derived["origin"] = origin.summary(results, found)
         if not repeated and all(claimed.get(k) == derived["origin"][k] for k in ("mode", "files")):
             derived["origin"] = claimed
+    warnings = console.warnings({stage: _checks(r) for stage, r in results.items() if stage not in stale})
+    if warnings:
+        derived["warnings"] = warnings
     if "verify" in results:
-        derived["evidence"] = _evidence(results, counted, required, stale)
+        derived["evidence"] = {**_evidence(results, counted, required, stale), **kinds.from_configuration(cfg)}
         if cfg is not None and cfg.measures:
             derived["metric_evidence"] = metric_evidence.summarize(
                 cfg, results.get("verify"), derived["evidence"], "verify" in stale)
@@ -641,6 +638,8 @@ def _render_md(summary: dict, generated_at: str, config_name: str) -> str:
         lines.append(f"- {stage}: `{f['status']}` `{_md(f['id'])}`{fix}{brief}")
     if not failing:
         lines.append("None.")
+    if "warnings" in summary:
+        lines += [""] + console.warnings_md(summary["warnings"])
     if "evidence" in summary:
         lines += [""] + kinds.render_md(summary["evidence"])[:-1]
     if "assumption_policy" in summary:
@@ -967,12 +966,17 @@ def audit(cfg, out: Path) -> Result:
                     if isinstance(a, (int, str)) and isinstance(b, (int, str)) and not isinstance(a, bool) \
                             and not isinstance(b, bool) and a != b:
                         add(t4, "cone", f"evidence.{key}.{sub}")
+        for key, value in kinds.from_configuration(cfg).items():
+            if view["evidence"].get(key) != value:
+                add(t4, "cone", f"evidence.{key}")
     for stage, ds in derived_stages.items():
         if stage in view_stages and isinstance(view_stages[stage], dict):
             if view_stages[stage].get("counts") != ds["counts"]:
                 add(t4, "cone", f"{stage}.counts")
     if "metric_evidence" in dsum and view.get("metric_evidence") != dsum["metric_evidence"]:
         add(t4, "cone", "metric_evidence")
+    if view.get("warnings") != dsum.get("warnings"):
+        add(t4, "cone", "warnings")
     d_stale = {(item["stage"], item["after"], item["why"]) for item in dsum["stale"]}
     v_stale_raw = view.get("stale")
     if isinstance(v_stale_raw, list):

@@ -22,9 +22,12 @@ never ran, or ran before the data it checked was reloaded, would answer that que
     decisive result (not_run, or stale) is listed as not proven and does not count.
   - The report lists the checks that did not pass with the crosscheck.toml entry to fix, every not_proven line and
     every next_safe_action, and names the trusted code: `sql_violation` predicates and gold SQL run as written.
+  - Rules with severity = "warning" pass although rows violate them, so each gets a WARN line, an entry of report.json
+    `warnings` and a line under `## Warnings`; the status does not change.
   - With a verify result, it also says what kind of evidence each check of an included stage is (evidence.py:
     authored, recomputed, generated, structural, mutation) and repeats what verify recorded about mutant detection,
-    facets without authored evidence and comparisons without rows: report.json `evidence`, a `## Evidence` section
+    facets without authored evidence and comparisons without rows, then counts the gold queries with authored expected
+    rows and names the rules without independent evidence: report.json `evidence`, a `## Evidence` section
     and `  EVIDENCE  ` console lines. This is disclosure only and never changes a status.
 The overall status can therefore only be pass when every required stage ran, is current and passed.
 
@@ -46,8 +49,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import (config, contract_evidence, contracts, cube_run, epistemic_audit, evidence as kinds, metric_evidence, origin, provenance,
-               runtime_provenance)
+from . import (config, console, contract_evidence, contracts, cube_run, epistemic_audit, evidence as kinds, metric_evidence,
+               origin, provenance, runtime_provenance)
 from .result import EXIT_CONFIG, STATUSES, Result, StageError, inputs_fingerprint, load_result
 from .result_contract import ResultContractError, invalid_result, validate_result
 
@@ -174,9 +177,7 @@ def _stage_order(required):
 
 
 def _brief(detail) -> str:
-    if not isinstance(detail, dict):
-        return ""
-    return " ".join(f"{k}={v}" for k, v in detail.items() if not isinstance(v, (dict, list)))[:200]
+    return console.brief(detail, 200)
 
 
 def _when(text) -> datetime | None:
@@ -625,6 +626,9 @@ def render_md(summary: dict) -> str:
     if not failing:
         lines.append("None.")
 
+    if "warnings" in summary:
+        lines += [""] + console.warnings_md(summary["warnings"])
+
     if "evidence" in summary:
         lines += [""] + kinds.render_md(summary["evidence"])[:-1]
 
@@ -765,9 +769,14 @@ def run(cfg, args, out: Path) -> Result:
         if found["contact"] != "not_recorded":
             summary["origin"] = origin.summary(results, found)
         # Console evidence is a dynamic attribute. Result serialises only its dataclass fields.
+        res._warnings = console.warnings({stage: _checks(r) for stage, r in results.items() if stage not in stale})
+        if res._warnings:
+            summary["warnings"] = res._warnings
         res._evidence_lines = []
         if "verify" in results:
             summary["evidence"] = _evidence(results, counted, required, stale)
+            if cfg is not None:
+                summary["evidence"].update(kinds.from_configuration(cfg))
             res._evidence_lines = kinds.console_lines(summary["evidence"])
             left_out = summary["evidence"]["mutation"].get("operators_not_selected")
             if left_out:   # a pass without those operators says less, so it is said next to the verdict
