@@ -52,6 +52,22 @@ class AcceptedGapsTest(unittest.TestCase):
                 self.assertNotIn("SECRET-ENTRY", str(e.exception))
                 self.assertNotIn("nope", str(e.exception), "the entry is not repeated")
 
+    def test_every_entry_is_judged_and_its_position_is_named(self):
+        """A wrong entry behind right ones would accept nothing, silently; the message says where it stands."""
+        good = ["measures.on_hand", "hierarchies.has_component", "v4:measure_agg_to_max:on_hand"]
+        for position in range(len(good) + 1):
+            names = good[:position] + ["measures.nope"] + good[position:]
+            with self.subTest(position=position):
+                with self.assertRaises(StageError) as e:
+                    demo_with("accepted_gaps = [" + ", ".join(f'"{n}"' for n in names) + "]")
+                self.assertEqual(e.exception.exit_code, EXIT_CONFIG)
+                self.assertIn(f"verify.accepted_gaps[{position}]", str(e.exception))
+                self.assertNotIn("nope", str(e.exception), "the entry is not repeated")
+        with self.assertRaises(StageError) as e:
+            demo_with('accepted_gaps = ["measures.on_hand", 1]')
+        self.assertEqual(e.exception.exit_code, EXIT_CONFIG)
+        self.assertIn("must be a list of strings", str(e.exception))
+
     def test_class_column_needs_one(self):
         without = DEMO.replace(b'class_column = "part_class"\n', b"", 1)
         self.assertNotEqual(without, DEMO)

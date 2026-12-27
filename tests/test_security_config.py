@@ -128,10 +128,10 @@ class NumbersTest(ConfigCase):
                          (1000, 65535, 1, -3))
 
     def test_mutation_operator_list_shape(self):
-        for value in ('"all"', "[3]", '"closure_depth_shift"'):
+        for value in ('"all"', "[3]", '"closure_depth_shift"', '["closure_depth_shift", 3]', '""', "true"):
             with self.subTest(value=value):
                 msg = self.refused(set_key(DEMO, "verify", "mutation_operators", value))
-                self.assertIn("[verify.mutation_operators]", msg)
+                self.assertIn('[verify.mutation_operators]: use "default" or a list of operator names', msg)
         one = config.load(self.write(set_key(DEMO, "verify", "mutation_operators", '["measure_filter_drop"]')))
         self.assertEqual(one.verify.mutation_operators, ["measure_filter_drop"], "a shorter list stays allowed")
 
