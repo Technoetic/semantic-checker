@@ -738,14 +738,16 @@ in `build` is `not_run`. Detail keys: `gold_rows`, `cube_rows`, `matched_rows`, 
 count first and at most five (`mismatched_columns: on_hand=12, consigned=3`). `next_safe_action` names the entry of
 `crosscheck.toml` behind them, not the gold query that noticed (`next_step.py`): `map` leads from a column to its Cube
 member, and the member's cube to `measures.<m>`, `hierarchies.<h>` or `entities.<e>`. Rows on one side only lead to the
-entries that decide which rows the query returns. What the run already knows narrows the candidates:
+entries that decide which rows the query returns; the `filters` and `timeDimensions` of the gold query decide that as
+well, so the step names them after the entry. What the run already knows narrows the candidates:
 
 - An authored gold query of the same run confirms an entry when it returned the right rows and compared values of the
   member without a difference, so many that a difference of this size would have shown (the chance that all of them miss
   it is below 5%). A measure is confirmed in parts: `date_column` only by a query that filters by date, `closure_join`
-  only by a query through the closure, the other settings also by another measure with the same definition. The nodes at
-  one end of a closure confirm nothing about the node table seen from the other end, which holds other nodes; both ends
-  together confirm the table when most of its rows differ.
+  only by a query through the closure, the other settings also by another measure with the same definition. A column of a
+  node table is confirmed only by a query that uses it. The nodes at one end of a closure confirm nothing about the node
+  table seen from the other end, which holds other nodes; both ends together confirm the table when most of its rows
+  differ.
 - The entry that explains the most differences of the run comes first, and every entry is named once. When the same
   member differs in two gold queries, its entry is named although a third query confirms it: one wrong entry is likelier
   than two wrong gold queries.

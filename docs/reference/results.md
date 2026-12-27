@@ -28,7 +28,7 @@ flowchart TD
 | `config_ref` | 점검·수정할 `crosscheck.toml` 위치 |
 | `WARN` | `severity = "warning"`인 규칙을 어긴 행이 있음(`violations=<건수>`). 검사는 통과이고 종료 코드도 그대로이며, 규칙을 검사한 단계와 `report`가 콘솔에, `report.md`가 `## Warnings`에 한 줄로 알림 |
 | `mismatched_columns` | gold 질의와 Cube의 값이 다른 열과 행 수. 콘솔과 `report.md`에 `on_hand=12, consigned=3`처럼 많은 순서로 다섯 개까지 표시 |
-| `next_safe_action` | 원인을 처리하고 다음에 수행할 행동. gold 비교가 실패하면 다른 열이 가리키는 설정 항목(`measures.<m>`, `hierarchies.<h>`, `entities.<e>`)과 gold SQL에 먼저 견줄 설정 키를 말하고, 다른 gold 질의가 그 항목을 확인했으면 `gold[i]`를 말함. 어느 쪽이 틀렸는지는 비교만으로 알 수 없음 |
+| `next_safe_action` | 원인을 처리하고 다음에 수행할 행동. gold 비교가 실패하면 다른 열이 가리키는 설정 항목(`measures.<m>`, `hierarchies.<h>`, `entities.<e>`)과 gold SQL에 먼저 견줄 설정 키를 말하고, 다른 gold 질의가 그 항목을 확인했으면 `gold[i]`를 말함. 어느 쪽이 틀렸는지는 비교만으로 알 수 없음([예](#gold-difference)) |
 
 판정 우선순위는 **error → fail → not_run → 모두 pass**입니다. 자원 제한을 넘긴 SHACL·OWL도 `reason=resource_limit`과 명시적 `not_run`을 남깁니다. `--only`·`--gold`·`--hierarchy`·`--rule`로 좁힌 실행을 전체 검증의 완료 근거로 사용하지 않습니다.
 
@@ -154,3 +154,17 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 1. `view=`에 나온 뷰를 DB에서 사용자와 함께 조회해 어긴 행을 확인합니다. 예: `SELECT * FROM sxc_out.v_shape_child_exists;`
 2. 데이터가 틀렸으면 원본 데이터를 고치고, 규칙이 틀렸으면 `config_ref`가 가리키는 `crosscheck.toml` 항목을 고칩니다. 생성된 SQL·YAML은 고치지 않습니다.
 3. 실패한 단계(`build`)를 다시 실행한 뒤, 그 뒤의 단계(`reason`·`cube`·`verify`)와 `report`를 순서대로 실행합니다.
+
+<a id="gold-difference"></a>
+## gold 질의와 Cube가 다를 때
+
+아래는 데모에서 `measures.on_hand`의 `agg`를 `"sum"` 대신 `"max"`로 적고 `verify`를 실행했을 때의 두 줄입니다.
+
+```text
+  FAIL    v1:q03_stock  [gold[2] q03_stock]  mismatched_columns: on_hand=88; stratum=values gold_rows=450 cube_rows=450 matched_rows=450 missing_in_cube=0 extra_in_cube=0 duplicate_keys_gold=0 duplicate_keys_cube=0 empty=False declared_null_as_zero=546
+  next: measures.on_hand: column on_hand differs in q03_stock; either measures.on_hand or the gold SQL is wrong. Compare its entity (entities.stock), column (qty), agg (max), by (part_id) and filter_normalized (location_id) with the gold SQL of q03_stock first, correct the wrong side, then rerun build, cube and verify
+```
+
+- `mismatched_columns`는 값이 다른 열과 그 행 수입니다. 여기서는 450행이 모두 짝이 맞았고 88행에서 `on_hand` 값만 다릅니다.
+- 대괄호의 `gold[2] q03_stock`은 차이를 알아낸 질의입니다. 틀린 곳은 `next:`가 말하는 항목(`measures.on_hand`)이거나 gold SQL입니다. 어느 쪽인지는 비교만으로 알 수 없으므로, 괄호 안의 설정을 gold SQL과 하나씩 견준 뒤 틀린 쪽을 고칩니다.
+- `next:`가 `gold[2] q03_stock:`처럼 질의로 시작하면 그 질의의 `map`·`cube_query`·`zero_if_null`부터 봅니다. 다른 비교가 나머지 항목을 확인했거나, 그중 하나를 바꾸어 다시 견주니 행이 맞았다는 뜻입니다.
