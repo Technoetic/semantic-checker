@@ -5,7 +5,7 @@ the invented tables that the stage `demo` loads into the schema `sxc_demo`. The 
 meaning of each check are described in [docs/check-model.md](../../docs/check-model.md).
 
 Load the demo data with the stage `demo` (`--config demo/crosscheck.toml`), let `SXC_PG_DSN` name the read-only role and
-install the Cube adapter once (`cube-install`), as described in the [command reference](../../docs/reference/cli.md). Then:
+install the Cube adapter once (`cube-install`). Then:
 
 ```bash
 python skills/semantic-crosscheck/scripts/sxc.py check-model --config examples/check-model/cube-check.toml
