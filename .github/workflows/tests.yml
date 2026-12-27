@@ -51,7 +51,9 @@ jobs:
     timeout-minutes: 60
     services:
       postgres:
-        image: postgres:17
+        # PostgreSQL 17.12. Digest of the multi-platform image, listed on 2026-12-22 in docker-library/repo-info,
+        # repos/postgres/remote/17.md. CONTRIBUTING.md ("Dependency updates") says how to renew it.
+        image: postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
         env:
           # Throw-away password for a container that exists only for this job. It is an expression so
           # that no literal credential is committed (tools/leak_scan.py rejects literal passwords).

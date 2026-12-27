@@ -48,6 +48,16 @@ def entries() -> dict[str, dict]:
     return out
 
 
+class WorkflowImageTest(unittest.TestCase):
+    def test_every_container_image_is_pinned_by_digest(self):
+        images = [(path.name, name) for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+                  for name in re.findall(r"(?m)^\s*(?:-\s+)?(?:image|container):[ \t]*(\S+)", path.read_text(encoding="utf-8"))]
+        self.assertEqual([path for path, name in images], ["tests.yml"])
+        for path, name in images:
+            with self.subTest(path):
+                self.assertRegex(name, r"^postgres:17@sha256:[0-9a-f]{64}$")
+
+
 class DependabotFileTest(unittest.TestCase):
     def setUp(self):
         self.entries = entries()

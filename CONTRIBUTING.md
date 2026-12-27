@@ -41,6 +41,9 @@ that it still catches what it should.
   `python tools/check_npm_advisories.py`. It compares the advisories known for both lock files with the reviewed
   list `tools/npm-advisories.json`: write a reason for a new one and delete an entry that no longer applies. A
   changed Cube lock file makes an installed adapter outdated, so run `sxc.py cube-install` before the Cube tests.
+- PostgreSQL image: the integration job names `postgres:17` with a digest, so a new minor version arrives only with
+  a commit. Take the digest under the heading `postgres:17` of `repos/postgres/remote/17.md` in the GitHub repository
+  docker-library/repo-info and write the version and the date of the list into the comment above it.
 - `antigravity/` holds a copy of these files, and a required check compares both sides. Run
   `python tools/build_antigravity_package.py build` after every change and commit the result with it.
 - Dependabot opens security pull requests only. `.github/dependabot.yml` names each folder together with its copy,
