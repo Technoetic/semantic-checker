@@ -3,14 +3,16 @@
 Why: `guardrail receipt` passed without a single result under --out, with a commitment for `--only v1 --gold q01` over
 the results of a full run, and over results that another configuration had produced. Each time it printed that the
 committed safeguard rules "were executed on the recorded results", which was not true. A receipt now needs executed
-checks in every required stage, the committed configuration, gold SQL and plugin version in every recorded stage, and
-the committed scope; report --guardrail-check applies the same rules to the results it reads.
+checks in every required stage, the committed files in every recorded stage that depends on them (configuration, plugin
+version and data revision query; verify also gold SQL, build also the data rules it evaluates), and the committed scope;
+report --guardrail-check applies the same rules to the results it reads.
 
 Pure Python over the demo configuration with synthetic stage results; no server is needed.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import shutil
@@ -34,6 +36,15 @@ RUN = {"build": [("shape:qty_positive", "pass"), ("closure:has_component", "pass
        "verify": [("v1:q01_explosion", "pass"), ("v3:total:m_on_hand.value", "pass"), ("v4:suite", "pass")]}
 EXECUTED = sum(len(checks) for checks in RUN.values())
 GOLD = ["q01_explosion", "q02_where_used", "q03_stock", "q04_depth_histogram", "q05_firm_window"]
+DATA_RULES = """version = 1
+
+[[rule]]
+id = "qty_below_zero"
+kind = "row"
+entity = "stock"
+severity = "violation"
+where = [{ column = "qty", op = "lt", value = "0" }]
+"""
 
 
 def without_gold(*kept):
@@ -143,8 +154,45 @@ class ReceiptTest(GuardrailCase):
         self.write()
         sql = self.cfg.gold[0].sql_path(self.cfg)
         sql.write_text(sql.read_text(encoding="utf-8") + "-- edited\n", encoding="utf-8", newline="\n")
-        self.write(only=["build", "reason", "cube"])
-        self.assert_refused(self.receipt(self.committed()), "stage_inputs_differ", differs="verify: gold SQL")
+        commit = self.committed()
+        self.assert_refused(self.receipt(commit), "stage_inputs_differ", differs="verify: gold SQL")
+        self.write(only=["verify"])
+        self.assertEqual(self.receipt(commit).status, "pass", "no other stage reads gold SQL, so none has to run again")
+
+    def configure(self, old, new):
+        text = self.cfg_path.read_text(encoding="utf-8")
+        self.assertEqual(text.count(old), 1)
+        self.cfg_path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+
+    def test_results_of_another_revision_query(self):
+        """The commitment holds the query under its rules, so results from before an edit of it are another run."""
+        self.configure("[source]\n", '[source]\ndata_revision_sql_file = "revision.sql"\n')
+        query = self.cfg_path.with_name("revision.sql")
+        query.write_text("SELECT max(order_id) FROM sxc_demo.sales_order\n", encoding="utf-8", newline="\n")
+        self.write()
+        self.assertEqual(self.receipt(self.committed()).status, "pass")
+        query.write_text("SELECT 1\n", encoding="utf-8", newline="\n")
+        self.assert_refused(self.receipt(self.committed()), "stage_inputs_differ",
+                            differs="; ".join(f"{stage}: data revision query" for stage in RUN))
+
+    def test_results_of_other_data_rules(self):
+        """build evaluates the data-rules file with views = true and records its hash. Without views only the separate
+        data-rules stage reads it, whose result a receipt does not bind."""
+        rules = self.cfg_path.with_name("rules.toml")
+        self.configure("[entities.part]\n", '[data_rules]\nfile = "rules.toml"\nviews = true\n\n[entities.part]\n')
+        rules.write_text(DATA_RULES, encoding="utf-8", newline="\n")
+        ran = {"build": {"data_rules_sha256": hashlib.sha256(rules.read_bytes()).hexdigest()}}
+        self.write(inputs=ran)
+        self.assertEqual(self.receipt(self.committed()).status, "pass")
+        self.assertIn('value = "0"', DATA_RULES)
+        rules.write_text(DATA_RULES.replace('value = "0"', 'value = "5"'), encoding="utf-8", newline="\n")
+        commit = self.committed()
+        self.assert_refused(self.receipt(commit), "stage_inputs_differ", differs="build: data rules")
+        self.write()
+        self.assert_refused(self.receipt(commit), "stage_inputs_differ", differs="build: data rules")
+        self.configure("views = true\n", "views = false\n")
+        self.write()
+        self.assertEqual(self.receipt(self.committed()).status, "pass")
 
     def test_a_single_stage_of_another_run(self):
         commit = self.committed()

@@ -648,6 +648,8 @@ def run(cfg, args, out: Path) -> Result:
     ttl, _no_shacl = shapes.shapes_ttl(cfg)   # shapes without a SHACL form are reported by the reason stage
     fk_sql = shapes.fk_review_sql(cfg) if any(s.fk_ddl == "review_only" for s in cfg.shapes) else ""
     rules = rule_file(cfg, out)        # [data_rules] views = true only; an invalid rule file stops here with exit 2
+    if rules is not None:
+        res.inputs["data_rules_sha256"] = rules.sha256     # the result says which rules these views are
     executed: list[str] = []
     conn = db.connect(cfg.source.dsn_env)
     try:

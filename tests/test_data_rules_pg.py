@@ -803,6 +803,7 @@ class CleanRoomExampleTest(_RulesCase):
     def test_build_creates_and_marks_every_rule_view_and_the_subjects_view(self):
         checks = by_id(self.build)
         self.assertEqual(self.build_code, 0, self.build_console)
+        self.assertEqual(self.build["inputs"]["data_rules_sha256"], self.res["inputs"]["data_rules_sha256"])
         for rule_id in BASE:
             view = checks[f"rule_view:{rule_id}"]
             self.assertEqual((view["status"], view["detail"]["view"]), ("pass", f"sxc_out.v_rule_{rule_id}"))
