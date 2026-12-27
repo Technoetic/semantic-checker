@@ -20,6 +20,8 @@ tests/test_data_rules_compat.py calls collect() and compares every golden byte f
   - checks.txt: the check ids and statuses of those runs.
 Only what differs between runs or machines is normalised: run times, the engine fingerprint (new modules change it
 by design, provenance.engine_fingerprint) and the output paths in console lines.
+Since v0.67.0 every data stage also records what its result belongs to (origin.py), on a connection of its own. That is
+switched off here (without_origin), so the goldens still show what build itself sends; tests/test_origin*.py cover it.
 """
 
 import contextlib
@@ -38,7 +40,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import sxc  # noqa: E402
-from semantic_crosscheck import config, db, report, shapes, stage_build  # noqa: E402
+from semantic_crosscheck import config, db, origin, report, shapes, stage_build  # noqa: E402
 from semantic_crosscheck.result import inputs_fingerprint  # noqa: E402
 
 DEMO = ROOT / "demo" / "crosscheck.toml"
@@ -126,9 +128,14 @@ def _no_connection(*_args, **_kwargs):
     raise AssertionError("capture: report must not connect to a database without a revision query")
 
 
+def without_origin():
+    """Results without `origin`, and report without its line about that."""
+    return mock.patch.multiple(origin, begin=lambda *_args: {}, notes=lambda *_args: [])
+
+
 def _cli(argv: list[str]) -> tuple[int, str]:
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+    with without_origin(), contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
         code = sxc.main(argv)
     return code, buf.getvalue()
 

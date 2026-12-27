@@ -106,6 +106,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   configuration and is labelled as such in reports. Results go to `.sxc/verify/result.json`, the Cube log
   to `.sxc/verify/server.log` and each mutant to `.sxc/verify/mutants/<operator>__<target>/`; `--out DIR`
   changes the directory and `--quiet` prints only the summary line.
+- Since v0.67.0 the result also records the database, the source data, the closure tables and views and the model
+  files that verify worked on (`origin`), and `report` compares them with the current state: see
+  [/xc-report](xc-report.md), "Failures".
 - Codex: replace `${CLAUDE_PLUGIN_ROOT}` as described in
   [references/codex.md](../skills/semantic-crosscheck/references/codex.md).
 
@@ -133,6 +136,10 @@ detected: read `detection` in the V4 details, or the `  EVIDENCE  ` lines of [/x
 
 Decide which side is wrong before changing anything: the hand-written gold SQL or the configuration
 that generated the model. Fix `crosscheck.toml` or the gold SQL file, never the generated model.
+
+Since v0.67.0 verify also says when the source data changed while it ran: a NOT PROVEN line names the entries, and the
+`next:` line of a failed run starts with them. The gold SQL and Cube may then have read different rows, so repeat the
+stages on a quiet copy of the database before you change the configuration or the gold SQL.
 
 - `v1:<gold>` or `v2:<gold>:<stratum>` fails: the detail counts missing keys, extra keys, differing
   columns and duplicate keys (counts only, no values). Common causes: a measure `filter` or

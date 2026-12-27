@@ -10,9 +10,10 @@ code: pass each one as its own argument and never splice them into a shell strin
 
 - At the end of a run, and whenever results are summarised for the user or for a review.
 - It reads the `result.json` of `doctor`, `demo`, `build`, `reason`, `cube` and `verify` in the output
-  directory. Without a revision probe it never touches the database. With
-  `source.data_revision_sql_file`, it reads the current revision in a fresh read-only transaction and
-  rejects missing or different revision bindings; it never writes to the database.
+  directory. Since v0.67.0 it also reads the database in one read-only transaction when the check role's DSN
+  variable is set, and compares it with what the stages recorded: the database itself, the source data and the
+  generated tables and views. It never writes to the database. With `source.data_revision_sql_file` it also
+  reads the current revision and rejects missing or different revision bindings.
 
 ## Command
 
@@ -22,6 +23,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" report 
 
 - Pass the same `--config` (and `--out`, if one was used) as the other stages, so the report reads the
   same output directory. `--quiet` prints only the summary line.
+- Leave the DSN variable set as for the other stages. Without it `report` judges the saved results alone,
+  and one NOT PROVEN line says that later changes are not seen.
 - The stage writes `report/result.json`, plus `report.md` and `report.json` at the top of the output
   directory (`.sxc/report.md` next to the configuration by default).
 - Codex: replace `${CLAUDE_PLUGIN_ROOT}` as described in
@@ -31,13 +34,21 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" report 
 
 - **Required stages** are `build`, `cube` and `verify`, plus `reason` when the configuration has an
   `[ontology]` or any `[[shapes]]`. Each gets a `stage:<name>` check with its status recomputed from its
-  checks, so a hand-edited result cannot look better.
+  checks, so an edited `status` alone cannot make a result look better. The files are not signed: anybody who can
+  write to the output directory can write a passing result. A result folder that you received is no evidence;
+  run the stages yourself.
 - **Missing**: a required stage without a result is `stage:<name>` `not_run` (`reason=missing`).
 - **Stale**: a stage that started before a stage it depends on finished its latest run counts as at least
   `not_run` (`reason=stale`, with `after` and `why`). Dependencies: `build` after `demo`; `reason` and
   `cube` after `build`; `verify` after `build` and `cube`. A stage that depends on a stale one is stale
   too. A cube result whose `cube:meta` recorded another Cube version or SQL planner than this plugin pins
   (`why=cube_runtime_changed`), or neither (`why=cube_runtime_missing`), is stale as well.
+- **Changed since the check** (since v0.67.0): `build`, `reason`, `cube` and `verify` record the database, the
+  source data and the generated tables, views and files they worked on (`origin`). A stage for which one of them
+  differs now is stale. `why` gives the reason and `names` the entries, files or variable it is about; see
+  "Failures" below. `[source] data_fingerprint` decides about the source data: `"require"` (default) does not pass,
+  `"disclose"` passes with a NOT PROVEN line, `"off"` does not read it. What is compared and what is not seen:
+  [configuration reference](../skills/semantic-crosscheck/references/config.md), "What a pass belongs to".
 - **Narrowed**: a stage whose own status is `not_run` (for example a verify narrowed with `--only` or
   `--gold`, whose `scope:*` checks are `not_run`) is `stage:<name>` `not_run`.
 - **Optional** stages (`doctor`, `demo`): a present result that passed, failed or errored is mirrored, so a
@@ -47,7 +58,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" report 
   active closed-enum trust assumptions derived from structured stage receipts (for example
   `unbound_data_revision`, `unbound_runtime_evidence`, `doctor_not_run`, `collation_version_mismatch`,
   `view_security_definer`, `generated_only_mutant_kills`, `accepted_gaps_present`, `facet_gaps_present`,
-  `trusted_sql_present`, `deployed_view_relations_unverified`) against an explicit allowlist. When omitted, default report outputs are unchanged.
+  `trusted_sql_present`, `deployed_view_relations_unverified`, and since v0.67.0 `database_not_contacted` and
+  `source_data_not_compared`) against an explicit allowlist. When omitted, default report outputs are unchanged.
   When provided, `assumptions:permitted` fails (exit 1) if any active assumption lies outside the allowlist,
   and unknown codes fail with exit 2.
 - **Epistemic audit (opt-in, since v0.44.0):** pass `--epistemic-audit` to emit `epistemic_audit` in
@@ -61,7 +73,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" report 
   `--challenge-check FILE` attaches the five-check challenge summary (`challenge_check`, check
   `challenge:summary`) from a `challenge/result.json`. Default outputs without these options are unchanged.
 - **Meta-Audit (since v0.62.0):** `sxc.py report-audit --config crosscheck.toml --out .sxc` independently
-  re-derives the report view from trusted stage results (T1-T4) and fails on any closed finding enum.
+  re-derives the report view from trusted stage results (T1-T4) and fails on any closed finding enum. It reads
+  the database again when `report` did.
 - **Contract lock gate (opt-in, since v0.52.0):** pass `--spec-lock FILE` to verify `--config` and
   gold SQL against a specification lock produced by `sxc.py contracts --snapshot FILE` before granting
   `PASS` (`contracts:lock`). Any specification drift or lock integrity failure fails the report (exit 1).
@@ -103,12 +116,27 @@ stages it depends on and passed.
   it, then `report`. Do not edit `result.json` files or the report by hand.
 - `stage:<name>` `not_run` with `reason=missing` or `reason=stale`: run or rerun the stages the `next:`
   line names, in the order it gives, then `report`.
+- `reason=stale` with one of these values of `why` (since v0.67.0) means that something changed after the stage ran:
+
+  | `why` | What differs | What to do |
+  |---|---|---|
+  | `data_changed` | rows, or a view, that the stage read (`names`: the entries) | run every stage again from `build` on |
+  | `generated_tables_changed` | a closure table or a generated view was changed or removed by something other than `build` | run every stage again from `build` on |
+  | `generated_files_changed` | a file in `build/` or `cube/model/` was edited, added or removed | run the named stage and the later ones again; change `crosscheck.toml`, not the generated file |
+  | `database_changed` | the stages ran on another database than the one the variable names now, or not all on the same one | correct the variable and rerun `report`, or run every stage on the database you mean |
+  | `database_unreachable` | the variable is set, but no connection is possible | start the server or correct the variable, then rerun `report` |
+  | `data_unverified` | the data could not be read to compare it (time limit, missing right), or a result does not record it | raise `source.statement_timeout_ms`, grant SELECT, or set `source.data_fingerprint = "disclose"`; then run every stage again from `build` on |
+- A stage says `source data changed while <stage> ran`: rows changed between its start and its end, so its checks may
+  have read different rows. When a comparison also failed, repeat the stages on a quiet copy of the database before
+  you change the configuration or the gold SQL. For data that never rests set
+  `source.data_fingerprint = "disclose"`.
 - No stage results at all: check that `--config` and `--out` point at the directory the other stages
   wrote to.
 - Editing `crosscheck.toml` or a gold SQL file after a run makes the stages that read it stale
   (`why=inputs_changed`): every result records a fingerprint of those files, taken before the stage ran.
-- Engine/probe changes also invalidate dependent evidence. Without a configured data-revision probe,
-  source-data freshness remains explicitly unproven; file timestamps alone cannot establish it.
+- Engine/probe changes also invalidate dependent evidence. Without a configured data-revision probe the report
+  still says that the data revision is unbound: the content is compared at the start and the end of every stage, not
+  within one snapshot shared by PostgreSQL and Cube.
 
 ## Explicit business-contract evidence (v0.21.0)
 

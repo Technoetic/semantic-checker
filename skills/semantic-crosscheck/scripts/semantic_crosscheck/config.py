@@ -32,6 +32,7 @@ DATA_RULES_MAX_ROWS = 2000000    # upper bound of max_export_rows and max_rule_r
 EXPECT_SOURCES = ("authored", "captured")
 GOLD_OBSERVATION = ("disclose", "require")   # verify.gold_observation: disclosure only (default) or check statuses
 DOCTOR_OBSERVATION = ("disclose", "require") # verify.doctor_observation: optional disclosure (default) or required in report
+DATA_FINGERPRINT = ("require", "disclose", "off")   # source.data_fingerprint: changed source data stops a pass (default) or is said
 EXPECT_KEYS = ("source", "spec", "params", "rows", "partial", "fixture_sha256", "spec_source")
 NULL_CELL = {"null": True}       # TOML has no NULL: an expected cell written { null = true } is SQL NULL
 _SCALARS = (str, int, float, datetime.date, datetime.time)   # bool is an int and datetime a date: both accepted
@@ -109,6 +110,7 @@ class Source:
     statement_timeout_ms: int = 60000
     data_revision_sql_file: str = ""  # optional query returning exactly one nonempty text revision
     runtime_evidence: bool = False  # opt in to actual full-pipeline runtime boundary probes
+    data_fingerprint: str = "require"  # origin.py: does a pass need the source data the checks read? (DATA_FINGERPRINT)
 
 
 @dataclass
@@ -573,6 +575,8 @@ def _parse(text: str, p: Path) -> Config:
         _err("source.data_revision_sql_file", "must be a SQL file name or an empty string")
     if type(src.runtime_evidence) is not bool:
         _err("source.runtime_evidence", "must be a boolean (true or false)")
+    if not isinstance(src.data_fingerprint, str) or src.data_fingerprint not in DATA_FINGERPRINT:
+        _err("source.data_fingerprint", 'use "require", "disclose" or "off"')
     _int("source.statement_timeout_ms", src.statement_timeout_ms, 1000)
     if not isinstance(src.schemas, list) or not src.schemas:
         _err("source.schemas", "list the source schemas")

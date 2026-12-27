@@ -33,7 +33,27 @@ flowchart TD
 `report`는 `build`·`cube`·`verify`를 요구합니다. 설정에 `[ontology]` 또는 `[[shapes]]`가 있으면 `reason`도 필요합니다. 의존 단계보다 먼저 실행한 결과는 오래된 것으로 처리합니다: `build`는 `demo` 뒤, `reason`·`cube`는 `build` 뒤, `verify`는 `build`·`cube` 뒤에 실행합니다. 선택 단계인 `doctor`·`demo`도 실행 결과가 실패이면 보고서를 실패시킵니다.
 
 > [!IMPORTANT]
-> 설정과 gold SQL의 fingerprint가 바뀌면 관련 결과는 `why=inputs_changed`로 오래된 상태가 됩니다. 데이터 버전 추적은 위의 선택 설정으로 연결할 수 있지만, **PostgreSQL·Cube의 모든 세션이 하나의 MVCC snapshot을 공유하지는 않습니다.** 한 번의 검증 동안 입력 데이터를 안정적으로 유지해야 합니다.
+> 설정과 gold SQL의 fingerprint가 바뀌면 관련 결과는 `why=inputs_changed`로 오래된 상태가 됩니다. 데이터 버전 추적은 선택 설정(`source.data_revision_sql_file`)으로 연결할 수 있지만, **PostgreSQL·Cube의 모든 세션이 하나의 MVCC snapshot을 공유하지는 않습니다.** 한 번의 검증 동안 입력 데이터를 안정적으로 유지해야 합니다.
+
+<a id="changed-after-the-check"></a>
+## 통과한 뒤에 바뀐 것
+
+0.67.0부터 `build`·`reason`·`cube`·`verify`는 무엇을 검사했는지도 결과에 남깁니다(`origin`: 데이터베이스, 원본 데이터, 생성한 테이블·뷰·파일). `report`는 지금 상태를 다시 읽어 기록과 견주고, 다른 단계는 통과로 세지 않습니다. 이때 `stage:<name>`에는 `reason=stale`과 이유(`why`), 달라진 설정 항목·파일(`names`)이 나옵니다.
+
+| `why` | 무엇이 달라졌나 | 할 일 |
+|---|---|---|
+| `data_changed` | 단계가 읽은 원본 행이나 원본 뷰의 내용 | `build`부터 모든 단계를 다시 실행 |
+| `generated_tables_changed` | 폐포 테이블이나 생성한 뷰를 `build`가 아닌 다른 것이 바꾸거나 지움 | `build`부터 모든 단계를 다시 실행 |
+| `generated_files_changed` | `build/`나 `cube/model/`의 파일을 고치거나 더하거나 지움 | 표시된 단계부터 다시 실행. 생성한 파일이 아니라 `crosscheck.toml`을 고침 |
+| `database_changed` | 지금 변수가 가리키는 DB가 검사한 DB가 아니거나, 단계마다 다른 DB에서 실행함 | 변수를 바로잡고 `report`를 다시 실행하거나, 쓰려는 DB에서 모든 단계를 다시 실행 |
+| `database_unreachable` | DSN 변수는 있는데 DB에 연결할 수 없음 | 서버를 켜거나 변수를 바로잡고 `report`를 다시 실행 |
+| `data_unverified` | 시간 제한이나 권한 때문에 읽지 못해 견줄 수 없거나, 결과에 기록이 없음 | `source.statement_timeout_ms`를 늘리거나 조회 권한을 주거나 `source.data_fingerprint = "disclose"`로 두고, `build`부터 다시 실행 |
+
+- 행의 순서, 인덱스, `VACUUM`, 아무 데서도 쓰지 않는 열의 추가와 개명은 바뀐 것으로 보지 않습니다.
+- 단계가 실행되는 동안 원본이 바뀌면 그 단계가 어느 항목인지 `NOT PROVEN` 줄로 알립니다. 그때 비교까지 실패했다면 설정이나 gold SQL을 고치기 전에, 바뀌지 않는 DB 사본에서 단계를 다시 실행합니다.
+- 계속 바뀌는 DB에서는 `[source] data_fingerprint = "disclose"`로 두면 통과를 막지 않고 달라진 항목만 `NOT PROVEN` 줄로 알립니다. `"off"`는 원본 데이터를 읽지 않습니다. 무엇을 견주고 무엇을 보지 못하는지는 [설정 레퍼런스](../../skills/semantic-crosscheck/references/config.md)의 "What a pass belongs to"에 있습니다.
+- DSN 변수가 없으면 `report`는 DB에 연결하지 않고 저장된 결과만으로 판정하며, 그 뒤에 바뀐 것은 알 수 없다는 `NOT PROVEN` 줄을 남깁니다.
+- 결과 파일에는 서명이 없어 누구나 손으로 통과한 결과를 만들 수 있습니다. **전달받은 결과 폴더는 근거가 아니므로** 단계를 직접 실행해 확인합니다.
 
 <a id="evidence-kinds"></a>
 ## 근거의 종류 읽기
