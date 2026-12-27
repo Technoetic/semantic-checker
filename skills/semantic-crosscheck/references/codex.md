@@ -141,7 +141,7 @@ fingerprint requires operational reruns after upgrade. See [schema and example](
 - Auxiliary tests use `SXC_CUBE_REPLAY_DSN` and `SXC_TLP_DSN` for dedicated synthetic test connections, and
   `expect` uses `SXC_EXPECT_DSN` for the user's dedicated fixture database.
   They never infer authorization to select operational DSNs. `SXC_JENA_HOME` selects an external Jena
-  distribution for `shacl-corpus`; the tested Jena 6.2.0 distribution needs a Java 21-compatible runtime.
+  distribution for `shacl-corpus`; the tested Jena 6.3.0 distribution needs a Java 21-compatible runtime.
   This optional engine does not change HermiT's Java 11 minimum. `SXC_W3C_SHACL_SUITE` names a W3C
   data-shapes checkout for `shacl-corpus --w3c-suite` (since 0.9.0); it is read only when that
   option is given, and an unpinned suite runs no engine unless the user asks for `--allow-unpinned-suite`

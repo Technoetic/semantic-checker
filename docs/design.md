@@ -505,7 +505,7 @@ expectations for class, bounds, NULL/no-triple, decimal, combined class+bounds a
 cases. Actual pySHACL and Jena must each match focus/path/component/severity/value multisets; result
 blank-node names, source-shape labels and diagnostic messages are ignored. Missing reports are distinct
 from valid conforming empty reports. Both engines have bounded stdout/stderr, a per-case deadline and
-owned descendant cleanup. Jena is an external optional runtime; the verified Jena 6.2.0 test distribution
+owned descendant cleanup. Jena is an external optional runtime; the verified Jena 6.3.0 test distribution
 uses a Java 21-compatible runtime, while HermiT's main Java 11 minimum is unchanged. Since
 0.9.0, `--w3c-suite` takes expected reports from the W3C SHACL core test suite instead, so they cannot
 share a mistake with the fixed corpus. Both engines validate the suite's own shapes and data graphs: the mode

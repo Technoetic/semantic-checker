@@ -224,7 +224,7 @@ later. Its known npm advisories are in the list described above.
 | Runtime | Needed for | Licence |
 |---|---|---|
 | PostgreSQL 17 or later | every database stage | PostgreSQL License |
-| A Java runtime, 11 or later (CI uses Eclipse Temurin 21) | HermiT in `reason` | GPL-2.0 with the Classpath Exception (OpenJDK builds) |
+| A Java runtime, 11 or later (CI runs an OpenJDK 21 build) | HermiT in `reason` | GPL-2.0 with the Classpath Exception (OpenJDK builds) |
 | Node.js 22 or later | `cube-install`, `cube`, `verify` | MIT, with bundled third-party components |
 | Apache Jena SHACL 6.3.0 (optional external distribution) | `shacl-corpus`; selected distribution uses a Java 21-compatible runtime | Apache-2.0; the binary distribution also carries its own dependency notices |
 | ELK 0.6.0 (optional external distribution) | EL profile classification cross-check in `reason` (`SXC_ELK_JAR`) | Apache-2.0 |
