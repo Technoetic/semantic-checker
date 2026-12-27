@@ -142,7 +142,7 @@ def note_replaced(cfg, res: Result) -> None:
              for c in res.checks if c.detail.get("other_definition_replaced")]
     if names:
         note(res, f"{', '.join(names)}: replaced, because the last build used another definition (the entry in "
-                  "crosscheck.toml has changed since)")
+                  f"crosscheck.toml has changed, or another configuration writes to {cfg.source.output_schema} as well)")
 
 
 def note_dependencies(cfg, res: Result, views: int, sources: int) -> None:

@@ -30,7 +30,11 @@ UNCHECKED = ("privileges:no_write: not checked are other views, rules, triggers 
              "check role could write to a source table, what functions do inside, and the privileges MAINTAIN and "
              "REFERENCES (they change no rows)")
 _SYSTEM = "('pg_catalog', 'information_schema')"
-_COMMENTS = r"--[^\n]*|/\*.*?\*/"
+# Comments are left out of a function's text. String constants and quoted names stay (_KEPT), so that a '--' inside them
+# is no comment, and a comment ends at its first */: a .*? would run to the last one, because a pattern with a | on top is
+# greedy as a whole in PostgreSQL.
+_COMMENTS = r"""(\m[eE]'(?:[^'\\]|\\.)*'|'[^']*'|"[^"]*")|--[^\n]*|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/"""
+_KEPT = r"\1 "
 _WRITES = r"\m(insert|update|delete|merge|truncate|copy|execute|call|create|alter|drop|grant|revoke|refresh)\M"
 MIN_PG_SQL_BODY = 140000                  # pg_get_function_sqlbody(): bodies written as BEGIN ATOMIC
 _SAVEPOINT = "sxc_gold_tables"
@@ -81,7 +85,8 @@ def _may_change(role: str, table: str) -> str:
 
 
 def tables_sql(server_version_num: int) -> str:
-    """One row per key of :keys/:oids (a key may have several tables): the fields of Access in their order."""
+    """One row per key of :keys/:oids (a key may have several tables): the fields of Access in their order. The patterns
+    for the function texts are parameters as well, so no setting of the server changes how it reads their backslashes."""
     ways = [f"('{p}', has_any_column_privilege(a.oid, t.oid, '{p}'))" for p in COLUMN_PRIVILEGES]
     ways += [f"('{p}', has_table_privilege(a.oid, t.oid, '{p}'))" for p in TABLE_PRIVILEGES]
     ways += [f"('{OWNER}', pg_has_role(a.oid, t.relowner, 'USAGE'))",
@@ -120,7 +125,8 @@ def tables_sql(server_version_num: int) -> str:
              AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 'pg_catalog.pg_proc'::regclass
                              AND e.objid = p.oid AND e.deptype = 'e')
              AND (l.lanname NOT IN ('sql', 'plpgsql')
-                  OR regexp_replace(coalesce(nullif(p.prosrc, ''), {body}, ''), '{_COMMENTS}', ' ', 'g') ~* '{_WRITES}')
+                  OR regexp_replace(coalesce(nullif(p.prosrc, ''), {body}, ''), CAST(:comments AS text),
+                                    CAST(:kept AS text), 'g') ~* CAST(:writes AS text))
                AS decided
       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
       JOIN pg_catalog.pg_language l ON l.oid = p.prolang
@@ -164,7 +170,8 @@ def to_tables(conn, server_version_num: int, tables: dict) -> dict[str, Access]:
         return {}
     found = {}
     for key, named, own, others, related, functions, undecided, oids in conn.run(
-            tables_sql(server_version_num), keys=[key for key, _ in pairs], oids=[oid for _, oid in pairs]):
+            tables_sql(server_version_num), keys=[key for key, _ in pairs], oids=[oid for _, oid in pairs],
+            comments=_COMMENTS, kept=_KEPT, writes=_WRITES):
         found[key] = Access(int(named), tuple(w for w in WAYS if w in own), tuple(w for w in WAYS if w in others),
                             int(related), int(functions), int(undecided), frozenset(int(oid) for oid in oids))
     return found

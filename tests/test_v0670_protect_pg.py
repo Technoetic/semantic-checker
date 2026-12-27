@@ -19,7 +19,8 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import closure, config, cube_gen, cube_run, db, marks, shapes, stage_build, write_access
+from semantic_crosscheck import (closure, config, cube_gen, cube_run, db, marks, runtime_provenance, shapes, stage_build,
+                                 write_access)
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS, StageError
 
 PREFIX = "sxc_t_v0670"
@@ -164,6 +165,18 @@ class ForeignObjectTest(ProtectCase):
         self.assertEqual(self.scalar(f"SELECT count(*) FROM {CYCLES}"), 50)
         self.assertEqual(self.relations(), ["has_component_cycles"])
 
+    def test_expect_names_the_fixture_database(self):
+        """expect builds in the database of --dsn-env: there, and not in the operational one, the statements belong."""
+        self.as_check(*self.OWN_CYCLES)
+        env = {"SXC_EXPECT_DSN": os.environ["SXC_PG_DSN"], "SXC_PG_DSN": "", "SXC_PG_OWNER_DSN": ""}
+        with mock.patch.dict(os.environ, env):
+            code, console = cli("expect", "--config", str(pgfixture.ROOT / "examples" / "expect" / "crosscheck.toml"),
+                                "--allow-fixture-database", "--out", str(Path(tempfile.mkdtemp(dir=self.tmp)) / "out"))
+        self.assertEqual(code, EXIT_CONFIG, console)
+        self.assertIn(f"\n  DROP TABLE {CYCLES};\n", console)
+        self.assertIn("in the database of SXC_EXPECT_DSN and rerun this stage", console)
+        self.assertEqual((self.scalar(f"SELECT count(*) FROM {CYCLES}"), self.relations()), (50, ["has_component_cycles"]))
+
     def test_every_kind_of_relation_gets_the_statement_that_removes_it(self):
         self.as_check(f"CREATE VIEW {CLOSURE} AS SELECT 1 AS a", f"CREATE SEQUENCE {CYCLES}",
                       f"CREATE TABLE {VIEWS[0]} (a int)", f"CREATE MATERIALIZED VIEW {VIEWS[1]} AS SELECT 1 AS a",
@@ -261,10 +274,24 @@ class MarkedObjectTest(ProtectCase):
         self.assertIn(CLOSURE, lines[0])
         self.assertIn("sxc_out.v_shape_stock_nonnegative", lines[0])
         self.assertNotIn("v_shape_child_exists", lines[0])
+        self.assertIn("the entry in crosscheck.toml has changed, or another configuration writes to sxc_out as well", lines[0])
         self.assertTrue(check_of(result, "closure_apply:has_component")["detail"]["other_definition_replaced"])
         code, console, _result = self.build(cfg=edited)
         self.assertEqual(code, EXIT_PASS, console)
         self.assertNotIn("replaced", console)                # the new definition is the known one now
+
+    def test_two_configurations_that_share_an_output_schema_are_told(self):
+        """The later build takes the closure of the other configuration away; it says so and counts the rows."""
+        self.as_owner("CREATE TABLE sxc_demo.bom_small AS SELECT * FROM sxc_demo.bom_line ORDER BY 1, 2, 3 LIMIT 300",
+                      f'GRANT SELECT ON sxc_demo.bom_small TO "{self.fx.check}"')
+        self.addCleanup(self.admin, "DROP TABLE IF EXISTS sxc_demo.bom_small CASCADE")
+        self.assertEqual(self.build()[0], EXIT_PASS)
+        code, console, result = self.build(cfg=self.config_file(('table = "sxc_demo.bom_line"', 'table = "sxc_demo.bom_small"')))
+        self.assertEqual(code, EXIT_PASS, console)
+        gone = check_of(result, "closure_apply:has_component")["detail"]["merge"]["delete"]
+        self.assertGreater(gone, 80000)
+        self.assertIn(f"NOTE  {CLOSURE}: {gone} rows deleted", console)
+        self.assertRegex(console, rf"NOTE  .*{CLOSURE}.*: replaced, .* another configuration writes to sxc_out as well")
 
     def test_a_new_depth_limit_is_not_another_closure(self):
         self.assertEqual(self.build()[0], EXIT_PASS)
@@ -855,6 +882,8 @@ q = "m_q.value"
         """A body written as BEGIN ATOMIC is not in pg_proc.prosrc, and dynamic SQL can be anything."""
         for statement in ("CREATE FUNCTION src.fix() RETURNS void LANGUAGE sql SECURITY DEFINER "
                           "BEGIN ATOMIC UPDATE src.plain SET qty = 0; END",
+                          "CREATE FUNCTION src.fix() RETURNS void LANGUAGE sql SECURITY DEFINER AS "
+                          "'/* first */ UPDATE src.plain SET qty = 0; /* second */'",
                           "CREATE FUNCTION src.fix() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS "
                           "'BEGIN eXecute ''up'' || ''date src.plain SET qty = 0''; END'"):
             with self.subTest(statement):
@@ -864,6 +893,30 @@ q = "m_q.value"
                     self.assertEqual(self.doctor()[1]["no_write:plain"], {**self.FOUR, "definer_functions": 1})
                 finally:
                     self.as_owner("DROP FUNCTION src.fix()")
+
+    WRITING = ("/* a */ UPDATE t SET x = 1; /* b */", "/*** a ***/\nDELETE FROM t;\n/** b **/", "UPDATE/**/t SET x = 1",
+               "-- see /* here\nUPDATE t SET x = 1 -- and */ there", "SELECT '--'; UPDATE t SET x = 1",
+               "SELECT '/*'; UPDATE t SET x = 1; SELECT '*/'", 'SELECT 1 AS "a--b"; UPDATE t SET x = 1',
+               "-- don't\nSELECT '--'; UPDATE t SET x = 1", "SELECT 'it''s', '--'; UPDATE t SET x = 1",
+               "SELECT E'\\'', '--'; UPDATE t SET x = 1", "SELECT 1 AS \"it's\", '--'; UPDATE t SET x = 1")
+    READING = ("/* don't update\n rows */ SELECT 1 -- or delete", "/* insert */ SELECT 1; /*** delete ***/",
+               "SELECT 'it''s' -- don't update\n, 1 /* or delete */", "SELECT last_update, updated FROM t", "SELECT 1\n-- delete")
+
+    def test_what_is_a_comment_in_the_text_of_a_function(self):
+        """A statement that writes counts wherever comments stand, and a word inside a comment does not."""
+        table = self.scalar("SELECT CAST('src.plain'::regclass::oid AS bigint)")
+        self.addCleanup(self.as_owner, "DROP FUNCTION IF EXISTS src.fix()")
+        owner, check = db.connect("SXC_PG_OWNER_DSN"), db.connect("SXC_PG_DSN")
+        self.addCleanup(owner.close)
+        self.addCleanup(check.close)
+        owner.run("SET check_function_bodies = off")                          # the tables of these texts do not exist
+        for texts, expected in ((self.WRITING, (1, 0)), (self.READING, (0, 1))):
+            for text in texts:
+                with self.subTest(text):
+                    owner.run("CREATE OR REPLACE FUNCTION src.fix() RETURNS void LANGUAGE sql SECURITY DEFINER AS "
+                              f"$body${text}$body$")
+                    found = write_access.to_tables(check, db.server_version_num(check), {"plain": [table]})["plain"]
+                    self.assertEqual((found.functions, found.undecided_functions), expected)
 
     def test_definer_functions_that_cannot_be_judged_are_not_proven(self):
         self.grant('SET ROLE {owner}',
@@ -974,6 +1027,7 @@ class ConnectionTest(ProtectCase):
         conn = self.connect("?application_name=nightly&connect_timeout=7&options=-c%20work_mem%3D7MB%20-c%20search_path%3Dsxc_out")
         self.assertEqual([conn.run(f"SHOW {name}")[0][0] for name in ("application_name", "work_mem", "search_path")],
                          ["nightly", "7MB", "sxc_out"])
+        self.assertEqual(conn._usock.gettimeout(), db.CONNECT_TIMEOUT_S)         # the 7 seconds were for the attempt
         self.assertEqual(self.connect().run("SHOW application_name")[0][0], "semantic-crosscheck")
 
     def test_an_option_that_the_server_refuses(self):
@@ -983,18 +1037,27 @@ class ConnectionTest(ProtectCase):
 
     def test_a_statement_may_run_as_long_as_its_own_limit_allows(self):
         """The limit of the connection attempt stayed on the socket and ended every statement after 30 seconds."""
-        seconds = pgfixture.limit(1)
-        with mock.patch.object(db, "CONNECT_TIMEOUT_S", seconds):
-            conn = self.connect()
+        conn = self.connect()                                # a busy computer needs longer than 3 seconds for a session
+        conn._usock.settimeout(3)                            # what an attempt with this limit leaves behind
+        with mock.patch.object(db, "CONNECT_TIMEOUT_S", 3):
             for transaction in (db.read_only, db.write_tx):
                 with self.subTest(transaction.__name__):
-                    with transaction(conn, pgfixture.limit(20000)):
-                        self.assertEqual(conn.run(f"SELECT count(*) FROM pg_sleep({seconds + 1})"), [[1]])
-                    self.assertEqual(conn._usock.gettimeout(), seconds)
+                    with transaction(conn, 20000):
+                        self.assertEqual(conn.run("SELECT count(*) FROM pg_sleep(4)"), [[1]])
+                    self.assertEqual(conn._usock.gettimeout(), 3)
+
+    def test_the_runtime_probe_keeps_its_own_deadline(self):
+        """It opens its connection itself, with a short limit for every read, also inside read_only()."""
+        conn = runtime_provenance._connect("SXC_PG_DSN")
+        self.addCleanup(conn.close)
+        limits = [conn._usock.gettimeout()]
+        with db.read_only(conn, 1000):
+            limits.append(conn._usock.gettimeout())
+        self.assertEqual([*limits, conn._usock.gettimeout()], [runtime_provenance.PROBE_TIMEOUT_S] * 3)
 
     def test_a_server_that_falls_silent_does_not_hold_the_tool(self):
-        with mock.patch.object(db, "CONNECT_TIMEOUT_S", pgfixture.limit(1)):
-            conn = self.connect()
+        conn = self.connect()
+        with mock.patch.object(db, "CONNECT_TIMEOUT_S", 1):
             start = time.monotonic()
             with self.assertRaises(Exception) as caught:
                 with db.read_only(conn, 1000):

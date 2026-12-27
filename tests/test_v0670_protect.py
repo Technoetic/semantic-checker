@@ -20,8 +20,8 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import (closure, config, cube_gen, cube_run, data_rules_sql, db, doctor, evidence, marks, shapes,
-                                 stage_build, write_access)
+from semantic_crosscheck import (closure, config, cube_gen, cube_run, data_rules_sql, db, doctor, evidence, marks,
+                                 runtime_provenance, shapes, stage_build, write_access)
 from semantic_crosscheck.marks import Existing
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 
@@ -164,6 +164,7 @@ class ForeignObjectReportTest(unittest.TestCase):
         self.assertLessEqual(len(re.findall(r"\.(?= |$)", detail["message"])), 2)       # at most two sentences
         self.assertTrue(detail["message"].startswith("source.output_schema: "))
         self.assertIn("v0.66 or earlier", result["next_safe_action"])
+        self.assertIn("in the database of SXC_PG_DSN and rerun this stage", result["next_safe_action"])
         self.assertIn(result["next_safe_action"], console)
 
     def test_one_object_is_spoken_of_in_the_singular(self):
@@ -348,6 +349,14 @@ class DsnParameterTest(DsnCase):
             with self.subTest(bad=value):
                 self.assertIn("connect_timeout must be a whole number of seconds", str(self.refused(f"connect_timeout={value}")))
 
+    def test_the_runtime_probe_keeps_its_own_deadline(self):
+        """It takes the arguments of the DSN and adds its time limit itself."""
+        os.environ[self.ENV] = f"postgresql://u:{SECRET}@h/db?connect_timeout=60&options=-c%20work_mem%3D8MB"
+        with mock.patch("pg8000.native.Connection", RecordingConnection):
+            conn = runtime_provenance._connect(self.ENV)
+        self.assertEqual((conn.kwargs["timeout"], conn.kwargs["startup_params"]),
+                         (runtime_provenance.PROBE_TIMEOUT_S, {"options": "-c work_mem=8MB"}))
+
     def test_a_honoured_parameter_may_stand_there_once(self):
         for name in db.HONOURED:
             with self.subTest(name):
@@ -384,9 +393,26 @@ class RedactTest(unittest.TestCase):
 
     def test_ordinary_names_are_shown_whole(self):
         for dsn in ("postgresql://us%40er@h/my%20db", "postgresql://sxc-check.2@[::1]:5433/db_1", "postgres://h/", "postgres://u@h",
-                    "postgresql://%EA%B2%80%EC%82%AC@h/%EC%9E%90%EC%9E%AC"):
+                    "postgresql://%EA%B2%80%EC%82%AC@h/%EC%9E%90%EC%9E%AC", "postgresql://u@db-1.my_net.example:5432/db",
+                    "postgresql://u@[fe80::1%eth0]/db", "postgresql://u@\uc790\uc7ac.example/db",
+                    "postgresql://u@\u0939\u093f\u0928\u094d\u0926\u0940.example/db"):       # with combining marks
             with self.subTest(dsn):
                 self.assertEqual(db.redact(dsn), dsn)
+
+    def test_a_password_in_the_place_of_the_host_is_neither_shown_nor_looked_up(self):
+        """user%3Apassword%40host: with an encoded @ all of it is the host, and a lookup would send it to the name servers."""
+        for start in (f"sxc_check%3A{SECRET}%40h", f"sxc_check%3A{SECRET}%40h:5432", f"h;password={SECRET}", f"h password={SECRET}",
+                      f"h,{SECRET}", "u@%2Ftmp"):
+            dsn = f"postgresql://{start}/db"
+            with self.subTest(start.replace(SECRET, "<secret>")):
+                with mock.patch.dict(os.environ, {"SXC_PG_DSN": dsn}), mock.patch("pg8000.native.Connection") as driver:
+                    with self.assertRaises(StageError) as caught:
+                        db.connect("SXC_PG_DSN")
+                driver.assert_not_called()
+                self.assertTrue(str(caught.exception).startswith("SXC_PG_DSN holds a malformed DSN: use postgresql://user"))
+                self.assertIsInstance(caught.exception.__cause__, db.DsnError)
+                self.assertNotIn(SECRET, str(caught.exception))
+                self.assertEqual(db.redact(dsn), "postgresql://<malformed>")
 
 
 class DoctorConnectTest(DsnCase):
@@ -440,6 +466,8 @@ class DoctorConnectTest(DsnCase):
                 _code, console, _result = self.stage(name, f"postgresql://sxc_check%3A{SECRET}@127.0.0.1:{server.port}/db")
                 if name == "build":
                     self.assertIn(f"postgresql://sxc_check...@127.0.0.1:{server.port}/db", console)
+                _code, console, _result = self.stage(name, f"postgresql://sxc_check%3A{SECRET}%40127.0.0.1:{server.port}/db")
+                self.assertIn("SXC_PG_DSN holds a malformed DSN", console)          # stage() looks for the password
 
     def test_a_wrong_password_is_a_refusal_by_the_server(self):
         server = AskingServer("clear")
