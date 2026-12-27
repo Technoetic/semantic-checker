@@ -336,13 +336,12 @@ def without_comments(sql: str) -> str:
     if "/*" not in sql:
         return sql
     out, i = [], 0
-    while i < len(sql):
-        step = _STEP.match(sql, i)
+    while step := _STEP.match(sql, i):                             # None only at the end of the text
+        start, i = step.span()
         if step[0] != "/*":
             out.append(step[0])
-            i = step.end()
             continue
-        start, depth, i = i, 1, i + 2
+        depth = 1
         while i < len(sql) and depth:                              # PostgreSQL nests them
             change = {"/*": 1, "*/": -1}.get(sql[i:i + 2], 0)
             depth, i = depth + change, i + (2 if change else 1)
