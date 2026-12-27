@@ -856,7 +856,8 @@ def run(cfg, args, out: Path) -> Result:
                 res.add("impact:config", "not_run", "", reason="config_required")
             else:
                 from . import spanner_cg
-                br = spanner_cg.impact_report(blast_radius_old, cfg)
+                rerun = [s for s in required if s in stale or s not in results]     # as the lines above say it
+                br = spanner_cg.impact_report(blast_radius_old, cfg, stages=(required, rerun))
                 res.add("impact:config", "pass", "", changed_count=br["changed_count"],
                         must_rerun=br["must_rerun_stages"], reusable=br["reusable_stages"],
                         check_id_prefixes=br["check_id_prefixes"], gold_ids=br["gold_ids"],

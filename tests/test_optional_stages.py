@@ -15,14 +15,16 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import challenge_contract, config, report, stage_reason
+from semantic_crosscheck import challenge_contract, config, report, spanner_cg, stage_reason
 from semantic_crosscheck.result import Result, inputs_fingerprint
 
 DEMO = pgfixture.ROOT / "demo"
@@ -36,7 +38,16 @@ class DemoCase(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.project = self.tmp / "project"
+        no_server = mock.patch.dict(os.environ)
+        no_server.start()
+        self.addCleanup(no_server.stop)
+        for name in ("SXC_PG_DSN", "SXC_PG_OWNER_DSN"):   # `report` would compare a database, and there is none here
+            os.environ.pop(name, None)
+        self.fresh("project")
+
+    def fresh(self, name: str):
+        """From here on, the test works in a new copy of the demo in a folder with this name."""
+        self.project = self.tmp / name
         shutil.copytree(DEMO, self.project)
         self.cfg_path = self.project / "crosscheck.toml"
         self.out = self.project / ".sxc"
@@ -60,11 +71,11 @@ class DemoCase(unittest.TestCase):
         path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
-    def stage(self, *argv):
-        """(exit code, console text) of a stage that uses the configuration of the project."""
+    def stage(self, *argv, config=None):
+        """(exit code, console text) of a stage that uses the configuration of the project, or another one."""
         text = io.StringIO()
         with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
-            code = sxc.main([argv[0], *map(str, argv[1:]), "--config", str(self.cfg_path)])
+            code = sxc.main([argv[0], *map(str, argv[1:]), "--config", str(config or self.cfg_path), "--out", str(self.out)])
         return code, text.getvalue()
 
     def result(self, stage: str) -> dict:
@@ -175,6 +186,111 @@ class ChallengeTest(DemoCase):
         code, text = self.stage("challenge", "verify")
         self.assertEqual((code, self.result("challenge")["by_id"]["challenge:assumptions"]["status"]), (1, "not_run"))
         self.assertIn("next: run `sxc.py report --permitted-assumptions LIST`", text)
+
+
+class ImpactTest(DemoCase):
+    """`impact` and `report --blast-radius` call a stage reusable exactly when `report` accepts its result."""
+
+    # change of the project after a complete run -> the stages whose results no longer count
+    CHANGES = {
+        "nothing": (None, []),
+        "a comment": (("version = 1\n", "version = 1   # reviewed\n"), list(STAGES)),
+        "a limit of a rule": (("min_inclusive = 0", "min_inclusive = 1"), list(STAGES)),
+        "the depth of a hierarchy": (("max_depth = 32", "max_depth = 16"), list(STAGES)),
+        "the table of an entity": (('table = "sxc_demo.stock"', 'table = "sxc_demo.stock_new"'), list(STAGES)),
+        "a class of the ontology": (('no_children = ["raw"]', 'no_children = []'), list(STAGES)),
+        "the seed of the sweep": (("seed = 7", "seed = 8"), list(STAGES)),
+        "the text of a gold query": ("gold/q01_explosion.sql", ["verify"]),
+    }
+
+    def changed(self, change) -> Path:
+        """Changes the project; returns the configuration as it was before, in a folder with its own gold files."""
+        before = self.tmp / f"before-{self.project.name}"
+        shutil.copytree(self.project, before, ignore=shutil.ignore_patterns(".sxc"))
+        if isinstance(change, str):
+            self.edit(append="\n-- reviewed\n", path=self.project / change)
+        elif change:
+            self.edit(change)
+        return before / "crosscheck.toml"
+
+    def lists(self, stage: str) -> tuple:
+        """(must run again, reusable) as the check impact:config of `impact` or `report` holds them."""
+        detail = self.result(stage)["by_id"]["impact:config"]["detail"]
+        return detail["must_rerun"], detail["reusable"]
+
+    def stale(self) -> list:
+        self.stage("report")
+        return [entry["stage"] for entry in json.loads((self.out / "report.json").read_text(encoding="utf-8"))["stale"]]
+
+    def test_every_change_gets_the_answer_of_report(self):
+        for number, (name, (change, expected)) in enumerate(self.CHANGES.items()):
+            with self.subTest(change=name):
+                self.fresh(f"p{number}")
+                self.pipeline()
+                before = self.changed(change)
+                self.assertEqual(self.stale(), expected)
+                want = (expected, [s for s in STAGES if s not in expected])
+                self.assertEqual(self.stage("impact", "--config-new", self.cfg_path, config=before)[0], 0)
+                self.assertEqual(self.lists("impact"), want)
+                self.stage("report", "--blast-radius", before)
+                self.assertEqual(self.lists("report"), want)
+
+    def test_the_console_says_what_to_run_and_what_was_not_looked_at(self):
+        before = self.changed(self.CHANGES["a comment"][0])
+        _code, text = self.stage("impact", "--config-new", self.cfg_path, config=before)
+        self.assertIn("next: run `sxc.py build`, `sxc.py reason`, `sxc.py cube` and `sxc.py verify`", text)
+        self.assertIn("NOTE  results that still count with the new configuration: none", text)
+        self.assertIn("NOT PROVEN  impact: the stages follow from the two configuration files and their gold SQL alone", text)
+        self.assertIn("NOT PROVEN  impact: the files differ, but in no entry that is compared here, for example only in a comment", text)
+        _code, text = self.stage("impact", "--config-new", self.cfg_path)   # the same file twice
+        self.assertIn("NOTE  results that still count with the new configuration: build, reason, cube, verify", text)
+        self.assertNotIn("next:", text)
+        self.assertNotIn("the files differ", text)
+
+    def test_two_configurations_with_the_same_gold_files_cannot_show_a_change_of_these(self):
+        old = self.file("old.toml", self.cfg_path.read_text(encoding="utf-8"))
+        words = "both configurations read the same gold files, so a change of their text does not show here"
+        self.assertIn(words, self.stage("impact", "--config-new", self.cfg_path, config=old)[1])
+        self.assertNotIn(words, self.stage("impact", "--config-new", self.cfg_path, config=self.changed(None))[1])
+
+    def test_a_stage_that_the_configuration_does_not_need_is_in_neither_list(self):
+        text = self.cfg_path.read_text(encoding="utf-8")
+        rules, measures = text.index("[[shapes]]"), text.index("[measures.firm_open]")
+        ontology, cube = text.index("[ontology]"), text.index("[cube]")
+        self.cfg_path.write_text(text[:rules] + text[measures:ontology] + text[cube:], encoding="utf-8", newline="\n")
+        self.assertEqual(report.required_stages(self.cfg), ["build", "cube", "verify"])
+        before = self.changed(("seed = 7", "seed = 8"))
+        self.stage("impact", "--config-new", self.cfg_path, config=before)
+        self.assertEqual(self.lists("impact"), (["build", "cube", "verify"], []))
+        self.stage("impact", "--config-new", self.cfg_path)
+        self.assertEqual(self.lists("impact"), ([], ["build", "cube", "verify"]))
+
+    def test_one_report_does_not_contradict_itself(self):
+        """The lists of --blast-radius are those of the report around them, whatever makes a stage stale or missing."""
+        old = self.file("old.toml", self.cfg_path.read_text(encoding="utf-8"))
+        self.pipeline()
+        shutil.rmtree(self.out / "reason")
+        self.stage("report", "--blast-radius", old)
+        self.assertEqual(self.lists("report"), (["reason"], ["build", "cube", "verify"]))
+        self.pipeline()
+        path = self.out / "build" / "result.json"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["finished_at"] = "2099-01-01T00:00:00+0000"            # as if build had run again after the other stages
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        self.stage("report", "--blast-radius", old)
+        self.assertEqual(self.lists("report"), (["reason", "cube", "verify"], ["build"]))
+        text = (self.out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("- Must rerun stages: reason, cube, verify\n", text)
+
+    def test_a_changed_rule_names_the_checks_that_exist_for_it(self):
+        for rule, change, wanted in (
+                ("qty_positive", ("min_exclusive = 0", "min_exclusive = 1"), {"shape:qty_positive", "shacl:qty_positive"}),
+                ("open_le_total", ("t.qty_open > t.qty_total", "t.qty_open > t.qty_total + 1"), {"shape:open_le_total"})):
+            with self.subTest(rule=rule):
+                self.fresh(rule)
+                before = config.load(self.changed(change))
+                got = spanner_cg.impact_report(before, self.cfg)
+                self.assertEqual({c for c in got["concrete_check_ids"] if c.endswith(rule)}, wanted)
 
 
 if __name__ == "__main__":

@@ -8,8 +8,10 @@
           counts are recorded; no absolute or relative path string is written.
   impact  ``sxc.py impact --config OLD.toml --config-new NEW.toml --out DIR``
           (and ``report --blast-radius OLD.toml``) diffs two configurations by
-          closed path address and maps every changed entry to the stages,
-          check id prefixes and gold ids it can affect (blast radius).
+          closed path address and maps every changed entry to the check id
+          prefixes and gold ids it can affect (blast radius). The stages to run
+          again are not mapped here: report's own rule for a stale stage decides
+          them (report.staleness), so both always give the same answer.
 
 No network, no database and no new runtime dependency.
 """
@@ -22,10 +24,11 @@ import json
 import os
 import re
 import stat
+import time
 from pathlib import Path
 
-from . import naming, node_keys
-from .result import EXIT_CONFIG, Result, StageError
+from . import naming, node_keys, shapes
+from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 CENSUS_BUCKETS = (
     "authored",
@@ -349,8 +352,24 @@ def _measure_member(name: str) -> str:
     return naming.member(naming.cube_measure(name), naming.MEASURE_VALUE)
 
 
-def impact_report(old_cfg, new_cfg) -> dict:
-    """Diff two configurations by closed path address and map changes to affected stages/checks."""
+def rerun_stages(old_cfg, new_cfg) -> tuple[list[str], list[str]]:
+    """(the stages the new configuration needs, those of them whose results made with the old one no longer count).
+
+    The second list is what report.staleness says of such results, so `impact` cannot call a stage reusable that report
+    then refuses. Neither a database nor the output folder is looked at."""
+    from . import report
+    now = time.strftime(report._TIME)
+    made_with = inputs_fingerprint(old_cfg)
+    needed = [s for s in report.required_stages(new_cfg) if s in report.PIPELINE]
+    results = {s: {"inputs": made_with, "started_at": now, "finished_at": now} for s in needed}
+    stale = report.staleness(results, inputs_fingerprint(new_cfg), require_doctor="doctor" in needed)
+    return needed, [s for s in needed if s in stale]
+
+
+def impact_report(old_cfg, new_cfg, stages=None) -> dict:
+    """Diff two configurations by closed path address and map the changes to the checks they can concern. `stages` is
+    (needed, to run again) when report already knows it from the results in front of it; see rerun_stages."""
+    needed, rerun = stages or rerun_stages(old_cfg, new_cfg)
     old = config_entries(old_cfg)
     new = config_entries(new_cfg)
     changed = []
@@ -358,7 +377,6 @@ def impact_report(old_cfg, new_cfg) -> dict:
         if old.get(path) != new.get(path):
             changed.append({"path": path, "before": old.get(path, ""), "after": new.get(path, ""),
                             "change": "added" if path not in old else "removed" if path not in new else "changed"})
-    stages = set()
     prefixes = set()
     gold_ids = set()
     concrete = set()
@@ -366,7 +384,6 @@ def impact_report(old_cfg, new_cfg) -> dict:
         parts = entry["path"].split(".")
         head = parts[0]
         if head in ("entities", "hierarchies"):
-            stages.add("build")
             prefixes.add("closure:")
             if head == "entities":
                 concrete.add("source:rows")
@@ -379,19 +396,15 @@ def impact_report(old_cfg, new_cfg) -> dict:
             if head == "entities" and len(parts) > 1 and parts[1] in node_keys.node_entities(new_cfg):
                 concrete.add(node_keys.PREFIX + parts[1])
         elif head == "shapes":
-            stages.add("reason")
             sid = parts[1] if len(parts) > 1 else ""
-            prefixes.update({"shacl:", "shacl:pair:"})
-            concrete.add(f"shacl:{sid}")
-            if any(s.id == sid for s in new_cfg.shapes):
-                concrete.add(f"shacl:{sid}")
+            prefixes.update({"shape:", "shacl:", "shacl:pair:"})
+            concrete.add(f"shape:{sid}")
+            if not any(s.id == sid and shapes.no_shacl_reason(s) for s in new_cfg.shapes):
+                concrete.add(f"shacl:{sid}")          # a rule in SQL has no such check
             for h in new_cfg.hierarchies:
                 prefixes.add(f"v5:closure:{h}")
         elif head == "measures":
-            stages.update({"reason", "cube", "verify"})
             setting = parts[2] if len(parts) > 2 else ""
-            if setting not in ("agg", "closure_join", "decision"):     # build looks up the columns and the node
-                stages.add("build")
             if setting == "node":
                 prefixes.add(node_keys.PREFIX)
             m = parts[1] if len(parts) > 1 else ""
@@ -407,32 +420,27 @@ def impact_report(old_cfg, new_cfg) -> dict:
                 for h in new_cfg.hierarchies:
                     concrete.add(f"v5:closure:{h}")
         elif head == "ontology":
-            stages.update({"reason", "verify"})
             prefixes.update({"v5:defined:", "v5:closure:", "v3:", "v4:"})
             for d in new_cfg.ontology.defined:
                 concrete.add(f"v5:defined:{d.name}")
             for h in new_cfg.hierarchies:
                 concrete.add(f"v5:closure:{h}")
         elif head == "gold":
-            stages.add("verify")
             gid = parts[1] if len(parts) > 1 else ""
             gold_ids.add(gid)
             prefixes.update({f"v1:{gid}", f"v2:{gid}:", "v4:"})
             concrete.update({f"v1:{gid}"})
         elif head in ("verify", "source"):
-            stages.add("verify")
             prefixes.update({"scope:", "v4:"})
         elif head == "cube":
-            stages.add("cube")
             prefixes.update({"cube:"})
             concrete.add("cube:meta")
-    ordered = [s for s in ("build", "reason", "cube", "verify") if s in stages]
     return {
         "schema_version": 1,
         "changed_entries": changed,
         "changed_count": len(changed),
-        "must_rerun_stages": ordered,
-        "reusable_stages": [s for s in ("build", "reason", "cube", "verify") if s not in stages],
+        "must_rerun_stages": list(rerun),
+        "reusable_stages": [s for s in needed if s not in rerun],
         "check_id_prefixes": sorted(prefixes),
         "gold_ids": sorted(g for g in gold_ids if g),
         "concrete_check_ids": sorted(concrete),
@@ -459,6 +467,7 @@ def run_impact(cfg, args, out) -> Result:
             reusable=report["reusable_stages"], check_id_prefixes=report["check_id_prefixes"],
             gold_ids=report["gold_ids"], check_id_total=report["check_id_total"])
     res.inputs = {"blast_radius": report}
+    _impact_notes(res, cfg, new_cfg, report)
     if out is not None:
         try:
             stage_dir = Path(out) / "impact"
@@ -467,6 +476,26 @@ def run_impact(cfg, args, out) -> Result:
         except OSError:
             res.add("impact:output", "error", "", reason="impact_output_unwritable")
     return res
+
+
+def _impact_notes(res: Result, old_cfg, new_cfg, report: dict) -> None:
+    """The answer in words for the console, and what it does not cover."""
+    rerun = report["must_rerun_stages"]
+    setattr(res, "_note_lines", ["NOTE  results that still count with the new configuration: "
+                                 + (", ".join(report["reusable_stages"]) or "none")])
+    if rerun:
+        names = [f"`sxc.py {stage}`" for stage in rerun]
+        res.next_safe_action = "run " + " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) + " with the new configuration"
+    res.not_proven.append("impact: the stages follow from the two configuration files and their gold SQL alone. Whether the "
+                          "data, the database or the plugin changed too, and whether the earlier results passed, only "
+                          "`sxc.py report` says")
+    res.not_proven.append("impact: the check ids are those that such a change can concern, from a fixed list; no check was run")
+    if rerun and not report["changed_count"]:
+        res.not_proven.append("impact: the files differ, but in no entry that is compared here, for example only in a comment. "
+                              "report compares the whole file, so the stages have to run again all the same")
+    old_gold = {g.id: g.sql_path(old_cfg).resolve() for g in old_cfg.gold}
+    if any(old_gold.get(g.id) == g.sql_path(new_cfg).resolve() for g in new_cfg.gold):
+        res.not_proven.append("impact: both configurations read the same gold files, so a change of their text does not show here")
 
 
 def render_md(report: dict) -> list[str]:

@@ -48,7 +48,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `claims` | ASTRA `[[prior_insights]]`/`[[findings]]` 원문 구절·산출물 해시 검증(오프라인) | `--artifacts LABEL=PATH`, `--lock FILE`, `--write-lock FILE` | `claims/result.json` |
 | `universes` | ASTRA `[universes]` 파생 선택 해석과 stale 유니버스 검사 | `--out-root DIR` | `universes/result.json` |
 | `census` | SpannerCG 스캔 경계: 제외 버킷·이름 충돌·참조 범위(진단) | `--root DIR`, `--include-fixtures` | `census/result.json`, `census/census.json` |
-| `impact` | 두 설정 파일의 blast-radius 영향 범위 역추적 | `--config-new FILE` | `impact/result.json`, `impact/blast_radius.json` |
+| `impact` | 설정 파일을 바꾸면 `report`가 어느 단계의 결과를 더는 인정하지 않는지와, 바뀐 항목에 걸리는 검사 ID·gold ID | `--config-new FILE` | `impact/result.json`, `impact/blast_radius.json` |
 | `error-report` | FlashProve 수치 오차 보고: `L∞` 최악 오차 대 자기 기준선(self-drift) | `--spec FILE`(쌍마다 고유한 `key`가 필요, [예시](../../examples/error-report/errors.json)); `--config` 불가 | `error_report/result.json` |
 | `guardrail` | FlashProve 가드레일 사전 커밋·실행 영수증 | `commit`·`receipt`(`--receipt FILE`, `--commit FILE`, `--only LIST`, `--gold ID`, `--operators LIST`, `--challenge FILE`) | `guardrail/result.json`, `guardrail/receipt.json` |
 | `constant-sensitivity` | PFE altered-constant 변조 사례 계획과 gold SQL 민감도 분류 | `--cases N` | `constant_sensitivity/result.json`, `constant_sensitivity/plan.json` |
@@ -129,7 +129,7 @@ The first two are standalone diagnostics outside the default report pipeline. Th
 | `claims` | Since v0.61.0, ASTRA quote and artifact binding diagnostic (`--artifacts LABEL=PATH`, `--lock FILE`, `--write-lock FILE`); offline only |
 | `universes` | Since v0.61.0, ASTRA `[universes]` derivation and stale check (`--out-root DIR`); stages that load a configuration also accept `--universe ID` |
 | `census` | Since v0.61.0, SpannerCG-style scan boundary (`--root DIR`, `--include-fixtures`); `[census] exclude` adds patterns |
-| `impact` | Since v0.61.0, blast-radius report (`--config-new FILE`); `report --blast-radius OLD_TOML` embeds the same block |
+| `impact` | Since v0.61.0, blast-radius report (`--config-new FILE`); `report --blast-radius OLD_TOML` embeds the same block. Since v0.68.0, the stages to run again follow the rule by which `report` calls a stage stale: any change of the configuration file concerns all of them, a change of gold SQL alone only `verify` |
 | `error-report` | Since v0.61.0, FlashProve numeric error report (`--spec FILE`); no database connection. Input format: [error-report](../error-report.md) |
 | `guardrail` | Since v0.61.0, FlashProve guardrail `commit`/`receipt`; `report --guardrail-check FILE` verifies the three-way match. Since v0.67.0, a receipt passes only for the committed run (configuration, gold SQL, plugin version and scope); see [guardrail](../guardrail.md) |
 | `constant-sensitivity` | Since v0.61.0, PFE altered-constant plan (`--cases N`); no database connection |

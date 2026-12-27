@@ -116,9 +116,10 @@ class CensusV0610Test(unittest.TestCase):
 
 class ImpactV0610Test(unittest.TestCase):
     def _pair(self, tmp: str):
+        """(the configuration to change, the one before the change, which keeps its own file)"""
         root = _copy_demo(tmp)
-        old = config.load(root / "crosscheck.toml")
-        return root / "crosscheck.toml", old
+        shutil.copy(root / "crosscheck.toml", root / "old.toml")
+        return root / "crosscheck.toml", config.load(root / "old.toml")
 
     def test_measure_agg_change(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -129,9 +130,9 @@ class ImpactV0610Test(unittest.TestCase):
                                 encoding="utf-8")
             new = config.load(cfg_path)
             rep = spanner_cg.impact_report(old, new)
-            self.assertIn("cube", rep["must_rerun_stages"])
-            self.assertIn("verify", rep["must_rerun_stages"])
-            self.assertIn("build", rep["reusable_stages"])
+            # until v0.67.0 the list called `build` reusable, and report refused its result: it compares the whole file
+            self.assertEqual(rep["must_rerun_stages"], ["build", "reason", "cube", "verify"])
+            self.assertEqual(rep["reusable_stages"], [])
             self.assertIn("measures.on_hand.agg", [e["path"] for e in rep["changed_entries"]])
             self.assertIn("v4:measure_agg_to_max:on_hand", rep["concrete_check_ids"])
             self.assertIn("v3:total:m_on_hand.value", rep["concrete_check_ids"])
@@ -158,15 +159,16 @@ class ImpactV0610Test(unittest.TestCase):
             cfg_path.write_text(text, encoding="utf-8")
             new = config.load(cfg_path)
             rep = spanner_cg.impact_report(old, new)
-            self.assertEqual(rep["must_rerun_stages"], ["verify"])
-            self.assertEqual(rep["reusable_stages"], ["build", "reason", "cube"])
+            # another path stands in the configuration, so every stage is stale; a change of the text alone is `verify`
+            self.assertEqual(rep["must_rerun_stages"], ["build", "reason", "cube", "verify"])
+            self.assertEqual(rep["reusable_stages"], [])
             self.assertEqual(rep["gold_ids"], ["q01_explosion"])
             self.assertIn("v1:q01_explosion", rep["concrete_check_ids"])
 
     def test_no_change_is_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
-            _, old = self._pair(tmp)
-            rep = spanner_cg.impact_report(old, config.load(DEMO / "crosscheck.toml"))
+            new, old = self._pair(tmp)
+            rep = spanner_cg.impact_report(old, config.load(new))
             self.assertEqual(rep["changed_entries"], [])
             self.assertEqual(rep["must_rerun_stages"], [])
             self.assertEqual(rep["reusable_stages"], ["build", "reason", "cube", "verify"])
