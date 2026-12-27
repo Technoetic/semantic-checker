@@ -63,8 +63,7 @@ class LostTestsTest(ExpectedRun):
         self.assertEqual((res.status, res.exit_code()), ("error", EXIT_FAIL))
         first = next(iter(NODE_PAIRS))
         self.assertEqual(res.next_safe_action, NEXT.format(ref=NODE_PAIRS[first], cid=first))
-        self.assertIn("reason=expected_check_missing",
-                      sxc._brief(next(c for c in res.checks if c.id == first).detail))
+        self.assertIn(f"ERROR   {first}  [{NODE_PAIRS[first]}]  reason=expected_check_missing", sxc._summary(res, None, False))
 
     def test_a_missing_join_of_the_closure_cannot_drop_its_pair_test(self):
         def no_measure_join(cubes):

@@ -113,7 +113,8 @@ class GoldValuesTest(GoldValuesRun):
                                              {"reason": "no_values_compared", "empty": "measures.consigned", **CLEAN}))
         self.assertEqual({c.status for c in res.checks if c.id != "gold_values"}, {"pass"}, "every comparison still passes")
         self.assertEqual((res.status, res.exit_code()), ("not_run", EXIT_FAIL))
-        self.assertIn("reason=no_values_compared empty=measures.consigned", sxc._brief(self.check(res).detail))
+        self.assertIn("NOT_RUN gold_values  [measures.consigned]  reason=no_values_compared empty=measures.consigned",
+                      sxc._summary(res, None, False))
         self.assertEqual(res.next_safe_action, NEXT.format(refs="measures.consigned", its="its", it="it"))
         self.assertEqual(self.status(res, "m_consigned.value"), ("gap", "no_values"), "the facet reason stays")
 
