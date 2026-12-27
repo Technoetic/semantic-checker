@@ -51,7 +51,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `impact` | 설정 파일을 바꾸면 `report`가 어느 단계의 결과를 더는 인정하지 않는지와, 바뀐 항목에 걸리는 검사 ID·gold ID | `--config-new FILE` | `impact/result.json`, `impact/blast_radius.json` |
 | `error-report` | FlashProve 수치 오차 보고: `L∞` 최악 오차 대 자기 기준선(self-drift) | `--spec FILE`(쌍마다 고유한 `key`가 필요, [예시](../../examples/error-report/errors.json)); `--config` 불가 | `error_report/result.json` |
 | `guardrail` | FlashProve 가드레일 사전 커밋·실행 영수증 | `commit`·`receipt`(`--receipt FILE`, `--commit FILE`, `--only LIST`, `--gold ID`, `--operators LIST`, `--challenge FILE`) | `guardrail/result.json`, `guardrail/receipt.json` |
-| `constant-sensitivity` | PFE altered-constant 변조 사례 계획과 gold SQL 민감도 분류 | `--cases N` | `constant_sensitivity/result.json`, `constant_sensitivity/plan.json` |
+| `constant-sensitivity` | 설정의 상수(규칙 한도·지표 필터의 정수·기대값의 날짜)를 직접 적은 gold 쿼리의 목록과 PFE altered-constant 변조 사례 계획 | `--cases N` | `constant_sensitivity/result.json`, `constant_sensitivity/plan.json` |
 | `report-audit` | openai-bsd Meta-Audit: report.md/report.json을 신뢰한 단계 결과에서 독립 재유도해 T1~T4로 대조(변조 19계열 finding) | 별도 옵션 없음 | `report_audit/result.json` |
 | `challenge` | openai-bsd 독립 challenge 계약: 명세·매니페스트 생성, 산출물 무신뢰 검증 | `build`\|`verify`\|`manifest`(기본 verify), `--catalog SNAPSHOT.json` | `challenge/result.json`, `challenge/challenge.json`, `challenge/challenge.manifest.json` |
 | `signature` | 완전 전개 명세 서명 비교(암묵적 캐스트·별칭·기본값·타입·nullability·key·컬럼 순서) | `--catalog SNAPSHOT.json`, `--gold ID`, `--write-lock FILE` | `signature/result.json` |
@@ -132,7 +132,7 @@ The first two are standalone diagnostics outside the default report pipeline. Th
 | `impact` | Since v0.61.0, blast-radius report (`--config-new FILE`); `report --blast-radius OLD_TOML` embeds the same block. Since v0.68.0, the stages to run again follow the rule by which `report` calls a stage stale: any change of the configuration file concerns all of them, a change of gold SQL alone only `verify` |
 | `error-report` | Since v0.61.0, FlashProve numeric error report (`--spec FILE`); no database connection. Input format: [error-report](../error-report.md) |
 | `guardrail` | Since v0.61.0, FlashProve guardrail `commit`/`receipt`; `report --guardrail-check FILE` verifies the three-way match. Since v0.67.0, a receipt passes only for the committed run (configuration, gold SQL, plugin version and scope); see [guardrail](../guardrail.md) |
-| `constant-sensitivity` | Since v0.61.0, PFE altered-constant plan (`--cases N`); no database connection |
+| `constant-sensitivity` | Since v0.61.0, PFE altered-constant plan (`--cases N`); no database connection. Since v0.68.0, a constant that a gold query writes itself is a note and no failure, and without one the result is `not_run` |
 | `report-audit` | Since v0.62.0, openai-bsd Meta-Audit (`--config`, `--out`): independent re-derivation of `report.json`/`report.md` (T1-T4, 19 finding enums); exit 1 on findings, exit 2 on refused view inputs |
 | `challenge` | Since v0.62.0, openai-bsd untrusted export contract (`build`/`verify`/`manifest`, `--catalog FILE`); `verify --challenge FILE`, `report --challenge-check FILE`, `guardrail commit --challenge FILE` |
 | `signature` | Since v0.62.0, fully elaborated statement signature (`--catalog FILE`, `--gold ID`, `--write-lock FILE`); a missing snapshot is `not_run` + `not_proven` |

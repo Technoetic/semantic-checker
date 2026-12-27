@@ -129,7 +129,7 @@ class RegistryRules(unittest.TestCase):
         (13, "impact", "impact:config", "structural"),
         (13, "error-report", "error_report:verdict", "structural"),
         (13, "guardrail", "guardrail:receipt", "structural"),
-        (13, "constant-sensitivity", "alter:hardcoded_constant:shape.x", "structural"),
+        (13, "constant-sensitivity", "alter:in_gold:shape.x", "structural"),
     )
 
     def test_every_rule_row(self):

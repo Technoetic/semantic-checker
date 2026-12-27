@@ -364,5 +364,87 @@ class CensusTest(DemoCase):
         self.assertNotIn("the scan ended", self.census()[1])
 
 
+class ConstantSensitivityTest(DemoCase):
+    """`constant-sensitivity` names the constants that a gold query writes itself, and does not call that a mistake."""
+
+    LIMIT = ("min_exclusive = 0", "min_exclusive = 0\nmax_inclusive = 100")
+    FILTER = ("[ontology]\n", '[measures.first_lines]\nentity = "bom_line"\ncolumn = "qty_per"\nagg = "sum"\nby = "child_id"\n'
+              "filter = { line_no = [1, 2] }\n\n[ontology]\n")
+
+    def constants(self, code: int):
+        """(console text, checks by id) of the stage, which has to end with this exit code."""
+        got, text = self.stage("constant-sensitivity")
+        self.assertEqual(got, code, text)
+        return text, self.result("constant-sensitivity")["by_id"]
+
+    def gold(self, condition: str):
+        """One of the gold queries of the demo with another condition."""
+        self.file("gold/q04_depth_histogram.sql", f"SELECT line_no, sum(qty_per) AS total\nFROM sxc_demo.bom_line l\nWHERE {condition}\n"
+                                                  "GROUP BY line_no\n")
+
+    def test_a_constant_that_no_gold_query_names_was_not_looked_at(self):
+        text, checks = self.constants(1)                             # the demo: limits of two rules, and no query has them
+        self.assertEqual({k: (c["status"], c["detail"]["reason"]) for k, c in checks.items()},
+                         {"constant_sensitivity:plan": ("not_run", "no_constant_in_gold")})
+        self.assertIn("NOT PROVEN  constant-sensitivity: not looked at: shapes[1] qty_positive min_exclusive, "
+                      "shapes[2] stock_nonnegative min_inclusive.", text)
+        self.assertIn("next: nothing has to be corrected", text)
+
+    def test_a_constant_in_the_configuration_and_in_gold_sql_is_a_note(self):
+        for name, change, condition, ref in (
+                ("filter", self.FILTER, "l.line_no IN (1, 2)", "measures.first_lines.filter.line_no"),
+                ("limit", self.LIMIT, "qty_per <= 100", "shapes[1] qty_positive max_inclusive")):
+            with self.subTest(case=name):
+                self.fresh(name)
+                self.edit(change)
+                self.gold(condition)
+                text, checks = self.constants(0)
+                named = [c for k, c in checks.items() if k.startswith("alter:")]
+                self.assertEqual([(c["status"], c["config_ref"], c["detail"]["gold_ids"]) for c in named], [("pass", ref, ["q04_depth_histogram"])])
+                self.assertIn(f"NOT PROVEN  constant-sensitivity: {ref} (q04_depth_histogram) also stand(s) in gold SQL.", text)
+                self.assertIn("NOT PROVEN  constant-sensitivity: not looked at: shapes[1] qty_positive min_exclusive", text)
+                self.assertIn("NOT PROVEN  constant-sensitivity: a pass says only that a constant was found in both places.", text)
+                self.assertNotIn(condition, text + (self.out / "constant_sensitivity" / "result.json").read_text(encoding="utf-8"))
+
+    def test_the_values_of_one_filter_are_looked_at_one_by_one(self):
+        self.edit(self.FILTER)
+        self.gold("l.line_no = 1")
+        text, checks = self.constants(0)
+        self.assertEqual(checks["alter:in_gold:first_lines.filter.line_no"]["detail"]["gold_ids"], ["q04_depth_histogram"])
+        self.assertIn("not looked at: measures.first_lines.filter.line_no (1 of 2 values), shapes[1]", text)
+
+    def test_what_counts_as_the_same_constant(self):
+        self.edit(self.LIMIT)
+        for condition, found in {
+                "l.qty_per <= 100": True, "100 >= l.qty_per": True, "l.qty_per::numeric(10, 2) <= 100.0": True, '"qty_per" < +100': True,
+                "QTY_PER = '100'": True, "l.qty_per IN (1, 100)": True, "l.qty_per NOT IN (100)": True,
+                "l.qty_per BETWEEN 1 AND 100": True, "l.qty_per BETWEEN (1 + 2) AND 100 AND l.line_no > 1": True,
+                "l.qty_per <= 1000": False, "l.qty_per <= -100": False, "l.qty_per<=-100": False, "l.line_no <= 100": False,
+                "l.qty_per <= :part_class": False, "l.qty_per <= l.line_no + 100": False, "l.qty_per <= 100 * l.line_no": False,
+                "2 * l.qty_per <= 100": False, "l.qty_per > 1 -- qty_per <= 100": False, "l.qty_per > 1 /* qty_per <= 100 */": False,
+                "l.line_no > 1 AND 'qty_per <= 100' <> ''": False, "l.line_no > 1 AND coalesce(l.qty_per, 100) > 1": False,
+                "l.qty_per IN (SELECT b.qty_per FROM sxc_demo.bom_line b WHERE b.line_no < 100)": False,
+                "l.qty_per BETWEEN 1 AND 2 AND l.line_no < 100": False, "l.child_id <> 'sNaN' AND l.qty_per > 'NaN'": False}.items():
+            with self.subTest(condition=condition):
+                self.gold(condition)
+                _text, checks = self.constants(0 if found else 1)
+                self.assertEqual("alter:in_gold:qty_positive.max_inclusive" in checks, found)
+
+    def test_a_date_of_an_expectation(self):
+        self.edit(append='[[gold.expect]]\nsource = "authored"\nspec = "section 1"\n'      # of q05_firm_window, the last entry
+                         "params = { date_from = 2026-01-01, date_to = 2026-03-31 }\nrows = []\n")
+        self.assertIn("gold[q05_firm_window].expect.params.date_from", self.constants(1)[0])
+        self.edit(("CAST(:date_from AS date)", "DATE '2026-01-01'"), path=self.project / "gold" / "q05_firm_window.sql")
+        _text, checks = self.constants(0)
+        self.assertEqual([k for k in checks if k.startswith("alter:")], ["alter:in_gold:q05_firm_window.param.date_from"])
+
+    def test_a_configuration_without_a_number_still_says_so(self):
+        text = self.cfg_path.read_text(encoding="utf-8")
+        rules, measures = text.index("[[shapes]]"), text.index("[measures.firm_open]")
+        self.cfg_path.write_text(text[:rules] + text[measures:], encoding="utf-8", newline="\n")
+        _text, checks = self.constants(1)
+        self.assertEqual(checks["constant_sensitivity:plan"]["detail"]["reason"], "no_mutable_constants")
+
+
 if __name__ == "__main__":
     unittest.main()
