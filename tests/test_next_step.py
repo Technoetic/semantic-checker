@@ -114,6 +114,9 @@ class NextStepTest(VerifyRun):
     def setUp(self):
         super().setUp()
         self.bindings = {gid: list(found) for gid, found in self.BINDINGS.items()}   # tests lengthen them in place
+        for gid in ("q01_explosion", "q02_where_used"):   # the configuration asks for these strata and no others
+            for param in self.gold_of(gid).params.values():
+                param.strata = [stratum for stratum, _params in self.BINDINGS[gid]]
         self.gold_side: dict[str, Side] = {}   # gold id -> what its SQL reads, when it is the wrong side
         self.cube = Side()
         self.asked: list = []
@@ -273,7 +276,8 @@ class NextStepTest(VerifyRun):
     def test_a_query_without_the_class_does_not_confirm_the_classes(self):
         """Its rows and keys agree, which says nothing about a column that it never reads."""
         q03, rows = self.gold_of("q03_stock"), self.gold_rows
-        listed = replace(q03, id="stock_list", zero_if_null=["on_hand"], map={"part_id": "part.part_id", "on_hand": "m_on_hand.value"},
+        listed = replace(q03, id="stock_list", params={}, zero_if_null=["on_hand"],
+                         map={"part_id": "part.part_id", "on_hand": "m_on_hand.value"},
                          cube_query={"dimensions": ["part.part_id"], "measures": ["m_on_hand.value"]})
         self.cfg.gold.append(listed)
         self.bindings["stock_list"] = [("all", {})] * 3
