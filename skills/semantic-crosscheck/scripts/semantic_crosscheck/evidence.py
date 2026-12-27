@@ -19,8 +19,9 @@ It can lower authored to generated, never raise anything (check_kind). V4 suite 
 (item_kind); detection names the kind of the item that killed a mutant, and v4_violations finds a V4 check whose
 detection does not follow from it. summarise() is the `evidence` key of report.json: every check of an included stage
 counted once under its kind, and what verify's evidence object recorded about mutants, facets, zero rows and gold
-text, read only when it has the expected shape (observation); render_md() and console_lines() write the report.md
-section and the `  EVIDENCE  ` console lines from it. This module imports no engine module.
+text, read only when it has the expected shape (observation); from_configuration() adds what crosscheck.toml alone
+says about expected rows and rules. render_md() and console_lines() write the report.md section and the `  EVIDENCE  `
+console lines from it. This module imports no engine module.
 """
 
 import re
@@ -448,6 +449,7 @@ def accepted_names(cfg) -> set[str]:
 REPORT_KINDS = ("authored", "recomputed", "generated", "structural", "mutation")
 FACET_STATUSES = ("compared", "detected", "accepted", "gap")
 MAX_LISTED = 10
+MAX_RULES = 5   # rules without independent evidence named in one line
 _STATUSES = ("pass", "fail", "error", "not_run")
 _ID_LISTS = ("zero_row_checks", "empty_stratum_zero_row_checks", "gold_no_rows")
 _ID = re.compile(r"[A-Za-z0-9_.:*+\[\]-]+")   # check, gold and facet ids: no space, no control character
@@ -644,10 +646,20 @@ def summarise(included: dict, excluded: list, verify_checks: list, recorded) -> 
     return result
 
 
-def _cut(ids: list) -> str:
-    """Ids for a line: at most MAX_LISTED, then how many more."""
-    text = ", ".join(ids[:MAX_LISTED])
-    return text + (f", and {len(ids) - MAX_LISTED} more" if len(ids) > MAX_LISTED else "")
+def from_configuration(cfg) -> dict:
+    """The two keys of report.json `evidence` that follow from crosscheck.toml and not from a result: the gold queries
+    with expected rows a person wrote (only the expect stage compares them), and the rules whose entry is read by every
+    check of the rule, so that no check of the reported stages can show that the entry is too weak."""
+    return {"expected_rows": {"gold": len(cfg.gold), "authored": [g.id for g in cfg.gold
+                                                                  if any(case.source == "authored" for case in g.expect)]},
+            "rules_without_independent_evidence": [f"shapes[{i}] {s.id}" for i, s in enumerate(cfg.shapes)]
+            + [f"ontology.no_children[{j}]" for j, _value in enumerate(cfg.ontology.no_children)]}
+
+
+def _cut(ids: list, limit: int = MAX_LISTED) -> str:
+    """Ids for a line: at most `limit`, then how many more."""
+    text = ", ".join(ids[:limit])
+    return text + (f", and {len(ids) - limit} more" if len(ids) > limit else "")
 
 
 def _md(text) -> str:
@@ -720,6 +732,13 @@ def render_md(ev: dict) -> list[str]:
     if ev.get("gold_lineage"):
         for state, ids in ev["gold_lineage"].items():
             lines.append(f"- Gold relation lineage ({state}): {_md(_cut(ids)) or 'none'}.")
+    rows, rules = ev.get("expected_rows", {}), ev.get("rules_without_independent_evidence", [])
+    if rows.get("gold"):
+        lines.append(f"- Gold queries with authored expected rows: {len(rows['authored'])} of {rows['gold']} (separate "
+                     "stage: `expect`). Only such rows can show a mistake that the gold SQL shares with crosscheck.toml.")
+    if rules:
+        lines.append(f"- Rules without independent evidence: {len(rules)} ({_md(_cut(rules, MAX_RULES))}). Every check of a "
+                     "rule reads the same entry, so a rule that is too weak or missing passes.")
     excluded = ", ".join(f"{x['stage']} ({x['why']})" for x in ev["excluded_stages"])
     lines.append(f"- Stages not included: {_md(excluded) or 'none'}.")
     return lines + [""]
@@ -753,6 +772,13 @@ def console_lines(ev: dict) -> list[str]:
                  + f"; gold SQL with generated text: {_cut(ev['gold_generated_text']) or 'none'}")
     for state, ids in ev.get("gold_lineage", {}).items():
         lines.append(f"gold relation lineage ({state}): {_cut(ids) or 'none'}")
+    rows, rules = ev.get("expected_rows", {}), ev.get("rules_without_independent_evidence", [])
+    if rows.get("gold"):
+        lines.append(f"gold queries with authored expected rows: {len(rows['authored'])} of {rows['gold']} (separate stage: "
+                     "expect)")
+    if rules:
+        lines.append(f"rules without independent evidence: {len(rules)} ({_cut(rules, MAX_RULES)}); every check of a rule "
+                     "reads the same entry, so a rule that is too weak or missing passes")
     if ev["excluded_stages"]:
         lines.append("not included: " + ", ".join(f"{x['stage']} ({x['why']})" for x in ev["excluded_stages"]))
     if not ev["observation_recorded"]:

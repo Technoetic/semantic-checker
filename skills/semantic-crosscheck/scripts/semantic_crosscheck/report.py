@@ -23,7 +23,8 @@ never ran, or ran before the data it checked was reloaded, would answer that que
     `warnings` and a line under `## Warnings`; the status does not change.
   - With a verify result, it also says what kind of evidence each check of an included stage is (evidence.py:
     authored, recomputed, generated, structural, mutation) and repeats what verify recorded about mutant detection,
-    facets without authored evidence and comparisons without rows: report.json `evidence`, a `## Evidence` section
+    facets without authored evidence and comparisons without rows, then counts the gold queries with authored expected
+    rows and names the rules without independent evidence: report.json `evidence`, a `## Evidence` section
     and `  EVIDENCE  ` console lines. This is disclosure only and never changes a status.
 The overall status can therefore only be pass when every required stage ran, is current and passed.
 
@@ -743,6 +744,8 @@ def run(cfg, args, out: Path) -> Result:
         res._evidence_lines = []
         if "verify" in results:
             summary["evidence"] = _evidence(results, counted, required, stale)
+            if cfg is not None:
+                summary["evidence"].update(kinds.from_configuration(cfg))
             res._evidence_lines = kinds.console_lines(summary["evidence"])
         if cfg is not None and cfg.measures:
             summary["metric_evidence"] = metric_evidence.summarize(

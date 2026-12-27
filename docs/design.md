@@ -1233,10 +1233,13 @@ never touches the database.
   recorded it), `report.md` a `## Warnings` section and the console a `WARN` line per rule. No status changes.
 - **Evidence** (since 0.23.0, only when a verify result is among the results): `report.json` gains `evidence` (its
   last key), `report.md` a `## Evidence` section before `## Not proven`, and the console `  EVIDENCE  ` lines after
-  the NOT PROVEN lines. They change no verdict; see "Evidence kinds" below. A report without a verify result has none
-  of them (the compatibility goldens hold this).
+  the NOT PROVEN lines. Since 0.67.0 they also count the gold queries with authored expected rows (a mistake that the
+  gold SQL shares with `crosscheck.toml` passes every stage but `expect`) and name the shapes and `no_children` values,
+  up to five, because every check of such a rule reads the same entry. They change no verdict; see "Evidence kinds"
+  below. A report without a verify result has none of them (the compatibility goldens hold this).
 - Inputs: `sxc.py` records `result.inputs_fingerprint(cfg)` (SHA-256 of `crosscheck.toml` and of the gold SQL
-  files) in every result, taken before the stage runs. `report` marks build, reason and cube stale when the
+  files) in every result, taken before the stage runs. Every byte counts, comments and line ends included; the results
+  are current again when a file gets its old bytes back. `report` marks build, reason and cube stale when the
   configuration changed since they ran, and verify when the configuration or a gold file changed
   (`reason=stale`, `why=inputs_changed`); a result without a fingerprint cannot be shown to be current.
 

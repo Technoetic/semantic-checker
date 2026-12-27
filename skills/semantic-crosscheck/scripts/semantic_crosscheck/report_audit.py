@@ -533,7 +533,7 @@ def _derive(cfg, out: Path, view: dict) -> dict:
     if warnings:
         derived["warnings"] = warnings
     if "verify" in results:
-        derived["evidence"] = _evidence(results, counted, required, stale)
+        derived["evidence"] = {**_evidence(results, counted, required, stale), **kinds.from_configuration(cfg)}
         if cfg is not None and cfg.measures:
             derived["metric_evidence"] = metric_evidence.summarize(
                 cfg, results.get("verify"), derived["evidence"], "verify" in stale)
@@ -925,6 +925,9 @@ def audit(cfg, out: Path) -> Result:
                     if isinstance(a, (int, str)) and isinstance(b, (int, str)) and not isinstance(a, bool) \
                             and not isinstance(b, bool) and a != b:
                         add(t4, "cone", f"evidence.{key}.{sub}")
+        for key, value in kinds.from_configuration(cfg).items():
+            if view["evidence"].get(key) != value:
+                add(t4, "cone", f"evidence.{key}")
     for stage, ds in derived_stages.items():
         if stage in view_stages and isinstance(view_stages[stage], dict):
             if view_stages[stage].get("counts") != ds["counts"]:
