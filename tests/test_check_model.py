@@ -169,8 +169,8 @@ FROM t WHERE a = :one AND b = :two AND c = :one;
     def test_where_wraps_the_statement_with_its_order_and_limit(self):
         entry = resolved(MAP + "where = 'on_hand > :least -- all'\n")
         sql = gold_sql("SELECT * FROM t ORDER BY 1 LIMIT 5 ;\n", entry)
-        self.assertEqual(sql.statement, "SELECT * FROM (\nSELECT * FROM t ORDER BY 1 LIMIT 5\n) AS sxc_gold\nWHERE (\n"
-                                        "on_hand > $1\n)\nLIMIT 100")
+        self.assertEqual(sql.statement, "SELECT sxc_gold.*, (\non_hand > $1\n) IS TRUE AS sxc_compared FROM (\n"
+                                        "SELECT * FROM t ORDER BY 1 LIMIT 5\n) AS sxc_gold\nLIMIT 100")
         self.assertEqual((sql.own_parameters, sql.parameters), ([], ["least"]))
 
     def test_nothing_to_run_is_refused(self):
@@ -256,13 +256,32 @@ class Values(unittest.TestCase):
             self.assertNotEqual(start(value, "month"), start("2026-01", "month"))
         self.assertIsNone(start(None, "month"))
 
-    def tally(self, body, *cases, tz=UTC):
+    def test_a_month_of_a_date_column_is_read_on_the_clock_of_the_server(self):
+        # date_trunc('month', <date>) gives midnight of the server's zone as a moment. The clock tells what it showed.
+        seoul = dt.timezone(dt.timedelta(hours=9))
+        for granularity, start in (("month", dt.datetime(2026, 3, 1)), ("week", dt.datetime(2026, 3, 2)), ("day", dt.datetime(2026, 3, 5)),
+                                   ("quarter", dt.datetime(2026, 4, 1)), ("year", dt.datetime(2026, 1, 1))):
+            with self.subTest(granularity=granularity):
+                moment = start.replace(tzinfo=seoul).astimezone(self.UTC)
+                want = compare.period_start(f"{start.date()}T00:00:00.000", granularity, self.UTC)
+                self.assertNotEqual(compare.period_start(moment, granularity, self.UTC), want)
+                self.assertEqual(compare.period_start(moment, granularity, self.UTC, {moment: start}), want)
+        # What starts no period on either clock stays as it is, and the time zone of the query comes first.
+        other = dt.datetime(2026, 3, 1, 5, tzinfo=self.UTC)
+        self.assertEqual(compare.period_start(other, "month", self.UTC, {other: dt.datetime(2026, 3, 1, 14)}),
+                         compare.period_start(other, "month", self.UTC))
+        own = {"m": dt.datetime(2026, 3, 1, tzinfo=self.UTC), "n": 1}
+        entry = mc.GoldFile("a", map={"m": mc.Target("stock.counted_on", "month"), "n": mc.Target("stock.on_hand")})
+        self.assertEqual(compare.server_clock(None, entry, [own, {"m": None, "n": 2}], self.UTC), {})   # nobody is asked
+
+    def tally(self, body, *cases, tz=UTC, left_out=()):
         entry = resolved(body)
         members, total = mc.Members(FACTS), compare.Tally(entry)
+        gone = [dict(zip(entry.map, row)) for row in left_out]
         for gold, cube in cases:
             fields = [target.key for target in entry.map.values()]
-            total.add({}, *compare.canonical_case(entry, members, [dict(zip(entry.map, row)) for row in gold],
-                                                  [dict(zip(fields, row)) for row in cube], tz))
+            gold = compare.GoldRows([dict(zip(entry.map, row)) for row in gold], gone)
+            total.add({}, *compare.canonical_case(entry, members, gold, [dict(zip(fields, row)) for row in cube], tz), len(gone))
         return total, compare.describe(total, members, lambda member: "cubes/x.yml:1", [])
 
     def test_equal_values_in_other_forms(self):
@@ -316,6 +335,15 @@ class Values(unittest.TestCase):
         self.assertEqual(self.tally(MAP, ([("a", 1)], []))[0].without_values(), [])     # it fails for another reason
         self.assertEqual(self.tally("[gold.a]\nmap = { item_id = 'stock.item_id' }\n", ([], []))[0].without_values(), ["a"])
 
+    def test_where_leaves_out_the_same_keys_on_both_sides(self):
+        gold, cube = [("a", 1), ("b", 2)], [("a", 1), ("b", 2), ("c", 3)]
+        self.assertEqual(self.tally(MAP, (gold, cube))[0].only_cube, 1)
+        total, _ = self.tally(MAP, (gold, cube), left_out=[("c", 9), ("d", 4)])
+        self.assertEqual((total.failed, total.rows, total.left_out), (0, 2, 2))
+        # A Cube row that the gold SQL does not know at all, and a key that also has a compared row, stay in.
+        self.assertEqual(self.tally(MAP, (gold, [*cube, ("x", 1)]), left_out=[("c", 9)])[0].only_cube, 1)
+        self.assertEqual(self.tally(MAP, (gold, [("a", 1), ("b", 7)]), left_out=[("b", 9)])[0].failed, 1)
+
     def test_decimals_allow_half_a_unit_and_no_more(self):
         body = MAP + "decimals = { on_hand = 2 }\n"
         self.assertEqual(self.tally(body, ([("a", Decimal("1.01"))], [("a", "1.005")]))[0].failed, 0)
@@ -362,7 +390,8 @@ class ChangedData(unittest.TestCase):
         run = object.__new__(stage_check_model.Run)
         run.cfg, run.members, run.conn, run.client = load(MAP), mc.Members(FACTS), None, None
         sql = mock.Mock(own_parameters=[], parameters=[])
-        sql.rows.side_effect = [[{"item_id": "a", "on_hand": 1}, {"item_id": "b", "on_hand": 2}], second_answer]
+        sql.rows.side_effect = [compare.GoldRows([{"item_id": "a", "on_hand": 1}, {"item_id": "b", "on_hand": 2}]),
+                                compare.GoldRows(second_answer)]
         with mock.patch.object(compare, "ask_cube", return_value=[{"stock.item_id": "a", "stock.on_hand": 1}]):
             return run._compare_cases(entry, sql, compare.Tally(entry))
 

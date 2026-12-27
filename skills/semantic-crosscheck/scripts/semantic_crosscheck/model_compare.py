@@ -10,6 +10,7 @@ import hashlib
 import re
 import time
 import zoneinfo
+from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
 from pathlib import Path
 
@@ -64,8 +65,17 @@ def positional(sql: str) -> tuple[str, list[str]]:
     return "".join(parts), names
 
 
+@dataclass
+class GoldRows:
+    """What the gold SQL of one case returned."""
+    rows: list[dict]
+    left_out: list[dict] = field(default_factory=list)          # the rows that do not fulfil `where`
+    clock: dict = field(default_factory=dict)                   # moment -> what the clock of the server shows
+
+
 class GoldSql:
-    """The statement that is run for one gold file: at most max_rows of the rows that fulfil `where`."""
+    """The statement that is run for one gold file: at most max_rows rows. With `where`, a last column says for every
+    row whether it is compared; the others are needed to know which Cube rows are left out with them."""
 
     def __init__(self, path: Path, entry: GoldFile | None = None, max_rows: int = 1):
         try:
@@ -73,20 +83,21 @@ class GoldSql:
         except UnicodeDecodeError:
             refuse(path.name, "is not UTF-8 text")
         self.own_parameters = positional(sql)[1]
-        condition = ""
-        if entry is not None and entry.where:
-            condition = f"\nWHERE (\n{without_comments(f'[gold.{entry.name}] where', entry.where)}\n)"
-        self.max_rows = max_rows
+        self.entry, self.max_rows, compared = entry, max_rows, ""
+        self.has_condition = entry is not None and bool(entry.where)
+        if self.has_condition:
+            compared = f", (\n{without_comments(f'[gold.{entry.name}] where', entry.where)}\n) IS TRUE AS sxc_compared"
         self.statement, self.parameters = positional(
-            f"SELECT * FROM (\n{sql}\n) AS sxc_gold{condition}\nLIMIT {int(max_rows)}")
+            f"SELECT sxc_gold.*{compared} FROM (\n{sql}\n) AS sxc_gold\nLIMIT {int(max_rows)}")
 
     def columns(self, conn) -> list[str]:
         """Names of the returned columns; PostgreSQL only parses the statement."""
         name, columns, _ = conn.prepare_statement(self.statement, ())
         conn.close_prepared_statement(name)
-        return [column["name"] for column in columns or []]
+        names = [column["name"] for column in columns or []]
+        return names[:-1] if self.has_condition else names
 
-    def rows(self, conn, timeout_ms: int, case: dict) -> list[dict]:
+    def rows(self, conn, timeout_ms: int, case: dict, tz: _dt.tzinfo) -> GoldRows:
         values = [_parameter(case[name]) for name in self.parameters]
         with db.read_only(conn, timeout_ms):
             name, columns, converters = conn.prepare_statement(self.statement, ())
@@ -96,8 +107,27 @@ class GoldSql:
                 conn.close_prepared_statement(name)
         if len(context.rows) >= self.max_rows:
             raise GoldRowLimitError("gold result reached row limit")
-        names = [column["name"] for column in columns]
-        return [dict(zip(names, row)) for row in context.rows]
+        names, found = [column["name"] for column in columns], GoldRows([])
+        for row in context.rows:
+            keep = not self.has_condition or row[-1]
+            (found.rows if keep else found.left_out).append(dict(zip(names[:-1] if self.has_condition else names, row)))
+        found.clock = server_clock(conn, self.entry, found.rows + found.left_out, tz)
+        return found
+
+
+def server_clock(conn, entry: GoldFile, rows: list[dict], tz: _dt.tzinfo) -> dict:
+    """What the clock of the server shows for the key moments that start no period in the time zone of the query.
+
+    date_trunc('month', <date>) is a month, but PostgreSQL returns it as the moment of midnight in the time zone of the
+    session. PostgreSQL itself turns it back, so that Python needs no data about that time zone."""
+    moments = {row[column] for row in rows for column, target in entry.map.items() if target.granularity
+               and _has_zone(row.get(column)) and not _is_start(_local(row[column], tz), target.granularity)}
+    if not moments:
+        return {}
+    moments = sorted(moments)
+    shown = conn.run("SELECT CAST(moment AS timestamp) FROM unnest(CAST(:moments AS timestamptz[])) WITH ORDINALITY "
+                     "AS sxc_moments(moment, n) ORDER BY n", moments=[moment.isoformat() for moment in moments])
+    return {moment: row[0] for moment, row in zip(moments, shown)}
 
 
 def as_text(value) -> str:
@@ -268,19 +298,38 @@ def _label_start(text: str, granularity: str) -> _dt.date | None:
     return _dt.date(year, {"quarter": 3 * part - 2}.get(granularity, part), 1)
 
 
+def _has_zone(value) -> bool:
+    return isinstance(value, _dt.datetime) and value.tzinfo is not None
+
+
 def _local(value, tz: _dt.tzinfo):
     """A moment as the clock of the query's time zone shows it; everything else as it is."""
-    if isinstance(value, _dt.datetime) and value.tzinfo is not None:
-        return value.astimezone(tz).replace(tzinfo=None)
-    return value
+    return value.astimezone(tz).replace(tzinfo=None) if _has_zone(value) else value
 
 
-def period_start(value, granularity: str, tz: _dt.tzinfo) -> str | None:
+_MONTHS = {"month": 1, "quarter": 3, "year": 12}
+
+
+def _is_start(moment, granularity: str) -> bool:
+    """Whether a period of this length starts at this moment of a clock."""
+    if not isinstance(moment, _dt.datetime) or moment.minute or moment.second or moment.microsecond:
+        return False
+    if granularity == "hour":
+        return True
+    if moment.hour or (granularity == "week" and moment.weekday()):
+        return False
+    return granularity not in _MONTHS or (moment.day == 1 and (moment.month - 1) % _MONTHS[granularity] == 0)
+
+
+def period_start(value, granularity: str, tz: _dt.tzinfo, clock: dict | None = None) -> str | None:
     """The start of the period a key value names, in the time zone of the query. A value that names none keeps a form
-    that equals no period, so it is reported and never matched by chance."""
+    that equals no period, so it is reported and never matched by chance.
+
+    clock (server_clock): a moment that starts a period only on the clock of the server names that period."""
     if value is None:
         return None
-    value = _local(value, tz)
+    shown = (clock or {}).get(value) if _has_zone(value) else None
+    value = shown if _is_start(shown, granularity) else _local(value, tz)
     if isinstance(value, _dt.date):
         return canon.canon(value, "time")
     text = str(value).strip()
@@ -312,7 +361,8 @@ def _kind(column: str, entry: GoldFile, members: Members, gold: list[dict]) -> s
     return member["type"] if member["type"] in canon.KINDS else None
 
 
-def canonical_rows(rows: list[dict], names: dict, kinds: dict, entry: GoldFile, tz: _dt.tzinfo) -> list[dict]:
+def canonical_rows(rows: list[dict], names: dict, kinds: dict, entry: GoldFile, tz: _dt.tzinfo,
+                   clock: dict | None = None) -> list[dict]:
     """The mapped columns of one side; names gives the field of each column in these rows."""
     result = []
     for row in rows:
@@ -322,7 +372,7 @@ def canonical_rows(rows: list[dict], names: dict, kinds: dict, entry: GoldFile, 
         for column, field in names.items():
             value = row[field]
             if entry.map[column].granularity:
-                value = period_start(value, entry.map[column].granularity, tz)
+                value = period_start(value, entry.map[column].granularity, tz, clock)
             elif kinds[column] == LOCAL_TIME:
                 value = canon.canon(_local(value, tz), "time")
             else:
@@ -368,17 +418,19 @@ class Tally:
         self.cases = self.failed = self.empty_cases = 0
         self.rows = self.gold_rows = self.cube_rows = 0
         self.only_gold = self.only_cube = self.repeated_gold = self.repeated_cube = self.zero_only = 0
+        self.left_out = 0                                         # gold rows that do not fulfil `where`
         self.differing = {column: [] for column in entry.map if column not in entry.key}
         self.with_value = dict.fromkeys(entry.measures, 0)
         self.totals = {column: [Decimal(0), Decimal(0)] for column in entry.measures}
         self.first_failed: tuple[dict, list] | None = None        # the case and its canonical gold rows
 
-    def add(self, case: dict, gold: list[dict], cube: list[dict]) -> None:
+    def add(self, case: dict, gold: list[dict], cube: list[dict], left_out: int = 0) -> None:
         entry, text = self.entry, dict.fromkeys(self.entry.key, "string")
         gold_index, repeated_gold = _index(gold, entry.key, text)
         cube_index, repeated_cube = _index(cube, entry.key, text)
         before = self._differences()
         self.cases += 1
+        self.left_out += left_out
         self.empty_cases += not gold and not cube
         self.gold_rows += len(gold)
         self.cube_rows += len(cube)
@@ -435,6 +487,7 @@ class Tally:
         extra = {"rows_only_in_gold": self.only_gold, "rows_only_in_cube": self.only_cube,
                  "repeated_keys_in_gold": self.repeated_gold, "repeated_keys_in_cube": self.repeated_cube,
                  "cases_without_rows": self.empty_cases,
+                 "gold_rows_left_out_by_where": self.left_out,
                  "zero_rows_ignored": self.zero_only if self.entry.ignore_zero_rows else 0}
         counts.update({name: count for name, count in extra.items() if count})
         differing = {column: len(pairs) for column, pairs in self.differing.items() if pairs}
@@ -549,7 +602,8 @@ def describe(tally: Tally, members: Members, place, joins: list[str]) -> list[st
     if tally.only_gold or tally.only_cube:
         if not tally.rows and tally.gold_rows and tally.cube_rows and not (tally.repeated_gold or tally.repeated_cube):
             lines.append(f"looks like: the key holds another form of the value ({keys}: spaces, upper and lower case, "
-                         "leading zeros, a date without its granularity such as .day); no key is in both results")
+                         "leading zeros, a date without its granularity such as .day, a moment in another time zone); no "
+                         "key is in both results")
         elif tally.zero_only == tally.only_gold + tally.only_cube:
             lines.append("looks like: only rows of zeros (set ignore_zero_rows = true when a missing row means 0)")
         elif _by_period(entry) and not any(tally.differing.values()) and all(
@@ -558,11 +612,19 @@ def describe(tally: Tally, members: Members, place, joins: list[str]) -> list[st
     return lines
 
 
-def canonical_case(entry: GoldFile, members: Members, gold: list[dict], cube: list[dict], tz: _dt.tzinfo) -> tuple:
-    """The canonical rows of both sides of one case; the types of the gold values decide how both are read."""
-    kinds = {column: _kind(column, entry, members, gold) for column in entry.map}
-    return (canonical_rows(gold, {column: column for column in entry.map}, kinds, entry, tz),
-            canonical_rows(cube, {column: target.key for column, target in entry.map.items()}, kinds, entry, tz))
+def canonical_case(entry: GoldFile, members: Members, gold: GoldRows, cube: list[dict], tz: _dt.tzinfo) -> tuple:
+    """The canonical rows of both sides of one case; the types of the gold values decide how both are read. A Cube row
+    goes when its key stands only in gold rows that `where` leaves out."""
+    kinds = {column: _kind(column, entry, members, gold.rows + gold.left_out) for column in entry.map}
+    own = {column: column for column in entry.map}
+    kept = canonical_rows(gold.rows, own, kinds, entry, tz, gold.clock)
+    asked = canonical_rows(cube, {column: target.key for column, target in entry.map.items()}, kinds, entry, tz)
+    if gold.left_out:
+        def key(row):
+            return tuple(row[column] for column in entry.key)
+        gone = {key(row) for row in canonical_rows(gold.left_out, own, kinds, entry, tz, gold.clock)} - {key(row) for row in kept}
+        asked = [row for row in asked if key(row) not in gone]
+    return kept, asked
 
 
 def unordered(rows: list[dict]) -> list[str]:

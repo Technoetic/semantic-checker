@@ -114,6 +114,9 @@ def _gold_coverage(run):
     for name, columns in run.unmapped.items():
         if columns:
             yield f"{name}: these columns are not mapped: {names(columns)}"
+    left_out = [f"{name} ({tally.left_out} gold rows)" for name, tally in run.compared.items() if tally.left_out]
+    if left_out:
+        yield f"where left these rows and the Cube rows with the same keys out of the comparison: {names(left_out)}"
     never = _never_compared(run)
     if never:
         yield f"{len(never)} measures were never compared: {names(never)}"

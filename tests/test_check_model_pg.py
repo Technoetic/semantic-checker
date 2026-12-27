@@ -123,6 +123,40 @@ class CheckModel(unittest.TestCase):
         self.assertEqual((code, checks["gold:02_firm_open_by_month"][0], checks["model:values"][0]), (1, "pass", "not_run"))
         self.assertEqual(checks["model:values"][1]["columns"], ["02_firm_open_by_month.firm_open", "02_firm_open_by_month.parts"])
 
+    def server_zone(self, name):
+        """New sessions of the test database work in this time zone, as on a server that does not run in UTC."""
+        def run(sql):
+            admin = pgfixture._admin()
+            try:
+                admin.run(sql)
+            finally:
+                admin.close()
+        run(f"ALTER DATABASE sxc_check_model_test SET timezone TO '{name}'")
+        self.addCleanup(run, "ALTER DATABASE sxc_check_model_test RESET timezone")
+
+    def test_date_trunc_of_a_date_column_on_a_server_with_its_own_time_zone(self):
+        self.change("reports/02_firm_open_by_month.sql", "to_char(due_date, 'YYYY-MM')", "date_trunc('month', due_date)")
+        self.change("model/orders.js", "`${CUBE}.due_date::timestamp`", "`due_date`")
+        self.change("cube-check.toml", "null_is_zero = true ", "timezone = \"UTC\"\nnull_is_zero = true ")
+        for zone in ("Asia/Seoul", "Europe/London", "America/New_York"):    # London differs from UTC in summer only
+            with self.subTest(zone=zone):
+                self.server_zone(zone)
+                code, checks, text = self.run_stage("--config", str(self.config))
+                self.assertEqual((code, checks["gold:02_firm_open_by_month"][0]), (0, "pass"), text)
+                self.assertGreater(checks["gold:02_firm_open_by_month"][1]["rows"], 1)
+        # A model that shifts the day still fails.
+        self.change("model/orders.js", "`due_date`", "`due_date - 20`")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0]), (1, "fail"), text)
+
+    def test_where_leaves_rows_out_on_both_sides(self):
+        self.change("cube-check.toml", "cases = [{ year = 2026 }]", "cases = [{ year = 2026 }]\nwhere = \"month >= :least\"")
+        self.change("cube-check.toml", "{ year = 2026 }", "{ year = 2026, least = \"2026-10\" }")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0]), (0, "pass"), text)
+        self.assertGreater(checks["gold:02_firm_open_by_month"][1]["gold_rows_left_out_by_where"], 0)
+        self.assertIn("02_firm_open_by_month (", "".join(p for p in self.result["not_proven"] if p.startswith("where left")))
+
     def test_a_result_at_the_row_limit_is_no_answer(self):
         self.change("cube-check.toml", "null_is_zero = true", "max_rows = 5\nnull_is_zero = true")
         code, checks, text = self.run_stage("--config", str(self.config))

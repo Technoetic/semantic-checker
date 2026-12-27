@@ -218,7 +218,7 @@ class Run:
         errors, tz = expected_errors(), model_compare.zone(self.cfg.timezone)
 
         def gold_rows(case):
-            return sql.rows(self.conn, self.cfg.statement_timeout_ms, case)
+            return sql.rows(self.conn, self.cfg.statement_timeout_ms, case, tz)
 
         try:
             cases = self._cases(entry, sql)
@@ -235,7 +235,7 @@ class Run:
                 rows = model_compare.canonical_case(entry, self.members, gold, cube, tz)
             except errors as e:
                 return {"side": "cube", "case": number, **model_compare.cube_error(self.client, e)}
-            tally.add(case, *rows)
+            tally.add(case, *rows, len(gold.left_out))
         if tally.first_failed:
             case, before = tally.first_failed
             try:
