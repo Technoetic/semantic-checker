@@ -90,7 +90,7 @@ flowchart TB
 | **출력** | 검사 ID·건수·상태·수정할 설정 항목·검증하지 못한 범위 |
 | **수정 지점** | 생성된 SQL·YAML 대신 **`crosscheck.toml`**을 수정하고 다시 실행 |
 
-**계층이 일치하면 무엇을 알 수 있는가.** 네 계층은 모두 `crosscheck.toml` 하나에서 생성합니다. 그래서 계층끼리의 일치(SQL 위반 뷰와 SHACL, SQL 폐포·분류와 OWL 추론)는 같은 설정을 서로 다른 생성기와 엔진이 이 데이터에서 같게 해석했다는 것을 보여 줄 뿐, 설정이 옳다는 근거는 아닙니다. 독립 근거는 사람이 독립적으로 작성한 gold SQL, 업무 명세에서 옮겨 쓴 기대 행(`expect` 단계가 읽는 `[[gold.expect]]`의 `authored` 사례), 그리고 생성한 폐포 SQL을 쓰지 않고 원본 연결에서 다시 계산하는 Python 폐포 검산(`v3:closure_oracle:<h>`)입니다. 이미 가지고 있는 Cube 모델·OWL 온톨로지·SHACL shapes 파일은 검증 파이프라인의 입력이 아니며, `build`·`reason`·`cube`·`verify`가 검사하는 모델은 이 설정에서 생성한 것입니다. 0.23.0부터 `report`는 모든 검사를 근거의 종류(사람이 쓴 gold SQL인 authored, 독립 재계산인 recomputed, 생성 계층끼리의 generated, 한쪽뿐인 structural, 변이 검사인 mutation)별로 세어 `report.md`의 `## Evidence` 절과 콘솔의 `EVIDENCE` 줄에 보여 주므로, 통과한 검사 중 생성 계층끼리의 일치가 얼마인지 따로 읽을 수 있습니다. 읽는 법은 [근거의 종류 읽기](docs/reference/results.md#evidence-kinds)에 있습니다. 통과가 증명하지 못하는 범위는 [검증 한계](#limitations-and-not-proven)에 있습니다.
+**계층이 일치하면 무엇을 알 수 있는가.** 네 계층은 모두 `crosscheck.toml` 하나에서 생성합니다. 그래서 계층끼리의 일치(SQL 위반 뷰와 SHACL, SQL 폐포·분류와 OWL 추론)는 같은 설정을 서로 다른 생성기와 엔진이 이 데이터에서 같게 해석했다는 것을 보여 줄 뿐, 설정이 옳다는 근거는 아닙니다. 독립 근거는 사람이 독립적으로 작성한 gold SQL, 업무 명세에서 옮겨 쓴 기대 행(`expect` 단계가 읽는 `[[gold.expect]]`의 `authored` 사례), 그리고 생성한 폐포 SQL을 쓰지 않고 원본 연결에서 다시 계산하는 Python 폐포 검산(`v3:closure_oracle:<h>`)입니다. 이미 가지고 있는 Cube 모델·OWL 온톨로지·SHACL shapes 파일은 검증 파이프라인의 입력이 아니며, `build`·`reason`·`cube`·`verify`가 검사하는 모델은 이 설정에서 생성한 것입니다. 생성한 Cube 모델은 비교하려고 만드는 것이라 조인과 설명이 적고, 업무에서 쓰는 Cube 모델을 대신하지 않습니다. 0.23.0부터 `report`는 모든 검사를 근거의 종류(사람이 쓴 gold SQL인 authored, 독립 재계산인 recomputed, 생성 계층끼리의 generated, 한쪽뿐인 structural, 변이 검사인 mutation)별로 세어 `report.md`의 `## Evidence` 절과 콘솔의 `EVIDENCE` 줄에 보여 주므로, 통과한 검사 중 생성 계층끼리의 일치가 얼마인지 따로 읽을 수 있습니다. 읽는 법은 [근거의 종류 읽기](docs/reference/results.md#evidence-kinds)에 있습니다. 통과가 증명하지 못하는 범위는 [검증 한계](#limitations-and-not-proven)에 있습니다.
 
 <details>
 <summary><b>🧭 목차 전체 펼치기</b></summary>
@@ -108,7 +108,7 @@ flowchart TB
 - [문제 해결](#troubleshooting)
 - [검증 한계](#limitations-and-not-proven)
 - [제거](#uninstall) · [개발](#development) · [라이선스](#license)
-- [최근 변경 사항(영문)](#recent-changes)
+- [최근 변경](#recent-changes)
 
 </details>
 
@@ -184,12 +184,12 @@ $$
 | Python + pg8000 (`requirements/core.txt`) | 모든 단계 | **Python 3.11 이상** | 2027-10 무렵(보안 수정 종료) · [PEP 664](https://peps.python.org/pep-0664/) |
 | PostgreSQL | DB를 사용하는 단계 | **PostgreSQL 17 이상** · `MERGE ... WHEN NOT MATCHED BY SOURCE`, `merge_action()`, `COPY ... ON_ERROR` 사용 | 2029-11-08(마지막 판) · [PostgreSQL 버전 정책](https://www.postgresql.org/support/versioning/) |
 | psql 클라이언트 | `docs/setup-roles.sql` 실행 | 최근 버전 | — |
-| owlready2 · pySHACL · rdflib (`requirements/reason.txt`) | `reason` | 파일에 고정된 버전 | — |
-| Java | `reason`의 HermiT | **Java 11 이상** | 최소 2027-10까지(Eclipse Temurin 11) · [Adoptium 지원 일정](https://adoptium.net/support/) |
+| OWL·SHACL 패키지(`requirements/reason.txt`): owlready2 · pySHACL · rdflib · owlrl · pyoxigraph · shacl, Python 3.13부터는 purrdf도 | `reason` | 파일에 고정된 버전 | — |
+| Java | `reason`의 HermiT | **Java 11 이상** | 최소 2032-01까지(Eclipse Temurin 11) · [Adoptium 지원 일정](https://adoptium.net/support/) |
 | Node.js + npm | `cube-install`, `cube`, `verify` | **Node.js 22 이상** | 2027-04-30 · [Node.js 릴리스 일정](https://github.com/nodejs/Release) |
 | Cube 네이티브 모듈 지원 플랫폼 | `cube`, `verify` | Windows x64 · macOS arm64 · Linux x64/arm64 | — |
 
-상류 지원 종료 날짜는 각 프로젝트가 공개한 일정을 2026-11-16에 확인한 값이며, 일정은 바뀔 수 있습니다. 이 저장소가 날짜를 강제하지는 않습니다. 최소 버전 가운데 상류 지원이 가장 먼저 끝나는 것은 Node.js 22(2027-04-30)이며, Node.js 최소 버전을 올리는 일은 Cube 1.8.47 고정을 옮기는 결정과 함께 합니다.
+상류 지원 종료 날짜는 각 프로젝트가 공개한 일정을 2026-12-27에 확인한 값이며, 일정은 바뀔 수 있습니다. 이 저장소가 날짜를 강제하지는 않습니다. 최소 버전 가운데 상류 지원이 가장 먼저 끝나는 것은 Node.js 22(2027-04-30)이며, Node.js 최소 버전을 올리는 일은 Cube 1.8.47 고정을 옮기는 결정과 함께 합니다.
 
 Cube는 항상 Tesseract SQL 플래너(`CUBEJS_TESSERACT_SQL_PLANNER=true`)로 실행하고 `cube:meta`에 Cube 버전과 플래너를 기록합니다. 기록이 없거나 다르면 report가 이전 결과를 최신으로 인정하지 않으므로, 0.3.0에서 만든 cube·verify 결과는 다시 실행합니다. Cube 1.8.47의 파일 크기와 SHA-256은 [native-sha256.json](skills/semantic-crosscheck/adapters/cube/native-sha256.json)에 고정되어 있습니다. Linux는 x64에서 **glibc 2.34** 이상, arm64에서 **glibc 2.30** 이상이 필요하며 musl은 지원하지 않습니다.
 
@@ -222,7 +222,7 @@ git clone --branch v0.66.0 --depth 1 https://github.com/Technoetic/semantic-cros
 /plugin install semantic-crosscheck@semantic-crosscheck
 ```
 
-추가되는 명령은 아래와 같습니다. 이름은 `/xc-<단계>`이며, `/xc-install`은 `cube-install` 단계를, `/xc-preflight`는 `semantic-preflight` 단계를 실행합니다.
+추가되는 명령은 아래와 같습니다. 이름은 `/xc-<단계>`이며, `/xc-install`은 `cube-install` 단계를, `/xc-preflight`는 `semantic-preflight` 단계를 실행합니다. Claude Code에 등록되는 전체 이름에는 플러그인 이름이 붙습니다(예: `/semantic-crosscheck:xc-doctor`). 이 문서에서는 줄여 씁니다.
 
 - **핵심 파이프라인:** [`/xc-doctor`](commands/xc-doctor.md) · [`/xc-demo`](commands/xc-demo.md) · [`/xc-build`](commands/xc-build.md) · [`/xc-reason`](commands/xc-reason.md) · [`/xc-cube`](commands/xc-cube.md) · [`/xc-verify`](commands/xc-verify.md) · [`/xc-report`](commands/xc-report.md) · [`/xc-install`](commands/xc-install.md)
 - **선택 단계·진단:** [`/xc-expect`](commands/xc-expect.md) · [`/xc-data-rules`](commands/xc-data-rules.md) · [`/xc-counterexample`](commands/xc-counterexample.md) · [`/xc-cube-replay`](commands/xc-cube-replay.md) · [`/xc-tlp`](commands/xc-tlp.md) · [`/xc-shacl-corpus`](commands/xc-shacl-corpus.md) · [`/xc-shacl-repair`](commands/xc-shacl-repair.md) · [`/xc-grain`](commands/xc-grain.md) · [`/xc-boundary-schema`](commands/xc-boundary-schema.md) · [`/xc-preflight`](commands/xc-preflight.md) · [`/xc-sql-structure`](commands/xc-sql-structure.md) · [`/xc-okf`](commands/xc-okf.md) · [`/xc-knowledge-evolution`](commands/xc-knowledge-evolution.md) · [`/xc-ontop`](commands/xc-ontop.md) · [`/xc-robot`](commands/xc-robot.md) · [`/xc-rdfunit`](commands/xc-rdfunit.md) · [`/xc-contracts`](commands/xc-contracts.md) · [`/xc-self-audit`](commands/xc-self-audit.md) · [`/xc-morph-kgc`](commands/xc-morph-kgc.md) · [`/xc-odcs`](commands/xc-odcs.md) · [`/xc-ossie`](commands/xc-ossie.md) · [`/xc-pgvector-defaults`](commands/xc-pgvector-defaults.md) · [`/xc-oracle-ledger`](commands/xc-oracle-ledger.md) · [`/xc-shacl12-profile`](commands/xc-shacl12-profile.md) · [`/xc-sssom`](commands/xc-sssom.md) · [`/xc-mapping-evidence`](commands/xc-mapping-evidence.md)
@@ -242,6 +242,27 @@ codex plugin add semantic-crosscheck@semantic-crosscheck-local
 ```
 
 Windows PowerShell에서 실행 정책 때문에 `codex.ps1`이 거부되면 두 명령의 `codex`를 `codex.cmd`로 바꿉니다. 설치 후 `$semantic-crosscheck:semantic-crosscheck verify` 또는 자연어로 단계를 요청할 수 있습니다. [Codex 사용 안내](skills/semantic-crosscheck/references/codex.md)를 참고합니다.
+
+<a id="update"></a>
+### 새 버전으로 바꾸기
+
+Claude Code는 터미널에서 두 명령을 차례로 실행한 뒤 다시 시작합니다. 첫 명령을 빼면 새 버전이 있어도 이미 최신이라고 나옵니다.
+
+```text
+claude plugin marketplace update semantic-crosscheck
+claude plugin update semantic-crosscheck@semantic-crosscheck
+```
+
+Codex는 등록할 때 태그를 고정하므로 `codex plugin marketplace upgrade`로는 바뀌지 않습니다. 마켓플레이스를 지우고 새 태그로 다시 등록합니다. 마지막 명령으로 버전을 확인합니다.
+
+```text
+codex plugin marketplace remove semantic-crosscheck-local
+codex plugin marketplace add Technoetic/semantic-crosscheck --ref v0.66.0
+codex plugin add semantic-crosscheck@semantic-crosscheck-local
+codex plugin list
+```
+
+Antigravity CLI의 갱신 절차는 [Antigravity CLI 사용 안내](docs/antigravity.md)에 있습니다. 버전을 바꾸면 검증 엔진이 달라지므로 `build`부터 다시 실행합니다.
 
 <a id="antigravity"></a>
 ### Antigravity CLI
@@ -269,7 +290,7 @@ agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v0.66.
 2. psql을 사용하는 superuser가 `docs/setup-roles.sql`로 **loader·check 역할**을 만듭니다.
 3. Java를 `PATH`에 추가하거나 `SXC_JAVA`를 지정합니다.
 4. Node.js와 npm을 준비하고 `/xc-install` 또는 `sxc.py cube-install`로 **Cube 어댑터**를 한 번 설치합니다.
-5. `/xc-doctor`를 실행하고, 데모에서는 아래 순서를 따릅니다.
+5. `/xc-doctor`를 실행하고, 데모에서는 아래 순서를 따릅니다. 저장소를 clone하지 않았다면 `<plugin root>/demo` 폴더를 작업 폴더에 `sxc-demo`라는 이름으로 복사하고, 아래 명령의 `skills/semantic-crosscheck/scripts/sxc.py`와 `docs/setup-roles.sql` 앞에 `<plugin root>/`를 붙이고 `demo/crosscheck.toml`을 `sxc-demo/crosscheck.toml`로 바꿉니다.
 
 <a id="environment-variables"></a>
 <details>
@@ -285,7 +306,7 @@ agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v0.66.
 | `SXC_JAVA` | `doctor`, `reason` | Java 실행 파일의 절대 경로 또는 `PATH`의 명령 이름 |
 | `SXC_CUBE_HOME` | `cube-install`, `doctor`, `cube`, `verify`, `expect` | Cube 설치 위치 · 기본값은 사용자 캐시 |
 | `SXC_CUBE_DEBUG` | `cube`, `verify`, `expect` | `1`이면 Cube 오류 전문을 `server.log`에 기록 · 행 값이 포함될 수 있어 로컬 디버깅에만 사용 |
-| `SXC_DEBUG` | `doctor`·`demo`·`build`·`reason`·`cube`·`verify`·`report`·`cube-install`·`counterexample`·`cube-replay`·`tlp`·`shacl-corpus`·`data-rules`·`expect` | `1`이면 예상 밖 예외의 traceback 출력 · 로컬 디버깅에만 사용. 진단 단계 `shacl-repair`·`grain`·`okf`·`knowledge-evolution`·`boundary-schema`·`semantic-preflight`·`sql-structure`와 `counterexample --constraint-audit`, 사례에 `spec_source`가 있는 `expect`는 이 변수를 읽지 않고 고정된 사유 코드만 출력 |
+| `SXC_DEBUG` | `doctor`·`demo`·`build`·`reason`·`cube`·`verify`·`report`·`cube-install`·`counterexample`·`cube-replay`·`tlp`·`shacl-corpus`·`data-rules`·`expect` | `1`이면 예상 밖 예외의 traceback 출력 · 로컬 디버깅에만 사용. 그 밖의 모든 단계(선택 진단)와 `counterexample --constraint-audit`, 사례에 `spec_source`가 있는 `expect`는 이 변수를 읽지 않고 고정된 사유 코드만 출력 |
 | `SXC_EXPECT_DSN` | `expect` | 사용자가 적재한 전용 fixture DB의 DSN · `--dsn-env`로 이름 변경 가능 · 이 환경에 설정된 운영 DSN 변수와 값이 같거나 같은 호스트·포트·DB를 가리키면 거부. 같은 서버를 다른 이름으로 가리키면 알아내지 못하므로 전용 DB를 사용 |
 
 PowerShell에서는 `$env:SXC_PG_DSN = "..."` 형식으로 지정합니다.
@@ -310,7 +331,7 @@ python -m venv .venv
 python -m pip install -r requirements/reason.txt
 ```
 
-`requirements/core.txt`로 `doctor`, `demo`, `build`, `cube`, `verify`, `report`를 실행할 수 있습니다. `reason`에는 owlready2·pySHACL·rdflib를 추가하는 `reason.txt`가 필요합니다.
+`requirements/core.txt`로 `doctor`, `demo`, `build`, `cube`, `verify`, `report`를 실행할 수 있습니다. `reason`에는 [OWL·SHACL 패키지](#requirements)를 추가하는 `reason.txt`가 필요합니다.
 
 ### 2. 전용 DB와 두 역할 준비
 
@@ -453,7 +474,7 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 <a id="stages"></a>
 ## 🛠️ 단계·옵션·종료 코드
 
-모든 단계는 `python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out DIR] [--quiet]` 꼴로 실행합니다. `--config`는 설정 파일, `--out`은 결과 폴더를 정하고, `--quiet`는 요약 한 줄만 출력하게 합니다. `sxc.py --version`은 버전을 표시합니다. 단계 표, 단계별 옵션, 종료 코드, 선택 진단의 옵션은 [단계·옵션·종료 코드 참조](docs/reference/cli.md)에 있습니다.
+모든 단계는 `python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out DIR] [--quiet]` 꼴로 실행합니다. `--config`는 설정 파일, `--out`은 결과 폴더를 정하고, `--quiet`는 요약 한 줄만 출력하게 합니다. 합성 시험이나 파일 감사처럼 설정을 읽지 않는 단계는 `--config`를 거부하며, 그 목록은 참조 문서의 공통 옵션에 있습니다. `sxc.py --version`은 버전을 표시합니다. 단계 표, 단계별 옵션, 종료 코드, 선택 진단의 옵션은 [단계·옵션·종료 코드 참조](docs/reference/cli.md)에 있습니다.
 
 ---
 
@@ -607,7 +628,7 @@ Cube의 기본 오류 로그에는 오류 클래스·코드·대략적인 범주
 <details>
 <summary><b>🔄 결과가 오래되었거나 실행이 실패할 때</b></summary>
 
-- **오래된 결과**: 의존 단계가 나중에 실행되었으면 next가 지시한 순서로 다시 실행하고 report를 만듭니다. 설정·gold SQL 변경도 fingerprint로 검출합니다. 원본 데이터 변경을 단계 사이에 완전히 묶는 기능은 제공하지 않습니다.
+- **오래된 결과**: 의존 단계가 나중에 실행되었으면 next가 지시한 순서로 다시 실행하고 report를 만듭니다. 설정·gold SQL 변경도 fingerprint로 검출합니다. 파일을 바이트 단위로 비교하므로 주석이나 줄 끝만 바꿔도 다시 실행해야 하고, 원래 내용으로 되돌리면 이전 결과가 다시 유효합니다. 원본 데이터 변경을 단계 사이에 완전히 묶는 기능은 제공하지 않습니다.
 - **설정 경로 오타**: `--config <name>: no such file`과 exit 2는 아무 단계도 실행하지 않았다는 뜻입니다.
 - **자원 제한**: SHACL·OWL 제한을 초과하면 not_run입니다. `verify.shacl_max_rows`·`verify.owl_max_individuals`와 입력 크기를 검토하고 reason을 다시 실행합니다.
 - **Cube 시작 실패**: exit 3과 정리된 오류가 나오면 `cube/server.log`를 확인합니다. 오류 전문이 필요하면 `SXC_CUBE_DEBUG=1`로 로컬에서 재실행합니다.
@@ -622,9 +643,9 @@ Cube의 기본 오류 로그에는 오류 클래스·코드·대략적인 범주
 - **[실제 Cube 재생](docs/cube-replay.md):** 기존 9개 변이 템플릿의 고정 합성 데이터를 별도 시험 DB의 전용 스키마에 넣고, 실제 생성·변형 모델을 Cube로 실행한다. 독립 gold SQL과 원형은 일치하고 변형은 달라야 통과한다. `SXC_CUBE_REPLAY_DSN`과 명시적 `--allow-scratch-schema`가 필요하며, 이 실행이 만든 스키마만 정리한다.
 - **[SQL TLP 검사](docs/tlp.md):** 검토한 비재귀 SQL을 참·거짓·NULL로 나누고 `UNION ALL`로 합쳐 행의 중복과 COUNT/SUM을 비교한다. 전용 `SXC_TLP_DSN`을 사용하며, 빈 집합·NULL·정확한 소수·입력 변경·재생을 검사한다. 질의의 업무적 정답이나 범용 동등성 증명은 아니다.
 - **0.10.0부터 NoREC 선택 검사:** `tlp --oracle norec --spec examples/tlp/norec-count.json`으로 WHERE에서 센 건수와 CASE/SUM으로 센 건수를 비교한다. `count(*)`만 지원하며, 두 계산은 조건식을 따로 평가한다. 입력 행과 조건 결과의 재확인, 선택한 검사 방식에 묶인 재생 기록을 제공한다. 관계를 먼저 고정하므로 최적화·인덱스 검사 범위는 제한되며, 운영 V1–V5 검증을 대신하지 않는다.
-- **[독립 SHACL 코퍼스](docs/shacl-corpus.md):** 기존 class/bounds 범위의 고정 예제와 독립 기대 보고서를 pySHACL·Apache Jena에 각각 대조한다. 선택 설치한 `SXC_JENA_HOME`이 필요하다. 실제 확인한 Jena 6.2.0은 Java 21 실행 환경을 사용하며, 기본 HermiT 요구 환경은 그대로다.
+- **[독립 SHACL 코퍼스](docs/shacl-corpus.md):** 기존 class/bounds 범위의 고정 예제와 독립 기대 보고서를 pySHACL·Apache Jena에 각각 대조한다. 선택 설치한 `SXC_JENA_HOME`이 필요하다. 실제 확인한 Jena 6.3.0은 Java 21 실행 환경을 사용하며, 기본 HermiT 요구 환경은 그대로다.
   - **W3C core 부분집합(0.9.0부터):** `--w3c-suite [DIR]`(DIR 없이 쓰면 `SXC_W3C_SHACL_SUITE`)는 고정 예제 대신 W3C SHACL 시험 모음 core 사례를 W3C 작업반이 쓴 기대 보고서와 엔진별로 비교한다. sxc가 내보내는 제약과 심각도(`sh:class`와 세 숫자 범위, Violation·Warning 심각도 하나. 0.11.0부터 속성 shape의 IRI 값 `sh:lessThan`·`sh:lessThanOrEquals` 포함)를 IRI focus node에 경로 없이 또는 IRI 경로 하나로 쓰는 프로필 안의 사례만 실행하고, `sh:datatype`·개수·복합/재귀 경로·SPARQL·`sh:closed` 같은 프로필 밖 사례는 이유와 함께 `not_run`이며 통과로 세지 않는다. 엔진이 프로필 안 사례를 틀리면 `fail`이다. 이 방식은 시험 모음에 들어 있는 shapes·data 그래프를 그대로 검증하므로 sxc의 내보내기(exporter)는 시험하지 않는다. 고정 예제를 대신하지 않고 보완하므로 둘 다 실행한다(결과 파일이 같으니 `--out`을 따로 준다).
-  - 고정 커밋(w3c/data-shapes `1dfcd9f`)은 읽은 파일의 경로와 내용으로 계산한 SHA-256 해시로 확인하며, 다르면 엔진을 실행하지 않는다. `--allow-unpinned-suite`를 주면 실행하지만 `w3c:suite` 검사가 `not_run`이라 단계는 통과하지 못한다. 고정 커밋에서는 98개 중 6개 사례가 프로필 안이고 두 엔진 모두 통과했다(2026-10-24, pySHACL 0.40.1·Apache Jena 6.2.0). 0.11.0부터는 reason이 `verify.shacl_pairs`로 만드는 `sh:lessThan`·`sh:lessThanOrEquals`(속성 shape, IRI 값)도 프로필에 넣어 9개 사례가 프로필 안이며 두 엔진 모두 통과했다(2026-10-26, 같은 버전). 나머지 89개는 `not_run`이라 단계 전체 상태는 `not_run`이다. 프로필 안 W3C 사례 중 `sh:minInclusive`를 쓰는 것은 없어 그 범위는 고정 예제로만 확인한다. 시험 모음은 W3C Software and Document License로 시험 때만 읽고 저장소에 넣지 않는다.
+  - 고정 커밋(w3c/data-shapes `4198021`)은 읽은 파일의 경로와 내용으로 계산한 SHA-256 해시로 확인하며, 다르면 엔진을 실행하지 않는다. `--allow-unpinned-suite`를 주면 실행하지만 `w3c:suite` 검사가 `not_run`이라 단계는 통과하지 못한다. 고정 커밋에서는 98개 중 9개 사례가 프로필 안이며 두 엔진 모두 통과했다(2026-12-27, pySHACL 0.40.2·Apache Jena 6.3.0). 나머지 89개는 `not_run`이라 단계 전체 상태는 `not_run`이다. 프로필 안 W3C 사례 중 `sh:minInclusive`를 쓰는 것은 없어 그 범위는 고정 예제로만 확인한다. 시험 모음은 W3C Software and Document License로 시험 때만 읽고 저장소에 넣지 않는다.
 
 기본 환경에는 새 Python 의존성을 추가하지 않는다. 엔진 부재·시간 초과·잘못된 보고서·불안정한 입력을 통과로 처리하지 않으며, 합성 입력 행은 별도 fixture 파일에만 저장한다.
 
@@ -684,7 +705,7 @@ Cube의 기본 오류 로그에는 오류 클래스·코드·대략적인 범주
 | 데이터 규칙 | PostgreSQL에서 실행한 SQL 결과를 독립 Python 평가 및 직접 작성한 기대 결과와 대조합니다. SQL을 의도적으로 바꿔 `rule_xcheck:<id>`가 차이를 잡는지도 확인합니다. |
 | 배포 파일 | [소스 ZIP](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.66.0/semantic-crosscheck-0.66.0.zip) · [SHA256SUMS](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.66.0/SHA256SUMS) |
 
-검증할 때는 위 ZIP과 같은 버전의 `SHA256SUMS`를 받아 ZIP의 SHA-256을 대조합니다. GitHub가 자동 생성하는 **Source code** 압축 파일에는 이 체크섬을 적용할 수 없습니다. 릴리스의 실행 기록은 태그와 커밋을 확인하고 읽으세요. 이전 버전의 검증 결과는 해당 버전에만 적용됩니다.
+검증할 때는 위 ZIP과 같은 버전의 `SHA256SUMS`를 받아 ZIP의 SHA-256을 대조합니다. GitHub가 자동 생성하는 **Source code** 압축 파일에는 이 체크섬을 적용할 수 없습니다. [GitHub CLI](https://cli.github.com/)가 있으면 `gh release verify v0.66.0 --repo Technoetic/semantic-crosscheck`로 GitHub가 서명한 릴리스 기록을, `gh release verify-asset v0.66.0 <받은 파일> --repo Technoetic/semantic-crosscheck`로 받은 파일이 그 기록에 있는지를 확인합니다. 릴리스의 실행 기록은 태그와 커밋을 확인하고 읽으세요. 이전 버전의 검증 결과는 해당 버전에만 적용됩니다.
 
 v0.31.1부터 릴리스 ZIP은 커밋 시각(`SOURCE_DATE_EPOCH`)의 UTC 시각, 정렬된 POSIX 경로, 고정 Unix 메타데이터(`create_system = 3`), deflate `-9`를 쓰는 `tools/build_release_zip.py`로 만듭니다. 명령에 적힌 태그가 있는 clone에서 아래 명령을 실행하면 `TZ=KST-9`, `TZ=UTC0`, `TZ=EST5` 등 시간대와 무관하게 같은 SHA-256의 ZIP이 생성됩니다. 다른 Python·zlib 버전에서의 바이트 동일성은 주장하지 않습니다. (v0.31.0 이하 과거 릴리스는 `TZ=KST-9 git archive --format=zip -9`로 생성했습니다.)
 
@@ -782,7 +803,7 @@ v0.66.0에서는 [SSSOM 매핑 감사](commands/xc-sssom.md)가 메타데이터�
 <a id="optional-diagnostic-contracts"></a>
 ## 선택 진단
 
-기본 파이프라인 밖의 선택 진단(`shacl-repair`, `grain`, `okf`, `knowledge-evolution`, `reason --explain-inconsistency`)과 V4의 조각 재생은 [단계·옵션·종료 코드 참조의 선택 진단 절](docs/reference/cli.md#optional-diagnostic-contracts)에 있습니다.
+기본 파이프라인 밖의 선택 진단은 기본 `report` 판정에 들어가지 않습니다. `/xc-` 명령이 있는 것은 [설치 절의 목록](#claude-code)에 있고, 명령 없이 `sxc.py`로만 실행하는 단계는 `census`·`challenge`·`claims`·`constant-sensitivity`·`decisions`·`error-report`·`guardrail`·`impact`·`pairs`·`report-audit`·`signature`·`universes`입니다. 옵션과 `reason --explain-inconsistency`, V4의 조각 재생은 [단계·옵션·종료 코드 참조의 선택 진단 절](docs/reference/cli.md#optional-diagnostic-contracts)에 있습니다.
 
 <a id="offline-business-definition-preflight"></a>
 ### 업무 정의 사전 점검

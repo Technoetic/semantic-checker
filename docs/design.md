@@ -638,7 +638,7 @@ compared in the form of its Cube member type in `cube/model.json`:
 |---|---|
 | `string` | text exactly as written: `'1.10'` differs from `'1.1'`, `'1e3'` from `'1000'`, `'true'` stays text; a gold value that is not text takes its untyped form |
 | `number` | exact decimals: `'2.50'` equals `2.5`, `'1e3'` equals `1000`; no tolerance |
-| `time` | `YYYY-MM-DDTHH:MM:SS.ffffff` in UTC: a date equals its midnight, an aware timestamp is converted to UTC, Cube's `YYYY-MM-DDTHH:MM:SS.mmm` is parsed (naive values count as UTC) |
+| `time` | `YYYY-MM-DDTHH:MM:SS.mmm` in UTC: a date equals its midnight, an aware timestamp is converted to UTC, Cube's `YYYY-MM-DDTHH:MM:SS.mmm` is parsed (naive values count as UTC); digits finer than a millisecond are cut off on both sides, because Cube does not return them |
 | `boolean` | booleans; the texts `true`/`false` and `t`/`f` become booleans |
 
 Measures are numbers unless their type is `string`, `time` or `boolean`; members without a known type are

@@ -157,12 +157,12 @@ class ReferenceSplitTest(unittest.TestCase):
 
 class SupportWindowTest(unittest.TestCase):
     """v0.27.0 gives, for each minimum runtime, the date or month its upstream support ends and the page it was read
-    from (checked 2026-11-16). The dates are the projects' published schedules, not something this checkout enforces,
+    from (checked 2026-12-27). The dates are the projects' published schedules, not something this checkout enforces,
     so the test holds the column, the dates and their sources, and nothing in it fails when one of the dates passes."""
 
     ROWS = {"Python + pg8000": ("2027-10", "https://peps.python.org/pep-0664/"),
             "PostgreSQL": ("2029-11-08", "https://www.postgresql.org/support/versioning/"),
-            "Java": ("2027-10", "https://adoptium.net/support/"),
+            "Java": ("2032-01", "https://adoptium.net/support/"),
             "Node.js + npm": ("2027-04-30", "https://github.com/nodejs/Release")}
 
     def test_requirements_table_gives_each_minimum_its_upstream_end_of_support(self):
@@ -178,7 +178,7 @@ class SupportWindowTest(unittest.TestCase):
                 last = row.rsplit(" | ", 1)[1]
                 self.assertIn(day, last)
                 self.assertIn(f"]({source})", last)
-        self.assertIn("2026-11-16에 확인", section)
+        self.assertIn("2026-12-27에 확인", section)
         self.assertIn("Node.js 22(2027-04-30)", section)
 
 

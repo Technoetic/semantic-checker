@@ -4,7 +4,7 @@
 
 소스 저장소에서 `python tools/run_paired_example.py`를 실행하면 두 검사의 결과가 기록과 일치하고 `cases/` 디렉터리 구성원이 계획과 정확히 일치하는지 확인할 수 있다. `python tools/paired_release.py`는 같은 사례의 판정 변화를 집계하며, `--check-markdown`으로 릴리스 노트 수치를, `--fixtures-dir`·`--check-fixture-leakage`로 구조 중복과 미등록 픽스처 항목을 확인한다. `python -O -B tools/portability_check.py --json`은 외부 CWD·읽기 전용 소스 불변성·`-O` 최적화 모드 변조 거부 동작을 오프라인으로 자가 점검한다. [입력 형식과 실행 예](../paired-release.md).
 
-## v0.29.0 선택형 독립 검산·계획 비교
+## 선택형 독립 검산·계획 비교(0.28.0부터)
 
 | 단계 | 입력과 범위 | 단계별 옵션 | 주요 산출물 |
 |---|---|---|---|
@@ -22,7 +22,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out 
 
 | 단계 | 역할 | 단계별 옵션 | 주요 산출물 |
 |---|---|---|---|
-| `doctor` | Python·pg8000·DSN·PostgreSQL·검사 역할 권한·선택 구성 요소 확인 | `--require core,reason,cube`, `--coverage` | `doctor/result.json` |
+| `doctor` | Python·pg8000·DSN·PostgreSQL·검사 역할 권한·선택 구성 요소 확인 | `--require core,reason,cube`, `--coverage`, `--maturity` | `doctor/result.json` |
 | `demo` | loader 역할로 가상 데이터 적재 | `--variant clean\|dirty`, `--seed N`, `--scale N` | `demo/result.json`, `demo/expected.json` |
 | `build` | 위반 뷰·계층 폐포 생성 | `--hierarchy NAME` | `build/result.json`, `build/build.sql`, `build/shapes.ttl`, `build/fk_review.sql` |
 | `reason` | SHACL ↔ SQL, OWL 일관성·폐포·분류 대조 | `--only shacl,owl`, `--synthetic-witnesses`, `--shacl-gold`, `--elk`, `--oops`, `--astrea`, `--jena`, `--jena-home DIR`, `--subset-acceptance`, `--owlrl` | `reason/result.json` |
@@ -62,12 +62,13 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--out 
 | `sssom` | SSSOM 매핑 근거·네임스페이스·부정 관계 감사 및 메타데이터 보존 내보내기(실험) | `--mappings FILE`, `--export FILE`; `--config` 불가 | `sssom/result.json`, 감사 통과 시 지정한 `--export` 파일 |
 | `mapping-evidence` | 개체 동일성의 범위·모호성·출처 및 선언된 평가 커버리지 감사(실험) | `--spec FILE`; `--config` 불가 | `mapping_evidence/result.json` |
 
-나머지 네 단계 `shacl-repair`·`grain`·`okf`·`knowledge-evolution`의 옵션은 영문 부록의 [Optional diagnostic contracts](#optional-diagnostic-contracts) 표에 있습니다.
+위 표에 없는 일곱 단계 `shacl-repair`·`grain`·`okf`·`knowledge-evolution`·`morph-kgc`·`odcs`·`pgvector-defaults`의 옵션은 영문 부록의 [Optional diagnostic contracts](#optional-diagnostic-contracts) 표에 있습니다.
 
 **공통 옵션**
 
-- `--config PATH`: 명시하면 반드시 존재해야 합니다. 없으면 exit 2이며 단계를 실행하지 않습니다. 생략하면 `./crosscheck.toml`을 찾습니다. `doctor`·`cube-install`은 설정 없이도 실행합니다. 별도 합성 도구 `counterexample`은 설정을 읽지 않으며 `--config`를 거부합니다. `expect`는 운영 설정을 읽지만 fixture DB에만 접속합니다.
+- `--config PATH`: 명시하면 반드시 존재해야 합니다. 없으면 exit 2이며 단계를 실행하지 않습니다. 생략하면 `./crosscheck.toml`을 찾습니다. `doctor`·`cube-install`은 설정 없이도 실행합니다. 설정을 읽지 않는 16개 단계 `boundary-schema`·`counterexample`·`cube-replay`·`error-report`·`knowledge-evolution`·`mapping-evidence`·`morph-kgc`·`oracle-ledger`·`pgvector-defaults`·`plan-compare`·`shacl-corpus`·`shacl-repair`·`shacl12-profile`·`sql-structure`·`sssom`·`tlp`는 `--config`를 거부합니다(exit 2). `expect`는 운영 설정을 읽지만 fixture DB에만 접속합니다.
 - `--out DIR`: 기본 출력 위치는 설정 옆 `.sxc`입니다. 설정 없이 실행하면 `./.sxc`이며, 새 출력 디렉터리에는 내용 `*`의 `.gitignore`를 만듭니다.
+- `--universe ID`: 0.61.0부터, 설정에 선언한 `[universes.<id>]`의 선택을 적용해 실행합니다.
 - `--quiet`: 요약 한 줄만 출력합니다. `sxc.py --version`은 버전을 표시합니다.
 
 | 종료 코드 | 뜻 |

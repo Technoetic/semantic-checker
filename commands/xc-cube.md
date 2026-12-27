@@ -20,7 +20,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" cube --
 ```
 
 - The model is generated from the configuration and the live catalog (read in a read-only transaction)
-  into `.sxc/cube/model/*.yml` (one file per cube) and `.sxc/cube/model.json`.
+  into `.sxc/cube/model/*.yml` (one file per cube) and `.sxc/cube/model.json`. It exists for the comparison (few
+  joins, no titles, descriptions or access rules) and does not replace a Cube model used for reports.
 - The pinned Cube adapter runs as a child process on 127.0.0.1 (port from `cube.port`, 0 picks a free
   one) with a random per-run API secret, development mode and telemetry off, and the Tesseract SQL
   planner (`CUBEJS_TESSERACT_SQL_PLANNER=true`, set by the runner whatever the environment says). Every

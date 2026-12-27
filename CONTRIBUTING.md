@@ -40,6 +40,20 @@ that it still catches what it should.
 - Commit with an address listed in `tools/leak-allow.txt` or a GitHub noreply address; CI scans the full
   history.
 
+## Releases
+
+- At most one release a week. Collect changes on branches and publish them together, so that a user who pins a tag
+  does not have to follow several versions a day. A fix for a vulnerability or for a false pass may be published at
+  once; its release note says which of the two it is.
+- A release is one pull request: the version in `semantic_crosscheck/__init__.py` and the plugin manifests, the
+  entry in `CHANGELOG.md`, `docs/releases/v<version>.md`, and the copy for Antigravity
+  (`python tools/build_antigravity_package.py build`). Merge it when its branch is up to date and `Tests` passed.
+- When `Tests` passed on `main` too, start the workflow `prepare-release.yml` with the tag, the commit of `main`, the
+  number of the pull request and the two run numbers: it checks them and creates the tag, whose own `Tests` run it
+  starts. When that run passed, start `publish-release.yml` with the same values and the number of that run: it
+  builds the archive from the tag, publishes it and checks the downloaded files. Nothing is uploaded by hand, and
+  `main` must not move in between.
+
 ## Reporting security issues
 
 See [SECURITY.md](SECURITY.md); do not open a public issue for a vulnerability.

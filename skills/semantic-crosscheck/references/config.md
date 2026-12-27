@@ -42,8 +42,8 @@ names. The file is read as UTF-8, with or without a byte order mark.
 | `version` | integer | required | Format version. Only `1` is supported. |
 
 The other top-level keys are the tables `source`, `entities`, `hierarchies`, `shapes`, `measures`,
-`ontology`, `cube`, `verify` and `gold`, and the optional `semantic_preflight` and `data_rules`; any other key
-is exit 2.
+`ontology`, `cube`, `verify` and `gold`, and the optional `semantic_preflight`, `data_rules`, `decisions`,
+`prior_insights`, `findings`, `claims`, `universes`, `census`, `challenge` and `pairs`; any other key is exit 2.
 
 ## `[source]`
 
