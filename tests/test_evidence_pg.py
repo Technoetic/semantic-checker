@@ -9,9 +9,11 @@ against the demo data and a served model:
                                    (relation:<name>, its checks counted generated); q03_stock with a copied generated
                                    filter clause is generated evidence (N2) and leaves its facets without authored
                                    evidence (generated_text, F2); q05_firm_window with only a parameter set without rows
-                                   gets N3 and N4 (no_rows_compared, filter_only) while no status changes (F3); the
-                                   opt-in require mode fails the generated-only kills and adds one gold_evidence check
-                                   per element, and only those checks and rewritten kills leave pass
+                                   gets N3 and N4 (no_rows_compared, filter_only) while no check of its own changes
+                                   status, and gold_values is not_run for the measure only it reads (F3); gold_values
+                                   tells a sum over no row (NULL) from a sum over rows that add up to 0; the opt-in
+                                   require mode fails the generated-only kills and adds one gold_evidence check per
+                                   element, and only those checks and rewritten kills leave pass
   DirtyF1Test   (database + Cube)  dirty demo without q03_stock, measure_normalization_drop only: a check between
                                    generated layers kills the on_hand mutant, so it passes with N5, and measures.on_hand
                                    gets N4 (F1)
@@ -55,7 +57,7 @@ AGG_TO_MAX = ["v4:measure_agg_to_max:firm_open", "v4:measure_agg_to_max:on_hand"
 CLEAN_KINDS = {"authored": {"pass": 17, "fail": 0, "error": 0, "not_run": 0, "zero_row": 2},
                "recomputed": {"pass": 1, "fail": 0, "error": 0, "not_run": 0},
                "generated": {"pass": 26, "fail": 0, "error": 0, "not_run": 0},
-               "structural": {"pass": 40, "fail": 0, "error": 0, "not_run": 0},
+               "structural": {"pass": 42, "fail": 0, "error": 0, "not_run": 0},
                "mutation": {"pass": 12, "fail": 0, "error": 0, "not_run": 0}}
 CLEAN_MUTATION = {"operators_selected": 9, "operators_not_selected": [], "killed_authored": 9,
                   "killed_generated_only": 3, "unattributed": 0, "accepted": 0, "survived": 0, "not_judged": 0,
@@ -275,7 +277,10 @@ def assert_verify_evidence(tc: unittest.TestCase, result: dict, out: Path, cfg) 
     tc.assertEqual(len(n5), len(generated_only) if mode == "disclose" else 0)
     if mode == "disclose":
         tc.assertEqual([c["id"] for c in result["checks"] if (c.get("detail") or {}).get("reason") in
-                        ("generated_only", "unattributed", "no_rows_compared")], [], "disclose mode changes no status")
+                        ("generated_only", "unattributed", "no_rows_compared") and c["id"] != "gold_values"], [],
+                       "disclose mode changes the status of no check; gold_values belongs to both modes")
+    tc.assertEqual([c["id"] for c in result["checks"] if c["id"] == "gold_values"],
+                   ["gold_values"] if ev["scope"] == "full" else [], "one check on a full-scope run")
 
     # facets
     gold_evidence = [c for c in result["checks"] if c["id"].startswith("gold_evidence:")]
@@ -528,7 +533,7 @@ class ScenarioTest(DemoStages):
             if cid.endswith((":on_hand", ":consigned")):
                 self.assertNotEqual(c["detail"].get("detection"), "authored", "only a generated gold reads them")
 
-    def test_f3_gold_whose_comparisons_have_no_row_is_disclosed_without_a_status_change(self):
+    def test_f3_gold_whose_comparisons_have_no_row_keeps_its_pass_and_its_measure_is_named(self):
         cfg, out = self.scenario("f3_no_rows")
         q05 = next(g for g in cfg.gold if g.id == "q05_firm_window")
         q05.param_sets = [ps for ps in q05.param_sets if ps["date_from"].startswith("2030-")]
@@ -546,9 +551,60 @@ class ScenarioTest(DemoStages):
         self.assertIn("measures.firm_open_dated: no authored evidence for m_firm_open_dated.value (no_rows_compared: "
                       "q05_firm_window), m_firm_open_dated.ts (filter_only: q05_firm_window)" + unit.N4_TAIL,
                       result["not_proven"])
-        self.assertEqual([(c["id"], c["status"]) for c in result["checks"] if c["status"] != "pass"], [],
-                         "disclosure only: every status stays as it was")
-        self.assertEqual(result["status"], "pass")
+        self.assertEqual([(c["id"], c["status"]) for c in result["checks"] if c["status"] != "pass"],
+                         [("gold_values", "not_run")], "the checks of the gold query itself are disclosure only")
+        c = next(c for c in result["checks"] if c["id"] == "gold_values")
+        self.assertEqual((c["detail"], c["config_ref"]),
+                         ({"reason": "no_values_compared", "empty": "measures.firm_open_dated", "measures": 4,
+                           "gold_queries": 5}, "measures.firm_open_dated"))
+        self.assertEqual(result["status"], "not_run")
+
+    def stock_scenario(self, name: str, edit: str) -> tuple:
+        """scenario whose stock entity and q03_stock read a copy of sxc_demo.stock changed by `edit` (SQL run as the
+        loader), with a model generated from it. Only q01_explosion and q03_stock stay, for a short run."""
+        table = f"sxc_demo.{name}"
+        owner = pgfixture.db.connect("SXC_PG_OWNER_DSN")
+        try:
+            with pgfixture.db.write_tx(owner):
+                owner.run(f"CREATE TABLE {table} AS SELECT * FROM sxc_demo.stock")
+                owner.run(edit.format(table=table))
+        finally:
+            owner.close()
+        self.addCleanup(verify_tests.VerifyStageTest.drop, name)
+        q03 = (pgfixture.DEMO_CONFIG.parent / "gold" / "q03_stock.sql").read_text(encoding="utf-8")
+        cfg, out = self.scenario(name, gold_files={"q03_stock": q03.replace("sxc_demo.stock", table)})
+        cfg.entities["stock"].table = table
+        cfg.gold = [g for g in cfg.gold if g.id in ("q01_explosion", "q03_stock")]
+        cfg.verify.mutation_operators = ["closure_qty_single_path"]
+        conn = self.fx.check_conn()
+        try:
+            with pgfixture.db.read_only(conn):
+                model, _notes = cube_gen.generate(cfg, conn)
+        finally:
+            conn.close()
+        shutil.rmtree(out / "cube" / "model")
+        cube_gen.write_model(model, out / "cube" / "model")
+        return cfg, out
+
+    def test_a_sum_over_no_row_is_no_value_and_a_sum_of_zeros_is_one(self):
+        """gold_values rests on what Cube answers: NULL when a measure selects no row, 0 when its rows add up to 0. The
+        gold SQL coalesces both to 0, so every other check passes in all three cases."""
+        for name, edit, empty in (
+                ("gv_no_consign", "DELETE FROM {table} WHERE upper(btrim(location_id)) = 'CONSIGN'",
+                 "measures.consigned"),
+                ("gv_no_row", "DELETE FROM {table}", "measures.on_hand, measures.consigned"),
+                ("gv_all_zero", "UPDATE {table} SET qty = 0", None)):
+            with self.subTest(name):
+                cfg, out = self.stock_scenario(name, edit)
+                result = self.run_verify(f"{self.id()} {name}", cfg, out, ["v1", "v2", "v3", "v4"])
+                c = next(c for c in result["checks"] if c["id"] == "gold_values")
+                self.assertEqual((c["status"], c["detail"].get("reason"), c["detail"].get("empty")),
+                                 ("not_run", "no_values_compared", empty) if empty else ("pass", None, None))
+                self.assertEqual([c["id"] for c in result["checks"] if c["status"] != "pass"],
+                                 ["gold_values"] if empty else [], "only gold_values tells the cases apart")
+                q03 = next(g for g in result["evidence"]["gold"] if g["id"] == "q03_stock")
+                self.assertEqual(q03["comparisons"], q03["nonempty_comparisons"], "every comparison had rows")
+                self.assertEqual(q03["value_rows"]["m_consigned.value"], 0, "the facet reason stays no_values")
 
     def test_require_mode_on_the_clean_demo(self):
         cfg, out = self.scenario("require")
@@ -577,7 +633,7 @@ class ScenarioTest(DemoStages):
                          REQUIRE_GOLD_EVIDENCE)
         self.assertEqual([c["id"] for c in result["checks"] if c["status"] != "pass"],
                          AGG_TO_MAX + ["gold_evidence:measures.firm_open"])
-        self.assertEqual((sum(c["status"] == "pass" for c in result["checks"]), len(result["checks"])), (49, 53))
+        self.assertEqual((sum(c["status"] == "pass" for c in result["checks"]), len(result["checks"])), (50, 54))
         self.assertEqual(ev["mutation"], CLEAN_MUTATION, "a rewritten fail stays in its detection bucket")
         self.assertEqual(result["not_proven"], [f"{cid} equivalent on this data" for cid in CLEAN_EQUIVALENT],
                          "require mode writes no N4 or N5 line")

@@ -263,7 +263,7 @@ def expected_statement(cfg) -> dict:
     prefixes = ["v2:", "v3:", "v3w:", "v4:", "scope:", "gold_evidence:", "gold_lineage:", "stage:",
                 "data_revision:", "runtime_evidence:", "cube:", "owl:", "v5:", "closure_apply:", "closure:",
                 "shape:", "shacl:", "rule_view:", "rule_subjects:", "reason:", "challenge:", "signature:",
-                "pair:", "guardrail:", "impact:", "census:", "meta_audit:", "source:"]
+                "pair:", "guardrail:", "impact:", "census:", "meta_audit:", "source:", "gold_values"]
     return {"required": {k: sorted(set(v)) for k, v in sorted(required.items())}, "allowed_prefixes": prefixes}
 
 

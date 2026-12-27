@@ -90,8 +90,10 @@ RULES = (
                       "closure table), or Cube against Cube"),
     Rule(("verify",),
          (("v4", "suite"), ("scope", "v1"), ("scope", "v2"), ("scope", "v3"), ("scope", "v4"),
-          ("scope", "gold", "<gold>"), ("gold_evidence", "<element>"), ("gold_lineage", "deployed_relations")),
-         "structural", "scope, suite coverage, element evidence and deployed relation structure"),
+          ("scope", "gold", "<gold>"), ("gold_values",), ("gold_evidence", "<element>"),
+          ("gold_lineage", "deployed_relations")),
+         "structural", "scope, suite coverage, whether a value was compared, element evidence and deployed relation "
+                       "structure"),
     Rule(("verify",), (("v4", "<operator>", "<target>"),),
          "mutation", "a broken copy of the generated model served to the suite; pass means a suite item failed "
                      "against it"),

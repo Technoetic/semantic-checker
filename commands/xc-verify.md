@@ -87,6 +87,10 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   accepted_gaps` names known gaps. See the
   [configuration reference](../skills/semantic-crosscheck/references/config.md) and
   [design, "Evidence kinds"](../docs/design.md#evidence-kinds).
+- Since 0.67.0 a full-scope run adds one check, `gold_values`: every measure the gold queries compare held a value in
+  at least one comparison. Without it an emptied table, or a measure filter that selects no row, passed everything:
+  Cube answers NULL, the gold SQL coalesces to 0 and `zero_if_null` calls the two equal. A 0 that Cube returns is a
+  value. A run narrowed by `--only` or `--gold` does not get the check.
 - `--only` and `--gold` leave a `not_run` check for every part (`scope:v1` ... `scope:v4`) and every gold
   query (`scope:gold:<id>`) they skip, so a narrowed run exits 1.
 - Since v0.62.0, `--challenge FILE` checks the challenge spec sha256 against `[challenge] sha256` before
@@ -121,12 +125,12 @@ Unsupported equality semantics and exceeded resource bounds are explicitly not r
 disclosed as having no nonempty coverage.
 
 Exit code 0: every check passed (`v1:<gold>`, `v2:<gold>:<stratum>`, `v3:total:<member>`,
-`v3:additive:<member>:<member>`, `v3:pair:<member>+<member>`, `v4:<operator>:<target>`) and none was left
-out. A pass means only what these checks prove on this data. Always show the NOT PROVEN lines (empty
+`v3:additive:<member>:<member>`, `v3:pair:<member>+<member>`, `v4:<operator>:<target>`, `gold_values`) and none
+was left out. A pass means only what these checks prove on this data. Always show the NOT PROVEN lines (empty
 strata, equivalent mutants, sampled or chunked pair tests, pair tests that compared no key, join paths additivity
 does not apply to, kills by checks
-between generated layers only, facets without authored evidence, gold queries that compared no row, gold SQL with
-generated text) next to the verdict. A full verify that passes still says nothing about which mutants a gold query
+between generated layers only, facets without authored evidence, gold queries that compared no row, measures
+accepted although they held no value, gold SQL with generated text) next to the verdict. A full verify that passes still says nothing about which mutants a gold query
 detected: read `detection` in the V4 details, or the `  EVIDENCE  ` lines of [/xc-report](xc-report.md).
 
 ## Failures
@@ -179,6 +183,13 @@ that generated the model. Fix `crosscheck.toml` or the gold SQL file, never the 
   items left out (a gated closure, a gold query that could not be planned, or `--gold`); those items
   might have killed it. Make every gold query and closure run, then rerun the full verify.
 - `v4:suite` `not_run`: no suite item passes on the unmutated model; fix the V1 to V3 failures first.
+- `gold_values` is `not_run` with `reason=no_values_compared`: the measures under `empty` held no value in any gold
+  comparison, so nothing shows that they are right, although every other check passes. Check the measure's `filter`
+  and the rows of its table first (a misspelled status or location code selects nothing), or add a parameter set
+  that reaches rows. When the state is known, for example no consigned stock today, list `measures.<m>` in
+  `verify.accepted_gaps`; the check then passes and leaves a NOT PROVEN line. With `reason=no_rows_compared` every
+  comparison of the run had zero rows on both sides: check the data, the parameters and the strata of the gold queries
+  under `empty_gold`.
 - Only with `verify.gold_observation = "require"`: `v4:<operator>:<target>` fails with `reason=generated_only` (or
   `unattributed`) when only a check between generated layers (or an item of no known kind) killed the mutant;
   `killed_by` still names that item. Add the gold query, stratum or parameter set the `next:` line describes, or,

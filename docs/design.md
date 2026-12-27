@@ -447,6 +447,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | verify | `v4:<operator>:<target>` | the mutant was killed: a replayed suite item failed against it (`killed_by`). The item can be a gold item or a V3 item; `detection` says which kind (`authored` only when a gold item a person wrote failed). With `verify.gold_observation = "require"` only an `authored` kill passes, or a kill `verify.accepted_gaps` lists | `fail` (it survived; in require mode also a kill whose `detection` is `generated_only` or `unattributed`, with that `reason` and `killed_by` kept); `error` (`suite_error`, `startup`, `cube`, `write`, `model_mismatch`, `witness`); `not_run` (`closure_not_passed`, `suite_incomplete`: a survivor of a suite with items left out, and in require mode also such a kill). Equivalent and not applicable mutants get no check, only a `not_proven` line |
 | verify | `v4:suite` | never passes | `not_run` (`no_passing_suite_item`): no suite item passes on the unmutated model |
 | verify | `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>` | never pass | `not_run` (`excluded_by_only`, `excluded_by_gold`): the part or gold query a narrowed run left out |
+| verify | `gold_values` | since 0.67.0, in both modes, one check on a full-scope run in which a gold query ran: every measure those gold queries compare had a value in at least one comparison, and at least one comparison had a row. A value is a Cube value that is not NULL, read before `zero_if_null` makes it 0, or a gold value other than NULL and 0; for a `count` measure 0 is no value, because nothing was counted. The detail counts `measures` and `gold_queries`; what `verify.accepted_gaps` lists is named in `accepted_empty` or `accepted_empty_gold` and in `not_proven` | `not_run`: `no_values_compared` names the measures (`empty`); `no_rows_compared` names the gold queries (`empty_gold`) when every comparison of the run had zero rows on both sides. Never `fail`: nothing was found wrong, nothing was compared. A measure that no gold query compares, or whose gold queries did not run, is not judged here (N4, or the check of that gold query, names it) |
 | verify | `gold_lineage:deployed_relations` | optional PG17 check of declared base relation kinds and direct view-to-relation edges against one catalog snapshot | `fail` for a mismatch, `not_run` for incomplete coverage without a known mismatch; details contain counts only |
 | verify | `gold_evidence:<element>` | opt-in (`verify.gold_observation = "require"`), full-scope runs only, one per measure, hierarchy and `ontology.class_column` (`<element>` is `measures.<m>`, `hierarchies.<h>` or `ontology.class_column`): no facet of the element is a gap (each is compared with rows holding values by an authored gold query, detected by an authored V4 kill, or accepted by `verify.accepted_gaps`); the detail counts `facets`, `with_evidence`, `accepted`, `gaps` and names `operators_not_selected` | `fail` with the reason of the first gap that is not `gold_not_run` or `not_in_model` (`no_values`, `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`); `not_run` when every gap is `gold_not_run` or `not_in_model` (reason: the first of them), or the element has no facet in the model (`not_in_model`) |
 | report | `stage:<name>` | the stage (`doctor`, `demo`, `build`, `reason`, `cube`, `verify`) ran, is current and passed | its own status; `not_run` with `reason` `missing` (a required stage without a result) or `stale` |
@@ -657,6 +658,14 @@ no value of a measure was seen. A V1 check with `empty = true`, and a V2 check w
 (`zero_row_checks`, or `empty_stratum_zero_row_checks` for a stratum named `empty`). A gold query whose every
 comparison that ran had zero rows on both sides gets the not_proven line `gold:<g>: every comparison that ran (<n>)
 had zero rows on both sides; ...` (section 8, "Evidence kinds"), whatever its statuses.
+
+Since 0.67.0 it counts `filled_rows` as well: per mapped gold column, the rows of either side, matched or not, that
+hold a value. On the Cube side that is any value but NULL, read before `zero_if_null` makes a NULL 0; on the gold side
+a value in the sense of `value_rows`. A 0 that Cube returns is a value (the measure had rows and they add up to 0), a
+NULL is not (the measure selected no row), and a 0 of the gold SQL alone is not, because it may be a coalesced NULL.
+The counts stay out of the check details and of the `evidence` object; the check `gold_values` (section 6) reads them.
+Until 0.66.0 an emptied stock table, or a measure filter that selected no row, passed every check and left only
+not_proven lines.
 
 **Malformed Cube answers.** `CubeClient.load` accepts an answer only in Cube's load envelope, a JSON object whose
 `data` is a list of row objects, and raises `CubeResponseError` for any other HTTP 2xx answer without an `error`
@@ -916,7 +925,7 @@ check is `equivalent` or `not_applicable` from its coverage row. It also records
 clean split.
 
 **Require mode** (`verify.gold_observation = "require"`, opt-in; the default `"disclose"` changes no status apart from
-the suite order above). In the V4 loop, after the attribution, a `pass` check whose detection is `generated_only` or
+the suite order above, and `gold_values` belongs to both modes). In the V4 loop, after the attribution, a `pass` check whose detection is `generated_only` or
 `unattributed` and whose id `verify.accepted_gaps` does not list becomes `fail` with `reason` set to the detection, or,
 when suite items were left out (the `suite_incomplete` condition), `not_run` with `reason=suite_incomplete` and
 `excluded`, the line N5b and its own next action (the survivor next action is not used: the mutant was killed).
@@ -1260,7 +1269,7 @@ more id segments.
 | 7 | verify | `v1:<gold>`, `v2:<gold>:<stratum>` | authored (generated when the gold SQL contains generated text, unclassified without a recorded gold kind) | one side is the rows of a gold SQL file a person wrote; authored says who wrote it, not that it is right |
 | 8 | verify | `v3:closure_oracle:<h>` | recomputed | the raw edges recomputed in Python by code that imports no generator module |
 | 9 | verify | `v3:*`, `v3w:*` | generated | Cube against SQL built from the configuration by generator code (the measure filter, the closure table), or Cube against Cube |
-| 10 | verify | `v4:suite`, `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>`, `gold_evidence:<element>`, `gold_lineage:deployed_relations` | structural | scope, suite coverage, element evidence and deployed relation structure |
+| 10 | verify | `v4:suite`, `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>`, `gold_values`, `gold_evidence:<element>`, `gold_lineage:deployed_relations` | structural | scope, suite coverage, whether a value was compared, element evidence and deployed relation structure |
 | 11 | verify | `v4:<operator>:<target>` | mutation | a broken copy of the generated model served to the suite; pass means a suite item failed against it |
 | 12 | reason | `reason:subset:jena:<group>` | generated | the fast engine's accepted set checked as a subset of the reference oracle's accepted set over one generated shape and data graph (a second engine is not an independent side) |
 | 13 | decisions, claims, universes, census, impact, error-report, guardrail, constant-sensitivity, report-audit, challenge, signature, pairs | every id | structural | an optional offline diagnostic contract over local declarations, files or receipts: one side |
@@ -1363,6 +1372,11 @@ full-scope runs (every part of `--only` and every configured gold query planned;
 scope). A narrowed run records `facets` null and `facets_reason` "narrowed", writes no facet line and never shows
 "0 of 0".
 
+In disclose mode a facet gap changes no status, with one exception that is a check of its own: `gold_values` (section
+6) is `not_run` when the gold comparisons held no value at all of a measure they compare. It does not follow the facet
+status: every kind of gold query counts, a 0 that Cube returns is a value although the facet reason is then
+`no_values`, and a facet that is `detected` through a mutant kill is still named when its measure had no value.
+
 #### The verify evidence object
 
 `verify/result.json` gains the top-level key `evidence` (only verify writes it): `schema_version` 1, `rule_version`
@@ -1385,6 +1399,7 @@ Lists hold ids only; lists in lines are cut at 10 ids with `, and <n> more`.
 | mutant split buckets | `killed_authored`, `killed_generated_only`, `unattributed`, `accepted`, `survived`, `not_judged`, `equivalent`, `not_applicable` |
 | V4 `reason` (require mode) | `generated_only`, `unattributed`, `suite_incomplete` |
 | `v1:<gold>` `reason` (require mode) | `no_rows_compared` |
+| `gold_values` `reason` | `no_values_compared`, `no_rows_compared` |
 | report.json `mutation_reason` | `not_recorded`, `not_included`, `v4_not_run` (empty when the split is shown) |
 | report.json `facets_reason` | `not_recorded`, `not_included`, `narrowed` (empty when facets are shown) |
 
@@ -1392,7 +1407,7 @@ Lists hold ids only; lists in lines are cut at 10 ids with `, and <n> more`.
 
 verify writes these lines (exact texts; `{...}` is filled in, lists are cut at 10). Order: the gold lines (per gold
 query: N1, R, N2, N3) after the V3 lines and before V4's; N5, N5a, N5b and N6 right after V4's own lines and before
-the sampled-pair line; then N7; the facet lines N4 and N4a last, before the unbound-evidence lines.
+the sampled-pair line; then G1 or G2 and N7; the facet lines N4 and N4a last, before the unbound-evidence lines.
 
 | Line | When | Text |
 |---|---|---|
@@ -1407,6 +1422,8 @@ the sampled-pair line; then N7; the facet lines N4 and N4a last, before the unbo
 | N5b | require mode: such a kill, not listed, with suite items left out (`not_run`, `suite_incomplete`) | `{cid}: killed only by {killer}; gold items were left out ({excluded}), which might have detected it; not judged` |
 | N6 | disclose mode: an `unattributed` kill not listed | `{cid}: killed by {item}, which no evidence rule classifies; no replayed gold item is shown to have detected this change to {config_ref}` |
 | N7 | require mode: `verify.mutation_operators` leaves operators out (also on narrowed runs) | `verify.mutation_operators leaves out {ops}; require mode judges only the selected operators, so changes of those kinds are not proven to be detected` |
+| G1 | both modes, full scope: measures without a value in any gold comparison that `verify.accepted_gaps` lists | `gold_values: {refs} held no value in any gold comparison; accepted by verify.accepted_gaps, so this is not proven` |
+| G2 | both modes, full scope: every gold comparison had zero rows on both sides, and `verify.accepted_gaps` lists every facet those gold queries compare | `gold_values: every gold comparison had zero rows on both sides ({golds}); accepted by verify.accepted_gaps, so nothing they compare is proven` |
 
 `{readers}` is `gold queries that compare {facet}: {ids}` or `no authored gold query compares {facet}` (`{facet}` is
 "the changed element" for an operator without a facet). `{killer}` is `{item}, a check between generated layers` for a
@@ -1420,7 +1437,7 @@ the operator (`{m}` is `measures.<m>`):
 | `dated_shift_one_day` | `add a parameter set whose date range starts or ends on a date with rows of {m}` |
 | any other | `add a gold query, stratum or parameter set that would detect it` |
 
-Next actions (`next_safe_action`) for the checks require mode adds or rewrites, and the survivor text both modes use:
+Next actions (`next_safe_action`) for the checks require mode adds or rewrites, and the texts both modes use:
 
 | Check | Text |
 |---|---|
@@ -1430,6 +1447,8 @@ Next actions (`next_safe_action`) for the checks require mode adds or rewrites, 
 | `gold_evidence:<element>` `fail` (`no_values`) | `{cid}: no authored evidence for {facets}: compared rows held no value of them (NULL, 0 or empty); add a binding or parameter set whose rows hold values, then rerun verify` |
 | `gold_evidence:<element>` `not_run` | `{cid}: the gold queries that compare {facets} did not run, or the model lacks their cube; fix their errors or gates (rerun build and cube for a missing closure cube), then rerun verify` |
 | `v1:<gold>` `not_run` (`no_rows_compared`) | `{cid}: every comparison of this gold query had zero rows on both sides; check its parameters, strata and the data, then rerun verify` |
+| `gold_values` `not_run` (`no_values_compared`, both modes; `{its}` and `{it}` read "their" and "them" for several measures) | `{refs} held no value in any gold comparison (NULL, nothing counted, or no row at all): check {its} filter and load rows it selects, add a parameter set that reaches some, or list {it} in verify.accepted_gaps; then rerun verify` |
+| `gold_values` `not_run` (`no_rows_compared`, both modes) | `every gold comparison had zero rows on both sides ({golds}), so nothing was compared: check the data and the parameters and strata of these gold queries, then rerun verify` |
 | `v4:<operator>:<target>` `fail`, survived (both modes) | `{cid} survived: no replayed suite item detects this kind of error in {config_ref}; add a gold query, a mapped column or a stratum that would, then rerun verify (do not drop the operator)` |
 
 #### Configuration
@@ -1439,7 +1458,8 @@ accepted_gaps`: a list of strings, default `[]`; each is an element (`measures.<
 `ontology.class_column` when it is set), a facet id of the table above (class facets are accepted for every
 configured entity, since configuration validation has no model; the facet `*.<class_column>` is accepted through the
 element `ontology.class_column`), or a V4 check id `v4:<operator>:<target>` of an
-operator on a target it applies to; anything else is exit 2 naming the entry's position. Both keys live in
+operator on a target it applies to; anything else is exit 2 naming the entry's position. A measure listed as
+`measures.<m>` or `m_<m>.value` is accepted by `gold_values` too, which then passes with the line G1. Both keys live in
 `crosscheck.toml`, so changing them changes the configuration hash and makes earlier results stale. In require mode,
 on full-scope runs, every measure, hierarchy and `ontology.class_column` (when set) gets one `gold_evidence:<element>`
 check after every other check (section 6): `pass` when no facet is a gap; `not_run` when every gap is `gold_not_run` or
@@ -1585,6 +1605,8 @@ or the checks it exercises without being reported). See `commands/xc-demo.md` fo
   `tests/test_verify_evidence.py` (gold accounting, facets and their reasons, zero rows, the suite order, the V4
   attribution guard `v4_pass_is_not_gold_detection`, a trace of a generated-only kill, the mutant split),
   `tests/test_require_mode.py` (every require-mode rewrite, and disclose outputs pinned by digest),
+  `tests/test_gold_values.py` (since 0.67.0: a measure without a value in any gold comparison, a 0 that is a value,
+  acceptance, narrowed runs),
   `tests/test_config.py` (the two keys), `tests/test_report_evidence.py` (report section, lines and keys, the
   compatibility goldens without them) and `tests/test_docs_evidence.py` (the line texts, codes and tables of these
   documents against the code).
