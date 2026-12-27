@@ -104,6 +104,7 @@ class RecordingConnection:
         if view:
             return [[self.view_counts[view.group(1)]]]
         answers = {
+            "SELECT coalesce(sum(lines_without_q), 0) FROM pg_temp.sxc_edge": [[0]],
             "SELECT count(*) FROM pg_temp.sxc_edge WHERE q IS NULL": [[0]],
             "SELECT count(*) FROM pg_temp.sxc_edge": [[7]],
             "SELECT count(*) FROM pg_temp.sxc_reach WHERE a = d": [[0]],

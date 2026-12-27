@@ -135,7 +135,7 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 | `node` | string | required | Entity whose single-column key identifies the nodes. |
 | `parent` | string | required | Parent column of the edge entity. |
 | `child` | string | required | Child column of the edge entity. |
-| `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. |
+| `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. |
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"` declared under `[decisions]`; selecting an excluded option is exit 2 naming ids only. |

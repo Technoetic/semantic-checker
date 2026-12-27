@@ -185,7 +185,8 @@ DROP TABLE IF EXISTS pg_temp.sxc_edge
 -- params {}
 -- statement 47
 CREATE TEMP TABLE pg_temp.sxc_edge AS
-            SELECT "parent_id" AS parent, "child_id" AS child, sum("qty_per")::numeric AS q
+            SELECT "parent_id" AS parent, "child_id" AS child, sum("qty_per")::numeric AS q,
+                   count(*) - count("qty_per") AS lines_without_q
             FROM "sxc_demo"."bom_line"
             WHERE "parent_id" IS NOT NULL AND "child_id" IS NOT NULL
             GROUP BY "parent_id", "child_id"
@@ -203,12 +204,15 @@ SELECT count(*) FROM pg_temp.sxc_edge
 SELECT count(*) FROM "sxc_demo"."bom_line" WHERE "parent_id" IS NULL OR "child_id" IS NULL
 -- params {}
 -- statement 52
-SELECT count(*) FROM pg_temp.sxc_edge WHERE q IS NULL
+SELECT coalesce(sum(lines_without_q), 0) FROM pg_temp.sxc_edge
 -- params {}
 -- statement 53
-DROP TABLE IF EXISTS pg_temp.sxc_reach
+SELECT count(*) FROM pg_temp.sxc_edge WHERE q IS NULL
 -- params {}
 -- statement 54
+DROP TABLE IF EXISTS pg_temp.sxc_reach
+-- params {}
+-- statement 55
 CREATE TEMP TABLE pg_temp.sxc_reach AS
             WITH RECURSIVE reach(a, d) AS (
               SELECT parent, child FROM pg_temp.sxc_edge
@@ -216,113 +220,113 @@ CREATE TEMP TABLE pg_temp.sxc_reach AS
               SELECT r.a, e.child FROM reach r JOIN pg_temp.sxc_edge e ON e.parent = r.d
             ) SELECT a, d FROM reach
 -- params {}
--- statement 55
+-- statement 56
 CREATE INDEX ON pg_temp.sxc_reach (a, d)
 -- params {}
--- statement 56
+-- statement 57
 SELECT count(*) FROM pg_temp.sxc_reach WHERE a = d
 -- params {}
--- statement 57
+-- statement 58
 DROP TABLE IF EXISTS pg_temp.sxc_level
 -- params {}
--- statement 58
+-- statement 59
 DROP TABLE IF EXISTS pg_temp.sxc_next
 -- params {}
--- statement 59
+-- statement 60
 DROP TABLE IF EXISTS pg_temp.sxc_acc
 -- params {}
--- statement 60
+-- statement 61
 DROP TABLE IF EXISTS pg_temp.sxc_closure_new
 -- params {}
--- statement 61
+-- statement 62
 CREATE TEMP TABLE pg_temp.sxc_level AS
             SELECT parent AS ancestor, child AS descendant, 1 AS depth, 1::numeric AS paths, q AS qty FROM pg_temp.sxc_edge
 -- params {}
--- statement 62
+-- statement 63
 CREATE TEMP TABLE pg_temp.sxc_acc AS TABLE pg_temp.sxc_level
 -- params {}
--- statement 63
-SELECT count(*) FROM pg_temp.sxc_level
--- params {}
 -- statement 64
-DROP TABLE IF EXISTS pg_temp.sxc_next
+SELECT count(*) FROM pg_temp.sxc_level
 -- params {}
 -- statement 65
-CREATE TEMP TABLE pg_temp.sxc_next AS
-                SELECT l.ancestor, e.child AS descendant, l.depth + 1 AS depth, sum(l.paths) AS paths, sum(l.qty * e.q) AS qty
-                FROM pg_temp.sxc_level l JOIN pg_temp.sxc_edge e ON e.parent = l.descendant
-                GROUP BY l.ancestor, e.child, l.depth
--- params {}
--- statement 66
-INSERT INTO pg_temp.sxc_acc SELECT * FROM pg_temp.sxc_next
--- params {}
--- statement 67
-DROP TABLE pg_temp.sxc_level
--- params {}
--- statement 68
-ALTER TABLE pg_temp.sxc_next RENAME TO sxc_level
--- params {}
--- statement 69
-SELECT count(*) FROM pg_temp.sxc_level
--- params {}
--- statement 70
 DROP TABLE IF EXISTS pg_temp.sxc_next
 -- params {}
--- statement 71
+-- statement 66
 CREATE TEMP TABLE pg_temp.sxc_next AS
                 SELECT l.ancestor, e.child AS descendant, l.depth + 1 AS depth, sum(l.paths) AS paths, sum(l.qty * e.q) AS qty
                 FROM pg_temp.sxc_level l JOIN pg_temp.sxc_edge e ON e.parent = l.descendant
                 GROUP BY l.ancestor, e.child, l.depth
 -- params {}
--- statement 72
+-- statement 67
 INSERT INTO pg_temp.sxc_acc SELECT * FROM pg_temp.sxc_next
 -- params {}
--- statement 73
+-- statement 68
 DROP TABLE pg_temp.sxc_level
 -- params {}
--- statement 74
+-- statement 69
 ALTER TABLE pg_temp.sxc_next RENAME TO sxc_level
 -- params {}
--- statement 75
+-- statement 70
 SELECT count(*) FROM pg_temp.sxc_level
 -- params {}
+-- statement 71
+DROP TABLE IF EXISTS pg_temp.sxc_next
+-- params {}
+-- statement 72
+CREATE TEMP TABLE pg_temp.sxc_next AS
+                SELECT l.ancestor, e.child AS descendant, l.depth + 1 AS depth, sum(l.paths) AS paths, sum(l.qty * e.q) AS qty
+                FROM pg_temp.sxc_level l JOIN pg_temp.sxc_edge e ON e.parent = l.descendant
+                GROUP BY l.ancestor, e.child, l.depth
+-- params {}
+-- statement 73
+INSERT INTO pg_temp.sxc_acc SELECT * FROM pg_temp.sxc_next
+-- params {}
+-- statement 74
+DROP TABLE pg_temp.sxc_level
+-- params {}
+-- statement 75
+ALTER TABLE pg_temp.sxc_next RENAME TO sxc_level
+-- params {}
 -- statement 76
+SELECT count(*) FROM pg_temp.sxc_level
+-- params {}
+-- statement 77
 CREATE TEMP TABLE pg_temp.sxc_closure_new AS
             SELECT ancestor, descendant, min(depth) AS min_depth, max(depth) AS max_depth,
                    sum(paths) AS path_count, sum(qty) AS qty
             FROM pg_temp.sxc_acc GROUP BY ancestor, descendant
 -- params {}
--- statement 77
+-- statement 78
 ALTER TABLE pg_temp.sxc_closure_new ADD PRIMARY KEY (ancestor, descendant)
 -- params {}
--- statement 78
+-- statement 79
 SELECT max_depth, count(*) FROM pg_temp.sxc_closure_new GROUP BY max_depth ORDER BY max_depth
 -- params {}
--- statement 79
+-- statement 80
 SELECT count(*) FROM pg_temp.sxc_closure_new
 -- params {}
--- statement 80
+-- statement 81
 SELECT coalesce(sum(path_count), 0) FROM pg_temp.sxc_closure_new
 -- params {}
--- statement 81
+-- statement 82
 SELECT count(*) FROM pg_temp.sxc_closure_new WHERE path_count > 1
 -- params {}
--- statement 82
+-- statement 83
 SELECT coalesce(max(max_depth), 0) FROM pg_temp.sxc_closure_new
 -- params {}
--- statement 83
+-- statement 84
 CREATE TABLE sxc_out.has_component_closure (LIKE pg_temp.sxc_closure_new INCLUDING DEFAULTS)
 -- params {}
--- statement 84
+-- statement 85
 ALTER TABLE sxc_out.has_component_closure ADD PRIMARY KEY (ancestor, descendant)
 -- params {}
--- statement 85
+-- statement 86
 CREATE INDEX ON sxc_out.has_component_closure (descendant)
 -- params {}
--- statement 86
+-- statement 87
 COMMENT ON TABLE "sxc_out"."has_component_closure" IS 'semantic-crosscheck closure table: hierarchy has_component, definition 391bd4b3bf84ea1be1b486b791b39be9d36a08346b2be542f762baaadc144f74'
 -- params {}
--- statement 87
+-- statement 88
 WITH m AS (
               MERGE INTO sxc_out.has_component_closure t
               USING pg_temp.sxc_closure_new s ON t.ancestor = s.ancestor AND t.descendant = s.descendant
@@ -336,17 +340,17 @@ WITH m AS (
               RETURNING merge_action() AS action
             ) SELECT action, count(*) FROM m GROUP BY action
 -- params {}
--- statement 88
+-- statement 89
 SELECT (SELECT count(*) FROM (SELECT ancestor, descendant, min_depth, max_depth, path_count, qty FROM sxc_out.has_component_closure EXCEPT ALL SELECT ancestor, descendant, min_depth, max_depth, path_count, qty FROM pg_temp.sxc_closure_new) a)
                                    + (SELECT count(*) FROM (SELECT ancestor, descendant, min_depth, max_depth, path_count, qty FROM pg_temp.sxc_closure_new EXCEPT ALL SELECT ancestor, descendant, min_depth, max_depth, path_count, qty FROM sxc_out.has_component_closure) b)
 -- params {}
--- statement 89
+-- statement 90
 ANALYZE sxc_out.has_component_closure
 -- params {}
--- statement 90
+-- statement 91
 COMMIT
 -- params {}
--- statement 91
+-- statement 92
 SELECT DISTINCT CAST(c.relname AS text), CAST(c.relkind AS text), format('%I.%I', n.nspname, c.relname),
        coalesce(obj_description(c.oid, 'pg_class'), ''), CAST(s.oid AS bigint)
 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace

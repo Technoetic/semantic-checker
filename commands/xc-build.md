@@ -112,8 +112,13 @@ views: they are rewritten on every run.
   `23505`, `40001`, `40P01`, `42P06` or `42P07`: another run wrote the same output schema, rerun build).
 - `closure_apply:<h>` fails: the table differs from the recomputation, typically because something
   else writes to it. Rerun `build`; never edit the closure table by hand.
-- A note about `null_quantity_edges`: edges with a NULL quantity give a NULL `qty` for the affected
-  pairs. Fix the data or accept it explicitly in the report.
+- A NOT PROVEN line `hierarchies.<h>: N line(s) of ... have no quantity`: the closure sums the quantities it
+  knows and leaves these lines out. A path over a parent/child pair without any quantity adds nothing to `qty`
+  (`path_count` counts it), and `qty` is NULL only where no path has all its quantities, so a number can be the
+  known part of a larger one. In the detail of `closure:<h>`, `null_quantity_lines` counts the lines,
+  `null_quantity_edges` the parent/child pairs without any quantity, and `null_endpoint_lines` the lines without
+  a parent or a child, which are no part of the closure at all. Fill in the quantities at their source, or say in
+  the report that the user accepts the gap.
 - `rule_view:<id>` is `error`: the view could not be created (the detail has the SQLSTATE); it is dropped
   and the other rule views are still built. Fix the rule in the rule file, then rerun build. `rule_view:<id>`
   is `not_run` (`column_type`, `collation`): the rule reads a column of an unsupported type or a

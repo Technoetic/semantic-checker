@@ -40,7 +40,8 @@ SELECT pg_advisory_xact_lock(hashtext(:key));  -- key = 'semantic-crosscheck bui
 DROP TABLE IF EXISTS pg_temp.sxc_edge;
 
 CREATE TEMP TABLE pg_temp.sxc_edge AS
-            SELECT "parent_id" AS parent, "child_id" AS child, sum("qty_per")::numeric AS q
+            SELECT "parent_id" AS parent, "child_id" AS child, sum("qty_per")::numeric AS q,
+                   count(*) - count("qty_per") AS lines_without_q
             FROM "sxc_demo"."bom_line"
             WHERE "parent_id" IS NOT NULL AND "child_id" IS NOT NULL
             GROUP BY "parent_id", "child_id";
@@ -52,6 +53,8 @@ ANALYZE pg_temp.sxc_edge;
 SELECT count(*) FROM pg_temp.sxc_edge;
 
 SELECT count(*) FROM "sxc_demo"."bom_line" WHERE "parent_id" IS NULL OR "child_id" IS NULL;
+
+SELECT coalesce(sum(lines_without_q), 0) FROM pg_temp.sxc_edge;
 
 SELECT count(*) FROM pg_temp.sxc_edge WHERE q IS NULL;
 

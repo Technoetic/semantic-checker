@@ -3,6 +3,9 @@
 For hierarchy h with edge entity E (parent P, child C, quantity Q):
 
 1. Edges: one row per (parent, child) with the summed quantity (several lines between the same pair are one edge).
+   SQL sums leave out empty values: a line without a quantity adds nothing to its edge, a path over an edge without
+   any quantity adds nothing to qty (path_count counts it), and qty is NULL only where no path has all its
+   quantities. null_quantity_lines counts those lines and null_quantity_edges the edges without any quantity.
 2. Cycles: reachability with WITH RECURSIVE ... UNION (set semantics, so it terminates on cycles); a node that
    reaches itself lies on a cycle. Example cycle paths come from the SQL-standard CYCLE clause, started only at
    those nodes and limited in rows. on_cycle = "error" fails the check and leaves the closure table untouched;
@@ -65,7 +68,8 @@ class ClosureBuilder:
     def edges(self) -> dict:
         self.run("DROP TABLE IF EXISTS pg_temp.sxc_edge")
         self.run(f"""CREATE TEMP TABLE pg_temp.sxc_edge AS
-            SELECT {self.p} AS parent, {self.c} AS child, sum({self.q})::numeric AS q
+            SELECT {self.p} AS parent, {self.c} AS child, sum({self.q})::numeric AS q,
+                   count(*) - count({self.q}) AS lines_without_q
             FROM {self.edge_table}
             WHERE {self.p} IS NOT NULL AND {self.c} IS NOT NULL
             GROUP BY {self.p}, {self.c}""")
@@ -74,6 +78,7 @@ class ClosureBuilder:
         return {
             "edges": self.count("SELECT count(*) FROM pg_temp.sxc_edge"),
             "null_endpoint_lines": self.count(f"SELECT count(*) FROM {self.edge_table} WHERE {self.p} IS NULL OR {self.c} IS NULL"),
+            "null_quantity_lines": self.count("SELECT coalesce(sum(lines_without_q), 0) FROM pg_temp.sxc_edge"),
             "null_quantity_edges": self.count("SELECT count(*) FROM pg_temp.sxc_edge WHERE q IS NULL"),
         }
 
@@ -240,8 +245,9 @@ def build(conn, cfg, h) -> tuple[list[tuple], list[str]]:
         checks.append((f"closure:{h.name}", "fail", ref, {**stats, "reason": "depth_limit", "max_depth": h.max_depth, "closure_applied": False}))
         return checks, b.sql_log
     stats.update(lv)
-    if stats["null_quantity_edges"]:
-        stats["note"] = "edges with NULL quantity give NULL qty for affected pairs"
+    if stats["null_quantity_lines"]:
+        stats["note"] = ("lines without a quantity are left out of the sums: a path over an edge without any quantity "
+                         "adds nothing to qty, and qty is empty only where no path has all its quantities")
     checks.append((f"closure:{h.name}", "pass", ref, {**stats, "closure_applied": True}))
     ap = b.apply()
     checks.append((f"closure_apply:{h.name}", "pass" if ap["table_vs_recompute_diff"] == 0 else "fail", ref, ap))

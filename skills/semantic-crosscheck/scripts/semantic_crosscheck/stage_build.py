@@ -372,18 +372,23 @@ def build_closure(conn, cfg, h, res: Result, executed: list[str]) -> None:
         return
     executed += [f"-- hierarchy {h.name} (one transaction)", lock]
     executed.extend(sql_log)
+    edge_table = cfg.entities[h.edge].table
     for check_id, status, config_ref, detail in checks:
         res.add(check_id, status, config_ref, **detail)
+        if detail.get("closure_applied") and detail["null_quantity_lines"]:
+            res.not_proven.append(f"{ref}: {detail['null_quantity_lines']} line(s) of {edge_table} have no quantity "
+                                  f"({h.quantity}) and are left out of the sums. Until they are filled in, qty of the "
+                                  "pairs above them holds only the known part, and nothing where no part is known")
         if detail.get("dropped_cycle_edges"):
             res.not_proven.append(f"closure:{h.name}: {detail['dropped_cycle_edges']} edges inside cycles are left out "
                                   f"of the closure (on_cycle = report)")
         deleted = detail.get("merge", {}).get("delete", 0)
         if detail.get("table_recreated"):
-            note(res, f"{naming.closure_table(cfg, h.name)}: created again, because a column of "
-                      f"{cfg.entities[h.edge].table} has another type than at the last build ({deleted} old rows dropped)")
+            note(res, f"{naming.closure_table(cfg, h.name)}: created again, because a column of {edge_table} has "
+                      f"another type than at the last build ({deleted} old rows dropped)")
         elif deleted:
             note(res, f"{naming.closure_table(cfg, h.name)}: {deleted} rows deleted that the current rows of "
-                      f"{cfg.entities[h.edge].table} no longer give")
+                      f"{edge_table} no longer give")
 
 
 def exclude_hierarchies(cfg, built: list, res: Result) -> None:

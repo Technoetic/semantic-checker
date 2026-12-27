@@ -461,6 +461,62 @@ class CleanTest(ProtectCase):
         self.assertIn("dropped 0 view(s) and 0 table(s) of build", console)
 
 
+class QuantityTest(ProtectCase):
+    """N11: a line without a quantity adds nothing to the sums of the closure, and build says how many there are."""
+
+    database = "quantity"
+    LINES = ("('T-X', 'T-Y', 1, 1)", "('T-X', 'T-Z', 2, NULL)", "('T-Z', 'T-Y', 1, 1)", "('T-W', 'T-V', 1, 3)",
+             "('T-W', 'T-V', 2, NULL)", "('T-W', NULL, 3, 5)", "('T-W', NULL, 4, NULL)")
+
+    def setUp(self):
+        super().setUp()
+        self.as_owner("DELETE FROM sxc_demo.bom_line WHERE parent_id LIKE 'T-%'",
+                      "DELETE FROM sxc_demo.part WHERE part_id LIKE 'T-%'")
+
+    def add_lines(self) -> None:
+        self.as_owner("ALTER TABLE sxc_demo.bom_line DROP CONSTRAINT IF EXISTS bom_line_pkey",
+                      "ALTER TABLE sxc_demo.bom_line ALTER child_id DROP NOT NULL, ALTER qty_per DROP NOT NULL",
+                      "INSERT INTO sxc_demo.part (part_id, part_class, unit, procure, name) SELECT v.id, p.part_class, "
+                      "p.unit, p.procure, 'T' FROM unnest(ARRAY['T-V', 'T-W', 'T-X', 'T-Y', 'T-Z']) v(id), "
+                      "(SELECT * FROM sxc_demo.part ORDER BY part_id LIMIT 1) p",
+                      f"INSERT INTO sxc_demo.bom_line (parent_id, child_id, line_no, qty_per) VALUES {', '.join(self.LINES)}")
+
+    def test_lines_without_a_quantity_are_counted_and_not_proven(self):
+        self.add_lines()
+        code, console, result = self.build()
+        self.assertEqual(code, EXIT_PASS, console)
+        detail = check_of(result, "closure:has_component")["detail"]
+        self.assertEqual((detail["null_quantity_lines"], detail["null_quantity_edges"], detail["null_endpoint_lines"]),
+                         (2, 1, 2))                          # T-W|T-V has a filled line beside the empty one: no empty edge
+        lines = [line for line in result["not_proven"] if "quantity" in line]
+        self.assertEqual(len(lines), 1, result["not_proven"])
+        self.assertTrue(lines[0].startswith("hierarchies.has_component: 2 line(s) of sxc_demo.bom_line have no quantity "
+                                            "(qty_per)"), lines[0])
+        self.assertEqual(console.count(f"NOT PROVEN  {lines[0]}"), 1, console)
+        self.assertNotIn("T-", console)
+        # what the note and the documents say: the known part is summed, and only a pair without one is empty
+        self.assertEqual([tuple(r) for r in self.admin(f"SELECT ancestor, descendant, path_count::int, qty::int FROM {CLOSURE} "
+                                                       "WHERE ancestor LIKE 'T-%' ORDER BY 1, 2")],
+                         [("T-W", "T-V", 1, 3), ("T-X", "T-Y", 2, 1), ("T-X", "T-Z", 1, None), ("T-Z", "T-Y", 1, 1)])
+        self.assertNotIn("give NULL", detail["note"])
+        self.assertIn("left out of the sums", detail["note"])
+
+    def test_a_hierarchy_with_all_quantities_says_nothing(self):
+        code, console, result = self.build()
+        self.assertEqual(code, EXIT_PASS, console)
+        detail = check_of(result, "closure:has_component")["detail"]
+        self.assertEqual((detail["null_quantity_lines"], detail["null_quantity_edges"]), (0, 0))
+        self.assertNotIn("note", detail)
+        self.assertFalse([line for line in result["not_proven"] if "quantity" in line])
+
+    def test_a_closure_that_was_not_written_makes_no_statement_about_its_sums(self):
+        self.add_lines()
+        code, console, result = self.build(cfg=self.config_file(("max_depth = 32", "max_depth = 7")))
+        self.assertEqual(code, EXIT_FAIL, console)
+        self.assertEqual(check_of(result, "closure:has_component")["detail"]["null_quantity_lines"], 2)
+        self.assertFalse([line for line in result["not_proven"] if "quantity" in line])
+
+
 del ProtectCase   # the base class has no tests of its own
 
 if __name__ == "__main__":

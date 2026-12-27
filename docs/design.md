@@ -263,7 +263,11 @@ with exit 3 rather than silently ignored. Other non-security DSN parameters are 
 PostgreSQL, in the output schema:
 - `<h>_closure(ancestor, descendant, min_depth, max_depth, path_count, qty)`: one row per pair; `qty` is the
   sum over all paths of the product of the edge quantities; edges are (parent, child) pairs with the summed
-  quantity of their lines. Built level by level (no path enumeration); applied with MERGE.
+  quantity of their lines. Built level by level (no path enumeration); applied with MERGE. Sums leave out what is
+  empty: a line without a quantity adds nothing to its edge, a path over an edge without any quantity adds nothing
+  to `qty`, and `qty` is NULL only where no path has all its quantities. `closure:<h>` counts those lines
+  (`null_quantity_lines`), and a closure built over any of them has a NOT PROVEN line that names the table and the
+  column.
 - `<h>_cycles(start, length, path)`: example cycles (only when cycles exist).
 - `v_shape_<id>`: key columns of the target rows violating shape `<id>`.
 - Only with `[data_rules]` and `views = true` (names from `data_rules.view_name()` and `data_rules.SUBJECTS_VIEW`,
