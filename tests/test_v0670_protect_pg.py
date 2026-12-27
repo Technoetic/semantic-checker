@@ -882,6 +882,8 @@ q = "m_q.value"
         """A body written as BEGIN ATOMIC is not in pg_proc.prosrc, and dynamic SQL can be anything."""
         for statement in ("CREATE FUNCTION src.fix() RETURNS void LANGUAGE sql SECURITY DEFINER "
                           "BEGIN ATOMIC UPDATE src.plain SET qty = 0; END",
+                          "CREATE FUNCTION src.fix() RETURNS void LANGUAGE sql SECURITY DEFINER AS "
+                          "'/* first */ UPDATE src.plain SET qty = 0; /* second */'",
                           "CREATE FUNCTION src.fix() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS "
                           "'BEGIN eXecute ''up'' || ''date src.plain SET qty = 0''; END'"):
             with self.subTest(statement):
@@ -891,6 +893,30 @@ q = "m_q.value"
                     self.assertEqual(self.doctor()[1]["no_write:plain"], {**self.FOUR, "definer_functions": 1})
                 finally:
                     self.as_owner("DROP FUNCTION src.fix()")
+
+    WRITING = ("/* a */ UPDATE t SET x = 1; /* b */", "/*** a ***/\nDELETE FROM t;\n/** b **/", "UPDATE/**/t SET x = 1",
+               "-- see /* here\nUPDATE t SET x = 1 -- and */ there", "SELECT '--'; UPDATE t SET x = 1",
+               "SELECT '/*'; UPDATE t SET x = 1; SELECT '*/'", 'SELECT 1 AS "a--b"; UPDATE t SET x = 1',
+               "-- don't\nSELECT '--'; UPDATE t SET x = 1", "SELECT 'it''s', '--'; UPDATE t SET x = 1",
+               "SELECT E'\\'', '--'; UPDATE t SET x = 1", "SELECT 1 AS \"it's\", '--'; UPDATE t SET x = 1")
+    READING = ("/* don't update\n rows */ SELECT 1 -- or delete", "/* insert */ SELECT 1; /*** delete ***/",
+               "SELECT 'it''s' -- don't update\n, 1 /* or delete */", "SELECT last_update, updated FROM t", "SELECT 1\n-- delete")
+
+    def test_what_is_a_comment_in_the_text_of_a_function(self):
+        """A statement that writes counts wherever comments stand, and a word inside a comment does not."""
+        table = self.scalar("SELECT CAST('src.plain'::regclass::oid AS bigint)")
+        self.addCleanup(self.as_owner, "DROP FUNCTION IF EXISTS src.fix()")
+        owner, check = db.connect("SXC_PG_OWNER_DSN"), db.connect("SXC_PG_DSN")
+        self.addCleanup(owner.close)
+        self.addCleanup(check.close)
+        owner.run("SET check_function_bodies = off")                          # the tables of these texts do not exist
+        for texts, expected in ((self.WRITING, (1, 0)), (self.READING, (0, 1))):
+            for text in texts:
+                with self.subTest(text):
+                    owner.run("CREATE OR REPLACE FUNCTION src.fix() RETURNS void LANGUAGE sql SECURITY DEFINER AS "
+                              f"$body${text}$body$")
+                    found = write_access.to_tables(check, db.server_version_num(check), {"plain": [table]})["plain"]
+                    self.assertEqual((found.functions, found.undecided_functions), expected)
 
     def test_definer_functions_that_cannot_be_judged_are_not_proven(self):
         self.grant('SET ROLE {owner}',
