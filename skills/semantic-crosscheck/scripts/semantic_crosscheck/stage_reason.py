@@ -19,7 +19,11 @@ which, per shape, per hierarchy and per defined class.
                       v_shape_<shape>. not_run unless both columns are smallint, integer, bigint or numeric without
                       NaN or infinities and the target keys are unique (pySHACL orders such values unlike SHACL and
                       PostgreSQL); off, nothing of it runs and every other output is unchanged
-  owl:consistency     HermiT finds the ontology of owl.py consistent (detail: individuals, edges, hermit_ms)
+  owl:consistency     HermiT finds the ontology of owl.py consistent, and SQL counts no item that contradicts it: none of
+                      an ontology.no_children class with a child, none with two classes (detail: those counts, the items
+                      per class value and without one, individuals, edges, hermit_ms). fail with reason sql_disagrees
+                      when only one of the two finds a contradiction. A class value no item has, and items without a
+                      configured class, are listed in not_proven
   v5:closure:<h>      the OWL closure pairs equal the closure table. not_run unless build's closure:<h> passed with no
                       cycle edges dropped: otherwise the table describes another graph than the one OWL reasons on.
                       A hierarchy without closure pairs on either side passes vacuously (empty = true) and is listed
@@ -88,6 +92,7 @@ GOLD_NOTE = ("shacl:gold: a pass means the plain pySHACL run (inference none) an
              "flag the same keys; a fail means the answer depends on inference the pipeline does not do")
 NO_ROW_NOTE = "had no row to check at all (no row was exported for the comparison)"
 MAX_LISTED = 10                    # ids named in one not_proven line; the rest are counted
+SWAPPED_SHARE = 0.9                # share of the no_children items in the hierarchy with a child that suggests swapped columns
 WHY = {   # why the closure table cannot be compared with OWL ({h}: the hierarchy)
     "closure_not_passed": "closure:{h} did not pass in build",
     "cycle_edges_dropped": "build left the edges inside cycles out of the closure of {h} (on_cycle = report), while OWL "
@@ -518,6 +523,28 @@ def _v5_not_run(cfg, res: Result, reason: str) -> None:
         res.add(cid, "not_run", ref, reason=reason)
 
 
+def _class_detail(counts) -> dict:
+    return {"no_children_with_children": counts.no_children_with_children, "items_with_two_classes": counts.two_classes,
+            "no_children_in_hierarchy": counts.no_children_in_hierarchy, "items_without_class": counts.without_class,
+            "items_by_class": counts.by_class}
+
+
+def _class_not_proven(cfg, counts, res: Result) -> None:
+    """The class rules that met no row. Class values stand in the configuration, so they are named."""
+    o, table = cfg.ontology, cfg.entities[cfg.hierarchies[cfg.ontology.hierarchy].node].table
+    if not counts.items:
+        res.not_proven.append(f"owl:consistency: {table} has no item, so no class rule was checked")
+        return
+    unused = [f"{value!r}" + (" (also in ontology.no_children)" if value in o.no_children else "")
+              for value, n in counts.by_class.items() if not n]
+    if unused:
+        res.not_proven.append(f"owl:consistency: no item of {table} has these ontology.classes values: {_cut(unused)}, so "
+                              f"their rules met no row. Compare the spelling with the values of {o.class_column}")
+    if counts.without_class:
+        res.not_proven.append(f"owl:consistency: no class rule was checked on the items of {table} without an "
+                              f"ontology.classes value: {counts.without_class} of {counts.items}")
+
+
 def _owl(conn, cfg, build: dict, java: str, res: Result, args=None) -> None:
     h = cfg.hierarchies[cfg.ontology.hierarchy]
     why = _closure_reason(conn, cfg, build, h)
@@ -542,8 +569,14 @@ def _owl(conn, cfg, build: dict, java: str, res: Result, args=None) -> None:
         _v5_not_run(cfg, res, "owl_not_run")
         res.not_proven.append("v5: HermiT gave no answer, so the V5 comparisons were not run")
         return
-    res.add("owl:consistency", "pass" if r.consistent else "fail", "ontology", individuals=r.individuals,
-            node_rows=r.node_rows, outside_node_table=r.outside_node_table, edges=r.edges, hermit_ms=r.hermit_ms)
+    counts = getattr(graph, "counts", None)
+    contradicted = bool(counts and counts.contradicted())
+    res.add("owl:consistency", "pass" if r.consistent and not contradicted else "fail", "ontology",
+            **({"reason": "sql_disagrees", "hermit_consistent": r.consistent} if counts and r.consistent == contradicted else {}),
+            **(_class_detail(counts) if counts else {}), individuals=r.individuals, node_rows=r.node_rows,
+            outside_node_table=r.outside_node_table, edges=r.edges, hermit_ms=r.hermit_ms)
+    if counts:
+        _class_not_proven(cfg, counts, res)
     if not r.consistent:
         if getattr(args, "explain_inconsistency", False):
             owl_explain.run(cfg, graph, java, args, res)
@@ -903,6 +936,37 @@ def _error_action(c) -> str:
     return f"{c.id}: pySHACL could not validate build/shapes.ttl: rerun build, then reason"
 
 
+def _contradiction_action(cfg, detail: dict) -> list[str]:
+    """What a failed owl:consistency asks for, from the SQL counts in its detail."""
+    o, h = cfg.ontology, cfg.hierarchies[cfg.ontology.hierarchy]
+    node, edge = cfg.entities[h.node], cfg.entities[h.edge]
+    leaves, twice = detail.get("no_children_with_children"), detail.get("items_with_two_classes")
+    if leaves is None or twice is None:
+        return [f"the rows contradict the ontology (an item of an ontology.no_children class with a child, or a key with two "
+                f"disjoint classes): fix the rows of {edge.table} or {node.table}, or the [ontology] entry"]
+    if not leaves and not twice:
+        return ["owl:consistency: HermiT finds the rows contradictory, but SQL counts no item with a forbidden child or with "
+                "two classes, so report a defect with this result"]
+    out = []
+    if leaves:
+        inside = detail.get("no_children_in_hierarchy", leaves)
+        found = f"{leaves} of the {inside} items of the ontology.no_children classes in the hierarchy {_have(leaves)} a child"
+        out.append(f"hierarchies.{h.name}: {found}, so parent and child may be swapped: compare them with the columns of "
+                   f"{edge.table}, correct the entry and rerun build, or fix the rows" if leaves >= SWAPPED_SHARE * inside
+                   else f"ontology.no_children: {found}, so fix the rows of {edge.table} or {node.table}, or the entry")
+    if twice:
+        out.append(f"ontology.class_column: {twice} item{'' if twice == 1 else 's'} of {node.table} {_have(twice)} two different "
+                   f"classes in {o.class_column}, so give each item one")
+    if detail.get("reason") == "sql_disagrees":
+        out.append(f"HermiT did not find this contradiction, so also compare the types of {node.table}.{node.key[0]} with "
+                   f"{edge.table}.{h.parent} and {h.child} (for example char and varchar), and report a defect if they are equal")
+    return out
+
+
+def _have(n: int) -> str:
+    return "has" if n == 1 else "have"
+
+
 def next_action(cfg, res: Result) -> str:
     """One sentence for the agent: the first error, else every disagreement to look at, else what blocks a check."""
     checks = [c for c in res.checks if not c.id.startswith("scope:")]
@@ -918,11 +982,9 @@ def next_action(cfg, res: Result) -> str:
     if any(c.id == META_ID for c in failed):
         clauses.append("generated SHACL failed the syntax preflight: review the shapes generator and [[shapes]] "
                        "configuration, then rerun build")
-    if any(c.id == "owl:consistency" for c in failed):
-        h = cfg.hierarchies[cfg.ontology.hierarchy]
-        clauses.append(f"the rows contradict the ontology (an item of an ontology.no_children class with a child, or a key "
-                       f"with two disjoint classes): fix the rows of {cfg.entities[h.edge].table} or "
-                       f"{cfg.entities[h.node].table}, or the [ontology] entry")
+    for c in failed:
+        if c.id == "owl:consistency":
+            clauses.extend(_contradiction_action(cfg, c.detail))
     views = [c.detail["view"] for c in failed if c.id.startswith("shacl:") and c.id != META_ID]
     if views:
         clauses.append(f"SHACL and SQL disagree on which rows violate a shape: compare the keys in {', '.join(views)} with "

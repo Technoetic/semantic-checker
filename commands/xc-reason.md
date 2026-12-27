@@ -77,6 +77,11 @@ Without a colliding shape there is one group, `main`. `verify.shacl_max_rows` bo
 groups together. If validating one group fails (pySHACL returns no results graph or raises), only that
 group's shapes are `error` (`validation_failure`, with the exception type only).
 
+Since v0.67.0 the detail of `owl:consistency` also counts, in SQL, the items per `ontology.classes` value
+(`items_by_class`) and those without one (`items_without_class`). A class value that no item has gives a NOT PROVEN
+line that names it, and so does the number of items without a configured class: their rules, such as
+`ontology.no_children`, were checked on nothing. Compare the spelling with the values of `ontology.class_column`.
+
 A defined class without members in OWL or in SQL passes vacuously and is listed as not proven. Since 0.25.0 so is
 a `v5:closure:<h>` check without a closure pair on either side, on a NOT PROVEN line of its own, and a `shacl:<id>`
 or `shacl:pair:<id>` check where neither pySHACL nor the SQL view flagged a key: one NOT PROVEN line names these
@@ -113,9 +118,22 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
 - `shacl:pair:<id>` fails: pySHACL and the view flag different rows for the same column comparison; compare
   the keys in `v_shape_<id>` with the rule. `not_run`: see its `reason`; reason and report cannot pass; fix the
   column type or the data, or set `verify.shacl_pairs = false`.
-- `owl:consistency` fails: the data contradicts an axiom, for example an item whose class is listed in
-  `ontology.no_children` has a child. Fix the data or the `ontology` entry. While the ontology is
-  inconsistent the V5 checks cannot prove anything and are `not_run` (`inconsistent`).
+- `owl:consistency` fails: the data contradicts the ontology. It can do so in two ways, which the detail counts
+  since v0.67.0: `no_children_with_children` (items of a class listed in `ontology.no_children` that have a child)
+  and `items_with_two_classes`. When nearly every item of a `no_children` class in the hierarchy
+  (`no_children_in_hierarchy`) has a child, `parent` and `child` of `hierarchies.<h>` are probably swapped: compare
+  them with the columns of the edge table, correct the entry and rerun [/xc-build](xc-build.md). Otherwise fix the
+  data or the `ontology` entry. While the ontology is inconsistent the V5 checks cannot prove anything and are
+  `not_run` (`inconsistent`). For the demo, this lists the items with a forbidden child:
+
+  ```sql
+  SELECT DISTINCT p.part_id FROM sxc_demo.part p JOIN sxc_demo.bom_line b ON b.parent_id = p.part_id
+  WHERE p.part_class = 'raw' AND b.child_id IS NOT NULL;
+  ```
+- `owl:consistency` fails with `sql_disagrees` (since v0.67.0): only one of HermiT and SQL finds a contradiction. If
+  it is SQL, compare the types of the node key and of the parent and child columns: a `char` key keeps its blanks in
+  the ontology, while PostgreSQL finds it equal to the `varchar` value. If the types are equal, or if only HermiT
+  finds a contradiction, report it as a defect with the counts.
 - `owl:consistency` is `error`: `reasoner_error` means that Java is missing or failed (check it with
   `sxc.py doctor --require reason`). `ontology_not_read` (since v0.67.0) means that HermiT ended normally but had
   not read the file with the ontology, most likely because of the path of the temporary folder: set `TMPDIR` to a
@@ -136,6 +154,8 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
   `not_run` checks and an explanation in `not_proven`, so neither reason nor report can pass.
 
 ## Optional inconsistency explanation
+
+Read the two counts of `owl:consistency` first. The explanation starts HermiT at least once per axiom group, and every item and every edge is a group, so it only finishes on small data: the demo, with 5,246 groups, is above its highest limit.
 
 `--explain-inconsistency` invokes bounded same-HermiT localization only after `owl:consistency` fails. `--explain-max-axioms` defaults 128 and `--explain-max-checks` defaults 64 (both 1–4096); `--explain-timeout-ms` defaults 10000 (1–300000). Excluding OWL or omitting the ontology while requesting it is a configuration error. A consistent ontology does not start this diagnostic.
 

@@ -3,13 +3,17 @@
 HermiT's input file: its address is percent-encoded, whatever the temporary folder is called, and every consistent
 answer must hold two inferences only a reasoner that read the file can give (owl._Canary). The tests with a real HermiT
 run in temporary folders whose names used to make HermiT end normally without reading anything.
+The class values: SQL counts what the rows say about them (owl.ClassCounts), so a contradiction is counted and explained,
+one that HermiT cannot see still fails, and a value without a row is listed as not proven.
 
-Unit tests need no database; those marked with HAVE_OWL need owlready2 and Java (SXC_JAVA or java on PATH).
+Unit tests need no database; those marked with HAVE_OWL need owlready2 and Java (SXC_JAVA or java on PATH), the stage
+runs on the demo rows SXC_TEST_ADMIN_DSN as well (pgfixture).
 """
 
 import contextlib
 import copy
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -24,7 +28,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, owl, owl_witness, stage_reason
+from semantic_crosscheck import config, db, owl, owl_witness, stage_build, stage_reason
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
 
 try:
@@ -348,6 +352,308 @@ class HermitFolderTest(unittest.TestCase):
             got = owl_explain.explain(self.cfg, graph, JAVA, max_axioms=64, max_checks=64, timeout_ms=120000)
         self.assertEqual((got["status"], got["reason"], got["minimality"]), ("pass", "completed", "subset_minimal"))
         self.assertIn("ontology.no_children[0]", [x["config_ref"] for x in got["core"]])
+
+
+# ---- what the rows say about the class values -------------------------------------------------------------------------
+def class_counts(**changes):
+    """The counts of NODES and EDGES, with changes."""
+    counts = {"items": 5, "without_class": 0, "two_classes": 0, "no_children_in_hierarchy": 1, "no_children_with_children": 0,
+              "by_class": {"product": 1, "assembly": 1, "component": 1, "raw": 2}}
+    return owl.ClassCounts(**{**counts, **changes})
+
+
+class ClassCountsStageTest(unittest.TestCase):
+    """stage_reason._owl and its next step with the database and HermiT replaced: only the counts and HermiT's answer vary."""
+
+    def setUp(self):
+        self.cfg = demo_config()
+
+    def owl_part(self, counts, consistent=True, cfg=None):
+        cfg, res = cfg or self.cfg, Result("reason")
+        members = {d.name: {"P"} for d in cfg.ontology.defined} if consistent else {}
+        r = owl.Reasoned(consistent, 5, 5, 0, 3, 7, closure=set(CLOSURE) if consistent else set(), members=members,
+                         outside=dict.fromkeys(members, 0))
+        with mock.patch.object(stage_reason, "_closure_reason", return_value=""), \
+                mock.patch.object(owl, "read", return_value=(owl.Graph(NODES, EDGES, counts), set(CLOSURE), dict(members))), \
+                mock.patch.object(owl, "reason", return_value=r):
+            stage_reason._owl(None, cfg, {}, "java", res)
+        res.next_safe_action = stage_reason.next_action(cfg, res)
+        return get_check(res, "owl:consistency"), res
+
+    def lines(self, res) -> list:
+        return [n for n in res.not_proven if n.startswith("owl:consistency: ")]
+
+    def test_consistent_rows_pass_and_the_counts_are_in_the_detail(self):
+        c, res = self.owl_part(class_counts())
+        self.assertEqual((c.status, res.status, self.lines(res)), ("pass", "pass", []))
+        self.assertEqual({k: v for k, v in c.detail.items() if k != "hermit_ms"},
+                         {"no_children_with_children": 0, "items_with_two_classes": 0, "no_children_in_hierarchy": 1,
+                          "items_without_class": 0, "items_by_class": {"product": 1, "assembly": 1, "component": 1, "raw": 2},
+                          "individuals": 5, "node_rows": 5, "outside_node_table": 0, "edges": 3})
+
+    def test_when_nearly_every_leaf_item_has_a_child_the_hierarchy_entry_is_named(self):
+        for with_children, inside in ((325, 325), (324, 325), (9, 10), (1, 1)):
+            with self.subTest(with_children=with_children, inside=inside):
+                c, res = self.owl_part(class_counts(no_children_with_children=with_children, no_children_in_hierarchy=inside),
+                                       consistent=False)
+                self.assertEqual((c.status, c.detail["no_children_with_children"], c.detail["items_with_two_classes"]),
+                                 ("fail", with_children, 0))
+                self.assertNotIn("reason", c.detail)
+                step = res.next_safe_action
+                self.assertTrue(step.startswith(f"hierarchies.has_component: {with_children} of the {inside} items "), step)
+                self.assertIn("parent and child may be swapped", step)
+                self.assertIn("sxc_demo.bom_line", step)
+                self.assertIn("rerun build", step)
+
+    def test_a_few_items_with_a_child_name_the_rows(self):
+        for with_children, inside, text in ((1, 325, "1 of the 325 items of the ontology.no_children classes in the hierarchy has a child"),
+                                            (8, 10, "8 of the 10 items of the ontology.no_children classes in the hierarchy have a child")):
+            with self.subTest(with_children=with_children):
+                _c, res = self.owl_part(class_counts(no_children_with_children=with_children, no_children_in_hierarchy=inside),
+                                        consistent=False)
+                step = res.next_safe_action
+                self.assertTrue(step.startswith(f"ontology.no_children: {text}, "), step)
+                self.assertIn("sxc_demo.bom_line or sxc_demo.part", step)
+                self.assertNotIn("swapped", step)
+                self.assertNotIn("two different classes", step)
+
+    def test_items_with_two_classes_name_the_class_column(self):
+        _c, res = self.owl_part(class_counts(two_classes=2), consistent=False)
+        self.assertTrue(res.next_safe_action.startswith("ontology.class_column: 2 items of sxc_demo.part have two different classes "
+                                                        "in part_class"), res.next_safe_action)
+        self.assertNotIn("a child", res.next_safe_action)
+        _c, res = self.owl_part(class_counts(two_classes=1, no_children_with_children=1, no_children_in_hierarchy=9), consistent=False)
+        self.assertIn("1 of the 9 items", res.next_safe_action)
+        self.assertIn("1 item of sxc_demo.part has two different classes", res.next_safe_action)
+
+    def test_a_contradiction_only_sql_finds_fails_too(self):
+        """An axiom lost on the way to HermiT, or keys only PostgreSQL finds equal (char and varchar)."""
+        for changes in ({"no_children_with_children": 1, "no_children_in_hierarchy": 9}, {"two_classes": 1}):
+            with self.subTest(**changes):
+                c, res = self.owl_part(class_counts(**changes))
+                self.assertEqual((c.status, c.detail["reason"], c.detail["hermit_consistent"]), ("fail", "sql_disagrees", True))
+                self.assertIn("HermiT did not find this contradiction", res.next_safe_action)
+                self.assertIn("sxc_demo.part.part_id", res.next_safe_action)
+                self.assertEqual(get_check(res, "v5:closure:has_component").status, "pass", "HermiT answered, so V5 is compared")
+
+    def test_a_contradiction_only_hermit_finds_is_called_a_defect(self):
+        c, res = self.owl_part(class_counts(), consistent=False)
+        self.assertEqual((c.status, c.detail["reason"], c.detail["hermit_consistent"]), ("fail", "sql_disagrees", False))
+        self.assertIn("report a defect", res.next_safe_action)
+        self.assertNotIn("fix the rows", res.next_safe_action)
+
+    def test_without_counts_the_step_names_both_causes(self):
+        c, res = self.owl_part(None, consistent=False)
+        self.assertNotIn("no_children_with_children", c.detail)
+        for part in ("ontology.no_children", "two disjoint classes", "sxc_demo.bom_line", "sxc_demo.part", "[ontology] entry"):
+            self.assertIn(part, res.next_safe_action)
+
+    def test_a_class_value_without_a_row_is_not_proven(self):
+        by_class = {"product": 1, "assembly": 0, "component": 1, "raws": 0}
+        self.cfg.ontology.classes = dict(zip(by_class, self.cfg.ontology.classes.values()))
+        self.cfg.ontology.no_children = ["raws"]
+        c, res = self.owl_part(class_counts(by_class=by_class, without_class=2, no_children_in_hierarchy=0))
+        self.assertEqual((c.status, c.detail["items_by_class"], c.detail["items_without_class"]), ("pass", by_class, 2))
+        first, second = self.lines(res)
+        for part in ("sxc_demo.part", "'assembly', 'raws' (also in ontology.no_children)", "part_class", "met no row"):
+            self.assertIn(part, first)
+        self.assertNotIn("'product'", first)
+        self.assertIn("2 of 5", second)
+        self.assertIn("ontology.classes", second)
+        self.assertIn("sxc.py cube", res.next_safe_action, "a disclosure, not a failure")
+
+    def test_many_values_without_a_row_make_one_line(self):
+        by_class = {f"v{j:02d}": 0 for j in range(stage_reason.MAX_LISTED + 3)}
+        line, = self.lines(self.owl_part(class_counts(by_class=by_class))[1])
+        self.assertIn("'v09', and 3 more", line)
+        self.assertNotIn("'v10'", line)
+
+    def test_a_table_without_items_makes_one_line(self):
+        empty = class_counts(items=0, no_children_in_hierarchy=0, by_class=dict.fromkeys(self.cfg.ontology.classes, 0))
+        c, res = self.owl_part(empty)
+        self.assertEqual((c.status, self.lines(res)),
+                         ("pass", ["owl:consistency: sxc_demo.part has no item, so no class rule was checked"]))
+
+
+@unittest.skipUnless(pgfixture.available(), "needs SXC_TEST_ADMIN_DSN")
+class ClassCountsSqlTest(unittest.TestCase):
+    """owl.class_counts on small tables whose counts are done by hand."""
+
+    ITEMS = [("P", "product"), ("A", "assembly"), ("R1", "raw"), ("R2", "raw"), ("R3", "raw"), ("R4", "raw"),
+             ("T", "raw"), ("T", "product"),              # two classes
+             ("S", "raw"), ("S", "raw"),                  # two rows, one class
+             ("N", None), ("X", "other"),                 # no configured class
+             ("N2", None), ("N2", "component"), ("X2", "other"), ("X2", "raw"),
+             (None, "raw")]                               # no key, no item
+    EDGES = [("P", "A"), ("A", "R1"), ("A", "R1"), ("R2", "N"), ("R2", "S"), ("T", "X"), ("Z", "R4"), (None, "R3"), ("R3", None)]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = pgfixture.PgFixture("sxc_t_rproof_counts", "clean")
+        cls.addClassCleanup(cls.fx.teardown)
+        cls.fx.setup()
+
+    def tables(self, items, edges, key="text", end="text"):
+        """The demo configuration on two new tables: cc_item(item_id, kind) and cc_edge(up, down)."""
+        conn = db.connect("SXC_PG_OWNER_DSN")
+        try:
+            with db.write_tx(conn):
+                conn.run("DROP TABLE IF EXISTS sxc_demo.cc_item, sxc_demo.cc_edge")
+                conn.run(f"CREATE TABLE sxc_demo.cc_item (item_id {key}, kind text)")
+                conn.run(f"CREATE TABLE sxc_demo.cc_edge (up {end}, down {end})")
+                for item, kind in items:
+                    conn.run(f"INSERT INTO sxc_demo.cc_item VALUES (CAST(:i AS {key}), :k)", i=item, k=kind)
+                for up, down in edges:
+                    conn.run(f"INSERT INTO sxc_demo.cc_edge VALUES (CAST(:u AS {end}), CAST(:d AS {end}))", u=up, d=down)
+        finally:
+            conn.close()
+        cfg = demo_config()
+        cfg.entities["part"].table, cfg.entities["part"].key = "sxc_demo.cc_item", ["item_id"]
+        cfg.entities["bom_line"].table = "sxc_demo.cc_edge"
+        h = cfg.hierarchies["has_component"]
+        h.parent, h.child = "up", "down"
+        cfg.ontology.class_column = "kind"
+        cfg.ontology.defined = []
+        return cfg
+
+    def read(self, cfg):
+        conn = self.fx.check_conn()
+        try:
+            return owl.read(conn, cfg, closure_ready=False)[0]
+        finally:
+            conn.close()
+
+    def test_counts(self):
+        cfg = self.tables(self.ITEMS, self.EDGES)
+        graph = self.read(cfg)
+        self.assertEqual(graph.counts, owl.ClassCounts(
+            items=12, without_class=2, two_classes=1, no_children_in_hierarchy=5, no_children_with_children=2,
+            by_class={"product": 2, "assembly": 1, "component": 1, "raw": 7}))
+        self.assertEqual(graph.counts.items, len(graph.nodes))
+        self.assertTrue(graph.counts.contradicted())
+        cfg.ontology.no_children = []
+        self.assertEqual((self.read(cfg).counts.no_children_in_hierarchy, self.read(cfg).counts.no_children_with_children), (0, 0))
+        cfg.ontology.classes = {}
+        self.assertIsNone(self.read(cfg).counts, "no class value, so nothing to count")
+
+    def test_integer_keys(self):
+        cfg = self.tables([(1, "product"), (2, "raw"), (3, "raw")], [(1, 2), (2, 3)], "integer", "bigint")
+        counts = self.read(cfg).counts
+        self.assertEqual((counts.items, counts.no_children_in_hierarchy, counts.no_children_with_children), (3, 2, 1))
+
+    @unittest.skipUnless(HAVE_OWL, "needs owlready2 and Java (SXC_JAVA or java on PATH)")
+    def test_hermit_and_sql_agree_on_the_same_rows(self):
+        items = [x for x in self.ITEMS if x != ("T", "product")]
+        for name, rows, edges, contradicted in (
+                ("both", self.ITEMS, self.EDGES, True), ("child", items, self.EDGES, True),
+                ("two classes", self.ITEMS, [e for e in self.EDGES if e[0] not in ("R2", "T")], True),
+                ("none", items, [e for e in self.EDGES if e[0] not in ("R2", "T")], False)):
+            with self.subTest(name):
+                cfg = self.tables(rows, edges)
+                graph = self.read(cfg)
+                self.assertEqual((graph.counts.contradicted(), owl.reason(cfg, graph, JAVA).consistent), (contradicted, not contradicted))
+
+    @unittest.skipUnless(HAVE_OWL, "needs owlready2 and Java (SXC_JAVA or java on PATH)")
+    def test_keys_only_postgresql_finds_equal(self):
+        """A char(4) node key is read with its blanks, so the ontology holds two individuals where SQL sees one item and
+        HermiT finds nothing wrong with a raw item that has a child."""
+        cfg = self.tables([("P", "product"), ("R", "raw"), ("S", "raw")], [("P", "R"), ("R", "S")], "char(4)", "varchar(4)")
+        graph = self.read(cfg)
+        self.assertEqual(graph.counts.no_children_with_children, 1)
+        self.assertTrue(owl.reason(cfg, graph, JAVA).consistent)
+        res = Result("reason")
+        conn = self.fx.check_conn()
+        try:
+            stage_reason._owl(conn, cfg, {}, JAVA, res)
+        finally:
+            conn.close()
+        c = get_check(res, "owl:consistency")
+        self.assertEqual((c.status, c.detail["reason"]), ("fail", "sql_disagrees"))
+
+
+@unittest.skipUnless(pgfixture.available() and HAVE_OWL, "needs SXC_TEST_ADMIN_DSN, owlready2 and Java")
+class DemoRowsStageTest(unittest.TestCase):
+    """build and reason --only owl on the demo rows, with one change each to the configuration or the rows."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = pgfixture.PgFixture("sxc_t_rproof_demo", "clean")
+        cls.addClassCleanup(cls.fx.teardown)
+        cls.fx.setup()
+        cls.classes = [p["part_class"] for p in cls.fx.data["parts"]]
+        cls.part_class = {p["part_id"]: p["part_class"] for p in cls.fx.data["parts"]}
+        cls.leaves = {c for _p, c, _ln, _q in cls.fx.data["edges"] if cls.part_class.get(c) == "raw"}
+
+    def setUp(self):
+        os.environ["SXC_PG_DSN"] = pgfixture.dsn_for(self.fx.check, self.fx.name)
+        self.folder = demo_folder(self)
+
+    def configured(self, *changes) -> str:
+        path = self.folder / "crosscheck.toml"
+        text = path.read_text(encoding="utf-8")
+        for old, new in changes:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def reason(self, config_path: str):
+        """The result of reason --only owl after build, through the command line, and its console output."""
+        out = self.folder / "out"
+        stage_build.run(config.load(config_path), types.SimpleNamespace(hierarchy=""), out).write(out)
+        _code, console = cli("reason", "--config", config_path, "--out", str(out), "--only", "owl")
+        result = json.loads((out / "reason" / "result.json").read_text(encoding="utf-8"))
+        return next(c for c in result["checks"] if c["id"] == "owl:consistency"), result, console
+
+    def test_the_demo_passes_with_counts_that_equal_the_generated_rows(self):
+        c, result, _console = self.reason(self.configured())
+        self.assertEqual(c["status"], "pass")
+        self.assertEqual(c["detail"]["items_by_class"], {v: self.classes.count(v) for v in ("product", "assembly", "component", "raw")})
+        self.assertEqual({k: c["detail"][k] for k in ("no_children_with_children", "items_with_two_classes", "items_without_class",
+                                                      "no_children_in_hierarchy", "node_rows")},
+                         {"no_children_with_children": 0, "items_with_two_classes": 0, "items_without_class": 0,
+                          "no_children_in_hierarchy": len(self.leaves), "node_rows": len(self.classes)})
+        self.assertFalse([n for n in result["not_proven"] if n.startswith("owl:consistency")])
+
+    def test_swapped_parent_and_child_name_the_hierarchy_entry(self):
+        c, result, console = self.reason(self.configured(('parent = "parent_id"\nchild = "child_id"',
+                                                          'parent = "child_id"\nchild = "parent_id"')))
+        n = len(self.leaves)
+        self.assertGreater(n, 100)
+        self.assertEqual((c["status"], c["detail"]["no_children_with_children"], c["detail"]["items_with_two_classes"]), ("fail", n, 0))
+        self.assertTrue(result["next_safe_action"].startswith(f"hierarchies.has_component: {n} of the {n} items "))
+        self.assertIn("parent and child may be swapped", console)
+        self.assertIn(f"no_children_with_children={n} items_with_two_classes=0", console)
+
+    def test_one_raw_part_with_a_child_names_the_rows(self):
+        parent = min(p for p, kind in self.part_class.items() if kind == "raw" and p not in self.leaves)
+        child = min(p for p, kind in self.part_class.items() if kind == "component")
+        config_path = self.configured()
+        self.execute("INSERT INTO sxc_demo.bom_line (parent_id, child_id, line_no, qty_per) VALUES (:p, :c, 1, 1)", p=parent, c=child)
+        self.addCleanup(self.execute, "DELETE FROM sxc_demo.bom_line WHERE parent_id = :p", p=parent)
+        c, result, console = self.reason(config_path)
+        self.assertEqual((c["status"], c["detail"]["no_children_with_children"]), ("fail", 1))
+        self.assertIn(f"ontology.no_children: 1 of the {len(self.leaves) + 1} items", result["next_safe_action"])
+        self.assertNotIn("swapped", console)
+        self.assertNotIn(parent, console)
+
+        # the same rows with a class value no part has: the rule finds nothing, and the run must say so
+        c, result, console = self.reason(self.configured(('raw = "RawMaterial"', 'raws = "RawMaterial"'),
+                                                         ('no_children = ["raw"]', 'no_children = ["raws"]'),
+                                                         ('class = "raw"', 'class = "raws"')))
+        self.assertEqual((c["status"], c["detail"]["items_by_class"]["raws"], c["detail"]["items_without_class"]),
+                         ("pass", 0, self.classes.count("raw")))
+        self.assertIn("NOT PROVEN  owl:consistency: no item of sxc_demo.part has these ontology.classes values: 'raws' (also in "
+                      "ontology.no_children)", console)
+        self.assertIn(f"without an ontology.classes value: {self.classes.count('raw')} of {len(self.classes)}", console)
+
+    def execute(self, sql, **params):
+        conn = db.connect("SXC_PG_OWNER_DSN")
+        try:
+            with db.write_tx(conn):
+                conn.run(sql, **params)
+        finally:
+            conn.close()
 
 
 # ---- the address of the ontology ---------------------------------------------------------------------------------------

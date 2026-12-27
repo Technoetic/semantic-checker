@@ -210,8 +210,8 @@ Optional. When present, `reason` builds an OWL ontology for one hierarchy (and `
 | `iri` | string | `"https://example.org/sxc#"` | Base IRI for classes, properties, rows and shapes; an http(s) IRI ending with `#` or `/`. Since 0.67.0 only ASCII characters: HermiT gives other letters back as `?`, so correct rows failed the V5 checks. Any other letter is exit 2, and the message gives the percent-encoded form to write instead (`https://example.org/%ED%92%88%EB%AA%A9#`). |
 | `hierarchy` | string | required | Hierarchy modelled in OWL. |
 | `class_column` | string | `""` | Column of the node entity holding the class value. V3 `additive` tests group the sum/count measures by it on every cube Cube joins through many-to-one or one-to-one steps (the node cube and the closure's ancestor and descendant copies); without it there are none. |
-| `classes` | table of strings | `{}` | Column value to OWL class name, for example `{ raw = "RawMaterial" }`. Names match `^[A-Za-z_][A-Za-z0-9_]*$` and are distinct; the classes are pairwise disjoint subclasses of the node class. |
-| `no_children` | list of strings | `[]` | Class values (keys of `classes`) whose items must not have children; each becomes the axiom `C SubClassOf not (<h> some Thing)`. A value may appear only once. |
+| `classes` | table of strings | `{}` | Column value to OWL class name, for example `{ raw = "RawMaterial" }`. Names match `^[A-Za-z_][A-Za-z0-9_]*$` and are distinct; the classes are pairwise disjoint subclasses of the node class. Since 0.67.0 `reason` lists a value that no item has, and the number of items without any of the values, as not proven. |
+| `no_children` | list of strings | `[]` | Class values (keys of `classes`) whose items must not have children; each becomes the axiom `C SubClassOf not (<h> some Thing)`. A value may appear only once. The rule meets no row when no item has the value; `reason` then lists it as not proven (since 0.67.0). |
 | `defined` | list of tables | `[]` | Defined classes, written as `[[ontology.defined]]` entries (below). |
 
 ### `[[ontology.defined]]`

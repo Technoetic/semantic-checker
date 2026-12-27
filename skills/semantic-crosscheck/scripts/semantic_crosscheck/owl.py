@@ -70,11 +70,28 @@ class OntologyNotRead(ReasonerError):
     reason = "ontology_not_read"
 
 
+@dataclass(frozen=True)
+class ClassCounts:
+    """What the same rows say about the class values, counted in SQL: an answer that needs neither the ontology nor
+    HermiT. An item is one node key, however many rows it has."""
+    items: int
+    without_class: int               # items with none of the ontology.classes values
+    two_classes: int                 # items with more than one of them, which are disjoint classes
+    no_children_in_hierarchy: int    # items of an ontology.no_children class that are a parent or a child
+    no_children_with_children: int   # those that are a parent
+    by_class: dict                   # ontology.classes value -> items that have it
+
+    def contradicted(self) -> bool:
+        """The rows contradict the ontology: its axioms leave no other way to do so."""
+        return bool(self.no_children_with_children or self.two_classes)
+
+
 @dataclass
 class Graph:
     """The rows an ontology is built from."""
     nodes: dict          # node key (raw value) -> set of class column values (as text)
     edges: list          # distinct (parent, child) pairs, both non-NULL
+    counts: ClassCounts | None = None   # filled by read() when ontology.classes has entries
 
     def outside(self) -> list:
         """Edge endpoints that are not node keys, in first-seen order."""
@@ -283,6 +300,36 @@ def defined_sql(cfg, defined) -> tuple[str, dict]:
     return f"SELECT DISTINCT n.{k} FROM {nodes} n WHERE n.{k} IS NOT NULL AND {where}", params
 
 
+def class_counts_sql(cfg) -> tuple[str, dict]:
+    """(SELECT, parameters) of ClassCounts, one row with a column per field and then one per ontology.classes value.
+    Edges with a NULL end are no edges; the class values are compared as text and bound, as in defined_sql."""
+    h, node, edge = _hierarchy(cfg)
+    o = cfg.ontology
+    k, cc = ident.quote(node.key[0]), ident.quote(o.class_column)
+    has = {value: f"i.c{j}" for j, value in enumerate(o.classes)}
+    flags = "".join(f",\n    coalesce(bool_or(CAST(n.{cc} AS text) = :c{j}), false) AS c{j}" for j in range(len(has)))
+    leaf = " OR ".join(has[value] for value in o.no_children) or "false"
+    edges = f"FROM {ident.qualified(edge.table)} e WHERE {_edges_where(h)}"
+    return (f"WITH i AS (SELECT n.{k} AS k{flags}\n"
+            f"  FROM {ident.qualified(node.table)} n WHERE n.{k} IS NOT NULL GROUP BY n.{k}),\n"
+            f"p AS (SELECT DISTINCT e.{ident.quote(h.parent)} AS k {edges}),\n"
+            f"c AS (SELECT DISTINCT e.{ident.quote(h.child)} AS k {edges})\n"
+            f"SELECT count(*),\n"
+            f"  count(*) FILTER (WHERE NOT ({' OR '.join(has.values())})),\n"
+            f"  count(*) FILTER (WHERE {' + '.join(f'CAST({x} AS integer)' for x in has.values())} > 1),\n"
+            f"  count(*) FILTER (WHERE ({leaf}) AND (p.k IS NOT NULL OR c.k IS NOT NULL)),\n"
+            f"  count(*) FILTER (WHERE ({leaf}) AND p.k IS NOT NULL)"
+            + "".join(f",\n  count(*) FILTER (WHERE {x})" for x in has.values())
+            + "\nFROM i LEFT JOIN p ON p.k = i.k LEFT JOIN c ON c.k = i.k"), {f"c{j}": v for j, v in enumerate(has)}
+
+
+def class_counts(conn, cfg) -> ClassCounts:
+    """ClassCounts of the configured class values (in the caller's transaction)."""
+    sql, params = class_counts_sql(cfg)
+    row = [int(n) for n in conn.run(sql, **params)[0]]
+    return ClassCounts(*row[:5], by_class=dict(zip(cfg.ontology.classes, row[5:])))
+
+
 def sql_defined_members(conn, cfg, defined) -> set:
     """Canonical node keys satisfying the SQL definition of a defined class (in the caller's transaction)."""
     sql, params = defined_sql(cfg, defined)
@@ -314,12 +361,14 @@ def load_graph(conn, cfg) -> Graph:
 
 
 def read(conn, cfg, closure_ready: bool) -> tuple[Graph, set | None, dict]:
-    """Everything V5 compares, from one READ ONLY snapshot (REPEATABLE READ): the graph (TooManyIndividuals first),
-    the closure table's pairs when closure_ready, and the SQL members of every defined class that can be evaluated
-    (contains_class reads the closure table, so it also needs closure_ready)."""
+    """Everything V5 compares, from one READ ONLY snapshot (REPEATABLE READ): the graph (TooManyIndividuals first)
+    with its class counts, the closure table's pairs when closure_ready, and the SQL members of every defined class
+    that can be evaluated (contains_class reads the closure table, so it also needs closure_ready)."""
     with db.read_only(conn, cfg.source.statement_timeout_ms):
         conn.run(SNAPSHOT_SQL)
         graph = load_graph(conn, cfg)
+        if cfg.ontology.classes:
+            graph.counts = class_counts(conn, cfg)
         pairs = sql_closure_pairs(conn, cfg) if closure_ready else None
         members = {d.name: sql_defined_members(conn, cfg, d) for d in cfg.ontology.defined
                    if closure_ready or d.kind != "contains_class"}
