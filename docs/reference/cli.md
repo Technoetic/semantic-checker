@@ -61,6 +61,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `shacl12-profile` | SHACL 1.2 Profiling/Inference Rules 선언 감사: profile import·정의/사용 shape·추론 provenance·node expression 커버리지(실험, Working Draft 규율이며 적합성 주장이 아님) | `--declaration FILE`; `--config` 불가 | `shacl12_profile/result.json` |
 | `sssom` | SSSOM 매핑 근거·네임스페이스·부정 관계 감사 및 메타데이터 보존 내보내기(실험) | `--mappings FILE`, `--export FILE`; `--config` 불가 | `sssom/result.json`, 감사 통과 시 지정한 `--export` 파일 |
 | `mapping-evidence` | 개체 동일성의 범위·모호성·출처 및 선언된 평가 커버리지 감사(실험) | `--spec FILE`; `--config` 불가 | `mapping_evidence/result.json` |
+| `check-model` | 이미 있는 Cube 모델 검사(0.68.0부터): 컴파일, 멤버 SQL, 기본 키, 조인 관계를 확인하고 정답 SQL과 지표 값을 비교. `crosscheck.toml`·`doctor`·`build` 불필요. [사용법과 한계](../check-model.md) | `--model FOLDER`, `--gold FOLDER`, `--init`(매핑 초안 작성), `--structure-only`; `--config FILE` 생략 시 `./cube-check.toml`이 있으면 사용 | `check-model/result.json`, `check-model/summary.md` |
 
 위 표에 없는 일곱 단계 `shacl-repair`·`grain`·`okf`·`knowledge-evolution`·`morph-kgc`·`odcs`·`pgvector-defaults`의 옵션은 영문 부록의 [Optional diagnostic contracts](#optional-diagnostic-contracts) 표에 있습니다.
 

@@ -73,6 +73,7 @@ default.
 | `oracle-ledger` (since v0.64.0) | [xc-oracle-ledger.md](../../xc-oracle-ledger/SKILL.md) | `sxc.py oracle-ledger --ledger ledger.json` (rejects `--config`); `sxc.py doctor --maturity` reports stage maturity labels |
 | `shacl12-profile`, `sssom` (since v0.65.0, experimental) | [xc-shacl12-profile.md](../../xc-shacl12-profile/SKILL.md), [xc-sssom.md](../../xc-sssom/SKILL.md) | `sxc.py shacl12-profile --declaration declaration.json`, `sxc.py sssom --mappings mappings.tsv [--export normalized.tsv]` (both reject `--config`) |
 | `mapping-evidence` (since v0.66.0, experimental) | [xc-mapping-evidence.md](../../xc-mapping-evidence/SKILL.md) | `sxc.py mapping-evidence --spec evidence.json` (rejects `--config`) |
+| `check-model` (since v0.68.0) | [xc-check-model.md](../../xc-check-model/SKILL.md) | `sxc.py check-model --model model --structure-only`; `sxc.py check-model --config cube-check.toml` |
 
 `measure-oracle` independently computes one bounded global SUM/COUNT from raw
 rows and compares an explicitly authored Cube query. It requires `--spec`, a

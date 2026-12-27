@@ -1,0 +1,703 @@
+"""Stage check-model without a database and without Cube: the mapping file, the gold SQL text and the comparison."""
+import contextlib
+import datetime as dt
+import io
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+from decimal import Decimal
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "skills" / "semantic-crosscheck" / "scripts"))
+
+import sxc  # noqa: E402
+from semantic_crosscheck import model_compare as compare  # noqa: E402
+from semantic_crosscheck import model_config as mc  # noqa: E402
+from semantic_crosscheck import model_facts, model_report, stage_check_model  # noqa: E402
+from semantic_crosscheck.result import Result, StageError  # noqa: E402
+
+
+def member(name, kind="dimension", type_="string", **more):
+    return {"name": name, "kind": kind, "public": True, "type": type_, "agg": None, "alias": None, "sql": "SELECT 1", **more}
+
+
+def cube(name, view=False, source="default"):
+    return {"name": name, "file": f"cubes/{name}.yml", "view": view, "data_source": source, "pre_aggregations": 0,
+            "key_names": [] if view else ["id"], "joins_left_out": 0, "rows": None}
+
+
+FACTS = {
+    "cubes": [cube("stock"), cube("orders"), cube("overview", view=True), cube("remote", source="lake"), cube("private")],
+    "members": [
+        member("stock.id", public=False), member("stock.item_id"), member("stock.secret", public=False), member("stock.counted_on", type_="time"),
+        member("stock.on_hand", "measure", "number", agg="sum"), member("stock.main_only", "segment", None),
+        member("orders.item_id"), member("orders.count", "measure", "number", agg="count"),
+        member("overview.on_hand", "measure", "number", agg="sum", alias="stock.on_hand"),
+        member("remote.item_id"), member("private.id", public=False),
+    ],
+}
+MAP = '[gold.a]\nmap = { item_id = "stock.item_id", on_hand = "stock.on_hand" }\n'
+
+
+def load(body, head="version = 1\n"):
+    return mc.loads(head + body, "cube-check.toml", pathlib.Path("base"))
+
+
+def resolved(body):
+    cfg = load(body)
+    mc.resolve(cfg, mc.Members(FACTS))
+    return cfg.files["a"]
+
+
+class MappingFile(unittest.TestCase):
+    def refused(self, body, *parts, head="version = 1\n", model=False):
+        with self.assertRaises(StageError) as caught:
+            resolved(body) if model else load(body, head)
+        self.assertEqual(caught.exception.exit_code, 2)
+        for part in parts:
+            self.assertIn(part, str(caught.exception))
+
+    def test_everything_the_format_offers(self):
+        cfg = load('''
+[model]
+path = "model"
+gold = "reports"
+dsn_env = "PLANT_DSN"
+timezone = "Asia/Seoul"
+null_is_zero = true
+ignore_zero_rows = true
+max_cases = 5
+statement_timeout_ms = 1000
+max_rows = 10
+env = ["PLANT_SCHEMA"]
+[gold.a]
+map = { day = "stock.counted_on.day", on_hand = "stock.on_hand", item_id = "stock.item_id" }
+filter = { "stock.item_id" = ":item", "orders.item_id" = { operator = "notEquals", values = ["x", 1.50] } }
+dates = { "stock.counted_on" = [":year-01-01", 2026-12-31] }
+segments = ["stock.main_only"]
+cases = [{ item = "A", year = 2026 }]
+key = ["day"]
+where = "on_hand > 0"
+decimals = { on_hand = 2 }
+null_is_zero = false
+allow_empty = true
+[gold.b]
+skip = "a list, no measure"
+''')
+        self.assertEqual((cfg.model, cfg.gold), (pathlib.Path("base/model"), pathlib.Path("base/reports")))
+        self.assertEqual((cfg.dsn_env, cfg.timezone, cfg.max_cases, cfg.env), ("PLANT_DSN", "Asia/Seoul", 5, ["PLANT_SCHEMA"]))
+        entry = cfg.files["a"]
+        self.assertEqual(entry.map["day"], mc.Target("stock.counted_on", "day"))
+        self.assertEqual(entry.map["day"].key, "stock.counted_on.day")
+        self.assertEqual(entry.filter["stock.item_id"], [("equals", [":item"])])
+        self.assertEqual(entry.filter["orders.item_id"][0][0], "notEquals")
+        self.assertFalse(entry.null_is_zero)          # the entry decides against [model]
+        self.assertTrue(entry.ignore_zero_rows)       # [model] is the default
+        self.assertEqual(cfg.files["b"].skip, "a list, no measure")
+
+    def test_what_is_not_understood_is_refused(self):
+        self.refused("", "version = 1", head="")
+        self.refused("", "version = 1", head="version = true\n")
+        self.refused("x = [", "no valid TOML")
+        self.refused("[modle]\n", "unknown key 'modle'", "near: model")
+        self.refused("[model]\npaht = 'm'\n", "[model]", "near: path")
+        self.refused("[model]\nmax_rows = true\n", "max_rows")
+        self.refused("[model]\nnull_is_zero = 1\n", "true or false")
+        self.refused("[model]\ntimezone = \"UTC'; x\"\n", "timezone")
+        self.refused("[model]\ndsn_env = 'postgresql://h/d'\n", "NAME of an environment variable")
+        for name in ("PGPASSWORD", "CUBEJS_DB_PASS", "SXC_PG_DSN", "NODE_OPTIONS", "node_options"):
+            self.refused(f"[model]\nenv = ['{name}']\n", name)
+        self.refused("[gold.a]\n", "[gold.a]", "needs map")
+        self.refused("[gold.a]\nmap = {}\n", "map")
+        self.refused("[gold.a]\nskip = ' '\n", "skip")
+        self.refused(MAP + "skip = 'why'\n", "skip stands alone")
+        self.refused(MAP + "filtr = {}\n", "near: filter")
+        self.refused("[gold.a]\nmap = { x = 'stock' }\n", "map.x", "cube.member")
+        self.refused("[gold.a]\nmap = { x = 'stock.counted_on.minute' }\n", "minute", "month")
+        self.refused(MAP + "filter = { 'stock.item_id' = [] }\n", "at least one value")
+        self.refused(MAP + "filter = { 'stock.item_id' = { operator = 'equal', values = ['x'] } }\n", "near: equals")
+        self.refused(MAP + "filter = { 'stock.item_id' = { operator = 'set', values = ['x'] } }\n", "takes no values")
+        self.refused(MAP + "dates = { 'stock.counted_on' = ['2026-01-01'] }\n", "[from, to]")
+        self.refused(MAP + "cases = []\n", "cases")
+        self.refused(MAP + "key = ['itm_id']\n", "near: item_id")
+        self.refused(MAP + "decimals = { on_hand = -1 }\n", "decimals")
+
+    def test_members_are_held_against_the_model(self):
+        entry = resolved(MAP)
+        self.assertEqual((entry.key, entry.measures), (["item_id"], ["on_hand"]))
+        self.refused("[gold.a]\nmap = { x = 'stock.on_hnd' }\n", "map.x", "stock.on_hnd", "near: stock.on_hand", model=True)
+        self.refused("[gold.a]\nmap = { x = 'stock.secret' }\n", "not public", model=True)
+        self.refused("[gold.a]\nmap = { x = 'stock.id' }\n", "is a primary key", "public: true", model=True)
+        self.refused("[gold.a]\nmap = { x = 'private.id' }\n", "is not public", model=True)
+        self.refused("[gold.a]\nmap = { x = 'stock.main_only' }\n", "is a segment", model=True)
+        self.refused("[gold.a]\nmap = { x = 'stock.item_id.day' }\n", "no time dimension", model=True)
+        self.refused("[gold.a]\nmap = { x = 'remote.item_id' }\n", "data source 'lake'", model=True)
+        self.refused(MAP + "filter = { 'orders.itemid' = 'x' }\n", "near: orders.item_id", model=True)
+        self.refused(MAP + "dates = { 'stock.item_id' = ['2026-01-01', '2026-01-02'] }\n", "no time dimension", model=True)
+        self.refused(MAP + "segments = ['stock.on_hand']\n", "not a segment", model=True)
+        self.refused(MAP + "key = ['on_hand']\n", "is a measure", model=True)
+        self.refused(MAP + "decimals = { item_id = 2 }\n", "no measure", model=True)
+
+    def test_a_view_member_knows_its_origin(self):
+        members = mc.Members(FACTS)
+        self.assertEqual(members.origin("overview.on_hand"), "stock.on_hand")
+        self.assertEqual(members.origin("stock.on_hand"), "stock.on_hand")
+
+
+def gold_sql(text, entry=None, max_rows=100):
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder) / "a.sql"
+        path.write_text(text, encoding="utf-8")
+        return compare.GoldSql(path, entry, max_rows)
+
+
+class GoldStatement(unittest.TestCase):
+    def test_parameters_are_found_only_where_they_are_parameters(self):
+        sql = gold_sql("""-- :no
+SELECT ':no', E'it\\'s :no', $t$ :no ' $t$, ":no", x::text, a[1:2] /* :no /* ; */ :no */ -- '
+FROM t WHERE a = :one AND b = :two AND c = :one;
+""")
+        self.assertEqual(sql.parameters, ["one", "two"])
+        self.assertIn("a = $1 AND b = $2 AND c = $1\n)", sql.statement)
+        self.assertNotIn("--", sql.statement)
+        self.assertNotIn("/*", sql.statement)
+        self.assertIn("a[1:2]", sql.statement)
+        self.assertIn("':no', E'it\\'s :no', $t$ :no ' $t$, \":no\", x::text", sql.statement)
+
+    def test_where_wraps_the_statement_with_its_order_and_limit(self):
+        entry = resolved(MAP + "where = 'on_hand > :least -- all'\n")
+        sql = gold_sql("SELECT * FROM t ORDER BY 1 LIMIT 5 ;\n", entry)
+        self.assertEqual(sql.statement, "SELECT sxc_gold.*, (\non_hand > $1\n) IS TRUE AS sxc_compared FROM (\n"
+                                        "SELECT * FROM t ORDER BY 1 LIMIT 5\n) AS sxc_gold\nLIMIT 100")
+        self.assertEqual((sql.own_parameters, sql.parameters), ([], ["least"]))
+
+    def test_nothing_to_run_is_refused(self):
+        for text in ("-- only a comment\n", " ; ", "SELECT 1 /* open"):
+            with self.assertRaises(StageError):
+                gold_sql(text)
+
+
+class Cases(unittest.TestCase):
+    MEMBERS = mc.Members(FACTS)
+
+    def check(self, body, sql):
+        entry = resolved(MAP + body)
+        compare.check_cases("[gold.a]", entry, gold_sql(sql, entry), self.MEMBERS)
+        return entry, gold_sql(sql, entry)
+
+    def refused(self, body, sql, *parts):
+        with self.assertRaises(StageError) as caught:
+            self.check(body, sql)
+        for part in parts:
+            self.assertIn(part, str(caught.exception))
+
+    def test_only_a_whole_filter_value_can_come_from_the_model(self):
+        entry, sql = self.check("filter = { 'stock.item_id' = ':item' }\n", "SELECT :item")
+        self.assertEqual(compare.model_values_of(entry, sql), ("item", "stock.item_id"))
+        self.refused("", "SELECT :item", ":item", "a.sql", "cases")
+        self.refused("filter = { 'stock.item_id' = ':item' }\n", "SELECT :item, :other", ":item")
+        self.refused("filter = { 'stock.item_id' = { operator = 'gt', values = [':item'] } }\n", "SELECT :item", ":item")
+        self.refused("filter = { 'stock.item_id' = ':item' }\ndates = { 'stock.counted_on' = [':item', ':item'] }\n",
+                     "SELECT :item", ":item")
+        self.refused("filter = { 'stock.counted_on' = ':item' }\n", "SELECT :item", "cannot give the values")
+
+    def test_cases_and_parameters_have_to_match(self):
+        self.refused("cases = [{ item = 'x' }, { itm = 'x' }]\n", "SELECT :item", "case 2", ":item")
+        self.refused("cases = [{ item = 'x', oter = 1 }]\n", "SELECT :item", "'oter'", "nothing uses")
+        self.refused("cases = [{ year = 26 }]\ndates = { 'stock.counted_on' = [':year-01-01', ':year-12-31'] }\n",
+                     "SELECT 1", "2026-01-31")
+        self.refused("dates = { 'stock.counted_on' = ['2026-02-01', '2026-01-01'] }\n", "SELECT 1", "after the last day")
+        self.refused("dates = { 'stock.counted_on' = ['2026-02-30', '2026-03-01'] }\n", "SELECT 1", "2026-01-31")
+
+    def test_the_question_to_cube(self):
+        entry = resolved("""[gold.a]
+map = { month = "stock.counted_on.month", item_id = "stock.item_id", on_hand = "stock.on_hand", same = "stock.on_hand" }
+filter = { "stock.item_id" = ":items", "orders.item_id" = { operator = "set" }, "orders.count" = { operator = "gt", values = [0.50, true] } }
+dates = { "stock.counted_on" = [":year-01-01", 2026-12-31] }
+segments = ["stock.main_only"]
+""")
+        query = compare.cube_query("here", entry, {"items": ["a", 7], "year": 2026}, "Asia/Seoul", 10)
+        self.assertEqual(query, {
+            "measures": ["stock.on_hand"], "dimensions": ["stock.item_id"], "segments": ["stock.main_only"],
+            "timeDimensions": [{"dimension": "stock.counted_on", "granularity": "month",
+                                "dateRange": ["2026-01-01", "2026-12-31"]}],
+            "filters": [{"member": "stock.item_id", "operator": "equals", "values": ["a", "7"]},
+                        {"member": "orders.item_id", "operator": "set"},
+                        {"member": "orders.count", "operator": "gt", "values": ["0.50", "true"]}],
+            "timezone": "Asia/Seoul", "limit": 10})
+
+    def test_the_sample_does_not_depend_on_the_order(self):
+        values = [str(n) for n in range(50)]
+        self.assertEqual(compare.sample(values, 5), compare.sample(values[::-1], 5))
+        self.assertEqual(len(compare.sample(values, 5)), 5)
+
+
+class Values(unittest.TestCase):
+    UTC = dt.timezone.utc
+
+    def test_labels_of_periods(self):
+        def start(value, granularity, tz=self.UTC):
+            return compare.period_start(value, granularity, tz)
+        for value, granularity, expected in (
+                ("2026-01", "month", "2026-01-01"), ("202601", "month", "2026-01-01"), ("2026/01", "month", "2026-01-01"),
+                (dt.date(2026, 1, 1), "month", "2026-01-01"), ("2026-Q3", "quarter", "2026-07-01"),
+                ("2026-W01", "week", "2025-12-29"), (2026, "year", "2026-01-01"), (Decimal("2026"), "year", "2026-01-01"),
+                (2026.0, "year", "2026-01-01"), ("20260131", "day", "2026-01-31"), ("2026-01-31", "day", "2026-01-31")):
+            with self.subTest(value=value):
+                self.assertEqual(start(value, granularity), start(f"{expected}T00:00:00.000", granularity))
+        self.assertEqual(start("2026-01-31 07", "hour"), start("2026-01-31T07:00:00.000", "hour"))
+        seoul = dt.timezone(dt.timedelta(hours=9))
+        self.assertEqual(start(dt.datetime(2026, 1, 1, tzinfo=seoul), "month", seoul), start("2026-01", "month"))
+        self.assertNotEqual(start(dt.datetime(2026, 1, 1, tzinfo=seoul), "month"), start("2026-01", "month"))
+        # What names no period, or another day of it, must not match one.
+        for value in ("January", "2026-13", 1, "1", dt.date(2026, 1, 15)):
+            self.assertNotEqual(start(value, "month"), start("2026-01", "month"))
+        self.assertIsNone(start(None, "month"))
+
+    def test_a_month_of_a_date_column_is_read_on_the_clock_of_the_server(self):
+        # date_trunc('month', <date>) gives midnight of the server's zone as a moment. The clock tells what it showed.
+        seoul = dt.timezone(dt.timedelta(hours=9))
+        for granularity, start in (("month", dt.datetime(2026, 3, 1)), ("week", dt.datetime(2026, 3, 2)), ("day", dt.datetime(2026, 3, 5)),
+                                   ("quarter", dt.datetime(2026, 4, 1)), ("year", dt.datetime(2026, 1, 1))):
+            with self.subTest(granularity=granularity):
+                moment = start.replace(tzinfo=seoul).astimezone(self.UTC)
+                want = compare.period_start(f"{start.date()}T00:00:00.000", granularity, self.UTC)
+                self.assertNotEqual(compare.period_start(moment, granularity, self.UTC), want)
+                self.assertEqual(compare.period_start(moment, granularity, self.UTC, {moment: start}), want)
+        # What starts no period on either clock stays as it is, and the time zone of the query comes first.
+        other = dt.datetime(2026, 3, 1, 5, tzinfo=self.UTC)
+        self.assertEqual(compare.period_start(other, "month", self.UTC, {other: dt.datetime(2026, 3, 1, 14)}),
+                         compare.period_start(other, "month", self.UTC))
+        own = {"m": dt.datetime(2026, 3, 1, tzinfo=self.UTC), "n": 1}
+        entry = mc.GoldFile("a", map={"m": mc.Target("stock.counted_on", "month"), "n": mc.Target("stock.on_hand")})
+        self.assertEqual(compare.server_clock(None, entry, [own, {"m": None, "n": 2}], self.UTC), {})   # nobody is asked
+
+    def tally(self, body, *cases, tz=UTC, left_out=()):
+        entry = resolved(body)
+        members, total = mc.Members(FACTS), compare.Tally(entry)
+        gone = [dict(zip(entry.map, row)) for row in left_out]
+        for gold, cube in cases:
+            fields = [target.key for target in entry.map.values()]
+            gold = compare.GoldRows([dict(zip(entry.map, row)) for row in gold], gone)
+            total.add({}, *compare.canonical_case(entry, members, gold, [dict(zip(fields, row)) for row in cube], tz), len(gone))
+        return total, compare.describe(total, members, lambda member: "cubes/x.yml:1", [])
+
+    def test_equal_values_in_other_forms(self):
+        total, lines = self.tally(MAP, ([("a", Decimal("1.50")), (None, 2), ("01", None)],
+                                        [("a", "1.5"), (None, "2.000"), ("01", None)]))
+        self.assertEqual((total.failed, total.rows, lines), (0, 3, []))
+        self.assertEqual(total.without_values(), [])
+
+    def test_keys_are_compared_exactly(self):
+        total, lines = self.tally(MAP, ([("a ", 1), ("01", 1)], [("a", "1"), ("1", "1")]))
+        self.assertEqual((total.failed, total.rows, total.only_gold, total.only_cube), (1, 0, 2, 2))
+        self.assertIn("another form of the value", " ".join(lines))
+
+    def test_a_moment_is_compared_in_the_time_zone_of_the_query(self):
+        body = "[gold.a]\nmap = { at = 'stock.counted_on', on_hand = 'stock.on_hand' }\n"
+        seoul = dt.timezone(dt.timedelta(hours=9))
+        gold = [(dt.datetime(2025, 12, 31, 15, tzinfo=self.UTC), 7)]
+        for tz, cube, failed in ((seoul, "2026-01-01T00:00:00.000", 0), (seoul, "2025-12-31T15:00:00.000", 1),
+                                 (self.UTC, "2025-12-31T15:00:00.000", 0)):
+            with self.subTest(tz=tz, cube=cube):
+                self.assertEqual(self.tally(body, (gold, [(cube, 7)]), tz=tz)[0].failed, failed)
+
+    def test_repeated_keys_never_pass(self):
+        total, lines = self.tally(MAP, ([("a", 1), ("a", 1)], [("a", "1")]))
+        self.assertEqual((total.failed, total.repeated_gold), (1, 1))
+        self.assertIn("more than one gold row", lines[0])
+
+    def test_null_and_zero_are_different_until_the_file_says_otherwise(self):
+        rows = ([("a", None), ("b", None), ("c", None), ("d", 5)], [("a", 0), ("b", "0.0"), ("c", 0), ("d", 5)])
+        total, lines = self.tally(MAP, rows)
+        self.assertEqual(total.failed, 1)
+        self.assertIn("null_is_zero", lines[1])
+        self.assertEqual(self.tally(MAP + "null_is_zero = true\n", rows)[0].failed, 0)
+
+    def test_rows_of_zeros(self):
+        rows = ([("a", 5), ("b", 0), ("c", None)], [("a", 5), ("d", "0")])
+        total, lines = self.tally(MAP, rows)
+        self.assertEqual((total.failed, total.only_gold, total.only_cube), (1, 2, 1))
+        self.assertIn("ignore_zero_rows", lines[-1])
+        self.assertEqual(self.tally(MAP + "ignore_zero_rows = true\n", rows)[0].failed, 0)
+        total, _ = self.tally(MAP + "ignore_zero_rows = true\n", ([("a", 5), ("b", 1)], [("a", 5)]))
+        self.assertEqual((total.failed, total.only_gold), (1, 1))
+        # A file without a measure has no zeros: a missing row is always a difference.
+        total, _ = self.tally("[gold.a]\nmap = { item_id = 'stock.item_id' }\nignore_zero_rows = true\n", ([("a",)], []))
+        self.assertEqual(total.failed, 1)
+
+    def test_agreement_on_nothing_is_no_value(self):
+        zeros = ([("a", 0), ("b", None)], [("a", 0), ("b", None)])
+        self.assertEqual(self.tally(MAP, zeros)[0].without_values(), ["a.on_hand"])
+        self.assertEqual(self.tally(MAP, ([], []))[0].without_values(), ["a.on_hand"])
+        self.assertEqual(self.tally(MAP, ([("a", 1)], []))[0].without_values(), [])     # it fails for another reason
+        self.assertEqual(self.tally("[gold.a]\nmap = { item_id = 'stock.item_id' }\n", ([], []))[0].without_values(), ["a"])
+
+    def test_a_case_that_agrees_on_nothing_is_counted(self):
+        cases = ([("a", 1)], [("a", 1)]), ([], []), ([("a", 0), ("b", None)], [("a", 0), ("b", None)]), ([], [("a", 1)])
+        total, _ = self.tally(MAP, *cases)
+        self.assertEqual((total.cases, total.failed, total.empty_cases), (4, 1, [2, 3]))
+        self.assertEqual(total.details()["cases_without_values"], 2)
+        # A file that compares no measure compares its rows.
+        total, _ = self.tally("[gold.a]\nmap = { item_id = 'stock.item_id' }\n", ([("a",)], [("a",)]), ([], []))
+        self.assertEqual(total.empty_cases, [2])
+
+    def test_decimals_that_cannot_tell_a_value_from_zero_prove_nothing(self):
+        always_zero = ([("a", Decimal("0.231")), ("b", Decimal("0.187"))], [("a", 0), ("b", 0)])
+        total, _ = self.tally(MAP + "decimals = { on_hand = 0 }\n", always_zero)
+        self.assertEqual((total.failed, total.without_values(), total.within, total.finer),
+                         (0, ["a.on_hand"], {"on_hand": 2}, {"on_hand": 2}))
+        self.assertEqual(self.tally(MAP + "decimals = { on_hand = 3 }\n", always_zero)[0].failed, 1)
+        # The ordinary use: the gold value is rounded and Cube is not. It counts, and nothing is held against it.
+        rounded = ([("a", Decimal("0.23")), ("b", Decimal("5.00")), ("c", 0)], [("a", "0.2312"), ("b", 5), ("c", "0.001")])
+        total, _ = self.tally(MAP + "decimals = { on_hand = 2 }\n", rounded)
+        self.assertEqual((total.failed, total.without_values(), total.within, total.finer), (0, [], {"on_hand": 2}, {"on_hand": 0}))
+        # A row that only one side has is no row of zeros because its value lies below the tolerance.
+        total, _ = self.tally(MAP + "decimals = { on_hand = 0 }\nignore_zero_rows = true\n", ([("a", Decimal("0.4")), ("b", 5)], [("b", 5)]))
+        self.assertEqual((total.failed, total.only_gold), (1, 1))
+
+    def test_where_leaves_out_the_same_keys_on_both_sides(self):
+        gold, cube = [("a", 1), ("b", 2)], [("a", 1), ("b", 2), ("c", 3)]
+        self.assertEqual(self.tally(MAP, (gold, cube))[0].only_cube, 1)
+        total, _ = self.tally(MAP, (gold, cube), left_out=[("c", 9), ("d", 4)])
+        self.assertEqual((total.failed, total.rows, total.left_out), (0, 2, 2))
+        # A Cube row that the gold SQL does not know at all, and a key that also has a compared row, stay in.
+        self.assertEqual(self.tally(MAP, (gold, [*cube, ("x", 1)]), left_out=[("c", 9)])[0].only_cube, 1)
+        self.assertEqual(self.tally(MAP, (gold, [("a", 1), ("b", 7)]), left_out=[("b", 9)])[0].failed, 1)
+
+    def test_decimals_allow_half_a_unit_and_no_more(self):
+        body = MAP + "decimals = { on_hand = 2 }\n"
+        self.assertEqual(self.tally(body, ([("a", Decimal("1.01"))], [("a", "1.005")]))[0].failed, 0)
+        self.assertEqual(self.tally(body, ([("a", Decimal("1.01"))], [("a", "1.0049")]))[0].failed, 1)
+        self.assertEqual(self.tally(MAP, ([("a", Decimal("1.01"))], [("a", "1.0100001")]))[0].failed, 1)
+
+    def pattern(self, pairs, body=MAP):
+        lines = self.tally(body, ([(str(i), g) for i, (g, _) in enumerate(pairs)],
+                                  [(str(i), str(c)) for i, (_, c) in enumerate(pairs)]))[1]
+        return next((line for line in lines if line.startswith("looks like")), "")
+
+    def test_what_a_difference_looks_like(self):
+        self.assertIn("leaves rows out", self.pattern([(5, 4), (7, 3), (9, 2)]))
+        self.assertIn("counts rows", self.pattern([(5, 6), (7, 8), (9, 12)]))
+        self.assertIn("factor of 100", self.pattern([(5, 500), (7, 700), (9, 900)]))
+        self.assertIn("factor of 1/60", self.pattern([(60, 1), (120, 2), (30, 0.5)]))
+        self.assertIn("multiplied by a join", self.pattern([(5, 10), (7, 21), (9, 36)]))
+        self.assertIn("rounding", self.pattern([(1000.01, 1000.0100001), (7000.02, 7000.0200003), (900, 900.0000001)]))
+        self.assertIn("decimals = { on_hand = 1 }", self.pattern([(2.5, 2.4583), (3.1, 3.1333), (4, 4.0412)]))
+        # Whole numbers are never rounded: here one row is missing in every large sum.
+        large = [(190000001, 190000000), (190000200, 190000187), (190000300, 190000292)]
+        self.assertIn("leaves rows out", self.pattern(large))
+        self.assertIn("leaves rows out", self.pattern([(g + Decimal("0.25"), c + Decimal("0.05")) for g, c in large]))
+        # A factor also shows through a gold value that is rounded as `decimals` says, but not in values near the tolerance.
+        hours = [(Decimal("150.3"), "2.50512"), (Decimal("98.7"), "1.6449"), (Decimal("201.2"), "3.353999")]
+        one = MAP + "decimals = { on_hand = 1 }\n"
+        self.assertIn("factor of 1/60", self.pattern(hours, one))
+        self.assertEqual(self.pattern(hours), "looks like: the measure leaves rows out (compare its filter with the gold SQL)")
+        self.assertNotIn("factor", self.pattern([(Decimal("0.3"), "0.06"), (Decimal("0.4"), "0.05"), (Decimal("0.2"), "0.07")], one))
+        # No guess: too few rows, no common direction, or one row in five that does not fit.
+        self.assertEqual(self.pattern([(5, 4), (7, 3)]), "")
+        self.assertEqual(self.pattern([(5, 4), (7, 9), (9, 2)]), "")
+        self.assertEqual(self.pattern([(5, 4), (7, 3), (9, 2), (9, 2), (1, 2)]), "")
+
+    def test_rows_in_another_period(self):
+        body = "[gold.a]\nmap = { m = 'stock.counted_on.month', on_hand = 'stock.on_hand' }\n"
+        gold = [("2026-01", 10), ("2026-02", 20), ("2026-03", 30)]
+        moved = [("2026-01-01T00:00:00.000", 12), ("2026-02-01T00:00:00.000", 23), ("2026-03-01T00:00:00.000", 25)]
+        lost = [("2026-01-01T00:00:00.000", 9), ("2026-02-01T00:00:00.000", 19), ("2026-03-01T00:00:00.000", 29)]
+        self.assertIn("stock.counted_on puts the rows into another period", self.tally(body, (gold, moved))[1][1])
+        self.assertIn("leaves rows out", self.tally(body, (gold, lost))[1][1])
+
+    BODY = """[gold.a]
+map = { m = "stock.counted_on.month", item_id = "stock.item_id", on_hand = "stock.on_hand" }
+filter = { "orders.item_id" = "x" }
+segments = ["stock.main_only"]
+"""
+
+    def step(self, total, **more):
+        detail = {**total.details(), "key_members": compare.key_suspects(total),
+                  "also_used": [name for _, name in compare.also_used(total.entry)], **more}
+        return model_report._gold_step("a", "fail", detail)
+
+    def test_the_other_members_of_the_query_are_named(self):
+        gold = [("2026-01", "a", 1), ("2026-02", "a", 2)]
+        same = [("2026-01-01T00:00:00.000", "a", 1), ("2026-02-01T00:00:00.000", "a", 3)]
+        total, lines = self.tally(self.BODY, (gold, same))
+        self.assertIn("also used in this query: segment stock.main_only (cubes/x.yml:1), filter orders.item_id (cubes/x.yml:1)", lines)
+        self.assertEqual(self.step(total), "compare the definition of stock.on_hand with a.sql, then the other members that this "
+                                           "query uses; one of the two is wrong")
+        self.assertFalse([line for line in lines if line.startswith("key ")])          # every key has its partner
+        # A row that only one side has: the members of the key come first.
+        total, lines = self.tally(self.BODY, (gold, [same[0], ("2026-02-01T00:00:00.000", "b", 2)]))
+        self.assertIn("key m <- stock.counted_on.month (cubes/x.yml:1)", lines)
+        self.assertIn("key item_id <- stock.item_id (cubes/x.yml:1)", lines)
+        self.assertTrue(self.step(total, joins=["stock.orders"]).startswith(
+            "compare the definition of stock.counted_on, stock.item_id with a.sql, then the condition of the join stock.orders, "))
+
+    def test_the_step_for_rows_in_another_period_begins_with_the_time_member(self):
+        body = "[gold.a]\nmap = { m = 'stock.counted_on.month', on_hand = 'stock.on_hand' }\n"
+        total, _ = self.tally(body, ([("2026-01", 10), ("2026-02", 20), ("2026-03", 30)],
+                                     [("2026-01-01T00:00:00.000", 12), ("2026-02-01T00:00:00.000", 23), ("2026-03-01T00:00:00.000", 25)]))
+        self.assertIn("the definition of stock.counted_on, stock.on_hand", self.step(total))
+
+    def test_the_step_for_rows_of_zeros_accuses_nobody(self):
+        total, _ = self.tally(MAP, ([("a", 5), ("b", 0)], [("a", 5)]))
+        self.assertIn("set ignore_zero_rows = true", self.step(total, joins=["stock.orders"]))
+        total, _ = self.tally(MAP, ([("a", 5), ("b", 0), ("c", 1)], [("a", 5)]))
+        self.assertNotIn("ignore_zero_rows", self.step(total))
+
+    def test_a_key_that_is_too_narrow_names_the_column_to_add(self):
+        body = "[gold.a]\nmap = { item_id = 'stock.item_id', at = 'stock.counted_on', on_hand = 'stock.on_hand' }\nkey = ['item_id']\n"
+        rows = [("a", dt.datetime(2026, 1, 1), 1), ("a", dt.datetime(2026, 1, 2), 1)]
+        total, lines = self.tally(body, (rows, [("a", "2026-01-01T00:00:00.000", 1), ("a", "2026-01-02T00:00:00.000", 1)]))
+        self.assertIn("add at to key", lines[0])
+        self.assertIn("complete the key", self.step(total))
+        self.assertIn("add the missing column to map", self.tally(MAP, ([("a", 1), ("a", 1)], [("a", 1)]))[1][0])
+
+    def test_no_line_holds_a_row_value(self):
+        _, lines = self.tally(MAP, ([("SECRET-KEY", 734291), ("x", 1)], [("OTHER-KEY", "918273"), ("x", "555666")]))
+        text = " ".join(lines)
+        for value in ("SECRET", "OTHER", "734291", "918273", "555666"):
+            self.assertNotIn(value, text)
+
+
+class Joins(unittest.TestCase):
+    def test_the_joins_of_a_query_go_through_the_cubes_in_between(self):
+        def between(cubes, *joins):
+            return compare.joins_between(set(cubes), [dict(zip(("from", "to"), join.split("."))) for join in joins])
+        chain = ("pay.visit", "visit.garage", "visit.driver", "garage.fines")
+        self.assertEqual(between(["pay", "garage"], *chain), ["pay.visit", "visit.garage"])
+        self.assertEqual(between(["driver", "garage"], *chain, "garage.driver"), ["garage.driver"])
+        self.assertEqual(between(["pay", "driver", "garage"], *chain), ["pay.visit", "visit.driver", "visit.garage"])
+        self.assertEqual(between(["pay"], *chain), [])
+        self.assertEqual(between(["driver", "fines"], *chain), [])          # visit reaches both, but no cube of the query does
+        self.assertEqual(between(["a", "b"], "a.b", "b.a"), ["a.b"])
+
+
+class NextSteps(unittest.TestCase):
+    """What to do has to fit the reason: a check that could not run says nothing about a key or a relationship."""
+
+    def step(self, name, status, **detail):
+        res = Result("check-model")
+        res.add(name, status, "", **detail)
+        return model_report.next_step(res.checks[0])
+
+    def test_a_check_that_could_not_run_accuses_neither_the_key_nor_the_relationship(self):
+        for name in ("model:key:stock", "model:join:items.stock"):
+            self.assertIn("could not run", self.step(name, "error", sqlstate="42P01"))
+        self.assertIn("primary key", self.step("model:key:stock", "fail", repeated_keys=2))
+        self.assertIn("relationship", self.step("model:join:items.stock", "fail", relationship="one_to_one"))
+        self.assertIn("statement_timeout_ms", self.step("model:join:items.stock", "error", sqlstate="57014"))
+
+    def test_the_reason_decides_what_to_do(self):
+        self.assertEqual(self.step("stage", "error", reason="interrupted"), "run it again")
+        self.assertIn("what the message names", self.step("stage", "error", message="--config x: no such file"))
+        self.assertIn("folder that holds only the cubes", self.step("model:compile", "fail", cube="module is not defined"))
+        self.assertIn("place that Cube names", self.step("model:compile", "fail", cube="a cube: x"))
+        self.assertNotIn("where", self.step("gold:a", "error", side="gold", case=1))
+        self.assertIn("check where in the mapping", self.step("gold:a", "error", side="gold", case=1, condition="where"))
+
+
+class ChangedData(unittest.TestCase):
+    """A difference counts only when the gold SQL gives the same answer once more."""
+
+    def compare(self, second_answer):
+        entry = resolved(MAP)
+        run = object.__new__(stage_check_model.Run)
+        run.cfg, run.members, run.conn, run.client = load(MAP), mc.Members(FACTS), None, None
+        sql = mock.Mock(own_parameters=[], parameters=[])
+        sql.rows.side_effect = [compare.GoldRows([{"item_id": "a", "on_hand": 1}, {"item_id": "b", "on_hand": 2}]),
+                                compare.GoldRows(second_answer)]
+        with mock.patch.object(compare, "ask_cube", return_value=[{"stock.item_id": "a", "stock.on_hand": 1}]):
+            return run._compare_cases(entry, sql, compare.Tally(entry))
+
+    def test_the_gold_query_is_asked_again_after_a_difference(self):
+        self.assertIsNone(self.compare([{"item_id": "b", "on_hand": Decimal("2.0")}, {"item_id": "a", "on_hand": 1}]))
+        self.assertEqual(self.compare([{"item_id": "a", "on_hand": 1}]), {"reason": "data_changed"})
+
+
+class ModelFolder(unittest.TestCase):
+    YAML = b"""cubes:
+  # name: stock
+  - sql_table: s
+    name: stock
+    dimensions:
+      - {name: on_hand, sql: x, type: string}
+    measures:
+      - name: first
+        type: count
+      - title: On hand
+        name: "on_hand"
+  - name: orders
+    measures:
+      - name: later
+"""
+    JS = b"""cube('stock', {
+  measures: { first: { type: `count` },
+    on_hand: { sql: `qty`, type: `sum` } },
+});
+cube('orders', { measures: { later: { type: `count` } } });
+"""
+
+    def test_the_line_of_a_definition(self):
+        files = {"a.yml": self.YAML, "a.js": self.JS}
+        self.assertEqual(model_facts.place(files, "a.yml", "stock.on_hand", "measure"), "a.yml:11")
+        self.assertEqual(model_facts.place(files, "a.yml", "stock.on_hand", "dimension"), "a.yml:6")
+        self.assertEqual(model_facts.place(files, "a.yml", "stock.later", "measure"), "a.yml")
+        self.assertEqual(model_facts.place(files, "a.js", "stock.on_hand", "measure"), "a.js:3")
+        self.assertEqual(model_facts.place(files, "a.js", "stock.later", "measure"), "a.js")
+
+    def test_a_compile_error_names_no_local_path(self):
+        run = pathlib.Path("base").resolve() / "run-1"
+        error = (f"Compile errors:\nA Errors:\nCannot find module 'left-pad'\nRequire stack:\n- {run.parent / 'cube' / 'a.js'}\n"
+                 f"- {run.parent / 'cube' / 'package.json'}\nB Errors:\nENOENT: no such file or directory, open "
+                 f"'{run / 'model' / 'x.json'}'\n    at Object.open ({run.parent / 'cube' / 'a.js'}:1:2)\n    at b")
+        text = model_facts._short(error, run)
+        self.assertNotIn(str(run.parent), text)
+        self.assertNotIn("Require stack", text)
+        for part in ("Cannot find module 'left-pad'", "B Errors:", "ENOENT"):
+            self.assertIn(part, text)
+
+    def test_what_is_copied_and_what_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder).resolve()
+            model, out = root / "model", root / "model" / ".sxc"
+            out.mkdir(parents=True)
+            (out / "old.yml").write_text("x", encoding="utf-8")
+            (model / "a.yml").write_text("cubes: []\n", encoding="utf-8")
+            (model / "notes.txt").write_text("x", encoding="utf-8")
+            (model / "globals.py").write_text("from cube import TemplateContext\ntemplate = TemplateContext()\n", encoding="utf-8")
+            files = model_facts.model_files(model, out)
+            self.assertEqual(sorted(files), ["a.yml", "globals.py", "notes.txt"])
+            self.assertEqual(model_facts.copy_model(files, root / "run"), 1)
+            self.assertEqual([p.name for p in (root / "run" / "model").iterdir()], ["a.yml"])
+            files["globals.py"] += b"\n@" + b"template.function('table')\ndef table(): return 'x'\n"
+            with self.assertRaisesRegex(StageError, "globals.py.*cannot run Python"):
+                model_facts.copy_model(files, root / "run2")
+            with self.assertRaisesRegex(StageError, "no .yml, .yaml or .js"):
+                model_facts.copy_model({"notes.txt": b""}, root / "run3")
+            with self.assertRaisesRegex(StageError, "is no folder"):
+                model_facts.model_files(root / "none", out)
+
+
+class OutputFolder(unittest.TestCase):
+    """The stage replaces and removes only what it made itself. No server is needed: the runs end at the connection."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name).resolve()
+        self.stage = self.root / ".sxc" / "check-model"
+        self.write("model/a.yml", "cubes: []\n")
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return path
+
+    def files(self):
+        return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    def run_stage(self, *args, out=".sxc", model="model"):
+        text = io.StringIO()
+        named = [] if model is None else ["--model", str(self.root / model)]
+        with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text), mock.patch.dict(os.environ):
+            os.environ.pop("SXC_PG_DSN", None)
+            code = sxc.main(["check-model", *named, "--out", str(self.root / out), *args])
+        return code, text.getvalue()
+
+    def refused(self, *parts, **where):
+        before = self.files()
+        code, text = self.run_stage(**where)
+        self.assertEqual(code, 2, text)
+        self.assertEqual(self.files(), before)
+        for part in parts:
+            self.assertIn(part, text)
+        self.assertNotIn(str(self.root), text)
+
+    def test_a_folder_that_the_stage_did_not_make_stays_as_it_is(self):
+        for name in ("summary.md", "server.log", "run/notes.txt", "result.json"):
+            with self.subTest(name=name):
+                path = self.write(f"check-model/{name}", "mine\n")
+                self.refused("check-model", "was not made by this stage", out=".")
+                shutil.rmtree(self.root / "check-model")
+                self.assertFalse(path.exists())
+        self.write("check-model", "a file\n")
+        self.refused("is a file", out=".")
+        self.write("out.txt", "a file\n")
+        self.refused("is a file", out="out.txt")
+
+    def test_an_output_folder_that_holds_the_model_the_gold_or_the_mapping_is_refused(self):
+        for folder in ("check-model/run", "check-model", "check-model/deep/er"):
+            with self.subTest(folder=folder):
+                self.write(f"{folder}/b.yml", "cubes: []\n")
+                # also when the stage made the folder in an earlier run
+                self.write("check-model/.sxc-check-model", "run-0123456789ab\n")
+                self.refused("holds the model", out=".", model=folder)
+                shutil.rmtree(self.root / "check-model")
+        self.refused("is the folder of the model itself", out="model")
+        self.write(".sxc/check-model/.sxc-check-model", "run-0123456789ab\n")
+        self.write(".sxc/check-model/run-0123456789ab/a.sql", "SELECT 1\n")
+        self.write("cube-check.toml", "version = 1\n[model]\npath = 'model'\ngold = '.sxc/check-model/run-0123456789ab'\n")
+        before = self.files()
+        code, text = self.run_stage("--config", str(self.root / "cube-check.toml"), model=None)
+        self.assertEqual((code, self.files()), (2, before), text)
+        self.assertIn("holds the gold SQL", text)
+        config = self.write(".sxc/check-model/summary.md", "version = 1\n")
+        code, text = self.run_stage("--config", str(config))
+        self.assertEqual((code, config.read_text(encoding="utf-8")), (2, "version = 1\n"), text)
+        self.assertIn("holds the mapping", text)
+
+    def test_its_own_folder_is_used_again_and_only_its_own_files_go(self):
+        self.stage.mkdir(parents=True)                                  # an empty folder belongs to nobody
+        self.assertEqual(self.run_stage()[0], 3)
+        self.assertEqual(sorted(p.name for p in self.stage.iterdir()), [".sxc-check-model", "result.json", "summary.md"])
+        # A run that was killed leaves its copy, and a user can put a file beside it.
+        copy = (self.stage / ".sxc-check-model").read_text(encoding="utf-8").split()[0]
+        self.write(f".sxc/check-model/{copy}/model/a.yml", "cubes: []\n")
+        self.write(".sxc/check-model/server.log", "old\n")
+        (self.stage / "result.json").unlink()
+        mine = [self.write(f".sxc/check-model/{name}", "mine\n") for name in ("notes.txt", "run/notes.txt", "run-of-may/a.txt")]
+        self.assertEqual(self.run_stage()[0], 3)
+        self.assertEqual({p.read_text(encoding="utf-8") for p in mine}, {"mine\n"})
+        self.assertFalse((self.stage / copy).exists())
+        self.assertFalse((self.stage / "server.log").exists())
+        self.assertIn("SXC_PG_DSN", (self.stage / "summary.md").read_text(encoding="utf-8"))
+
+    def test_a_marker_that_names_something_else_removes_nothing(self):
+        mine = self.write(".sxc/check-model/keep/a.txt", "mine\n"), self.write("model2/a.yml", "mine\n")
+        self.write(".sxc/check-model/.sxc-check-model", "keep ../../model2 run-0123456789ab/../keep\n")
+        self.assertEqual(self.run_stage()[0], 3)
+        self.assertEqual({p.read_text(encoding="utf-8") for p in mine}, {"mine\n"})
+
+    def test_a_refused_command_leaves_no_earlier_verdict(self):
+        self.assertEqual(self.run_stage()[0], 3)
+        with self.assertRaises(SystemExit):
+            self.run_stage("--no-such-option")
+        self.assertEqual([p.name for p in self.stage.iterdir()], [".sxc-check-model"])
+        self.assertEqual(self.run_stage()[0], 3)
+        self.write("cube-check.toml", "version = 2\n")
+        self.assertEqual(self.run_stage("--config", str(self.root / "cube-check.toml"))[0], 2)
+        self.assertEqual([p.name for p in self.stage.iterdir()], [".sxc-check-model"])
+
+    def test_an_output_folder_inside_the_model_hides_no_model_file(self):
+        # A folder made by sxc is left out; any other folder can hold cubes, so only the stage's own part is left out.
+        cubes = self.write("model/cubes/b.yml", "cubes: []\n").parent
+        self.write("model/cubes/check-model/run-0123456789ab/model/b.yml", "cubes: []\n")
+        self.write("model/.sxc/.gitignore", "*\n")
+        self.write("model/.sxc/cube/model/c.yml", "cubes: []\n")
+        left_out = stage_check_model._output_in_model
+        read = model_facts.model_files(self.root / "model", left_out(cubes))
+        self.assertIn("cubes/b.yml", read)
+        self.assertNotIn("cubes/check-model/run-0123456789ab/model/b.yml", read)
+        read = model_facts.model_files(self.root / "model", left_out(self.root / "model" / ".sxc"))
+        self.assertNotIn(".sxc/cube/model/c.yml", read)
+        self.assertIn("cubes/b.yml", read)
+
+
+if __name__ == "__main__":
+    unittest.main()

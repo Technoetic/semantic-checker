@@ -1,0 +1,48 @@
+cubes:
+  - name: parts
+    title: Parts
+    sql_table: sxc_demo.part
+
+    joins:
+      - name: stock
+        relationship: one_to_many
+        sql: "{CUBE.part_id} = {stock.part_id}"
+      - name: orders
+        relationship: one_to_many
+        sql: "{CUBE.part_id} = {orders.part_id}"
+
+    dimensions:
+      - name: part_id
+        sql: part_id
+        type: string
+        primary_key: true
+        public: true
+      - name: part_class
+        sql: part_class
+        type: string
+
+    measures:
+      - name: part_count
+        type: count
+
+  - name: stock
+    title: Stock
+    sql_table: sxc_demo.stock
+
+    dimensions:
+      - name: stock_id
+        sql: "{CUBE}.part_id || '|' || {CUBE}.location_id"
+        type: string
+        primary_key: true
+      - name: part_id
+        sql: part_id
+        type: string
+      - name: location
+        sql: "UPPER(BTRIM({CUBE}.location_id))"
+        type: string
+
+    measures:
+      - name: on_hand
+        title: Stock on hand, without consigned stock
+        sql: "CASE WHEN {location} IN ('MAIN', 'SUB') THEN {CUBE}.qty END"
+        type: sum

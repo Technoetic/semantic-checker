@@ -1,0 +1,300 @@
+"""Stage check-model with PostgreSQL and Cube: examples/check-model passes, planted mistakes are named, nothing passes that
+was not compared. Skipped without SXC_TEST_ADMIN_DSN, node or the installed Cube adapter."""
+import contextlib
+import io
+import json
+import os
+import pathlib
+import shutil
+import tempfile
+import unittest
+
+import pgfixture
+import sxc
+from semantic_crosscheck import cube_run, model_config
+from semantic_crosscheck.result import load_result
+
+EXAMPLE = pgfixture.ROOT / "examples" / "check-model"
+ENABLED = pgfixture.available() and shutil.which("node") and cube_run.installed(cube_run.cube_home())
+
+
+@unittest.skipUnless(ENABLED, "needs SXC_TEST_ADMIN_DSN, node and the installed Cube adapter")
+class CheckModel(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        saved = {name: os.environ.get(name) for name in ("SXC_PG_DSN", "SXC_PG_OWNER_DSN")}
+
+        def restore():
+            for name, value in saved.items():
+                os.environ.pop(name, None) if value is None else os.environ.__setitem__(name, value)
+
+        cls.addClassCleanup(restore)
+        cls.fixture = pgfixture.PgFixture("sxc_check_model_test").setup()
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name).resolve() / "example"
+        shutil.copytree(EXAMPLE, self.root, ignore=shutil.ignore_patterns(".sxc"))
+        self.config = self.root / "cube-check.toml"
+        self.out = self.root / ".sxc"
+
+    def change(self, name, old, new):
+        path = self.root / name
+        text = path.read_text(encoding="utf-8")
+        self.assertEqual(text.count(old), 1, old)
+        path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+
+    def run_stage(self, *args):
+        """(exit code, {check id: (status, detail)}, console text)"""
+        text = io.StringIO()
+        with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
+            code = sxc.main(["check-model", *args])
+        self.result = load_result(self.out, "check-model")
+        checks = {c["id"]: (c["status"], c["detail"]) for c in self.result["checks"]} if self.result else {}
+        return code, checks, text.getvalue()
+
+    def test_the_example_passes_and_says_what_it_leaves_open(self):
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(code, 0, text)
+        self.assertEqual({status for status, _ in checks.values()}, {"pass"})
+        self.assertLessEqual({"model:compile", "model:members", "model:key:stock", "model:join:parts.stock", "model:values",
+                              "gold:01_on_hand_by_part", "gold:02_firm_open_by_month", "model:coverage",
+                              "model:unchanged"}, set(checks))
+        self.assertGreater(checks["gold:01_on_hand_by_part"][1]["cases"], 1)
+        open_points = "\n".join(self.result["not_proven"])
+        self.assertIn("measures were never compared: parts.part_count", open_points)
+        self.assertIn("came from the model itself", open_points)
+        self.assertIn("security context", open_points)
+        self.assertEqual(sorted(path.name for path in (self.out / "check-model").iterdir()),
+                         [".sxc-check-model", "result.json", "server.log", "summary.md"])
+        summary = (self.out / "check-model" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("| 01_on_hand_by_part | pass |", summary)
+        self.assertNotIn(str(self.root), summary + json.dumps(self.result))
+
+    def test_every_planted_mistake_is_named(self):
+        self.change("model/parts.yml", "IN ('MAIN', 'SUB')", "IN ('MAIN')")
+        self.change("model/parts.yml", "\"{CUBE}.part_id || '|' || {CUBE}.location_id\"", "part_id")
+        self.change("model/parts.yml", "relationship: one_to_many\n        sql: \"{CUBE.part_id} = {orders.part_id}\"",
+                    "relationship: one_to_one\n        sql: \"{CUBE.part_id} = {orders.part_id}\"")
+        self.change("model/orders.js", "type: `count_distinct`", "type: `count`")
+        self.change("model/orders.js", "    ordered_parts:", "    gone: { sql: `no_such_column`, type: `sum` },\n    ordered_parts:")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(code, 1, text)
+        failed = {name for name, (status, _) in checks.items() if status != "pass"}
+        self.assertEqual(failed, {"model:members", "model:key:stock", "model:join:parts.orders", "gold:01_on_hand_by_part",
+                                  "gold:02_firm_open_by_month"}, text)
+        self.assertGreater(checks["model:key:stock"][1]["repeated_keys"], 0)
+        self.assertEqual(checks["model:join:parts.orders"][1]["relationship"], "one_to_one")
+        self.assertIn("orders.gone (orders.js:17) [42703]", text)
+        self.assertIn("on_hand <- part_overview.on_hand -> stock.on_hand (parts.yml:45)", text)
+        self.assertIn("Cube is lower in all of them", text)
+        self.assertIn("parts <- orders.ordered_parts (orders.js:18)", text)
+        self.assertNotIn("firm_open <-", text)              # the right measure beside the wrong one is not accused
+        for value in ("PNL-", "RAW-", "SO-0"):
+            self.assertNotIn(value, text + json.dumps(self.result))
+
+    def test_null_keys_are_counted_and_a_rollup_does_not_get_in_the_way(self):
+        self.change("model/parts.yml", "    sql_table: sxc_demo.stock\n", "    sql: SELECT NULLIF(part_id, (SELECT min(part_id) "
+                    "FROM sxc_demo.stock)) AS part_id, location_id, qty FROM sxc_demo.stock\n")
+        self.change("model/orders.js", "  measures: {", "  pre_aggregations: { main: { measures: [CUBE.firm_open], "
+                    "time_dimension: CUBE.due_date, granularity: `month` } },\n\n  measures: {")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        self.assertGreater(checks["model:key:stock"][1]["null_key_rows"], 0)
+        self.assertEqual(checks["gold:02_firm_open_by_month"][0], "pass", text)
+        self.assertIn("1 pre-aggregations are not checked", text)
+
+    def test_structure_only_needs_no_mapping_and_says_that_no_number_was_compared(self):
+        code, checks, text = self.run_stage("--model", str(self.root / "model"), "--out", str(self.out), "--structure-only")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("model:coverage", checks)
+        self.assertIn("no number was compared", text)
+
+    def test_structure_only_does_not_read_the_entries_of_a_mapping(self):
+        self.change("cube-check.toml", "part_overview.on_hand", "part_overview.onhand")
+        self.change("cube-check.toml", "[gold.02_firm_open_by_month]", "[gold.02_gone]")
+        self.assertEqual(self.run_stage("--config", str(self.config))[0], 2)
+        code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
+        self.assertEqual((code, checks["model:join:parts.stock"][0]), (0, "pass"), text)
+
+    def test_an_empty_table_does_not_make_a_join_wrong(self):
+        self.change("model/orders.js", "sql_table: `sxc_demo.sales_order`", "sql: `SELECT * FROM sxc_demo.sales_order WHERE false`")
+        self.change("model/parts.yml", "\"{CUBE.part_id} = {stock.part_id}\"", "\"{CUBE.part_id} = {stock.location}\"")
+        self.change("cube-check.toml", "{ part_id = \"part_overview.part_id\", on_hand = \"part_overview.on_hand\" }",
+                    "{ part_id = \"parts.part_id\", on_hand = \"orders.firm_open\" }")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(code, 1, text)
+        self.assertIn("joins that connect no rows, so their relationship was not tested: parts.stock, parts.orders", text)
+        self.assertEqual(checks["gold:01_on_hand_by_part"][1]["joins"], ["parts.orders"])
+        self.assertNotIn("connects no rows at all", text)
+        self.change("cube-check.toml", "orders.firm_open\" }\nfilter", "stock.on_hand\" }\nfilter")
+        self.assertIn("correct the condition of the join parts.stock, which connects no rows at all",
+                      self.run_stage("--config", str(self.config))[2])
+
+    def test_without_a_mapping_there_is_no_pass(self):
+        code, checks, _ = self.run_stage("--model", str(self.root / "model"), "--gold", str(self.root / "reports"),
+                                         "--out", str(self.out))
+        self.assertEqual(code, 1)
+        self.assertEqual(checks["model:coverage"], ("not_run", {"reason": "nothing_compared"}))
+        self.assertEqual(self.result["status"], "not_run")
+
+    def test_agreement_on_nothing_is_no_pass(self):
+        self.change("cube-check.toml", "cases = [{ year = 2026 }]", "cases = [{ year = 1901 }]")
+        code, checks, _ = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0], checks["model:values"][0]), (1, "pass", "not_run"))
+        self.assertEqual(checks["model:values"][1]["columns"], ["02_firm_open_by_month.firm_open", "02_firm_open_by_month.parts"])
+
+    def server_zone(self, name):
+        """New sessions of the test database work in this time zone, as on a server that does not run in UTC."""
+        def run(sql):
+            admin = pgfixture._admin()
+            try:
+                admin.run(sql)
+            finally:
+                admin.close()
+        run(f"ALTER DATABASE sxc_check_model_test SET timezone TO '{name}'")
+        self.addCleanup(run, "ALTER DATABASE sxc_check_model_test RESET timezone")
+
+    def test_date_trunc_of_a_date_column_on_a_server_with_its_own_time_zone(self):
+        self.change("reports/02_firm_open_by_month.sql", "to_char(due_date, 'YYYY-MM')", "date_trunc('month', due_date)")
+        self.change("model/orders.js", "`${CUBE}.due_date::timestamp`", "`due_date`")
+        self.change("cube-check.toml", "null_is_zero = true ", "timezone = \"UTC\"\nnull_is_zero = true ")
+        for zone in ("Asia/Seoul", "Europe/London", "America/New_York"):    # London differs from UTC in summer only
+            with self.subTest(zone=zone):
+                self.server_zone(zone)
+                code, checks, text = self.run_stage("--config", str(self.config))
+                self.assertEqual((code, checks["gold:02_firm_open_by_month"][0]), (0, "pass"), text)
+                self.assertGreater(checks["gold:02_firm_open_by_month"][1]["rows"], 1)
+        # A model that shifts the day still fails.
+        self.change("model/orders.js", "`due_date`", "`due_date - 20`")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0]), (1, "fail"), text)
+
+    def test_where_leaves_rows_out_on_both_sides(self):
+        self.change("cube-check.toml", "cases = [{ year = 2026 }]", "cases = [{ year = 2026 }]\nwhere = \"month >= :least\"")
+        self.change("cube-check.toml", "{ year = 2026 }", "{ year = 2026, least = \"2026-10\" }")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0]), (0, "pass"), text)
+        self.assertGreater(checks["gold:02_firm_open_by_month"][1]["gold_rows_left_out_by_where"], 0)
+        self.assertIn("02_firm_open_by_month (", "".join(p for p in self.result["not_proven"] if p.startswith("where left")))
+
+    def test_a_case_that_compares_nothing_is_disclosed(self):
+        self.change("cube-check.toml", "cases = [{ year = 2026 }]", "cases = [{ year = 2026 }, { year = 2062 }]")
+        code, _, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(code, 0, text)
+        line = next(p for p in self.result["not_proven"] if "nothing was compared" in p)
+        self.assertIn("02_firm_open_by_month: in 1 of 2 cases", line)
+        self.assertIn("(case 2: check the spelling", line)
+        summary = (self.out / "check-model" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("| 02_firm_open_by_month | pass | 2 | 0 | 1 |", summary)
+
+    def test_a_lost_value_of_an_asked_dimension_leaves_a_trace(self):
+        self.change("model/parts.yml", "        sql: part_class\n", "        sql: \"NULLIF({CUBE}.part_class, 'raw')\"\n")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertIn("is also NULL, which was not asked", text)
+        self.setUp()
+        self.assertNotIn("also NULL", self.run_stage("--config", str(self.config))[2])
+
+    def test_decimals_that_hide_a_wrong_measure_give_no_pass(self):
+        self.change("reports/02_firm_open_by_month.sql", "       count(DISTINCT part_id) AS parts",
+                    "       round(1.0 / (1 + count(DISTINCT part_id)), 3) AS parts")
+        self.change("model/orders.js", "type: `count_distinct` }", "type: `count_distinct` },\n    share: { sql: `1 / (1 + ${ordered_parts})`, type: `number` }")
+        self.change("cube-check.toml", "parts = \"orders.ordered_parts\" }", "parts = \"orders.share\" }\ndecimals = { parts = 0 }")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["model:values"]),
+                         (1, ("not_run", {"reason": "no_values_compared", "columns": ["02_firm_open_by_month.parts"]})), text)
+        self.assertRegex(text, r"a difference can hide there: 02_firm_open_by_month.parts \(12 of 12 with decimals = 0\)")
+
+    def test_a_result_at_the_row_limit_is_no_answer(self):
+        self.change("cube-check.toml", "null_is_zero = true", "max_rows = 5\nnull_is_zero = true")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:01_on_hand_by_part"][0]), (1, "error"), text)
+        self.assertIn("raise max_rows", text)
+
+    def test_a_model_that_does_not_compile(self):
+        self.change("model/views.yml", "join_path: parts.stock", "join_path: parts.stck")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["model:compile"][0]), (1, "fail"), text)
+        self.assertIn("stck", text)
+        self.assertNotIn(str(self.root), text.split("\n", 1)[1])
+
+    def test_a_javascript_model_may_use_the_modules_of_node(self):
+        self.change("model/orders.js", "cube(`orders`, {", """const path = require('path');
+const table = path.basename('x/sales_order');
+
+asyncModule(async () => {
+  const { readFile } = require('fs/promises');
+  cube(typeof readFile === 'function' ? 'extra' : 'none', { sql: `SELECT 1 AS x`, dimensions: { x: { sql: `x`, type: `number`, primary_key: true } } });
+});
+
+cube(`orders`, {""")
+        self.change("model/orders.js", "`sxc_demo.sales_order`", "`sxc_demo.${table}`")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["model:key:extra"][0], checks["gold:02_firm_open_by_month"][0]), (0, "pass", "pass"), text)
+
+    def test_a_model_that_needs_a_package_is_not_called_wrong(self):
+        self.change("model/orders.js", "cube(`orders`, {", "const pad = require('left-pad-of-nobody');\n\ncube(`orders`, {")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["model:compile"][0]), (1, "error"), text)
+        self.assertIn("left-pad-of-nobody", text)
+        self.assertIn("no mistake of the model", text)
+        self.assertNotIn("Require stack", text)
+        self.assertNotIn(str(cube_run.cube_home()), text)
+
+    def test_a_refused_mapping_leaves_no_earlier_verdict(self):
+        self.assertEqual(self.run_stage("--config", str(self.config))[0], 0)
+        self.change("cube-check.toml", '"part_overview.on_hand"', '"part_overview.onhand"')
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, list(checks)), (2, ["stage"]))
+        self.assertIn("near: part_overview.on_hand", text)
+        self.config.write_text("version = 2\n", encoding="utf-8")
+        code, checks, _ = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks), (2, {}))
+        self.assertFalse((self.out / "check-model" / "summary.md").exists())
+
+    def test_a_mapped_column_that_the_sql_does_not_return(self):
+        self.change("cube-check.toml", "on_hand = \"part_overview", "stock = \"part_overview")
+        code, _, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(code, 2)
+        self.assertIn("returns no column 'stock'; it returns part_id, on_hand", text)
+
+    def test_a_refused_gold_statement_is_an_error(self):
+        self.change("reports/01_on_hand_by_part.sql", "s.qty", "s.quantity")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        status, detail = checks["gold:01_on_hand_by_part"]
+        self.assertEqual((code, status, detail["side"], detail["sqlstate"]), (1, "error", "gold", "42703"), text)
+
+    def test_the_stage_does_not_write_to_the_database(self):
+        self.change("reports/02_firm_open_by_month.sql", "count(DISTINCT part_id)",
+                    "(SELECT count(*) FROM pg_catalog.set_config('transaction_read_only', 'off', true)) + count(DISTINCT part_id)")
+        _, checks, _ = self.run_stage("--config", str(self.config))
+        self.assertEqual(checks["gold:02_firm_open_by_month"][1].get("sqlstate"), "25001")
+
+    def test_the_draft_loads_and_is_no_pass(self):
+        draft = self.root / "draft.toml"
+        arguments = ["--model", str(self.root / "model"), "--gold", str(self.root / "reports"), "--config", str(draft)]
+        code, checks, text = self.run_stage(*arguments, "--init")
+        self.assertEqual((code, checks["model:coverage"][0]), (1, "not_run"), text)
+        written = draft.read_text(encoding="utf-8")
+        cfg = model_config.load(draft)
+        self.assertEqual(set(cfg.files), {"01_on_hand_by_part", "02_firm_open_by_month"})
+        self.assertIn(":year", cfg.files["02_firm_open_by_month"].skip)
+        self.assertIn('# column "month": no member with this name', written)
+        self.assertNotIn(str(self.root), written)
+        code, checks, text = self.run_stage(*arguments, "--init")
+        self.assertEqual(code, 2)
+        self.assertIn("exists already", text)
+        self.assertEqual(draft.read_text(encoding="utf-8"), written)
+
+    def test_a_connection_string_is_not_given_to_the_model(self):
+        os.environ["PLANT_LINK"] = os.environ["SXC_PG_DSN"]
+        self.addCleanup(os.environ.pop, "PLANT_LINK", None)
+        self.change("cube-check.toml", "null_is_zero = true", "env = [\"PLANT_LINK\"]\nnull_is_zero = true")
+        code, _, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(code, 2)
+        self.assertIn("PLANT_LINK holds a connection string", text)
+        self.assertNotIn(os.environ["SXC_PG_DSN"], text)
+
+
+if __name__ == "__main__":
+    unittest.main()

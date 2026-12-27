@@ -1,0 +1,7 @@
+views:
+  - name: part_overview
+    cubes:
+      - join_path: parts
+        includes: [part_id, part_class]
+      - join_path: parts.stock
+        includes: [on_hand]
