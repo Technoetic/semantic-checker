@@ -44,7 +44,7 @@ flowchart TD
 |---|---|---|
 | `data_changed` | 단계가 읽은 원본 행이나 원본 뷰의 내용 | `build`부터 모든 단계를 다시 실행 |
 | `generated_tables_changed` | 폐포 테이블이나 생성한 뷰를 `build`가 아닌 다른 것이 바꾸거나 지움 | `build`부터 모든 단계를 다시 실행 |
-| `generated_files_changed` | `build/`나 `cube/model/`의 파일을 고치거나 더하거나 지움 | 표시된 단계부터 다시 실행. 생성한 파일이 아니라 `crosscheck.toml`을 고침 |
+| `generated_files_changed` | `build/`나 `cube/model/`의 파일을 고치거나 지움, 또는 `cube/model/`에 파일을 더함 | 표시된 단계부터 다시 실행. 생성한 파일이 아니라 `crosscheck.toml`을 고침 |
 | `database_changed` | 지금 변수가 가리키는 DB가 검사한 DB가 아니거나, 단계마다 다른 DB에서 실행함 | 변수를 바로잡고 `report`를 다시 실행하거나, 쓰려는 DB에서 모든 단계를 다시 실행 |
 | `database_unreachable` | DSN 변수는 있는데 DB에 연결할 수 없음 | 서버를 켜거나 변수를 바로잡고 `report`를 다시 실행 |
 | `data_unverified` | 시간 제한이나 권한 때문에 읽지 못해 견줄 수 없거나, 결과에 기록이 없음 | `source.statement_timeout_ms`를 늘리거나 조회 권한을 주거나 `source.data_fingerprint = "disclose"`로 두고, `build`부터 다시 실행 |

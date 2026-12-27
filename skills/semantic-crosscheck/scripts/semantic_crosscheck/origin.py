@@ -21,6 +21,7 @@ the identifiers of the database, so that a guess about a small table cannot be c
 Which relations: the table or view of every entity; relations that only a sql_violation predicate reads (shapes.<n>);
 for verify also relations that only gold SQL reads (gold.<n>). The last two come from EXPLAIN, which shows tables, and
 from the names in the text, which show views: a view is read as a view, so that a definition with other rows is seen.
+System catalogues are left out, and so is what build writes: that is compared as `generated`.
 Which columns: of an entity those that the configuration names or that occur as a word in a sql_violation predicate, for
 verify also those that occur in gold SQL (another gold.<n>, because the other stages do not read them); every readable
 column where such a text has a column `*`, and of relations that only SQL texts read. A new or renamed column that
@@ -91,7 +92,7 @@ SELECT DISTINCT top::int8, coalesce(pg_catalog.pg_partition_root(oid)::oid, oid)
 _VIEWS_SQL = """SELECT c.relname::text, pg_catalog.pg_get_viewdef(c.oid) FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = :schema AND c.relkind = 'v'
-  AND (c.relname = ANY(CAST(:names AS text[])) OR (:rules = 'yes' AND c.relname ~ '^v_rules?_'))"""
+  AND (c.relname = ANY(CAST(:names AS text[])) OR (:rules = 'yes' AND c.relname ~ '^(v_rule_|v_rules_subjects$)'))"""
 _TOKEN = re.compile(r"""--[^\n]*
     | (?P<string>[eE]'(?:[^'\\]|\\.|'')*' | '(?:[^']|'')*' | \$(?P<tag>(?:[^\W\d]\w*)?)\$.*?\$(?P=tag)\$)
     | "(?P<quoted>(?:[^"]|"")*)"
@@ -320,6 +321,10 @@ def _columns(conn, oids) -> dict[int, list]:
     return out
 
 
+def _has_rule_views(cfg) -> bool:
+    return cfg.data_rules is not None and cfg.data_rules.views
+
+
 def _generated(conn, cfg, salt: list) -> dict:
     """Digests of the closure tables and generated view definitions that exist. The cycles tables are left out: they
     hold examples for people and no stage reads them."""
@@ -333,7 +338,7 @@ def _generated(conn, cfg, salt: list) -> dict:
             wanted = [(c, kinds[c]) for c in naming.CLOSURE_COLUMNS]
             found[f"closure:{tables[table]}"] = _contents(conn, salt, schema, table, [wanted])[0]
     views = {ident.split(naming.shape_view(cfg, s.id))[1]: f"view:shape:{s.id}" for s in cfg.shapes}
-    rules = "yes" if cfg.data_rules is not None and cfg.data_rules.views else "no"
+    rules = "yes" if _has_rule_views(cfg) else "no"
     conn.run("SET LOCAL search_path = pg_catalog")          # definitions are written with full names, whoever asks
     for view, definition in sorted(conn.run(_VIEWS_SQL, schema=schema, names=list(views), rules=rules)):
         label = views.get(view) or ("view:rules_subjects" if view == "v_rules_subjects" else f"view:rule:{view[7:]}")
@@ -350,6 +355,9 @@ class _Reads:
         self.at = []                      # names being read, for the message when it fails
         self.unreadable = 0               # tables and columns that only SQL texts name and the role may not read
         self.configured = configured_columns(cfg)
+        self.written = {ident.split(name)[1] for name in (       # by build, besides the views of the data rules
+            *(table(cfg, h) for h in cfg.hierarchies for table in (naming.closure_table, naming.cycles_table)),
+            *(naming.shape_view(cfg, s.id) for s in cfg.shapes))}
         self.texts = _texts(cfg, gold)
         for text in self.texts:
             text.explain(conn)
@@ -392,8 +400,12 @@ class _Reads:
         return read
 
     def _skipped(self, oid: int) -> bool:
-        schema = self.relation[oid][0]
-        return schema in ("information_schema", self.cfg.source.output_schema) or schema.startswith("pg_")
+        """System catalogues, and what build writes. Other objects in the output schema count: the check role can create
+        views of its own for gold SQL nowhere else."""
+        schema, name = self.relation[oid][:2]
+        if schema == self.cfg.source.output_schema:
+            return name in self.written or _has_rule_views(self.cfg) and (name.startswith("v_rule_") or name == "v_rules_subjects")
+        return schema == "information_schema" or schema.startswith("pg_")
 
     def _lists(self) -> dict[int, list]:
         """{oid: [(label or prefix, names, column list or None for every readable column)]}"""
