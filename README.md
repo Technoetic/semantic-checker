@@ -59,7 +59,7 @@ Claude Code에 두 줄을 차례로 입력하고 Claude Code를 다시 시작합
 
 `check-model`은 모델과 gold SQL을 같은 데이터베이스에서 실행해 값을 비교합니다. 데이터베이스와 모델은 바꾸지 않습니다. 모델의 JavaScript가 이 컴퓨터에서 실행되므로 믿는 모델만 검사합니다.
 
-준비할 것은 세 가지입니다.
+Python과 Node.js가 먼저 있어야 합니다. 버전은 [필요한 것](#requirements)에 있습니다. 그다음 세 가지를 준비합니다.
 
 1. 모델 폴더와 gold SQL 폴더. gold SQL은 파일 하나에 `SELECT` 하나를 쓰고, 바뀌는 조건 값은 `:year`처럼 이름으로 적습니다.
 2. 데이터를 읽기만 할 수 있는 데이터베이스 역할. 접속 문자열은 환경 변수 `SXC_PG_DSN`에, 암호는 `PGPASSWORD`에 넣습니다.

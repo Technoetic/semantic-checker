@@ -203,7 +203,7 @@ class FrontPageTest(unittest.TestCase):
                 if label == name or label in self.ENGLISH:
                     self.assertEqual(target, self.ENGLISH.get(label, name))
                     continue
-                page = read(ROOT / name)
+                page = read(ROOT / (name or "README.md"))
                 heading = section_behind(page, anchor)[0] if anchor else page.split("\n", 1)[0]
                 self.assertIn(label, heading.replace("`", ""))
 

@@ -321,7 +321,7 @@ class PageFactsTest(unittest.TestCase):
         address = re.search(r"app\.listen\([^\n]*, '([\d.]+)'", server).group(1)
         self.assertIn(f"이 컴퓨터(`{address}`)에서만 접속을 받습니다", read(PAGES[0]))
         self.assertIn(f"`{address}`에서만 접속을 받고", read(SECURITY_MODEL))
-        self.assertEqual({shown for path in PAGES for shown in re.findall(r"\b\d+\.\d+\.\d+\.\d+\b", read(path))}, {address})
+        self.assertEqual({shown for path in PAGES for shown in re.findall(r"(?<![\d.])(?:\d+\.){3}\d+(?!\d|\.\d)", read(path))}, {address})
         session = re.search(r"`PGOPTIONS=(-c \w+=\w+)`", read(SECURITY_MODEL)).group(1)
         self.assertIn(f" {session} ", read(PACKAGE / "cube_run.py"))
         self.assertIn('[npm, "ci", "--ignore-scripts"', read(PACKAGE / "cube_install.py"))
