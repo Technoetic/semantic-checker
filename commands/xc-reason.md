@@ -123,8 +123,9 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
 - `owl:consistency` fails: the data contradicts the ontology. It can do so in two ways, which the detail counts
   since v0.67.0: `no_children_with_children` (items of a class listed in `ontology.no_children` that have a child)
   and `items_with_two_classes`. When nearly every item of a `no_children` class in the hierarchy
-  (`no_children_in_hierarchy`) has a child, `parent` and `child` of `hierarchies.<h>` are probably swapped: compare
-  them with the columns of the edge table, correct the entry and rerun [/xc-build](xc-build.md). Otherwise fix the
+  (`no_children_in_hierarchy`) has a child, either `parent` and `child` of `hierarchies.<h>` are swapped or
+  `ontology.no_children` names the wrong class: compare both with the rows of the edge table, correct the wrong one and
+  rerun [/xc-build](xc-build.md). Otherwise fix the
   data or the `ontology` entry. While the ontology is inconsistent the V5 checks cannot prove anything and are
   `not_run` (`inconsistent`). For the demo, this lists the items with a forbidden child:
 

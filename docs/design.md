@@ -1232,9 +1232,10 @@ axioms are removed before the answers are read, so counts, members and exports n
 Rows can contradict this ontology in two ways only: an item of a `no_children` class has a child, or an item has two
 different configured classes. Since 0.67.0 the snapshot that reads the graph also counts both in SQL
 (`owl.class_counts_sql`), together with the items per `ontology.classes` value and the items without one. The counts
-stand in the detail of `owl:consistency`, and they decide what the next step names: `hierarchies.<h>` when at least
-90 % of the `no_children` items that occur in an edge have a child (swapped `parent` and `child` look like this),
-otherwise the tables and the class column. They are also a second opinion. A contradiction that only one side finds
+stand in the detail of `owl:consistency`, and they decide what the next step names: `hierarchies.<h>` and
+`ontology.no_children` when at least 90 % of the `no_children` items that occur in an edge have a child (swapped
+`parent` and `child` look like this, and so does a wrong class in `no_children`), otherwise the tables and the class
+column. They are also a second opinion. A contradiction that only one side finds
 is `fail` with the reason `sql_disagrees`: an axiom was lost, or PostgreSQL finds keys equal that differ in the
 ontology (`char` against `varchar`). A class value that no item has switches its rules off without a contradiction,
 so it gets a `not_proven` line, and so does the number of items without a configured class; neither changes a status.
