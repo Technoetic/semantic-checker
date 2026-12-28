@@ -521,17 +521,18 @@ def _entry_sentence(cfg, cause: _Cause) -> str:
 
 def unjoined(cfg, members: set) -> tuple[str, str, str] | None:
     """(measure entry, setting, other entry) when a query asks for a measure together with a cube it is not joined to,
-    which Cube answers with HTTP 400: closure_join joins a measure to a closure, node to an entity."""
+    which Cube answers with HTTP 400: closure_join joins a measure to a closure, node to an entity. A measure with
+    date_column is joined to neither, whatever they say; then date_column is the setting."""
     cubes = {m.split(".", 1)[0] for m in members}
     for m in cfg.measures.values():
         if naming.cube_measure(m.name) not in cubes:
             continue
         for h in cfg.hierarchies:
             if not m.closure_join and cubes & {naming.cube_closure(h), naming.cube_ancestor(h), naming.cube_descendant(h)}:
-                return f"measures.{m.name}", "closure_join", f"hierarchies.{h}"
+                return f"measures.{m.name}", "date_column" if m.date_column else "closure_join", f"hierarchies.{h}"
         for e in cfg.entities:
             if naming.cube_entity(e) in cubes and (m.node != e or m.date_column):
-                return f"measures.{m.name}", "node", f"entities.{e}"
+                return f"measures.{m.name}", "date_column" if m.date_column else "node", f"entities.{e}"
     return None
 
 

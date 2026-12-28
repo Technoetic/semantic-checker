@@ -480,8 +480,31 @@ class NextStepTest(VerifyRun):
         members = {"part.part_id", "m_on_hand.value"}
         self.assertIsNone(next_step.unjoined(self.cfg, members))
         self.assertIsNone(next_step.unjoined(self.cfg, {"m_firm_open_dated.key", "m_firm_open_dated.value"}))
-        self.cfg.measures["on_hand"].node = None
-        self.assertEqual(next_step.unjoined(self.cfg, members), ("measures.on_hand", "node", "entities.part"))
+        for node in (None, "stock"):
+            self.cfg.measures["on_hand"].node = node
+            self.assertEqual(next_step.unjoined(self.cfg, members), ("measures.on_hand", "node", "entities.part"))
+
+    def refusing(self, *gold_ids):
+        """Cube answers the queries of these gold queries with HTTP 400."""
+        run = self._run_binding
+        self._run_binding = lambda conn, client, cfg, g, params, cache=None, types=None: (
+            {"pass": False, "side": "cube", "error": "CubeError", "http_status": 400} if g.id in gold_ids
+            else run(conn, client, cfg, g, params, cache, types))
+
+    def test_a_measure_with_a_date_column_is_joined_to_nothing(self):
+        """The step was 'Add node', which changes nothing for such a measure, so it came again after it was followed."""
+        for node in ("part", None):
+            self.cfg.measures["firm_open_dated"].node = node
+            for cube, other in (("part.part_class", "entities.part"), (f"{CLOSURE}.ancestor", "hierarchies.has_component")):
+                self.assertEqual(next_step.unjoined(self.cfg, {cube, "m_firm_open_dated.value"}),
+                                 ("measures.firm_open_dated", "date_column", other))
+        g = self.gold_of("q03_stock")
+        g.cube_query["measures"], g.map["consigned"] = ["m_on_hand.value", "m_firm_open_dated.value"], "m_firm_open_dated.value"
+        self.refusing("q03_stock")
+        self.assertEqual(self.step(status="error"),
+                         "Cube rejected the query of v1:q03_stock (HTTP 400): measures.firm_open_dated has a date_column, and "
+                         "such a measure is never joined to entities.part. Use a measure without date_column in this query "
+                         "(gold[2] q03_stock), then rerun build, cube and verify")
 
     # -- what must stay as it was
     def test_a_passing_run_tries_nothing(self):

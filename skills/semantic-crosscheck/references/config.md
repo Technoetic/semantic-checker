@@ -256,10 +256,10 @@ measure `value`.
 | `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. |
 | `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. Since v0.67.0 a value with a backslash, `{` or `}` is refused (exit 2) here and in `filter_normalized`, because Cube reads these characters as an escape or a template and would select other rows: filter on another column, for example one that a view over the table adds. |
 | `filter_normalized` | table of lists | `{}` | Match on `upper(btrim(column))`. Values must already be upper-case and trimmed strings. A column cannot be in both filters. |
-| `date_column` | string | `""` | Makes the measure row-level with a time dimension `ts`, for date-window gold queries. Date and timestamp-without-time-zone columns are exposed as UTC timestamps. |
+| `date_column` | string | `""` | Makes the measure row-level with a time dimension `ts`, for date-window gold queries. Date and timestamp-without-time-zone columns are exposed as UTC timestamps. Such a measure is never joined to an entity or a closure: a gold query can combine it with its own `key` and `ts` only, not with a column of an entity (HTTP 400). Use a measure without `date_column` for that. |
 | `closure_join` | string | `""` | `"ancestor"` or `"descendant"`: join the measure to that end of the closure cube. Needs exactly one hierarchy; not allowed with `date_column`. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
-| `node` | string | `""` | Entity whose key `by` refers to. Defaults to the node entity of the only hierarchy. |
+| `node` | string | `""` | Entity whose key `by` refers to. Defaults to the node entity of the only hierarchy. The measure is joined to it unless it has a `date_column`. |
 
 ## `[ontology]`
 

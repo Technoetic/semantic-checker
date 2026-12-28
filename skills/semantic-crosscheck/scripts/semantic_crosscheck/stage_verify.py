@@ -1269,6 +1269,10 @@ def _error_action(c: Check, cfg=None) -> str:
         apart = next_step.unjoined(cfg, _members(gold)) if gold is not None else None
         if apart is not None:
             measure, setting, other = apart
+            if setting == "date_column":
+                return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has a date_column, and such a "
+                        f"measure is never joined to {other}. Use a measure without date_column in this query ({ref}), then "
+                        "rerun build, cube and verify")
             return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has no {setting} that joins it "
                     f"to {other}. Add {setting} to {measure} or take its member out of {ref}, then rerun build, cube and "
                     "verify")
