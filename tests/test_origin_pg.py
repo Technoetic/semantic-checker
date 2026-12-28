@@ -16,7 +16,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import cube_gen, db, origin, provenance, report, stage_cube, stage_reason, stage_verify
+from semantic_crosscheck import config, cube_gen, db, origin, provenance, report, stage_cube, stage_reason, stage_verify
 from semantic_crosscheck.result import Result
 
 ENV, OWNER_ENV = "SXC_PG_DSN", "SXC_PG_OWNER_DSN"
@@ -93,10 +93,13 @@ class OriginCase(unittest.TestCase):
         cls.addClassCleanup(shutil.rmtree, cls.home, True)
         cls.owner("CREATE TABLE sxc_demo.plant (plant_id text PRIMARY KEY, city text NOT NULL, note text)",
                   "INSERT INTO sxc_demo.plant VALUES ('P1', 'raw', 'a'), ('P2', 'assembly', 'b')",
-                  "CREATE TABLE sxc_demo.holiday (day date PRIMARY KEY)",
+                  # the other columns hold values that a session setting writes in another way
+                  "CREATE TABLE sxc_demo.holiday (day date PRIMARY KEY, seen timestamptz DEFAULT '2026-01-01 08:00+09', "
+                  "pause interval DEFAULT '1 day 2 hours', share float8 DEFAULT 0.1::float8 + 0.2::float8, code bytea DEFAULT '\\x00ff')",
                   "INSERT INTO sxc_demo.holiday VALUES ('2026-05-05'), ('2025-05-05')",
                   "CREATE VIEW sxc_demo.v_plant AS SELECT plant_id, lower(city) AS city FROM sxc_demo.plant",
-                  "CREATE VIEW sxc_demo.v_stock AS SELECT part_id, location_id, qty FROM sxc_demo.stock")
+                  "CREATE VIEW sxc_demo.v_stock AS SELECT part_id, location_id, qty FROM sxc_demo.stock",
+                  "CREATE VIEW sxc_demo.v_part AS SELECT part_id, part_class, unit FROM sxc_demo.part")
         cls.config = cls.project("demo")
         cls.finished = cls.home / "finished"
         for stage in STAGES:
@@ -309,6 +312,67 @@ class PassBelongsToItsData(OriginCase):
         # a column of the table that the view does not show changes nothing that is read
         self.change("UPDATE sxc_demo.plant SET note = note || '!'", "UPDATE sxc_demo.plant SET note = left(note, -1)")
         self.assert_pass()
+
+    def test_a_column_of_an_entity_that_only_gold_sql_reads(self):
+        by_name = "SELECT p.part_id, count(p.unit) AS n FROM sxc_demo.part p GROUP BY p.part_id"
+        by_position = "SELECT p.a AS part_id, count(p.c) AS n FROM sxc_demo.part AS p(a, b, c) GROUP BY p.a"
+        config, out = self.project("column"), self.home / "column-out"
+        for stages, sql in ((STAGES, by_name), (("verify",), by_position)):
+            (config.parent / "gold" / "q06_plants.sql").write_text(sql + "\n", encoding="utf-8", newline="\n")
+            for stage in stages:
+                code, console = self.stage(stage, out, config=config)
+                self.assertEqual(code, 0, console)
+            self.assert_pass(out=out, config=config)
+            for column in ("unit", "procure"):
+                with self.subTest(sql=sql, column=column):
+                    self.owner(f"UPDATE sxc_demo.part SET {column} = {column} || '!'")
+                    try:
+                        if column == "unit" or sql == by_position:        # behind an alias list every column counts
+                            found = self.assert_stale("data_changed", "entities.part", stages=("verify",), out=out, config=config)
+                            self.assertEqual([item["stage"] for item in found["stale"]], ["verify"])
+                        else:
+                            self.assert_pass(out=out, config=config)      # named nowhere
+                    finally:
+                        self.owner(f"UPDATE sxc_demo.part SET {column} = left({column}, -1)")
+
+    def test_which_texts_read_a_column_by_position(self):
+        """`unit` is named by none of these texts (one of them writes it with an escape)."""
+        plain = self.project("texts")
+        on_view = plain.parent / "on-view.toml"
+        on_view.write_text(plain.read_text(encoding="utf-8").replace('table = "sxc_demo.part"', 'table = "sxc_demo.v_part"'),
+                           encoding="utf-8", newline="\n")
+        joined = "(sxc_demo.part p JOIN sxc_demo.v_stock s ON s.part_id = p.part_id)"
+        every_list = """WITH RECURSIVE w(node, depth) AS (SELECT l.child_id, 1 FROM sxc_demo.bom_line l UNION ALL
+                SELECT l.child_id, w.depth + 1 FROM w JOIN sxc_demo.bom_line l ON (l.parent_id = w.node) WHERE w.depth < 3),
+            m AS MATERIALIZED (SELECT node, max(depth) AS depth FROM w GROUP BY node)
+            SELECT p.part_id, count(*) + sum(CAST(m.depth AS numeric(12,2)) + m.depth::numeric(12,2) + g.n + u.v) AS n
+            FROM sxc_demo.part AS p LEFT JOIN m ON (m.node = p.part_id) CROSS JOIN generate_series(1, 3) AS g(n), unnest(ARRAY[1, 2]) AS u(v)
+            WHERE p.part_class IN ('raw', 'component') GROUP BY p.part_id"""
+        for name, path, sql, seen in (
+                ("with AS", plain, "SELECT p.a AS part_id, count(p.c) AS n FROM sxc_demo.part AS p(a, b, c) GROUP BY p.a", True),
+                ("without AS", plain, "SELECT a AS part_id, count(c) AS n FROM sxc_demo.part p (a, b, c) GROUP BY a", True),
+                ("on a view", on_view, "SELECT a AS part_id, count(c) AS n FROM sxc_demo.v_part p(a, b, c) GROUP BY a", True),
+                ("on a join", plain, f"SELECT a AS part_id, count(c) AS n FROM {joined} AS j(a, b, c) GROUP BY a", True),
+                ("escaped", plain, 'SELECT p.part_id, count(p.U&"un\\0069t") AS n FROM sxc_demo.part p GROUP BY p.part_id', True),
+                ("a plain alias", plain, "SELECT p.part_id, count(p.part_class) AS n FROM sxc_demo.part AS p GROUP BY (p.part_id)", False),
+                ("a plain alias on a view", on_view, "SELECT p.part_id, count(*) AS n FROM sxc_demo.v_part p GROUP BY p.part_id", False),
+                ("lists of other kinds", plain, every_list, False)):
+            with self.subTest(name):
+                (plain.parent / "gold" / "q06_plants.sql").write_text(sql, encoding="utf-8", newline="\n")
+                cfg = config.load(path)
+                cfg.gold = [g for g in cfg.gold if g.id == "q06_plants"]
+
+                def read() -> dict:
+                    state = origin._observe(cfg, source=True, generated=False, gold=True)
+                    self.assertEqual((state["reason"], state["unexplained"]), ("", 0))
+                    return {tuple(v.get("names", [label])): v["sha256"] for label, v in state["relations"].items()}
+                before = read()
+                self.owner("UPDATE sxc_demo.part SET unit = unit || '!'")
+                try:
+                    after = read()
+                finally:
+                    self.owner("UPDATE sxc_demo.part SET unit = left(unit, -1)")
+                self.assertEqual({key for key in before if before[key] != after[key]}, {("entities.part",)} if seen else set())
 
     def test_a_helper_view_in_the_output_schema_is_source_data(self):
         """The check role can create objects nowhere else, so its own views for gold SQL are there."""

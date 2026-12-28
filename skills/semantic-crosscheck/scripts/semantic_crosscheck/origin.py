@@ -24,8 +24,8 @@ from the names in the text, which show views: a view is read as a view, so that 
 System catalogues are left out, and so is what build writes: that is compared as `generated`.
 Which columns: of an entity those that the configuration names or that occur as a word in a sql_violation predicate, for
 verify also those that occur in gold SQL (another gold.<n>, because the other stages do not read them); every readable
-column where such a text has a column `*`, and of relations that only SQL texts read. A new or renamed column that
-nothing uses therefore changes no digest.
+column where such a text reads columns it does not name (names_no_column), and of relations that only SQL texts read. A
+new or renamed column that nothing uses therefore changes no digest.
 
 Not seen: a change that was undone between two readings, tables that are read only inside functions, and a rewritten
 result folder, which anybody can write by hand. A view with now() or random() in a column that counts always differs.
@@ -95,6 +95,7 @@ WHERE n.nspname = :schema AND c.relkind = 'v'
   AND (c.relname = ANY(CAST(:names AS text[])) OR (:rules = 'yes' AND c.relname ~ '^(v_rule_|v_rules_subjects$)'))"""
 _TOKEN = re.compile(r"""--[^\n]*
     | (?P<string>[eE]'(?:[^'\\]|\\.|'')*' | '(?:[^']|'')*' | \$(?P<tag>(?:[^\W\d]\w*)?)\$.*?\$(?P=tag)\$)
+    | (?P<unicode>[uU]&"(?:[^"]|"")*")
     | "(?P<quoted>(?:[^"]|"")*)"
     | (?P<param>:[^\W\d]\w* | \$\d+)
     | (?P<word>[^\W\d][\w$]*)
@@ -105,13 +106,16 @@ _FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
 _BEFORE_STAR = ("select", "all", "distinct")
 _AFTER_STAR = ("from", "into", "where", "group", "having", "window", "order", "limit", "offset", "fetch", "for", "union",
                "intersect", "except")
+_NO_ALIAS = (*_AFTER_STAR, "join", "on", "using")      # what may stand between an item of a FROM clause and a parenthesis
+_OPEN, _CLOSE = ("symbol", "("), ("symbol", ")")
 _LITERAL = re.compile(r"'(?:[^']|'')*'")
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 
 
 # ---- SQL texts ------------------------------------------------------------------------------------
 def tokens(sql: str) -> list[tuple[str, str]]:
-    """(kind, text) of an SQL text without comments: word (folded), quoted, string, param, number, operator or symbol."""
+    """(kind, text) of an SQL text without comments: word (folded), quoted, unicode (U&"..."), string, param, number,
+    operator or symbol."""
     out, i, n = [], 0, len(sql)
     while i < n:
         if sql.startswith("/*", i):
@@ -134,9 +138,11 @@ def tokens(sql: str) -> list[tuple[str, str]]:
 
 def names_no_column(toks: list) -> bool:
     """Whether a text reads columns it does not name: a `*` that is neither count(*) nor a multiplication, NATURAL JOIN,
-    or the command TABLE."""
+    the command TABLE, or columns under other names (_renames_columns). A name with escapes counts as well."""
+    if _renames_columns(toks):
+        return True
     for i, (kind, text) in enumerate(toks):
-        if kind == "word" and text in ("natural", "table"):
+        if kind == "unicode" or kind == "word" and text in ("natural", "table"):
             return True
         if (kind, text) != ("operator", "*"):                # `~*` is one operator
             continue
@@ -148,6 +154,49 @@ def names_no_column(toks: list) -> bool:
         if not (value_before and value_after):
             return True
     return False
+
+
+def _renames_columns(toks: list) -> bool:
+    """Whether a FROM clause gives the columns of a relation or a join names of its own, as `stock AS s(item, place)` does:
+    PostgreSQL then takes them by position. Not so for a function, for a subquery, which names what it reads itself, and
+    in the header of a CTE. What cannot be told apart counts, as in ROWS FROM (...) AS f(a, b)."""
+    begins, clause = False, [False]        # an item begins here; per open parenthesis: inside a FROM clause
+    for i, tok in enumerate(toks):
+        word = tok[1] if tok[0] == "word" and toks[i - 1:i] != [("symbol", ".")] else ""
+        if word in ("only", "lateral"):
+            continue
+        if begins and word not in ("select", "with", "values", "case") and _renamed(toks, i):
+            return True
+        if tok == _OPEN:
+            clause.append(begins)          # a join in parentheses: its first item begins at once
+        elif word in ("from", "join") and toks[i - 1:i] != [("word", "distinct")]:       # not IS DISTINCT FROM
+            begins = clause[-1] = True
+        else:
+            begins = tok == ("symbol", ",") and clause[-1]
+            if tok == _CLOSE and len(clause) > 1:
+                clause.pop()
+            elif word == "select" or word in _AFTER_STAR and word != "from":
+                clause[-1] = False
+    return False
+
+
+def _renamed(toks: list, i: int) -> bool:
+    """Whether the item of a FROM clause that begins at i is a relation or a join whose alias has a list of names."""
+    if toks[i] == _OPEN:
+        if toks[i + 1:i + 2] in ([("word", w)] for w in ("select", "with", "values")):
+            return False                   # a subquery
+        depth = 1
+        while depth and i + 1 < len(toks):
+            i += 1
+            depth += (toks[i] == _OPEN) - (toks[i] == _CLOSE)
+    else:
+        while toks[i + 1:i + 2] == [("symbol", ".")]:
+            i += 2
+        if toks[i + 1:i + 2] == [_OPEN]:
+            return False                   # a function
+    alias = [t for t in toks[i + 1:i + 5] if t not in (("word", "as"), ("operator", "*"))]
+    return (len(alias) > 1 and alias[1] == _OPEN and alias[0][0] in ("word", "quoted")
+            and (alias[0][0] == "quoted" or alias[0][1] not in _NO_ALIAS))
 
 
 class _Text:

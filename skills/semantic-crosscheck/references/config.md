@@ -87,7 +87,8 @@ file, names of generated files and SHA-256 digests.
 `report` reads them once more. A digest covers the number of rows and the values of the columns that count:
 
 - the columns this file names, and every column whose name occurs in an `sql_violation` or in a gold SQL file;
-- all columns when such a text reads them without a name (`SELECT *`, `t.*`, `NATURAL JOIN`; not `count(*)`);
+- all columns when such a text reads them without their names (`SELECT *`, `t.*`, `NATURAL JOIN`, a table, view or join
+  whose alias has a list of names as in `stock AS s(item, place)`, a name written as `U&"..."`; not `count(*)`);
 - all columns of a table or view that only an `sql_violation` or a gold SQL file reads.
 
 The order of the rows does not matter. A new index, `VACUUM`, and a new or renamed column that nothing uses therefore

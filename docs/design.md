@@ -1432,8 +1432,10 @@ result's `origin`:
   reads it. Other tables and views in the output schema count, because the check role can create its own only there.
 - **Columns.** Of an entity: those the configuration names and those whose name occurs as a word in an `sql_violation`,
   for verify also in gold SQL; every column when such a text reads columns it does not name (`*` other than `count(*)`
-  and multiplication, `NATURAL JOIN`, a whole row). Of the other relations: every readable column. Tables and columns
-  that only SQL texts name and the check role may not read are counted in a NOT PROVEN line.
+  and multiplication, `NATURAL JOIN`, a whole row, a table, view or join whose alias has a list of names, a name written
+  as `U&"..."`). Such a list behind a function or a subquery or in the header of a CTE does not count. Of the other
+  relations: every readable column. Tables and columns that only SQL texts name and the check role may not read are
+  counted in a NOT PROVEN line.
 - **One reading** is one short connection with one `READ ONLY REPEATABLE READ` transaction under
   `source.statement_timeout_ms`. A stage makes one before it opens its own connection and one after it closed it.
 - **A stage's status never changes** because of its origin. When the source data changed while it ran, it says so in a

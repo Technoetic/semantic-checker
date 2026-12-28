@@ -90,6 +90,48 @@ class SqlTexts(unittest.TestCase):
             with self.subTest(sql):
                 self.assertFalse(origin.names_no_column(origin.tokens(sql)))
 
+    def test_columns_read_by_position_under_the_names_of_an_alias(self):
+        for sql in ("SELECT s.reserve FROM erp.stock AS s(item, place, amount, reserve)", "SELECT d FROM a JOIN erp.v_stock s (a, b, c, d) ON s.a = a.x",
+                    "SELECT d FROM a, ONLY stock AS \"where\"(a, b, c, d)", "SELECT d FROM ONLY (stock) s(a, b, c, d)",
+                    "SELECT d FROM \"Erp\" . \"Stock\" * AS s(a, b, c, d)", "t.x IN (SELECT 1 FROM stock s(a, b) WHERE s.a = t.x AND s.b < 0)",
+                    "SELECT d FROM (item i JOIN stock s ON (s.item_id = i.item_id)) AS j(a, b, c, d)",
+                    "SELECT d FROM a, ((item i CROSS JOIN stock s)) j(a, b, c, d)", "SELECT d FROM (stock AS s(a, d) JOIN item i ON i.x = s.a)",
+                    "SELECT d FROM ((SELECT item_id FROM item) i JOIN stock s USING (item_id)) x(a, b, c, d)",
+                    "SELECT n FROM generate_series(1, 3) AS g(n) JOIN stock s(a, b) ON b = n", "SELECT count(*) AS rows FROM (a JOIN b ON true) j(x)",
+                    "SELECT b FROM unnest(ARRAY[1]) WITH ORDINALITY AS u(v, i), stock s(a, b)",
+                    "SELECT b FROM t JOIN u ON t.\"order\" IS DISTINCT FROM u.group AND (t.a = 1), stock s(a, b)",
+                    "SELECT a FROM t UNION ALL (SELECT b FROM (VALUES (1, 2)) v(c, d), stock s(a, b))"):
+            with self.subTest(sql):
+                self.assertTrue(origin.names_no_column(origin.tokens(sql)))
+
+    def test_a_name_written_with_escapes(self):
+        for sql in ('SELECT U&"s\\0061fety" FROM stock', "SELECT s.u&\"s!0061fety\" UESCAPE '!' FROM stock s"):
+            with self.subTest(sql):
+                self.assertTrue(origin.names_no_column(origin.tokens(sql)))
+        for sql in ("SELECT u & 3, U FROM t", "SELECT a FROM t WHERE b = U&'s\\0061fety'", 'SELECT u & "a" FROM t'):
+            with self.subTest(sql):
+                self.assertFalse(origin.names_no_column(origin.tokens(sql)))
+
+    def test_a_list_in_parentheses_that_names_no_columns_of_a_table(self):
+        for sql in ("SELECT s.qty FROM erp.stock AS s WHERE (s.qty > 0)", "SELECT qty FROM stock s JOIN item USING (item_id) WHERE (qty)",
+                    "SELECT x FROM t JOIN (SELECT x FROM u) v ON (v.x = t.x) LEFT JOIN w ON (ok)", "SELECT x FROM t UNION (SELECT x FROM u)",
+                    "WITH w(node, depth) AS (SELECT p, 1 FROM e) SELECT node FROM w", "SELECT a FROM (WITH w(a) AS (SELECT p FROM e), v(b) AS (SELECT c FROM e) SELECT a FROM w, v) x",
+                    "WITH RECURSIVE w(node, depth) AS (SELECT p, 1 FROM e UNION ALL (SELECT e.c, w.depth + 1 FROM w JOIN e ON (e.p = w.node))) "
+                    "SELECT node, max(depth) FROM w, e GROUP BY (node)",
+                    "WITH w AS MATERIALIZED (SELECT a FROM t), v(b) AS NOT MATERIALIZED (SELECT a FROM t) SELECT a FROM w, v",
+                    "SELECT CAST(a AS numeric(12,2)), a::numeric(12,2), CAST(a AS varchar(n)) FROM t",
+                    "SELECT a FROM t WHERE b IN (c, d) AND (e) IS DISTINCT FROM f AND (g OR h)", "SELECT a FROM t WHERE (a IN (b, c)) OR (d)",
+                    "SELECT n FROM generate_series(1, 3) AS g(n)", "SELECT v FROM t, unnest(t.vals) AS u(v)",
+                    "SELECT v, i FROM t CROSS JOIN LATERAL unnest(vals) WITH ORDINALITY u(v, i)",
+                    "SELECT extract(day FROM CASE WHEN (a) THEN b END) FROM t",
+                    "SELECT a FROM (SELECT item_id, max(safety) FROM stock) x(a, d)", "SELECT a FROM (VALUES (1, 2), (3, 4)) AS v(a, b)",
+                    "SELECT sum(a) OVER (w), rank() OVER (PARTITION BY (b, c) ORDER BY a) FROM t WINDOW w AS (PARTITION BY b)",
+                    "SELECT a FROM t, u GROUP BY a, GROUPING SETS (b, c) ORDER BY a, lower(b) LIMIT (3)", "SELECT max(a) FROM t FOR UPDATE",
+                    "SELECT extract(year FROM due), substring(a FROM 2 FOR (n)), trim(BOTH FROM (b)), count(DISTINCT lower(a)) FROM t",
+                    "SELECT x FROM t TABLESAMPLE system (10) REPEATABLE (1)", "SELECT 1 FROM t) AND (a", "SELECT x FROM", "SELECT x FROM (", ")"):
+            with self.subTest(sql):
+                self.assertFalse(origin.names_no_column(origin.tokens(sql)))
+
     def test_values_of_a_row_in_a_plan(self):
         for shown, number in (("ROW(a)", 1), ("ROW(a, b)", 2), ("(ROW(t.a, coalesce(t.b, 0), t.c[1, 2]) = ROW(1))", 3), ("ROW(a, b", 2)):
             self.assertEqual(origin._arguments(shown, shown.index("ROW(") + 4), number)
