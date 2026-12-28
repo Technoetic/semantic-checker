@@ -30,7 +30,7 @@ from test_docs_cli import load_text, stage_options, stage_parsers, with_value
 
 from semantic_crosscheck import (bom_exhaustive, canon, config, cube_client, cube_install, cube_run, db, doctor, evidence,
                                  metamorphic, mutate, provenance, runtime_provenance, shacl_check, stage_check_model)
-from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL
 
 ROOT = pgfixture.ROOT
 SKILL_DIR = ROOT / "skills" / "semantic-crosscheck"
@@ -157,12 +157,43 @@ class PageFactsTest(unittest.TestCase):
                      f"`verify.pair_key_budget`(기본 {verify['pair_key_budget']})", f"최대 {cap}키씩 나눠 비교합니다",
                      f"질의마다 {cube_client.DEFAULT_LIMIT:,}행",
                      f"두 열은 {'·'.join(f'`{name}`' for name in shacl_check.PAIR_TYPES)}이고",
+                     f"| 지표 쌍의 키 | {cap}개. `verify.pair_key_budget`으로 바꿉니다. | 표본 {cap}개만 비교 |",
                      f"| {verify['shacl_max_rows']:,}행. `verify.shacl_max_rows`로 바꿉니다. |",
                      f"| {verify['owl_max_individuals']:,}개. `verify.owl_max_individuals`로 바꿉니다. |",
                      f"PostgreSQL {db.MIN_SERVER_VERSION // 10000} 이전 버전을 지원하지 않습니다. `check-model`은 {server}부터"):
             with self.subTest(fact=fact):
                 self.assertIn(fact, text)
         self.assertIn(f"`check-model`만 쓰면 {server}부터", read(INSTALL))
+
+    def test_numbers_that_stand_in_one_sentence_only(self):
+        """A changed minimum, version or exit code has to reach these sentences, too."""
+        postgres, java = db.MIN_SERVER_VERSION // 10000, doctor.MIN_JAVA
+        purrdf = re.search(r'^purrdf==.*python_version >= "([\d.]+)"', read(ROOT / "requirements" / "reason.txt"), re.M).group(1)
+        share, = set(re.findall(r'"d(\d+)_keys"', read(PACKAGE / "shape_q.py")))
+        fullstack, = re.findall(r"SXC_TEST_FULLSTACK: '(\w+)'", read(ROOT / ".github" / "workflows" / "tests.yml"))
+        facts = {
+            INSTALL: (f"(Eclipse Temurin {java})", f"PostgreSQL {postgres}이 필요한 까닭은", f"- Java {java}, 그리고 macOS와 Linux arm64에서",
+                      f"Python {purrdf}부터는 purrdf도"),
+            LIMITS: (f"Cube는 {config.CUBE_VERSION}로 고정합니다", f"{share}% 탐지 한계(`d{share}_keys`)", f"{share}% 확률로 찾는다는"),
+            DATA_VERSIONS: (f"차이를 찾으면 `fail`이고 종료 코드는 {EXIT_FAIL}입니다", f"관계가 깨지면 종료 코드 {EXIT_FAIL}과 ",
+                            f"`fail`과 종료 코드 {EXIT_FAIL}이 정상입니다"),
+            TROUBLE: (f"| 종료 코드 {EXIT_FAIL}과 예외 종류·위치 |",),
+            SECURITY_MODEL: (f"participant PG as PostgreSQL {postgres}\n",),
+            ROOT / "docs" / "quick-start.md": (f"전용 PostgreSQL {postgres} 데이터베이스에 넣고",),
+            ROOT / "docs" / "concepts.md": (f"| PostgreSQL {postgres}, `WITH RECURSIVE`",),
+            ROOT / "docs" / "evidence.md": (f"전용 PostgreSQL {postgres} 서버의 superuser 연결을", f"`SXC_TEST_FULLSTACK={fullstack}`에서는"),
+        }
+        for path, texts in facts.items():
+            for text in texts:
+                with self.subTest(document=path.name, text=text):
+                    self.assertIn(text, read(path))
+        code = read(PACKAGE.parent / "sxc.py") + read(PACKAGE / "cube_run.py")
+        for name in ("SXC_DEBUG", "SXC_CUBE_DEBUG"):
+            on, = set(re.findall(rf'os\.environ\.get\("{name}"\) == "(\w+)"', code))
+            shown = {value for path in PAGES for value in re.findall(rf"`{name}=([^`]*)`", read(path))}
+            with self.subTest(variable=name):
+                self.assertIn(f"| `{on}`이면 ", line_with(INSTALL, f"| `{name}` |"))
+                self.assertEqual(shown, {on})
 
     def test_kinds_of_evidence(self):
         section = read(ROOT / "docs" / "concepts.md").split("### 근거의 종류\n", 1)[1].split('\n<a id="', 1)[0]
@@ -242,6 +273,9 @@ class PageFactsTest(unittest.TestCase):
                             for key in ("os", "python"))
         line = line_with(INSTALL, "- 단위 테스트는 ")
         self.assertEqual(sorted(re.findall(r"`(macos-[\w-]+)`", line)), sorted(name for name in systems if name.startswith("macos")))
+        mac = re.findall(r"macOS (\d+) [^`]*`macos-(\d+)", line)
+        self.assertEqual([named for named, _ in mac], [runner for _, runner in mac])
+        self.assertEqual(len(mac), 2)
         self.assertIn(f"Python {'과 '.join(pythons)}으로", line)
         postgres, java, node = (re.search(rf"{key}(\d+)", workflow).group(1)
                                 for key in ("image: postgres:", "java-version: '", "node-version: '"))
@@ -287,6 +321,7 @@ class PageFactsTest(unittest.TestCase):
         address = re.search(r"app\.listen\([^\n]*, '([\d.]+)'", server).group(1)
         self.assertIn(f"이 컴퓨터(`{address}`)에서만 접속을 받습니다", read(PAGES[0]))
         self.assertIn(f"`{address}`에서만 접속을 받고", read(SECURITY_MODEL))
+        self.assertEqual({shown for path in PAGES for shown in re.findall(r"\b\d+\.\d+\.\d+\.\d+\b", read(path))}, {address})
         session = re.search(r"`PGOPTIONS=(-c \w+=\w+)`", read(SECURITY_MODEL)).group(1)
         self.assertIn(f" {session} ", read(PACKAGE / "cube_run.py"))
         self.assertIn('[npm, "ci", "--ignore-scripts"', read(PACKAGE / "cube_install.py"))

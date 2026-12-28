@@ -264,6 +264,16 @@ class FrontPageTest(unittest.TestCase):
         self.assertEqual(len(front), 7)
         self.assertIn(f"일곱 명령의 종료 코드는 모두 {EXIT_PASS}입니다", read(README))
 
+    def test_the_steps_of_the_quick_start_are_named_by_their_numbers(self):
+        page = quickstart.quick_start()
+        steps = re.findall(r"^## (\d)\. (.+)$", page, re.M)
+        self.assertEqual([n for n, _ in steps], ["1", "2", "3", "4"])
+        for (_, title), words in zip(steps, ("두 역할 준비", "Cube 어댑터 설치", f"정상 데이터(clean) {len(quickstart.ORDER)}단계 검증", "dirty")):
+            with self.subTest(step=title):
+                self.assertIn(words, title)
+        self.assertEqual(re.findall(r"\[빠른 시작\]\(docs/quick-start\.md\)의 (\d)단계와 (\d)단계", read(README)), [("1", "2")] * 2)
+        self.assertEqual(re.findall(r"(\d)단계의 `doctor`", page), ["3"])
+
     def test_the_failing_run_is_explained_like_it_is_printed(self):
         """tests/test_check_model_pg.py compares the shown run with a real one; the table below it has to fit the shown run."""
         text = read(README)
@@ -298,10 +308,8 @@ class FrontPageTest(unittest.TestCase):
         closure = closure_oracle.Limits()
         self.assertIn(f"관계 {closure.max_raw_rows:,}줄, 항목 {closure.max_nodes:,}개, 펼친 쌍 {closure.max_pairs:,}개까지", limits)
         self.assertIn(f"질의마다 {cube_client.DEFAULT_LIMIT:,}행까지", limits)
-        page = read(ROOT / "docs" / "limits.md")
-        for number in (closure.max_raw_rows, closure.max_nodes, closure.max_pairs):
-            with self.subTest(document="limits.md", limit=number):
-                self.assertIn(f"{number:,}", page)
+        self.assertIn(f"원본 관계 {closure.max_raw_rows:,}줄, 노드 {closure.max_nodes:,}개, 폐포 {closure.max_pairs:,}쌍",
+                      read(ROOT / "docs" / "limits.md"))
         self.assertIn(f"만드는 지표는 {', '.join(self.KINDS[agg] for agg in config.AGGS)}입니다", limits)
 
 
@@ -314,12 +322,20 @@ class QuickStartProseTest(unittest.TestCase):
         other = {stage: sum(1 for line in item["not_proven"] if line not in unbound) for stage, item in expected.items()}
         prose = quickstart.quick_start()
         self.assertEqual(re.findall(r"`NOT PROVEN` (\d+)줄", prose), [str(len(notes))])
+        self.assertIn(f"## 정상 데모의 기대 출력과 NOT PROVEN {len(notes)}줄\n", prose)
         self.assertEqual(re.findall(r"안내가 나옵니다\((\d+)줄\)", prose), [str(revision), str(runtime)])
         rest = re.search(r"나머지 (\d+)줄은 ([^.]*)입니다", prose)
         self.assertIsNotNone(rest)
         self.assertEqual(int(rest.group(1)), sum(other.values()))
         self.assertEqual({stage: int(n) for stage, n in re.findall(r"(\w+)의 (\d+)줄", rest.group(2))},
                          {stage: n for stage, n in other.items() if n}, "every stage with other lines, and its number")
+
+    def test_prose_gives_the_exit_codes_of_the_runs(self):
+        prose, promised = quickstart.quick_start(), quickstart.promised_exit_codes()
+        for fact in (f"모든 명령의 기대 종료 코드는 **{EXIT_PASS}**입니다", f"이 순서에서 `cube`는 {promised['cube']}으로 끝납니다",
+                     f"dirty부터 시작하면 `cube`도 {EXIT_FAIL}로 끝납니다"):
+            with self.subTest(fact=fact):
+                self.assertIn(fact, prose)
 
     def test_prose_explains_the_lines_of_the_block_above_it(self):
         """The list of the EVIDENCE lines gives their numbers, and the table names only checks that stand in the block."""
@@ -455,6 +471,14 @@ class ReleaseArchiveTest(unittest.TestCase):
         for asset in ("verification.json", "SHA256SUMS", f"semantic-crosscheck-{VERSION}.zip"):
             with self.subTest(asset=asset):
                 self.assertIn(f"/releases/download/v{VERSION}/{asset})", read(EVIDENCE))
+
+    def test_the_contributing_guide_names_the_pages_with_the_version(self):
+        """Whoever changes the version finds them there: commands with the tag, links to it and the badge."""
+        place = re.compile(rf"(?:Release-|(?:download|tag|tree|releases|ref|branch|verify|verify-asset)[ /])v{re.escape(VERSION)}\b")
+        pages = {path.relative_to(ROOT).as_posix() for path in (*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md"))
+                 if place.search(read(path))}
+        rules = read(ROOT / "CONTRIBUTING.md").split("\n## Releases\n", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual(set(re.findall(r"`((?:docs/)?[\w.-]+\.md)`", rules)) - {"CHANGELOG.md"}, pages - {"CHANGELOG.md"})
 
     def test_plugin_and_marketplace_names_are_those_of_the_manifests(self):
         claude, codex = (json.loads(read(ROOT / folder / "marketplace.json")) for folder in (".claude-plugin", ".agents/plugins"))
