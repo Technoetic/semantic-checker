@@ -1,13 +1,14 @@
 """v0.67.0 against PostgreSQL 17: a mistake is named at the entry of crosscheck.toml where it stands.
 
 Skipped unless SXC_TEST_ADMIN_DSN is set. The database, the roles and the build helper are those of the base class of
-test_v0670_protect_pg. The same rules without a database are in test_v0670_messages.py.
+test_v0670_protect_pg. The same rules without a database are in test_v0670_messages.py and test_next_step.py.
 """
 
+import shutil
 import unittest
 
 import test_v0670_protect_pg as protect
-from semantic_crosscheck import config, db, node_keys
+from semantic_crosscheck import config, cube_run, db, node_keys
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS, StageError
 
 DatabaseCase = protect.CleanTest.__bases__[0]     # that module removes the name of its base class, which has no tests
@@ -157,6 +158,52 @@ class MeasureTypeTest(DatabaseCase):
             self.as_check('EXPLAIN SELECT sum(t."no") FROM sxc_demo.typed_broken t')
         self.assertEqual(caught.exception.args[0]["C"], "42883")
         self.assertEqual(self.asked(self.measures(("sum", "no", "item"), relation="typed_broken")), "")
+
+
+class WrongKeyTest(DatabaseCase):
+    """The key of the node table is another unique column, as with an id and a code: nothing in the data finds it."""
+
+    database = "wrong_key"
+    PART = '[entities.part]\ntable = "sxc_demo.part"\nkey = ["part_id"]\n'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        self = cls("test_a_few_missing_items_are_a_matter_of_the_data")
+        self.admin(f'SET ROLE "{cls.fx.owner}"', "SET search_path = sxc_demo",
+                   "CREATE VIEW part_titled AS SELECT 'T-' || part_id AS title, p.* FROM part p",
+                   "CREATE VIEW part_few AS SELECT * FROM part WHERE part_id NOT IN "
+                   "(SELECT child_id FROM bom_line ORDER BY child_id LIMIT 2)",
+                   f'GRANT SELECT ON ALL TABLES IN SCHEMA sxc_demo TO "{cls.fx.check}"')
+
+    def part(self, table: str, key: str):
+        return self.config_file((self.PART, self.PART.replace("sxc_demo.part", f"sxc_demo.{table}").replace("part_id", key)))
+
+    def test_a_few_missing_items_are_a_matter_of_the_data(self):
+        code, _console, result = self.build(cfg=self.part("part_few", "part_id"))
+        self.assertEqual(code, EXIT_FAIL)
+        self.assertEqual(result["next_safe_action"],
+                         "shapes failed: inspect the violating keys in sxc_out.v_shape_child_exists, then fix the data or the "
+                         "[[shapes]] entries; then rerun build")
+
+    def test_build_and_verify_name_the_key(self):
+        path = self.part("part_titled", "title")
+        code, console, result = self.build(cfg=path)
+        self.assertEqual(code, EXIT_FAIL, console)
+        self.assertTrue(result["next_safe_action"].startswith(
+            "entities.part.key: no child_id of sxc_demo.bom_line is in title of sxc_demo.part_titled, so compare this key with path "
+            "(child_id) of shapes[0] child_exists first; shapes failed: "), result["next_safe_action"])
+        if not (cube_run.installed(cube_run.cube_home()) and shutil.which("node")):
+            self.skipTest("the part with Cube needs the Cube adapter (SXC_CUBE_HOME) with node on PATH")
+        options = ("--config", str(path), "--out", str(self.last_out))
+        self.assertEqual(protect.cli("cube", *options)[0], EXIT_PASS)
+        code, console = protect.cli("verify", "--only", "v1,v2,v3", *options)
+        self.assertEqual(code, EXIT_FAIL, console)
+        self.assertRegex(console, r"FAIL +v3:additive:m_on_hand\.value:part\.part_class .*no_value_joined=True")
+        step = console.split("next: ", 1)[1]
+        self.assertTrue(step.startswith("entities.part.key: columns part_class, "), step)
+        self.assertIn("Compare title of sxc_demo.part_titled with measures.firm_open.by (part_id), ", step)
+        self.assertNotIn("also look at", step)
 
 
 del DatabaseCase

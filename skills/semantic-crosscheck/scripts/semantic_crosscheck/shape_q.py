@@ -67,7 +67,8 @@ Cube can join it to (in a generated model: the node cube of each measure with a 
 descendant copies for `qty` and `pairs`), with as many groups as the column has values. The NULL group's SQL side
 (null_group_sql) is read once per test, like a pair test's key sample, and reused by every replay; its detail holds
 whether the two NULL groups are equal and the row counts of the SQL NULL group and of the source rows with no
-dimension row (null_group_rows, orphan_rows; under a backward path the orphans are counted but are no NULL group).
+dimension row (null_group_rows, orphan_rows; under a backward path the orphans are counted but are no NULL group), and
+no_value_joined when no value of the measure found a dimension row at all.
 """
 
 import math
@@ -841,6 +842,9 @@ def _run_additive(conn, client, cfg, test: dict) -> tuple[str, dict]:
     null_equal = canon.same(cube_null, sql_null)
     detail = {"equal": equal, "groups": len(groups), "null_class_groups": sum(1 for g in groups if g.get(dim) is None),
               "null_group_equal": null_equal, "null_group_rows": null_rows, "orphan_rows": orphans}
+    if orphans and (null_rows == orphans and all(g.get(dim) is None for g in groups) if test["root"] == "measure"
+                    else all(g.get(measure) is None for g in groups)):
+        detail["no_value_joined"] = True   # every source row is an orphan: the key is a likelier mistake than the rows
     return ("pass" if equal and null_equal else "fail"), detail
 
 

@@ -1417,7 +1417,7 @@ def _fail_action(res: Result, c: Check, cfg, tried: dict | None) -> str:
         return named or (f"{c.id}: the gold SQL and Cube disagree. Compare {c.config_ref or 'the gold query'} and the "
                          "entries its map names with the gold SQL, correct the wrong side, then rerun build, cube and verify")
     if c.id.startswith("v3:"):
-        return _model_action(c)
+        return (next_step.after_differences(cfg, res, tried) if cfg is not None else "") or _model_action(c)
     if c.id == "gold_lineage:deployed_relations":
         return (f"{c.id}: {c.detail.get('mismatched')} deployed relation(s) differ from the file named in "
                 "verify.gold_lineage.ddl. Update that file or the database, then rerun verify")

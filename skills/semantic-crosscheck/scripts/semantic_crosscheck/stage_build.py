@@ -267,6 +267,8 @@ def build_shapes(conn, cfg, res: Result, executed: list[str]) -> None:
             detail["trusted_sql"] = True
         if view.get("replaced"):
             detail["other_definition_replaced"] = True
+        if view.get("no_key_found"):
+            detail["no_key_found"] = True
         if view.get("sqlstate"):
             status = "error"
             detail["sqlstate"] = view["sqlstate"]
@@ -502,6 +504,13 @@ def _next_action(cfg, res: Result) -> str:
             clauses.append(f"hierarchy {name} is deeper than max_depth = {h.max_depth}: raise hierarchies.{name}.max_depth "
                            f"(at most 64) or fix the rows of {edges}")
     clauses += node_keys.clauses(cfg, res)
+    for cls in cfg.entities.values():
+        same = [(s, c) for s in cfg.shapes if s.class_ == cls.name for c in res.checks if c.id == f"shape:{s.id}"]
+        failed = [(s, c) for s, c in same if c.status == "fail"]
+        if failed and all(c.detail.get("no_key_found") for _s, c in same):   # no shape finds this key, so it may be wrong
+            s, c = failed[0]
+            clauses.append(f"entities.{cls.name}.key: no {s.path} of {cfg.entities[s.target].table} is in {cls.key[0]} of "
+                           f"{cls.table}, so compare this key with path ({s.path}) of {c.config_ref} first")
     views = [c.detail["view"] for c in res.checks if c.status == "fail" and c.id.startswith("shape:")]
     if views:
         clauses.append(f"shapes failed: inspect the violating keys in {', '.join(views)}, then fix the data or the [[shapes]] entries")

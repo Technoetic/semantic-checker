@@ -13,6 +13,8 @@ check_types()      PostgreSQL is asked whether it has the aggregate and the join
                    columns: one that does not exist is exit 2 in build instead of HTTP 400 in verify
 """
 
+import functools
+
 from . import db, ident, shapes
 from .result import EXIT_CONFIG, StageError
 
@@ -46,6 +48,7 @@ def check_types(conn, cfg) -> None:
     measure can be compared with is the mistake itself when they join by two columns or more."""
     quote = ident.quote
 
+    @functools.cache
     def undefined(select: str, column: str = "") -> bool:
         """No such function or operator for the types; a relation whose column alone cannot be planned says nothing."""
         return shapes.attempt(conn, [f"EXPLAIN SELECT {select}"])[0] == UNDEFINED and not (column and undefined(column))

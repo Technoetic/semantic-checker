@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, console, cube_gen, naming, node_keys
+from semantic_crosscheck import config, console, cube_gen, marks, naming, node_keys, shapes, stage_build
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
 
 DEMO = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
@@ -159,13 +159,11 @@ class MeasureTypeTest(unittest.TestCase):
 
     def test_nothing_is_asked_twice_and_nothing_stops_when_postgresql_has_everything(self):
         self.assertEqual(self.stop({}), "")
-        self.assertEqual(sorted(self.conn.asked), sorted([
-            'SELECT sum(t."qty_open") FROM "sxc_demo"."sales_order" t', 'SELECT sum(t."qty_open") FROM "sxc_demo"."sales_order" t',
-            'SELECT sum(t."qty") FROM "sxc_demo"."stock" t', 'SELECT sum(t."qty") FROM "sxc_demo"."stock" t',
+        self.assertEqual(self.conn.asked, [
+            'SELECT sum(t."qty_open") FROM "sxc_demo"."sales_order" t',
             'SELECT 1 FROM "sxc_demo"."part" n, "sxc_demo"."sales_order" t WHERE n."part_id" = t."part_id"',
-            'SELECT 1 FROM "sxc_demo"."part" n, "sxc_demo"."stock" t WHERE n."part_id" = t."part_id"',
-            'SELECT 1 FROM "sxc_demo"."part" n, "sxc_demo"."stock" t WHERE n."part_id" = t."part_id"']),
-            "one aggregate per measure, and one join per measure without date_column")
+            'SELECT sum(t."qty") FROM "sxc_demo"."stock" t',
+            'SELECT 1 FROM "sxc_demo"."part" n, "sxc_demo"."stock" t WHERE n."part_id" = t."part_id"'])
 
     def test_the_question_uses_the_expression_of_the_cube_model(self):
         types = {c: "text" for c in ("part_id", "location_id", "qty", "qty_open", "status", "due_date", "order_id")}
@@ -224,6 +222,80 @@ class MeasureTypeTest(unittest.TestCase):
             self.cfg = cfg
             self.assertEqual(self.stop({" = ": "42883"}), "")
             self.assertFalse([sql for sql in self.conn.asked if " = " in sql])
+
+
+class ShapeConn:
+    """pg8000 stand-in for the shape views of build: how many rows violate, and whether one row finds its key."""
+
+    def __init__(self, violations: int, found):
+        self.violations, self.found, self.asked = violations, found, []
+
+    def run(self, sql: str, **params):
+        if sql.startswith("SELECT count(*) FROM"):
+            return [[self.violations]]
+        if sql.startswith("SELECT EXISTS "):
+            self.asked.append(sql)
+            if isinstance(self.found, str):
+                raise Exception({"C": self.found})
+            return [[self.found]]
+        return []
+
+
+class KeyOfAClassShapeTest(unittest.TestCase):
+    """When no row of the target finds its item, the key of the class entity is a likelier mistake than every row."""
+
+    NEXT = ("shapes failed: inspect the violating keys in sxc_out.v_shape_child_exists, then fix the data or the [[shapes]] "
+            "entries; then rerun build")
+
+    def setUp(self):
+        self.cfg = config.load(pgfixture.DEMO_CONFIG)
+        self.cfg.shapes = [s for s in self.cfg.shapes if s.id == "child_exists"]
+        self.cfg.source.output_schema = "sxc_out"
+
+    def step(self, violations: int, found) -> str:
+        res, self.conn = Result("build"), ShapeConn(violations, found)
+        stage_build.build_shapes(self.conn, self.cfg, res, [])
+        self.detail = res.checks[0].detail
+        return stage_build.next_action(self.cfg, res)
+
+    def test_the_key_is_named_beside_the_data_and_the_shape(self):
+        self.assertEqual(self.step(9, False),
+                         "entities.part.key: no child_id of sxc_demo.bom_line is in part_id of sxc_demo.part, so compare this key with "
+                         "path (child_id) of shapes[0] child_exists first; " + self.NEXT)
+        self.assertEqual((self.detail["violations"], self.detail["no_key_found"]), (9, True))
+        self.assertEqual(self.conn.asked, ['SELECT EXISTS (SELECT 1 FROM "sxc_demo"."bom_line" t JOIN "sxc_demo"."part" c ON '
+                                           'c."part_id" = t."child_id")'])
+
+    def test_a_few_missing_items_are_a_matter_of_the_data(self):
+        for found in (True, "57014"):          # a question that cannot be answered changes nothing
+            with self.subTest(found):
+                self.assertEqual(self.step(3, found), self.NEXT)
+                self.assertNotIn("no_key_found", self.detail)
+
+    def test_a_key_that_another_shape_finds_is_not_the_mistake(self):
+        """Then the path of the shape is: `fix the [[shapes]] entries` names it."""
+        other = copy.deepcopy(self.cfg.shapes[0])
+        other.id, other.path = "parent_exists", "parent_id"
+        self.cfg.shapes.append(other)
+        for detail, named in (({"violations": 0}, False), ({"violations": 2}, False), ({"violations": 9, "no_key_found": True}, True)):
+            with self.subTest(detail):
+                res = Result("build")
+                res.add("shape:child_exists", "fail", "shapes[0] child_exists", violations=9, no_key_found=True, view="sxc_out.a")
+                res.add("shape:parent_exists", "fail" if detail["violations"] else "pass", "shapes[1] parent_exists",
+                        view="sxc_out.b", **detail)
+                text = stage_build.next_action(self.cfg, res)
+                self.assertEqual(text.count("entities.part.key: no child_id of sxc_demo.bom_line is in part_id"), int(named), text)
+                self.assertEqual(text.count("entities.part.key"), int(named), text)
+                self.assertIn("shapes failed: inspect the violating keys in sxc_out.a", text)
+
+    def test_only_a_class_shape_with_violations_is_asked(self):
+        self.assertIn("run `sxc.py reason`", self.step(0, False))
+        self.assertEqual(self.conn.asked, [])
+        self.cfg.shapes[0].severity = "warning"
+        self.assertIn("run `sxc.py reason`", self.step(9, False))
+        self.cfg.shapes = [s for s in config.load(pgfixture.DEMO_CONFIG).shapes if s.id == "qty_positive"]
+        self.assertTrue(self.step(9, False).startswith("shapes failed: "))
+        self.assertEqual(self.conn.asked, [])
 
 
 if __name__ == "__main__":

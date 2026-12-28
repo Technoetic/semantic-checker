@@ -272,6 +272,24 @@ class NullGroupTest(unittest.TestCase):
         self.assertEqual((st, detail), ("pass", {"equal": True, "groups": 1, "null_class_groups": 0,
                                                  "null_group_equal": True, "null_group_rows": 0, "orphan_rows": 1}))
 
+    def test_a_measure_of_which_no_value_is_joined_says_so(self):
+        """With a wrong node key every source row is an orphan. Next to the count of the orphans that has to be said: the
+        count alone does not tell whether a few rows or all of them find no row. The status stays."""
+        node, closure = NODE_ADDITIVE[1], CLOSURE_ADDITIVE[0]
+        for test, sql, groups, status in ((node, [None, 0, 9], [("raw", None), ("part", None)], "fail"),
+                                          (node, [None, 0, 9], [], "fail"),
+                                          (closure, [Decimal("10"), 9, 9], [(None, "10")], "pass")):
+            t = self.fresh(test)
+            st, detail = shape_q.run_test(FakeConn(rows=[sql]), self.client(t, "10", groups), self.cfg, {}, t)
+            self.assertEqual((st, detail.get("no_value_joined"), detail["orphan_rows"]), (status, True, 9), groups)
+        for test, sql, groups in ((node, [None, 0, 4], [("raw", "6"), ("part", None)]),      # some rows are joined
+                                  (node, [None, 0, 0], [("raw", None)]),                     # the measure has no rows
+                                  (closure, [Decimal("4"), 3, 3], [("raw", "6"), (None, "4")]),
+                                  (closure, [Decimal("10"), 9, 3], [(None, "10")])):         # joined, but without a class
+            t = self.fresh(test)
+            _st, detail = shape_q.run_test(FakeConn(rows=[sql]), self.client(t, "10", groups), self.cfg, {}, t)
+            self.assertNotIn("no_value_joined", detail, groups)
+
     def test_node_rooted_null_class_mismatches_still_fail(self):
         t = self.tests[NODE_ADDITIVE[1]]
         conn = FakeConn(rows=[[Decimal(SECRET_VALUE), 4, 0]])     # 4 matched rows without a class; Cube has no NULL group

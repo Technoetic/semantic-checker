@@ -53,6 +53,7 @@ class Side:
         self.on_hand, self.consigned = (sum, ("MAIN", "SUB")), (sum, ("CONSIGN",))
         self.firm = self.firm_dated = (sum, "open", ("FIRM",))
         self.date, self.join = "due", "ancestor"
+        self.key_found = True      # whether Cube finds the rows of the part table by its key
         self.__dict__.update(changed)
 
     def closure(self) -> dict:
@@ -79,16 +80,17 @@ class Side:
 
     def rows(self, cube: str, window) -> list[dict]:
         """Rows by Cube member of a query rooted at the closure, the part cube or the dated measure."""
+        part = (lambda value: value) if self.key_found else (lambda value: None)
         if cube == CLOSURE:
             return [{f"{CLOSURE}.ancestor": a, f"{CLOSURE}.descendant": d, f"{CLOSURE}.min_depth": low,
                      f"{CLOSURE}.max_depth": high, f"{CLOSURE}.path_count": ways, f"{CLOSURE}.qty": qty,
-                     f"{CLOSURE}.pairs": 1, "has_component_ancestor.part_class": self.classes.get(a),
-                     "has_component_descendant.part_class": self.classes.get(d),
+                     f"{CLOSURE}.pairs": 1, "has_component_ancestor.part_class": part(self.classes.get(a)),
+                     "has_component_descendant.part_class": part(self.classes.get(d)),
                      "m_firm_open.value": self.ordered(a if self.join == "ancestor" else d, self.firm)}
                     for (a, d), (low, high, ways, qty) in self.closure().items()]
         if cube == "part":
-            return [{"part.part_id": p, "part.part_class": cls, "m_on_hand.value": self.stocked(p, self.on_hand),
-                     "m_consigned.value": self.stocked(p, self.consigned), "m_firm_open.value": self.ordered(p, self.firm)}
+            return [{"part.part_id": p, "part.part_class": cls, "m_on_hand.value": part(self.stocked(p, self.on_hand)),
+                     "m_consigned.value": part(self.stocked(p, self.consigned)), "m_firm_open.value": part(self.ordered(p, self.firm))}
                     for p, cls in self.classes.items()]
         found = {p: self.ordered(p, self.firm_dated, window) for p in sorted({o[0] for o in self.orders})}
         return [{"m_firm_open_dated.key": p, "m_firm_open_dated.value": v} for p, v in found.items() if v is not None]
@@ -506,6 +508,75 @@ class NextStepTest(VerifyRun):
                          "Cube rejected the query of v1:q03_stock (HTTP 400): measures.firm_open_dated has a date_column, and "
                          "such a measure is never joined to entities.part. Use a measure without date_column in this query "
                          "(gold[2] q03_stock), then rerun build, cube and verify")
+
+    # -- the key that joins the node table to everything else
+    LOST = ("fail", {"equal": False, "null_group_equal": True, "null_group_rows": 0, "orphan_rows": 9, "no_value_joined": True})
+    ALL_FOUND = ("pass", {"equal": True, "null_group_equal": True, "null_group_rows": 0, "orphan_rows": 0})
+    KEY = ("entities.part.key: columns part_class, consigned and on_hand differ in q01_explosion, q02_where_used and q03_stock, and "
+           "nothing that Cube looks up by this key agrees. Compare part_id of sxc_demo.part with measures.firm_open.by (part_id), "
+           "measures.on_hand.by (part_id), hierarchies.has_component.parent (parent_id) and 1 more first, then with the gold SQL of "
+           "q01_explosion, correct the wrong side, then rerun build, cube and verify")
+
+    def test_a_key_that_nothing_finds_comes_before_the_correct_entries(self):
+        """Four correct entries were named and the node entity was not: its own rows agreed, so it counted as confirmed."""
+        self.assertEqual(self.step(key_found=False), self.KEY)
+        self.v3({"additive:m_on_hand": self.LOST, "additive:m_consigned": self.LOST, "additive:m_firm_open": self.LOST,
+                 "additive:has_component_closure": ("pass", {**self.ALL_FOUND[1], "orphan_rows": 9, "no_value_joined": True})})
+        self.assertEqual(self.step(key_found=False), self.KEY)
+
+    def test_the_additive_checks_show_a_wrong_key_without_gold_sql(self):
+        for answers, named in (({"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.LOST}, True),
+                               ({"additive:m_on_hand": self.LOST, "additive:m_consigned": self.LOST}, False),    # one column by
+                               ({"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.ALL_FOUND}, False)):
+            with self.subTest(list(answers)):
+                self.v3(answers)
+                text = self.verify(only=["v3"]).next_safe_action
+                if named:
+                    self.assertEqual(text, "entities.part.key: no row that Cube looks up by this key is found. Compare part_id of "
+                                           "sxc_demo.part with measures.firm_open.by (part_id), measures.on_hand.by (part_id), "
+                                           "hierarchies.has_component.parent (parent_id) and 1 more first, correct the wrong side, "
+                                           "then rerun build, cube and verify")
+                else:
+                    self.assertTrue(text.startswith("v3:additive:m_on_hand.value:part.part_class: "), text)
+
+    def test_one_wrong_by_is_named_and_not_the_key(self):
+        """All rows of that measure are orphans, but the other columns find the key."""
+        self.cfg.measures["on_hand"].by = "location_id"
+        for answers in ({}, {"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.ALL_FOUND},
+                        {"additive:m_on_hand": self.LOST, "additive:has_component_closure": self.ALL_FOUND}):
+            with self.subTest(list(answers)):
+                self.v3(answers)
+                text = self.step(on_hand=(lambda found: None, ("MAIN", "SUB")))
+                self.assertTrue(text.startswith("measures.on_hand: column on_hand differs in q03_stock; either"), text)
+                self.assertNotIn("entities.part.key", text)
+
+    def test_one_wrong_gold_query_over_measures_of_two_tables_does_not_blame_the_key(self):
+        """Two tables joined in one gold SQL multiply each other's rows, so every value of both measures differs."""
+        q03, rows = self.gold_of("q03_stock"), self.gold_rows
+        q03.cube_query["measures"].append("m_firm_open.value")
+        q03.map["firm_open"] = "m_firm_open.value"
+        q03.zero_if_null.append("firm_open")
+
+        def wrong(gid, params):
+            if gid != "q03_stock":
+                return rows(gid, params)
+            return [{**r, "on_hand": 3 * r["on_hand"], "consigned": 3 * r["consigned"], "firm_open": 9}
+                    for r in rows(gid, params)]
+        self.gold_rows = wrong
+        self.cfg.gold = [q03]
+        self.assertNotIn("entities.part.key", self.step())
+        self.cfg.gold = [q03, replace(q03, id="q03_again")]       # and a second one with the same mistake
+        self.bindings["q03_again"] = self.bindings["q03_stock"]
+        self.gold_rows = lambda gid, params: wrong("q03_stock", params)
+        self.v3({"pair:": ("pass", {"keys": 7, "mismatched": {}, "duplicate_keys": 0, "alone_only_keys": {"a": 0, "b": 0}})})
+        self.assertNotIn("entities.part.key", self.step())
+        self.v3({"pair:": ("pass", {"keys": 7, "mismatched": {}, "duplicate_keys": 0, "alone_only_keys": {"a": 5, "b": 3}})})
+        self.assertTrue(self.step().startswith("entities.part.key: "), "no pair of measures finds a key either")
+
+    def test_the_key_leaves_another_mistake_visible(self):
+        text = self.step(key_found=False, edges=[(p, c, 1) for p, c, _q in EDGES])
+        self.assertTrue(text.startswith("entities.part.key: "), text)
+        self.assertIn("; also look at hierarchies.has_component (column qty differs in q01_explosion and q02_where_used)", text)
 
     def v3(self, answers: dict):
         """The (status, detail) of the V3 tests whose id holds a text; the others pass without a count."""
