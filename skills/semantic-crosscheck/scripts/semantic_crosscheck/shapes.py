@@ -103,6 +103,18 @@ def pair_form(shape) -> tuple[str, str, str] | None:
     return (a, op, b) if a != b else None
 
 
+def only_in_sql(cfg) -> list[str]:
+    """The ids of the shapes that reason cannot compare, so that only build checks them: an sql_violation has no SHACL
+    form, except as a property pair when verify.shacl_pairs is set."""
+    return [s.id for s in cfg.shapes if no_shacl_reason(s) and not (cfg.verify.shacl_pairs and pair_form(s))]
+
+
+def only_in_sql_notes(cfg) -> list[str]:
+    """What reason says about these shapes, for a report without a reason result."""
+    return [f"shacl:{sid}: no SHACL form (sql_violation); checked only in SQL (shape:{sid} in build)"
+            for sid in only_in_sql(cfg)]
+
+
 def pair_constraint(shape) -> tuple[str, str, str] | None:
     """(path column, SHACL parameter, compared column) of a shape with a pair_form, from PAIR_OPS."""
     form = pair_form(shape)

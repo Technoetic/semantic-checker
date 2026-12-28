@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import result_contract, shacl_check, sql_anti_cheat
+from . import result_contract, shacl_check, shapes, sql_anti_cheat
 from .result import inputs_fingerprint
 
 SCHEMA_VERSION = 1
@@ -92,7 +92,7 @@ def _required_pipeline_stages(cfg: Any) -> tuple[str, ...]:
     if cfg is None:
         return ()
     has_ont = bool(getattr(cfg, "ontology", None) is not None and getattr(cfg.ontology, "hierarchy", ""))
-    need_reason = has_ont or bool(getattr(cfg, "shapes", ()))
+    need_reason = has_ont or len(shapes.only_in_sql(cfg)) < len(cfg.shapes)
     return ("build", "reason", "cube", "verify") if need_reason else ("build", "cube", "verify")
 
 

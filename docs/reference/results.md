@@ -32,7 +32,7 @@ flowchart TD
 
 판정 우선순위는 **error → fail → not_run → 모두 pass**입니다. 자원 제한을 넘긴 SHACL·OWL도 `reason=resource_limit`과 명시적 `not_run`을 남깁니다. `--only`·`--gold`·`--hierarchy`·`--rule`로 좁힌 실행을 전체 검증의 완료 근거로 사용하지 않습니다.
 
-`report`는 `build`·`cube`·`verify`를 요구합니다. 설정에 `[ontology]` 또는 `[[shapes]]`가 있으면 `reason`도 필요합니다. 의존 단계보다 먼저 실행한 결과는 오래된 것으로 처리합니다: `build`는 `demo` 뒤, `reason`·`cube`는 `build` 뒤, `verify`는 `build`·`cube` 뒤에 실행합니다. 선택 단계인 `doctor`·`demo`도 실행 결과가 실패이면 보고서를 실패시킵니다.
+`report`는 `build`·`cube`·`verify`를 요구합니다. 설정에 `[ontology]`가 있거나 `reason`이 SHACL로 비교할 수 있는 `[[shapes]]` 항목이 있으면 `reason`도 필요합니다. `[ontology]` 없이 모든 항목이 SHACL로 나타낼 수 없는 `sql_violation`이면 비교할 것이 없으므로 요구하지 않고(0.67.0부터), 그 규칙은 SQL로만 검사했다고 `not_proven`에 적습니다. 의존 단계보다 먼저 실행한 결과는 오래된 것으로 처리합니다: `build`는 `demo` 뒤, `reason`·`cube`는 `build` 뒤, `verify`는 `build`·`cube` 뒤에 실행합니다. 선택 단계인 `doctor`·`demo`도 실행 결과가 실패이면 보고서를 실패시킵니다.
 
 > [!IMPORTANT]
 > 설정과 gold SQL의 fingerprint가 바뀌면 관련 결과는 `why=inputs_changed`로 오래된 상태가 됩니다. fingerprint는 파일의 모든 바이트로 계산하므로 주석이나 줄 끝 문자(CRLF·LF)만 바뀌어도 해당합니다. 파일을 이전 내용으로 되돌리면 다시 실행하지 않아도 그 결과가 유효합니다. 데이터 버전은 선택 설정 [`source.data_revision_sql_file`](../../skills/semantic-crosscheck/references/config.md#source)로 연결할 수 있지만, **PostgreSQL·Cube의 모든 세션이 하나의 MVCC snapshot을 공유하지는 않습니다.** 한 번의 검증 동안 입력 데이터를 안정적으로 유지해야 합니다.
@@ -168,3 +168,4 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 - `mismatched_columns`는 값이 다른 열과 그 행 수입니다. 여기서는 450행이 모두 짝이 맞았고 88행에서 `on_hand` 값만 다릅니다.
 - 대괄호의 `gold[2] q03_stock`은 차이를 알아낸 질의입니다. 틀린 곳은 `next:`가 말하는 항목(`measures.on_hand`)이거나 gold SQL입니다. 어느 쪽인지는 비교만으로 알 수 없으므로, 괄호 안의 설정을 gold SQL과 하나씩 견준 뒤 틀린 쪽을 고칩니다.
 - `next:`가 `gold[2] q03_stock:`처럼 질의로 시작하면 그 질의의 `map`·`cube_query`·`zero_if_null`부터 봅니다. 다른 비교가 나머지 항목을 확인했거나, 그중 하나를 바꾸어 다시 견주니 행이 맞았다는 뜻입니다.
+- `next:`가 열을 `real`이나 `double precision`이라고 하면 데이터가 옳아도 다를 수 있습니다. 이런 값은 마지막 자릿수가 Cube와 PostgreSQL에서 다르게 나오기도 하고, 합은 더하는 순서에 따라 달라집니다. 그 열을 `numeric`으로 바꾼 뷰를 만들어 엔터티의 `table`로 쓰고 `build`부터 다시 실행합니다.

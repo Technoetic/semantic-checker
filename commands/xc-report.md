@@ -33,7 +33,10 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" report 
 ## How the verdict is formed
 
 - **Required stages** are `build`, `cube` and `verify`, plus `reason` when the configuration has an
-  `[ontology]` or any `[[shapes]]`. Each gets a `stage:<name>` check with its status recomputed from its
+  `[ontology]` or a shape that `reason` can compare. When every shape has an `sql_violation` there is nothing
+  to compare, and a NOT PROVEN line per shape says that it is checked only in SQL (since v0.67.0; with
+  `verify.shacl_pairs = true` a property pair is compared).
+  Each gets a `stage:<name>` check with its status recomputed from its
   checks, so an edited `status` alone cannot make a result look better. The files are not signed: anybody who can
   write to the output directory can write a passing result. A result folder that you received is no evidence;
   run the stages yourself.

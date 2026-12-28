@@ -459,6 +459,8 @@ class NextStepTest(VerifyRun):
         text = self.step()
         self.assertTrue(text.startswith("gold[2] q03_stock: the same key came more than once"), text)
         self.assertIn("(now part_id)", text)
+        self.gold_rows = lambda gid, params: rows(gid, params) * (2 if gid in ("q02_where_used", "q03_stock") else 1)
+        self.assertTrue(self.step().endswith("; also look at gold[2] q03_stock (a key came more than once in q03_stock)"))
 
     def test_a_measure_without_the_join_the_query_needs(self):
         self.cfg.measures["firm_open"].closure_join = None

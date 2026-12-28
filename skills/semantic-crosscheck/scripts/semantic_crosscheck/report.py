@@ -3,8 +3,8 @@
 Each stage judges only its own checks, but the question a reviewer or an agent asks is "is the whole pipeline
 green for the current data and model, and if not, what do I fix first?". A report that passes because a stage
 never ran, or ran before the data it checked was reloaded, would answer that question wrongly. So:
-  - Required stages are build, cube and verify, plus reason when the configuration has an [ontology] or any
-    [[shapes]] (every stage when there is no configuration to tell). Each gets a `stage:<name>` check: its status
+  - Required stages are build, cube and verify, plus reason when the configuration has an [ontology] or a shape that
+    reason can compare (every stage when there is no configuration to tell). Each gets a `stage:<name>` check: its status
     recomputed from its checks (a recorded status alone can only make it worse), `not_run` with reason=missing when
     it has no result, and at least `not_run` with reason=stale when it is older than a stage it depends on. A stage
     whose own result is not_run (a narrowed run, a build with nothing to build) is no pass.
@@ -50,7 +50,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import (config, console, contract_evidence, contracts, cube_run, epistemic_audit, evidence as kinds, metric_evidence,
-               origin, provenance, runtime_provenance)
+               origin, provenance, runtime_provenance, shapes)
 from .result import EXIT_CONFIG, STATUSES, Result, StageError, inputs_fingerprint, load_result
 from .result_contract import ResultContractError, invalid_result, validate_result
 
@@ -163,8 +163,8 @@ DOCTOR_INPUTS = ("config_sha256", "engine_sha256", "revision_query_sha256")
 
 
 def required_stages(cfg, *, require_doctor: bool = False) -> list[str]:
-    """build, cube and verify; reason with [ontology] or [[shapes]] (or unknown cfg); doctor when opted in."""
-    reason = cfg is None or bool(cfg.ontology.hierarchy) or bool(cfg.shapes)
+    """build, cube and verify; reason with [ontology] or a shape it can compare (or unknown cfg); doctor when opted in."""
+    reason = cfg is None or bool(cfg.ontology.hierarchy) or len(shapes.only_in_sql(cfg)) < len(cfg.shapes)
     need_doc = require_doctor or (cfg is not None and getattr(cfg.verify, "doctor_observation", "disclose") == "require")
     required = [s for s in PIPELINE if s in ALWAYS_REQUIRED or (s == "reason" and reason) or (s == "doctor" and need_doc)]
     if cfg is not None and cfg.semantic_preflight is not None:
@@ -737,6 +737,8 @@ def run(cfg, args, out: Path) -> Result:
         res.not_proven.append(contract_evidence.NOTE)
     if getattr(cfg, "data_rules", None) is not None:
         res.not_proven.append(DATA_RULES_NOTE)
+    if "reason" not in results and "reason" not in required:
+        res.not_proven.extend(shapes.only_in_sql_notes(cfg))
     base_checks = list(res.checks)
     base_not_proven = list(res.not_proven)
 

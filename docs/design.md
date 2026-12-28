@@ -184,7 +184,7 @@ exit 3, so one run lists everything to fix.
   sampling, witnesses, V3 SQL) run in `READ ONLY` transactions with `source.statement_timeout_ms`
   (`db.read_only`). The SQL reads inside one check share one snapshot: where a check combines the results of
   several statements, they run in one `REPEATABLE READ` transaction (the key count and the key sample of a V3
-  pair test, and the `information_schema` reads the `cube` stage builds the model from, through
+  pair test, and the catalog reads the `cube` stage builds the model from, through
   `db.read_only(..., isolation="repeatable read")`; the row exports of `reason` and the counterexample
   comparisons set the same level inside their transaction). A read of one statement (gold SQL, a witness, a
   strata sample, a V3 total) keeps the default `READ COMMITTED`, under which that statement sees one snapshot.
@@ -460,7 +460,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | build | `source:rows` | since v0.67.0: the relation of every entity holds at least one row, as the check role sees it (`EXISTS`, never a count; detail `entities`); a relation without a row whose entity has `allow_empty = true` passes, is named under `accepted_empty` and listed in `not_proven`. Runs before the output schema is touched and only when there is a shape, a hierarchy or a rule view to build | `not_run` (`empty_source`; the detail `empty` names the entities, the rest is still built); `error` (SQLSTATE) |
 | build | `node_key:<entity>` | since v0.67.0, for every entity that is the `node` of a hierarchy or of a measure: no row whose key has a NULL (detail `null_keys`) and no key that more than one row has (`duplicate_keys`). Cube joins closures and measures to the node table by this key as one row per key. One read-only scan per entity before the output schema is touched, and only when there is a shape, a hierarchy or a rule view to build | `fail` (`reason` `null_keys` or `duplicate_keys`; the rest is still built); `error` (SQLSTATE) |
 | build | `shape:<id>` | no violations (a `warning` shape passes; its count is in the detail and in a `WARN` line) | `fail`; `error` (SQLSTATE; the view is dropped, the other views still build) |
-| build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth` | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
+| build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth`; since 0.67.0 a `not_proven` line says when the edge table has rows and none of them has both ends (`edges` 0), because the hierarchy is then empty | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
 | build | `build:clean` | never passes; the only check of `build --clean[=views]` (detail `scope`, `views`, `tables`, `unmarked_left`, `objects`) | `not_run` (`cleaned`: the marked objects are gone); `error` (`dependent_objects`, `not_owner`, `database_error` with the SQLSTATE: everything was rolled back) |
 | build | `rule_view:<id>` | with `[data_rules] views = true`: `v_rule_<id>` was created or replaced from the current rule file and marked by the fixed comment (detail `kind`, `view`) | `error` (SQLSTATE; the view is dropped and the other views still build; every rule view after an error outside the savepoints); `not_run` (`column_type`, `collation`: the rule reads a column of an unsupported type or a nondeterministic collation, so it gets no view) |
@@ -525,7 +525,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | cube | `cube:meta` | Cube's `/meta` lists exactly the public members of the model | `fail` (`missing`, `extra`); `error` (HTTP status, connection error, unexpected response). Every outcome records `cube_version` and `sql_planner` of the adapter that answered |
 | verify | `v1:<gold>` | the first binding matches exactly (both sides empty passes with `empty = true` and is listed in the `evidence` zero-row lists) | `fail`; `error` (gold or Cube side: error type, SQLSTATE, HTTP status, `cube` `timeout`/`row_limit`/`invalid_response`/`query_error`; `members_not_in_model`; `bindings_failed`); `not_run` (`closure_not_passed`, `no_binding`; with `verify.gold_observation = "require"` also `no_rows_compared`: a passing check of a gold query whose every comparison that ran had zero rows on both sides; an `error` or `fail` stays) |
 | verify | `v2:<gold>:<stratum>` | every binding of the stratum matches exactly; an empty stratum passes (`empty_stratum`) and is listed in `not_proven` | `fail`; `error` (binding errors counted by type under `errors` and by SQLSTATE under `sqlstates`, without `side`, HTTP status or `cube`; a gold query that could not be planned gives the plan problem as in `v1:<gold>`: `members_not_in_model`, or `bindings_failed` with its error type and any SQLSTATE); `not_run` (`closure_not_passed`) |
-| verify | `v3:total:<member>` | the Cube total equals SQL computed from the configuration (or the closure table) | `fail`; `error` (since 0.67.0 also `expected_check_missing`: the configuration asks for this check and the run left it out; section 7 names the checks it covers); `not_run` (`closure_not_passed`) |
+| verify | `v3:total:<member>` | the Cube total equals SQL computed from the configuration (or the closure table); the total of a measure is compared in the form of its kind, so a `min` or `max` over a time column as a time | `fail`; `error` (since 0.67.0 also `expected_check_missing`: the configuration asks for this check and the run left it out; section 7 names the checks it covers); `not_run` (`closure_not_passed`) |
 | verify | `v3:additive:<member>:<member>` | the groups of the measure by the ontology class column of a cube joined through many_to_one / one_to_one steps only, the NULL group included, add up to its total, and the NULL group equals independent SQL over the measure source (`null_group_equal`: an anti-join, or the matched rows without a class when Cube roots the query at the dimension's cube) | as `v3:total:<member>`; a join path with a one_to_many or unknown step gets no check, only a `not_proven` line (not applicable) |
 | verify | `v3:pair:<member>+<member>` | the two measures queried together equal the same measures queried alone, per key; since 0.25.0 a pass that compared no key has `empty = true` and is listed in `not_proven` | as `v3:total:<member>`; since 0.9.0 also `not_run` (`keys_not_answered`): a chunked test whose Cube answers left out keys it asked for |
 | verify | `v3w:pair_witness:<member>+<member>` | since 0.11.0, opt-in (`verify.existence_witness`), for a sampled or chunked `v3:pair:<member>+<member>` test: every asked key the together answer holds but an alone answer leaves out has no row satisfying the measure's `cube_gen.where_sql` in two PostgreSQL reads that bracket Cube's queries, and its together value is NULL (`absent_no_facts`); passes with nothing absent when every key was answered | `fail` (`absent_with_facts`: a row in both reads, for the closure `qty` a closure row; `witness_value_mismatch`: no row but a non-empty together value); `not_run` (`witness_incomplete`: a key missing from the together answer, a failed cast or statement, a change between the two reads; `pair_error`: the witnessed pair test is an `error` after its key read). The pair test's own status, detail and V4 role are unchanged, also when the witness fails; an unfiltered pair test (or one whose key read failed) gets no witness, not even when it errors |
@@ -759,6 +759,9 @@ well, so the step names them after the entry. What the run already knows narrows
   that removes the difference, the step says so ("tried on one comparison"). No status depends on it. Every other member
   costs one more Cube query, so at most six are tried per gold query, and a column has to hold at least three values
   before its agreement counts.
+- A measure over a `real` or `double precision` column comes first when no such change explains its difference: both
+  sides can be right and differ in the last digits. The step names the column and its type and asks for a view that casts
+  it to `numeric`. `v3:total` and `v3:additive` do the same. There is no tolerance, and no status depends on it.
 
 When the comparisons of the run confirm every entry a query uses, the step names the gold query itself. A comparison
 cannot tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.
@@ -1350,9 +1353,13 @@ writes nothing to the database. Since 0.67.0 it reads it, in one read-only trans
 origin and the variable named by `source.dsn_env` is set ("What a result belongs to" below).
 
 - **Required stages** are `build`, `cube` and `verify`, plus `reason` when the configuration has an `[ontology]`
-  or any `[[shapes]]`, plus `semantic_preflight` when `[semantic_preflight]` is configured, and (since 0.26.0)
-  `doctor` when `[verify] doctor_observation = "require"` or `sxc.py report --require-doctor` is set. A required
-  stage without a result is `stage:<name>` `not_run` (`reason=missing`).
+  or a shape that `reason` can compare, plus `semantic_preflight` when `[semantic_preflight]` is configured, and (since
+  0.26.0) `doctor` when `[verify] doctor_observation = "require"` or `sxc.py report --require-doctor` is set. A required
+  stage without a result is `stage:<name>` `not_run` (`reason=missing`). `reason` can compare a shape with a `class` or
+  a bound and without an `sql_violation`, and with `verify.shacl_pairs = true` also a property pair
+  (`shapes.only_in_sql` lists the others). Before 0.67.0 any shape counted, so a configuration whose only rules are
+  `sql_violation` predicates could not pass. Without a `reason` result the report itself says in a `not_proven` line per
+  shape that it is checked only in SQL.
 - **Staleness.** Dependencies: `build` after `demo`; `reason` and `cube` after `build`; `verify` after `build`
   and `cube`. A stage that started before a dependency finished its latest run is stale (`why=newer`), so is a
   stage that depends on a stale one (`stale_dependency`) and one whose run times cannot be read
@@ -1426,8 +1433,10 @@ result's `origin`:
   reads it. Other tables and views in the output schema count, because the check role can create its own only there.
 - **Columns.** Of an entity: those the configuration names and those whose name occurs as a word in an `sql_violation`,
   for verify also in gold SQL; every column when such a text reads columns it does not name (`*` other than `count(*)`
-  and multiplication, `NATURAL JOIN`, a whole row). Of the other relations: every readable column. Tables and columns
-  that only SQL texts name and the check role may not read are counted in a NOT PROVEN line.
+  and multiplication, `NATURAL JOIN`, a whole row, a table, view or join whose alias has a list of names, a name written
+  as `U&"..."`). Such a list behind a function or a subquery or in the header of a CTE does not count. Of the other
+  relations: every readable column. Tables and columns that only SQL texts name and the check role may not read are
+  counted in a NOT PROVEN line.
 - **One reading** is one short connection with one `READ ONLY REPEATABLE READ` transaction under
   `source.statement_timeout_ms`. A stage makes one before it opens its own connection and one after it closed it.
 - **A stage's status never changes** because of its origin. When the source data changed while it ran, it says so in a

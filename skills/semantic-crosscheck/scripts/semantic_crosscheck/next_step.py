@@ -17,6 +17,8 @@ entry instead of the gold query that happened to notice, narrowed down by what t
               memory: columns moved into or out of zero_if_null, the members of two columns exchanged in map, one column
               reading another member (the value of another measure, another depth or count of the closure), the two ends
               of the closure exchanged. The change that removes the difference says what to look at
+  binary      a measure over a real or double precision column comes first when no trial explains its difference: both sides
+              can be right and still differ in the last digits (float_notes)
 
 A comparison cannot tell which side is wrong, so every sentence keeps the gold SQL as the other candidate. Nothing here
 changes a status. The text holds names from the configuration and counts, never a row value.
@@ -39,6 +41,21 @@ WALKED = ("min_depth", "max_depth", "path_count")
 WALK = (*WALKED, "pairs")   # closure members that depend on the edges alone
 ONCE = "tried on one comparison"
 RERUN = "then rerun build, cube and verify"
+
+
+def float_notes(cfg, model: dict) -> dict[str, str]:
+    """{Cube member: what to do} for the measures whose value comes from a real or double precision column (cube_gen
+    records that type as meta.sxc_type). There is no tolerance: numeric gives both sides the same digits."""
+    types = {f"{c.get('name')}.{x.get('name')}": (x.get("meta") or {}).get("sxc_type")
+             for c in model.get("cubes", []) for x in c.get("measures", [])}
+    members = {f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}": m for m in cfg.measures.values()}
+    return {member: f"measures.{m.name}: column {m.column} is {types[member]}, whose last digits differ between Cube and "
+                    "PostgreSQL and with the order of addition; cast it to numeric in a view and use that view as the entity"
+            for member, m in members.items() if types.get(member)}
+
+
+def float_step(note: str) -> str:
+    return f"{note}, {RERUN}. A difference that stays after that has another cause"
 
 
 # ---- one change tried in memory ----------------------------------------------------------------------
@@ -231,8 +248,8 @@ def _definition(m) -> tuple:
 
 
 class _Search:
-    def __init__(self, cfg, res, tried: dict):
-        self.cfg, self.tried, self.seen = cfg, tried, _seen(cfg, res)
+    def __init__(self, cfg, res, tried: dict, floats: dict):
+        self.cfg, self.tried, self.floats, self.seen = cfg, tried, floats, _seen(cfg, res)
         self.owners = {naming.cube_entity(e): ("entities", e) for e in cfg.entities}
         self.owners.update({naming.cube_measure(m): ("measures", m) for m in cfg.measures})
         self.dropped = {}   # hierarchy -> edges inside cycles that on_cycle = "report" left out
@@ -385,6 +402,10 @@ class _Search:
                 if column in tried:
                     cause = found.setdefault((tried[column].entry, tried[column].why), tried[column])
                     cause.differences.append((s, column))
+                elif s.gold.map.get(column) in self.floats:
+                    note = self.floats[s.gold.map[column]]
+                    cause = _Cause(note.split(":")[0], {"note": note}, "binary")
+                    found.setdefault((cause.entry, cause.why), cause).differences.append((s, column))
                 else:
                     left.append((s, column, self.candidates(s, column, s.share(column))))
         for cause in found.values():   # an entry a trial points at explains whatever else it can
@@ -398,7 +419,7 @@ class _Search:
         unexplained = [d for same in rest.values() for d in self.explain(found, same, 2)]
         for s, column in self.attach(found, unexplained):
             found.setdefault((s.ref, "confirmed"), _Cause(s.ref, {}, "confirmed")).differences.append((s, column))
-        order = {"repeated": 0, "": 2, "confirmed": 3}   # what a trial found comes in between
+        order = {"binary": -1, "repeated": 0, "": 2, "confirmed": 3}   # what a trial found comes in between
         return sorted(found.values(), key=lambda c: (order.get(c.why, 1), -len(c.differences)))
 
     def attach(self, found: dict, left: list) -> list:
@@ -452,7 +473,8 @@ def _differences(cause: _Cause, where: bool = True) -> str:
             "Cube has extra rows"] if lacks or more else []
     if columns:
         said.append(f"column {columns[0]} differs" if len(columns) == 1 else f"columns {_join(columns)} differ")
-    return " and ".join(said) + (f" in {_join([s.gold.id for s, _c in cause.differences])}" if where else "")
+    return ((" and ".join(said) or "a key came more than once")
+            + (f" in {_join([s.gold.id for s, _c in cause.differences])}" if where else ""))
 
 
 def _parts(parts: dict) -> str:
@@ -503,6 +525,8 @@ def _restrictions(cause: _Cause) -> str:
 
 def _entry_sentence(cfg, cause: _Cause) -> str:
     entry, gold_id = cause.entry, cause.differences[0][0].gold.id
+    if cause.why == "binary":
+        return float_step(cause.parts["note"])
     table, name = entry.split(".", 1)
     said, compare_it, then = _differences(cause), "Compare", [_restrictions(cause)]
     if cause.why == "swapped":
@@ -535,10 +559,10 @@ def unjoined(cfg, members: set) -> tuple[str, str, str] | None:
     return None
 
 
-def after_differences(cfg, res, tried: dict | None = None) -> str:
+def after_differences(cfg, res, tried: dict | None = None, floats: dict | None = None) -> str:
     """The next step when V1 or V2 checks failed: at most two sentences, the entry to look at first; "" when no check of
-    the result holds a difference."""
-    causes = _Search(cfg, res, tried or {}).causes()
+    the result holds a difference. `floats` comes from float_notes()."""
+    causes = _Search(cfg, res, tried or {}, floats or {}).causes()
     if not causes:
         return ""
     first = causes[0]

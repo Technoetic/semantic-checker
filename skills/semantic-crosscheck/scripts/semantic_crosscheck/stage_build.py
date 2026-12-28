@@ -430,6 +430,9 @@ def build_closure(conn, cfg, h, res: Result, executed: list[str]) -> None:
             res.not_proven.append(f"{ref}: {detail['null_quantity_lines']} line(s) of {edge_table} have no quantity "
                                   f"({h.quantity}) and are left out of the sums. Until they are filled in, qty of the "
                                   "pairs above them holds only the known part, and nothing where no part is known")
+        if detail.get("edges") == 0 and detail["null_endpoint_lines"]:       # an edge table without a row is source:rows
+            res.not_proven.append(f"{ref}: no row of {edge_table} has both {h.parent} and {h.child}, so the hierarchy is "
+                                  "empty and nothing about it is checked")
         if detail.get("dropped_cycle_edges"):
             res.not_proven.append(f"closure:{h.name}: {detail['dropped_cycle_edges']} edges inside cycles are left out "
                                   f"of the closure (on_cycle = report)")

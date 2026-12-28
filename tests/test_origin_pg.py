@@ -16,7 +16,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import cube_gen, db, origin, provenance, report, stage_cube, stage_reason, stage_verify
+from semantic_crosscheck import config, cube_gen, db, origin, provenance, report, stage_cube, stage_reason, stage_verify
 from semantic_crosscheck.result import Result
 
 ENV, OWNER_ENV = "SXC_PG_DSN", "SXC_PG_OWNER_DSN"
@@ -93,10 +93,13 @@ class OriginCase(unittest.TestCase):
         cls.addClassCleanup(shutil.rmtree, cls.home, True)
         cls.owner("CREATE TABLE sxc_demo.plant (plant_id text PRIMARY KEY, city text NOT NULL, note text)",
                   "INSERT INTO sxc_demo.plant VALUES ('P1', 'raw', 'a'), ('P2', 'assembly', 'b')",
-                  "CREATE TABLE sxc_demo.holiday (day date PRIMARY KEY)",
+                  # the other columns hold values that a session setting writes in another way
+                  "CREATE TABLE sxc_demo.holiday (day date PRIMARY KEY, seen timestamptz DEFAULT '2026-01-01 08:00+09', "
+                  "pause interval DEFAULT '1 day 2 hours', share float8 DEFAULT 0.1::float8 + 0.2::float8, code bytea DEFAULT '\\x00ff')",
                   "INSERT INTO sxc_demo.holiday VALUES ('2026-05-05'), ('2025-05-05')",
                   "CREATE VIEW sxc_demo.v_plant AS SELECT plant_id, lower(city) AS city FROM sxc_demo.plant",
-                  "CREATE VIEW sxc_demo.v_stock AS SELECT part_id, location_id, qty FROM sxc_demo.stock")
+                  "CREATE VIEW sxc_demo.v_stock AS SELECT part_id, location_id, qty FROM sxc_demo.stock",
+                  "CREATE VIEW sxc_demo.v_part AS SELECT part_id, part_class, unit FROM sxc_demo.part")
         cls.config = cls.project("demo")
         cls.finished = cls.home / "finished"
         for stage in STAGES:
@@ -310,6 +313,111 @@ class PassBelongsToItsData(OriginCase):
         self.change("UPDATE sxc_demo.plant SET note = note || '!'", "UPDATE sxc_demo.plant SET note = left(note, -1)")
         self.assert_pass()
 
+    def test_a_column_of_an_entity_that_only_gold_sql_reads(self):
+        by_name = "SELECT p.part_id, count(p.unit) AS n FROM sxc_demo.part p GROUP BY p.part_id"
+        by_position = "SELECT p.a AS part_id, count(p.c) AS n FROM sxc_demo.part AS p(a, b, c) GROUP BY p.a"
+        config, out = self.project("column"), self.home / "column-out"
+        for stages, sql in ((STAGES, by_name), (("verify",), by_position)):
+            (config.parent / "gold" / "q06_plants.sql").write_text(sql + "\n", encoding="utf-8", newline="\n")
+            for stage in stages:
+                code, console = self.stage(stage, out, config=config)
+                self.assertEqual(code, 0, console)
+            self.assert_pass(out=out, config=config)
+            for column in ("unit", "procure"):
+                with self.subTest(sql=sql, column=column):
+                    self.owner(f"UPDATE sxc_demo.part SET {column} = {column} || '!'")
+                    try:
+                        if column == "unit" or sql == by_position:        # behind an alias list every column counts
+                            found = self.assert_stale("data_changed", "entities.part", stages=("verify",), out=out, config=config)
+                            self.assertEqual([item["stage"] for item in found["stale"]], ["verify"])
+                        else:
+                            self.assert_pass(out=out, config=config)      # named nowhere
+                    finally:
+                        self.owner(f"UPDATE sxc_demo.part SET {column} = left({column}, -1)")
+
+    def test_which_texts_read_a_column_by_position(self):
+        """`unit` is named by none of these texts (one of them writes it with an escape)."""
+        plain = self.project("texts")
+        on_view = plain.parent / "on-view.toml"
+        on_view.write_text(plain.read_text(encoding="utf-8").replace('table = "sxc_demo.part"', 'table = "sxc_demo.v_part"'),
+                           encoding="utf-8", newline="\n")
+        joined = "(sxc_demo.part p JOIN sxc_demo.v_stock s ON s.part_id = p.part_id)"
+        every_list = """WITH RECURSIVE w(node, depth) AS (SELECT l.child_id, 1 FROM sxc_demo.bom_line l UNION ALL
+                SELECT l.child_id, w.depth + 1 FROM w JOIN sxc_demo.bom_line l ON (l.parent_id = w.node) WHERE w.depth < 3),
+            m AS MATERIALIZED (SELECT node, max(depth) AS depth FROM w GROUP BY node)
+            SELECT p.part_id, count(*) + sum(CAST(m.depth AS numeric(12,2)) + m.depth::numeric(12,2) + g.n + u.v) AS n
+            FROM sxc_demo.part AS p LEFT JOIN m ON (m.node = p.part_id) CROSS JOIN generate_series(1, 3) AS g(n), unnest(ARRAY[1, 2]) AS u(v)
+            WHERE p.part_class IN ('raw', 'component') GROUP BY p.part_id"""
+        for name, path, sql, seen in (
+                ("with AS", plain, "SELECT p.a AS part_id, count(p.c) AS n FROM sxc_demo.part AS p(a, b, c) GROUP BY p.a", True),
+                ("without AS", plain, "SELECT a AS part_id, count(c) AS n FROM sxc_demo.part p (a, b, c) GROUP BY a", True),
+                ("on a view", on_view, "SELECT a AS part_id, count(c) AS n FROM sxc_demo.v_part p(a, b, c) GROUP BY a", True),
+                ("on a join", plain, f"SELECT a AS part_id, count(c) AS n FROM {joined} AS j(a, b, c) GROUP BY a", True),
+                ("escaped", plain, 'SELECT p.part_id, count(p.U&"un\\0069t") AS n FROM sxc_demo.part p GROUP BY p.part_id', True),
+                ("a plain alias", plain, "SELECT p.part_id, count(p.part_class) AS n FROM sxc_demo.part AS p GROUP BY (p.part_id)", False),
+                ("a plain alias on a view", on_view, "SELECT p.part_id, count(*) AS n FROM sxc_demo.v_part p GROUP BY p.part_id", False),
+                ("lists of other kinds", plain, every_list, False)):
+            with self.subTest(name):
+                (plain.parent / "gold" / "q06_plants.sql").write_text(sql, encoding="utf-8", newline="\n")
+                cfg = config.load(path)
+                cfg.gold = [g for g in cfg.gold if g.id == "q06_plants"]
+
+                def read() -> dict:
+                    state = origin._observe(cfg, source=True, generated=False, gold=True)
+                    self.assertEqual((state["reason"], state["unexplained"]), ("", 0))
+                    return {tuple(v.get("names", [label])): v["sha256"] for label, v in state["relations"].items()}
+                before = read()
+                self.owner("UPDATE sxc_demo.part SET unit = unit || '!'")
+                try:
+                    after = read()
+                finally:
+                    self.owner("UPDATE sxc_demo.part SET unit = left(unit, -1)")
+                self.assertEqual({key for key in before if before[key] != after[key]}, {("entities.part",)} if seen else set())
+
+    def test_session_settings_of_the_check_role_change_nothing(self):
+        """They decide how PostgreSQL writes a date, a time or a number as text, which is what a digest is made of."""
+        def role(verb: str):
+            conn = pgfixture._admin()
+            try:
+                for name, value in (("datestyle", "SQL, DMY"), ("timezone", "Asia/Kathmandu"), ("intervalstyle", "iso_8601"),
+                                    ("extra_float_digits", "0"), ("bytea_output", "escape")):
+                    conn.run(f'ALTER ROLE "{self.fixture.check}" IN DATABASE "{self.fixture.name}" '
+                             + (f"SET {name} = '{value}'" if verb == "SET" else f"RESET {name}"))
+            finally:
+                conn.close()
+        role("SET")
+        self.addCleanup(role, "RESET")
+        conn = self.fixture.check_conn()
+        try:
+            self.assertEqual(conn.run("SELECT day::text, seen::text, pause::text, share::text, code::text FROM sxc_demo.holiday "
+                                      "WHERE extract(year FROM day) = 2026"),
+                             [["05/05/2026", "01/01/2026 04:45:00 +0545", "P1DT2H", "0.3", "\\000\\377"]])
+        finally:
+            conn.close()
+        self.assert_pass()
+        self.change("UPDATE sxc_demo.holiday SET seen = seen + interval '1 hour'", "UPDATE sxc_demo.holiday SET seen = seen - interval '1 hour'")
+        self.assert_stale("data_changed", "gold.q06_plants", stages=("verify",))
+        self.change("UPDATE sxc_demo.sales_order SET due_date = due_date + 1", "UPDATE sxc_demo.sales_order SET due_date = due_date - 1")
+        self.assert_stale("data_changed", "entities.sales_order", stages=("build", "reason", "cube"))
+
+    def test_one_reading_is_one_snapshot(self):
+        """Rows that change while the tables are read one after the other belong to the next reading."""
+        cfg, contents, changed = config.load(self.config), origin._contents, []
+
+        def read() -> dict:
+            return origin._observe(cfg, source=True, generated=False, gold=True)["relations"]
+
+        def changing(*args) -> list:
+            if not changed:
+                changed.append("UPDATE sxc_demo.stock SET qty = qty + 1")
+                self.change(changed[0], "UPDATE sxc_demo.stock SET qty = qty - 1")
+            return contents(*args)
+        before = read()
+        with mock.patch.object(origin, "_contents", changing):
+            during = read()
+        self.assertEqual((len(changed), during), (1, before))
+        self.assertEqual({label for label, state in read().items() if state != before[label]}, {"entities.stock"})
+
     def test_a_helper_view_in_the_output_schema_is_source_data(self):
         """The check role can create objects nowhere else, so its own views for gold SQL are there."""
         first, second = (f"CREATE OR REPLACE VIEW sxc_out.v_helper AS SELECT part_id, {c} AS class FROM sxc_demo.part"
@@ -452,6 +560,17 @@ class PassBelongsToItsDatabase(OriginCase):
         self.assertIn(f"{ENV} names another database than the one that was checked: correct the variable",
                       self.assert_stale("database_changed", ENV)["next_safe_action"])
 
+    def test_equal_rows_of_two_databases_have_different_digests(self):
+        """So nobody confirms a guess about a small table with a result file: the salt is the identity of the database."""
+        cfg, states = config.load(self.config), []
+        for database in (self.first, self.other):
+            self.on(database)
+            state = origin._observe(cfg, source=True, generated=True, gold=True)
+            states.append({**state["relations"], **state["generated"]})
+        first, other = states
+        self.assertEqual({label: s.get("rows") for label, s in first.items()}, {label: s.get("rows") for label, s in other.items()})
+        self.assertEqual([label for label in first if first[label]["sha256"] == other[label]["sha256"]], [])
+
     def test_without_the_variable_the_saved_results_are_judged_alone(self):
         self.on(None)
         line = (f"{ENV} is not set, so the database was not contacted: changes of the source data or the generated tables after the last "
@@ -576,6 +695,21 @@ class SettingAndLimits(OriginCase):
                          "again and rerun report")
         config, out, _consoles = self.run_all("slow-disclosed", statement_timeout_ms=1000, data_fingerprint="disclose")
         self.assert_pass(said + ' (build, reason, cube, verify; source.data_fingerprint = "disclose")', out=out, config=config)
+
+    def test_a_reading_may_take_longer_than_the_connection_attempt(self):
+        """The driver keeps the time limit of the attempt on its socket; statement_timeout_ms alone ends a reading."""
+        self.owner("CREATE OR REPLACE VIEW sxc_demo.v_plant AS SELECT plant_id, lower(city) || left(pg_sleep(1)::text, 0) AS city "
+                   "FROM sxc_demo.plant")                  # two rows, so two seconds without an answer
+        self.addCleanup(self.owner, "CREATE OR REPLACE VIEW sxc_demo.v_plant AS SELECT plant_id, lower(city) AS city FROM sxc_demo.plant")
+        attempt = db.connect
+
+        def connect(env_name: str):
+            conn = attempt(env_name)
+            conn._usock.settimeout(1)      # as after an attempt with one second; a real one may need more on a busy PC
+            return conn
+        with mock.patch.object(db, "connect", connect):
+            state = origin._observe(config.load(self.config), source=True, generated=False, gold=True)
+        self.assertEqual((state["reason"], state["names"], len(state["relations"])), ("", [], 6))
 
     def test_a_table_the_role_may_not_read_is_no_pass_and_names_the_remedy(self):
         role = self.fixture.check

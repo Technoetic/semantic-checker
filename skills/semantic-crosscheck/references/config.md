@@ -87,7 +87,8 @@ file, names of generated files and SHA-256 digests.
 `report` reads them once more. A digest covers the number of rows and the values of the columns that count:
 
 - the columns this file names, and every column whose name occurs in an `sql_violation` or in a gold SQL file;
-- all columns when such a text reads them without a name (`SELECT *`, `t.*`, `NATURAL JOIN`; not `count(*)`);
+- all columns when such a text reads them without their names (`SELECT *`, `t.*`, `NATURAL JOIN`, a table, view or join
+  whose alias has a list of names as in `stock AS s(item, place)`, a name written as `U&"..."`; not `count(*)`);
 - all columns of a table or view that only an `sql_violation` or a gold SQL file reads.
 
 The order of the rows does not matter. A new index, `VACUUM`, and a new or renamed column that nothing uses therefore
@@ -178,7 +179,7 @@ One table per entity. `<name>` is an identifier and becomes the entity's Cube na
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `table` | string | required | `"schema.table"`; the schema must be listed in `source.schemas`. |
+| `table` | string | required | `"schema.table"`: a table, a view or, since v0.67.0, a materialized view, which is checked with the rows of its last `REFRESH`. The schema must be listed in `source.schemas`. |
 | `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. In the table of a node entity one key must belong to one row and never be NULL: `build` counts both (`node_key:<entity>`, since v0.67.0). |
 | `allow_empty` | boolean | `False` | Since 0.67.0. By default `build` is `not_run` (`source:rows`, reason `empty_source`, exit 1) while the table holds no row, because every check over an empty table passes without comparing anything. `true` accepts an empty table and leaves a not_proven line in its place; it changes nothing while the table has rows. The measures over an accepted table hold no value either, so `verify` names them in `gold_values` until they are listed in `verify.accepted_gaps`. Any other type is exit 2. |
 
@@ -193,7 +194,7 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 | `edge` | string | required | Entity holding one row per parent/child line. Several lines between the same pair form one edge whose quantity is their sum. |
 | `node` | string | required | Entity whose single-column key identifies the nodes. |
 | `parent` | string | required | Parent column of the edge entity. |
-| `child` | string | required | Child column of the edge entity. |
+| `child` | string | required | Child column of the edge entity. A row without a parent or a child is no edge. When no row has both, `build` passes and says in a NOT PROVEN line that nothing about the empty hierarchy is checked (since v0.67.0). |
 | `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. |
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
@@ -233,7 +234,7 @@ not only the new shape's, is `not_run` (`resource_limit`).
 | `min_exclusive` | number | none | `path` must be greater than this. SHACL form: `sh:minExclusive`. |
 | `min_inclusive` | number | none | `path` must be at least this. SHACL form: `sh:minInclusive`. |
 | `max_inclusive` | number | none | `path` must be at most this. SHACL form: `sh:maxInclusive`. |
-| `sql_violation` | string | `""` | Trusted SQL predicate over the alias `t` that is true for violating rows, for example `"t.qty_open > t.qty_total"`. It has no SHACL form, so `reason` lists the shape as not proven. Since 0.11.0, with `verify.shacl_pairs = true` a predicate of exactly `t.<a> <op> t.<b>` is also compared (`shacl:pair:<id>`). Reports label it as trusted SQL. |
+| `sql_violation` | string | `""` | Trusted SQL predicate over the alias `t` that is true for violating rows, for example `"t.qty_open > t.qty_total"`. It has no SHACL form, so `build` checks it and `reason` lists the shape as not proven; `report` does not ask for `reason` when every shape is of this kind and there is no `[ontology]` (since v0.67.0). Since 0.11.0, with `verify.shacl_pairs = true` a predicate of exactly `t.<a> <op> t.<b>` is also compared (`shacl:pair:<id>`), and `report` then asks for `reason`. Reports label it as trusted SQL. |
 | `severity` | string | `"violation"` | `"violation"` fails `shape:<id>` when rows violate it; `"warning"` passes and prints a `WARN` line with the count in build, reason and report (exit code unchanged). |
 | `fk_ddl` | string | `"none"` | `"review_only"` writes a `NOT VALID` foreign-key statement for a `class` shape to `build/fk_review.sql`, for a person to review. It is never executed. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
@@ -249,7 +250,7 @@ measure `value`.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `entity` | string | required | Entity holding the rows to aggregate. |
-| `column` | string | required | Column to aggregate. |
+| `column` | string | required | Column to aggregate. Use a `numeric` or integer column for amounts: the last digits of a `real` or `double precision` value differ between Cube and PostgreSQL and with the order of addition, and `verify` has no tolerance. Such a column is not refused, but its `sum`, `min` or `max` can fail V1, V2, `v3:total` and `v3:additive` on correct data. Cast it to `numeric` in a view and use that view as the entity. |
 | `agg` | string | required | `"sum"`, `"count"`, `"min"` or `"max"`. |
 | `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. |
 | `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. Since v0.67.0 a value with a backslash, `{` or `}` is refused (exit 2) here and in `filter_normalized`, because Cube reads these characters as an escape or a template and would select other rows: filter on another column, for example one that a view over the table adds. |
@@ -262,7 +263,7 @@ measure `value`.
 ## `[ontology]`
 
 Optional. When present, `reason` builds an OWL ontology for one hierarchy (and `report` then requires
-`reason`, as it does when there are `[[shapes]]`).
+`reason`, as it does when it can compare one of the `[[shapes]]` with SHACL).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

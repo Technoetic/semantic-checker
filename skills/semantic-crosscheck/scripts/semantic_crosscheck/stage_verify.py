@@ -252,7 +252,7 @@ def run(cfg, args, out: Path) -> Result:
                   gold_sha256=str(inputs.get("gold_sha256", "")))
         st = challenge_contract.verify_statement_check(cfg, spec, v.res.to_dict())
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
-    v.res.next_safe_action = _next_action(v.res, cfg, v.tried)
+    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model))
     return v.res
 
 
@@ -1386,14 +1386,17 @@ def _model_action(c: Check) -> str:
             "source data did not change during the run, rerun build and cube, then rerun verify")
 
 
-def _fail_action(res: Result, c: Check, cfg, tried: dict | None) -> str:
+def _fail_action(res: Result, c: Check, cfg, tried: dict | None, floats: dict) -> str:
     """The step after a failed check that has no text of its own in _next_action."""
     if c.id.startswith(("v1:", "v2:")):
-        named = next_step.after_differences(cfg, res, tried) if cfg is not None else ""
+        named = next_step.after_differences(cfg, res, tried, floats) if cfg is not None else ""
         return named or (f"{c.id}: the gold SQL and Cube disagree. Compare {c.config_ref or 'the gold query'} and the "
                          "entries its map names with the gold SQL, correct the wrong side, then rerun build, cube and verify")
     if c.id.startswith("v3:"):
-        return _model_action(c)
+        note = floats.get(c.id.split(":")[2]) if c.id.startswith(("v3:total:", "v3:additive:")) else None
+        if note and c.detail.get("orphan_rows"):   # rows without a parent and last digits: either can be the reason
+            return f"{note}; also {_model_action(c)}"
+        return next_step.float_step(note) if note else _model_action(c)
     if c.id == "gold_lineage:deployed_relations":
         return (f"{c.id}: {c.detail.get('mismatched')} deployed relation(s) differ from the file named in "
                 "verify.gold_lineage.ddl. Update that file or the database, then rerun verify")
@@ -1404,7 +1407,7 @@ def _fail_action(res: Result, c: Check, cfg, tried: dict | None) -> str:
             "the check, rerun build and cube, then rerun verify")
 
 
-def _next_action(res: Result, cfg=None, tried: dict | None = None) -> str:
+def _next_action(res: Result, cfg=None, tried: dict | None = None, floats: dict | None = None) -> str:
     st = res.status
     if st == "pass":
         return "run `sxc.py report` to summarise every stage"
@@ -1436,5 +1439,5 @@ def _next_action(res: Result, cfg=None, tried: dict | None = None) -> str:
         return (f"{first.id}: raw-edge expectations disagree with the generated closure in {first.config_ref}; "
                 "inspect the source edges and generated closure, rerun build and cube, then rerun verify")
     if st == "fail":
-        return _fail_action(res, first, cfg, tried)
+        return _fail_action(res, first, cfg, tried, floats or {})
     return _not_run_action(first)
