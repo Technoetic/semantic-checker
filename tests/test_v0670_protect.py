@@ -637,6 +637,18 @@ class CleanTest(unittest.TestCase):
             self.assertNotIn("dropped 1", console)
             self.assertNotIn("row values", console + files["build.sql"])
 
+    def test_the_next_step_repeats_the_option_that_was_used(self):
+        """After a refused --clean=views, a plain --clean would also drop the closure tables that the user wanted to keep."""
+        for code_, words in (("2BP01", "drop that one and repeat"), ("42501", "as the owner, then repeat"),
+                             ("57014", "raise the timeout, then repeat"), ("55P03", "(SQLSTATE 55P03): repeat")):
+            for options, option in ((("--clean=views",), "--clean=views"), (("--clean", "views"), "--clean=views"),
+                                    (("--clean",), "--clean")):
+                with self.subTest(code=code_, options=options):
+                    _code, _console, result, _conn, _files = self.clean([self.CLOSURE, self.A], *options,
+                                                                        refuse={"v_shape_a": code_})
+                    self.assertIn(words, result["next_safe_action"])
+                    self.assertEqual(re.findall(r"`sxc\.py build ([^`]*)`", result["next_safe_action"]), [option])
+
     def test_the_first_obstacle_is_named(self):
         """A view of another role holds the table in place: the view is the one to deal with. After a timeout the other
         objects are not tried, because each of them would wait as long again."""

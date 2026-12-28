@@ -567,19 +567,21 @@ def drop_objects(conn, objects) -> list[str]:
     return executed
 
 
-def clean_hint(code: str, names: list[str]) -> str:
-    """What to do when `build --clean` could not drop an object, by SQLSTATE."""
+def clean_hint(code: str, names: list[str], scope: str = "all") -> str:
+    """What to do when `build --clean` could not drop an object, by SQLSTATE. It repeats the option that was used: a plain
+    --clean after --clean=views would drop the closure tables too."""
     which = ", ".join(names)
+    again = f"repeat `sxc.py build --clean{'=views' if scope == 'views' else ''}`"
     if code == DEPENDENT_OBJECTS:
         return (f"nothing was dropped, because another view or table in the database reads {which}. Run the DROP "
-                "statement in psql, which then names the dependent object; drop that one and repeat `sxc.py build --clean`")
+                f"statement in psql, which then names the dependent object; drop that one and {again}")
     if code == NOT_OWNER and names:
         return (f"nothing was dropped, because the check role does not own {which}: run the DROP statement as the "
-                "owner, then repeat `sxc.py build --clean`")
+                f"owner, then {again}")
     if code == "57014":
         return ("nothing was dropped within source.statement_timeout_ms, because another session is reading or building "
-                "these objects: end it or raise the timeout, then repeat `sxc.py build --clean`")
-    return f"nothing was dropped (SQLSTATE {code}): repeat `sxc.py build --clean`"
+                f"these objects: end it or raise the timeout, then {again}")
+    return f"nothing was dropped (SQLSTATE {code}): {again}"
 
 
 def clean(cfg, args, out: Path) -> Result:
@@ -617,7 +619,7 @@ def clean(cfg, args, out: Path) -> Result:
         res.add("build:clean", "error", ref, reason=reason, sqlstate=code, scope=scope, refused=len(refused),
                 objects=[obj.name for obj in refused])
         setattr(res, "_note_lines", [obj.drop_statement() for obj in refused])
-        res.next_safe_action = clean_hint(code, [obj.name for obj in refused])
+        res.next_safe_action = clean_hint(code, [obj.name for obj in refused], scope)
         write_files(out, [f"-- build --clean: SQLSTATE {code}, transaction rolled back (its statements are not recorded)"],
                     None, "")
     else:

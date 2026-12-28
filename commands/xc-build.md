@@ -149,7 +149,7 @@ views: they are rewritten on every run.
   rule's view is missing.
 - `build:clean` is `error` (`--clean` only): an object could not be dropped, so nothing was. `dependent_objects`:
   a view or table of yours reads it; run the printed statement in psql, which names the dependent object.
-  `not_owner`: another role made it.
+  `not_owner`: another role made it. Then repeat the command with the same option; the next step names it.
 - Exit code 2: unknown entity, column or identifier in the configuration, a table or column named by a shape, a
   hierarchy, an entity or a measure that does not exist in the database, or a table or view in the output schema
   that has a name build uses but not its mark (`unmarked_objects`); with `[data_rules]` and `views = true` also an
