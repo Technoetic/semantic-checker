@@ -24,6 +24,17 @@ _HOUR = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2})\Z")
 _MONTHS = {"month": 1, "quarter": 3, "year": 12}
 
 
+def split(member: str) -> tuple[str, str]:
+    """A member in the map of a gold query as (cube.member, granularity), the granularity "" when it names none."""
+    base, _, last = member.rpartition(".")
+    return (base, last) if "." in base and last in GRANULARITIES else (member, "")
+
+
+def members(mapped: dict) -> dict[str, str]:
+    """The map of a gold query without granularities: gold column -> cube.member."""
+    return {column: split(member)[0] for column, member in mapped.items()}
+
+
 def zone(name: str) -> _dt.tzinfo:
     """The time zone of this name; LookupError when Python has no data about it."""
     try:

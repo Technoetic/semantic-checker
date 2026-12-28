@@ -69,7 +69,9 @@ value is not NULL, 0 or empty (value_rows, kept out of check details); a gold qu
 gets a not_proven line, and every V1/V2 check that compared no row is listed. Only on full-scope runs (every part, no
 --gold) is every facet of a measure, hierarchy and the class column judged: compared with rows holding values by an
 authored gold query, detected by an authored V4 kill, accepted by verify.accepted_gaps, or a gap with its reason, and
-every element with a gap or an accepted gap gets one not_proven line. Its mutation key counts the selected operators
+every element with a gap or an accepted gap gets one not_proven line. A setting that a value depends on (the kind
+of an average, distinct count, combination or ratio, its parts and filters, filter_not, filter_range, timezone) is a facet of
+its own, which only an authored V4 kill shows: a right value alone does not. Its mutation key counts the selected operators
 and puts every selected mutant in one bucket (killed with an authored detection, killed by generated checks only,
 unattributed, accepted, survived, not judged, equivalent, not applicable).
 
@@ -84,7 +86,7 @@ statuses, and only ever a pass into a fail or not_run: a V4 kill that only a gen
 kind) made fails with reason generated_only or unattributed, or is not_run (suite_incomplete) when suite items were left
 out, unless verify.accepted_gaps lists the check; killed_by still names the first failing item, so read detection. On
 full-scope runs every measure, hierarchy and ontology.class_column gets a check gold_evidence:<element>: pass when none
-of its facets is a gap, not_run when every gap is gold_not_run or not_in_model, else fail with the reason of its first
+of its facets is a gap, not_run when every gap is gold_not_run, not_in_model or no_effect_on_data, else fail with the reason of its first
 other gap. A passing v1:<gold> of a gold query whose every comparison had zero rows is not_run (no_rows_compared); an
 error or a fail stays. Operators verify.mutation_operators leaves out are named in a not_proven line (both modes, and
 again by report) and in the detail of every gold_evidence check; an empty list is a configuration error.
@@ -103,7 +105,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import (closure_oracle, compare, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, mutate, mutation_coverage, naming,
-               next_step, shape_q, sweep)
+               next_step, periods, shape_q, sweep)
 from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage
 from .parameter_pairs import PairAudit
 
@@ -112,7 +114,9 @@ MAX_INDEXES = 10
 MAX_LISTED = 10                    # ids named in one evidence line; the rest are counted
 EVIDENCE_SCHEMA = 1
 _SUMS = ("missing_in_cube", "extra_in_cube", "duplicate_keys_gold", "duplicate_keys_cube", "declared_null_as_zero")
-NOT_RUN_REASONS = ("gold_not_run", "not_in_model")   # facet gaps that leave a gold_evidence:<element> check not_run
+# facet gaps that leave a gold_evidence:<element> check not_run
+NOT_RUN_REASONS = ("gold_not_run", "not_in_model", "no_effect_on_data")
+TOLD_BY_V4 = ("not_detected", "no_effect_on_data")   # facet gaps for which every mutant has a check or a line of its own
 GOLD_VALUES = "gold_values"
 _SPACE = re.compile(r"\s+")
 # Any rule view v_rule_<id>: verify does not read the data-rules file, so the match is reported as one fixed item and
@@ -190,7 +194,7 @@ def generated_text(cfg, sql: str) -> list[str]:
     if _relation(data_rules.SUBJECTS_VIEW).search(text):
         found.append(f"relation:{data_rules.SUBJECTS_VIEW}")
     for m in cfg.measures.values():
-        if any(_SPACE.sub(" ", clause) in text for clause in cube_gen.where_clauses(m)[1:]):
+        if not m.parts and any(_SPACE.sub(" ", clause) in text for clause in cube_gen.where_clauses(m)[1:]):
             found.append(f"filter:measures.{m.name}")
     return list(dict.fromkeys(found))
 
@@ -308,7 +312,7 @@ def expected_checks(cfg, only: list[str], golds: list, closure: dict) -> dict[st
         for name, entity in cfg.entities.items():
             if len(entity.key) != 1:                     # Cube joins measures to a node by its one key column
                 continue
-            joined = [m.name for m in cfg.measures.values() if m.node == name and not m.date_column]
+            joined = [m.name for m in cfg.measures.values() if m.node == name and not m.dated]
             want.update({f"v3:pair:{value[a]}+{value[b]}": f"measures.{a}, measures.{b}"
                          for a, b in itertools.combinations(joined, 2)})
     want.update({f"scope:{part}": "--only" for part in PARTS if part not in only})
@@ -323,9 +327,14 @@ def _model(out: Path) -> dict:
     return cube_gen.load_model(out)
 
 
+def _compared(g) -> set[str]:
+    """The Cube members whose values a gold query compares."""
+    return set(periods.members(g.map).values())
+
+
 def _members(g) -> set[str]:
     """Every Cube member a gold query uses: mapped columns, filters, time dimensions and segments."""
-    found = set(g.map.values())
+    found = _compared(g)
 
     def walk(o, key: str = ""):
         if isinstance(o, dict):
@@ -502,7 +511,7 @@ class _Verify:
                 self.gold_kinds[g.id] = "generated"
             elif state == gold_lineage.UNKNOWN and not found:
                 self.gold_kinds[g.id] = "unclassified"
-        members = sorted(set(g.map.values()))
+        members = sorted(_compared(g))
         self.counts[g.id] = {"v1": [0, 0], "v2": [0, 0], "value_rows": dict.fromkeys(members, 0),
                              "filled_rows": dict.fromkeys(members, 0)}
 
@@ -514,9 +523,10 @@ class _Verify:
             return
         c[part][0] += comparisons
         c[part][1] += nonempty
+        members = periods.members(g.map)
         for key, rows in (("value_rows", value_rows), ("filled_rows", filled_rows)):
             for col, n in rows.items():
-                member = g.map.get(col)
+                member = members.get(col)
                 if member is not None:
                     c[key][member] = c[key].get(member, 0) + n
 
@@ -843,6 +853,9 @@ class _Verify:
         self._matrix(evidence.order_suite(expanded, self.gold_kinds), excluded_items)
         self.res.not_proven.extend(not_proven)
         self.res.not_proven.extend(self._kill_lines(changed))
+        columns = mutate.column_note(self.cfg)
+        if columns:
+            self.res.not_proven.append(columns)
         partial =[f"v3:{t['id']}" for t in self.suite_tests if shape_q.sampled(t) and t.get("replay_keys") is None]
         if partial:
             self.res.not_proven.append(f"v4: the suite's pair tests compare a sample of their keys ({', '.join(partial)}), "
@@ -882,7 +895,7 @@ class _Verify:
         facet = self._facet_of(cid)
         f = next((x for x in evidence.facets(self.cfg, self.model) if x.id == facet), None)
         comparing = [g.id for _i, g in self.golds
-                     if f is not None and self.gold_kinds.get(g.id) == "authored" and f.compared(set(g.map.values()))]
+                     if f is not None and self.gold_kinds.get(g.id) == "authored" and f.compared(_compared(g))]
         out = {}
         for key, value in detail.items():
             if key in ("detection", "facet", "gold_comparing"):
@@ -969,9 +982,10 @@ class _Verify:
             split[bucket] += 1
             if bucket == "killed_generated_only":
                 generated_only.append(cid)
+        added = [op for op in evidence.catalogue(self.cfg) if op in evidence.KIND_OPERATORS]
         return {"operators_selected": len(selected),
-                "operators_not_selected": [op for op in mutate.OPERATORS if op not in selected], **split,
-                "generated_only": generated_only}
+                "operators_not_selected": mutate.left_out(self.cfg), **split,
+                "generated_only": generated_only, **({"operators_of_kinds": added} if added else {})}
 
     # ---- evidence --------------------------------------------------------------------------------
     def _ran(self, gid: str) -> tuple[int, int]:
@@ -996,6 +1010,8 @@ class _Verify:
                 self.res.not_proven.append(f"gold:{g.id}: the gold SQL contains the generated filter of {_cut(refs)} "
                                            f"verbatim; {tail}")
             n, nonempty = self._ran(g.id)
+            if n:
+                self.res.not_proven += compare.decimals_lines(g)
             if n and not nonempty:
                 c = self.counts[g.id]
                 parts = ([f"v1:{g.id}"] if c["v1"][0] else []) + ([f"v2:{g.id}:*"] if c["v2"][0] else [])
@@ -1017,7 +1033,7 @@ class _Verify:
         """Full-scope runs, both modes: gold_values, whether the gold comparisons that ran held a value of every measure
         they compare. not_run (no_values_compared) names the measures without one: Cube answered NULL for every key and
         zero_if_null made that equal to the 0 of the gold SQL, or no comparison had a row. A 0 that Cube returns is a
-        value (filled_rows); for a count measure it is not, since it counted nothing (value_rows). When every measure
+        value (filled_rows); for a count or a ratio it is not, since nothing was counted (value_rows). When every measure
         had a value or there is none, but no comparison had a row, the check is not_run too (no_rows_compared) and names
         the gold queries. What verify.accepted_gaps lists passes with a not_proven line. The kind of the gold query and
         a mutant kill do not matter here, and a measure no gold query of the run compared is not judged: its facet line
@@ -1029,7 +1045,7 @@ class _Verify:
         compared, empty, listed, ref, why = 0, [], [], "", {}
         for m in self.cfg.measures.values():
             element, member = f"measures.{m.name}", f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}"
-            seen = self._seen(ran, member, "value_rows" if m.agg == "count" else "filled_rows")
+            seen = self._seen(ran, member, "value_rows" if m.agg in ("count", "count_distinct", "ratio") else "filled_rows")
             if seen is None:
                 continue
             compared += 1
@@ -1063,12 +1079,12 @@ class _Verify:
     @staticmethod
     def _accepts(g, facets: list, accepted: set) -> bool:
         """Whether verify.accepted_gaps lists every facet (or its element) that a gold query compares."""
-        mine = [f for f in facets if f.compared(set(g.map.values()))]
+        mine = [f for f in facets if f.compared(_compared(g))]
         return bool(mine) and all(accepted & {f.id, f.element} for f in mine)
 
     def operators_line(self):
         """Both modes: one not_proven line naming the operators verify.mutation_operators leaves out (N7)."""
-        left_out = [op for op in mutate.OPERATORS if op not in mutate.selected(self.cfg)]
+        left_out = mutate.left_out(self.cfg)
         if left_out:
             self.res.not_proven.append(evidence.operators_note(left_out))
 
@@ -1094,7 +1110,7 @@ class _Verify:
         accepted = set(self.cfg.verify.accepted_gaps)
         status, reason, named = "gap", "", []
         generated = [gid for gid in comparing if gid not in authored]
-        if with_values:
+        if with_values and f.kind != "part":
             status = "compared"
         elif detected.get(f.id):
             status = "detected"
@@ -1102,6 +1118,8 @@ class _Verify:
             status = "accepted"
         elif not set(f.cubes) <= cubes:
             reason = "not_in_model"
+        elif with_values:
+            reason, named = self._undetected(f.id), authored
         elif with_rows:
             reason, named = "no_values", authored
         elif ran:
@@ -1120,6 +1138,12 @@ class _Verify:
                "uses_only_by": using, "detected_by": detected.get(f.id, [])}
         return row, named
 
+    def _undetected(self, facet: str) -> str:
+        """Why a right value does not show a setting: no authored gold query failed against its mutants, or none of them
+        changes anything on this data."""
+        rows = [row for row in self.ledger if self._facet_of(row["id"]) == facet]
+        return "no_effect_on_data" if rows and all(row["outcome"] == "equivalent" for row in rows) else "not_detected"
+
     def _lineage_gap(self, ids):
         if any(self.gold_kinds.get(gid) == "unclassified" for gid in ids):
             return "lineage_unresolved"
@@ -1132,7 +1156,7 @@ class _Verify:
         none, and one not_proven line per element with a gap (N4) and per element with accepted gaps (N4a)."""
         if not self.full:
             return
-        compares = {g.id: set(g.map.values()) for _i, g in self.golds}
+        compares = {g.id: _compared(g) for _i, g in self.golds}
         uses = {g.id: _members(g) for _i, g in self.golds}
         detected = self._detections()
         cubes = {c.get("name") for c in self.model.get("cubes", [])}
@@ -1140,7 +1164,8 @@ class _Verify:
         self.facet_rows = [row for row, _named in judged]
         for element in dict.fromkeys(row["element"] for row in self.facet_rows):
             gaps = [f"{row['facet']} ({row['reason']}" + (f": {_cut(named)}" if named else "") + ")"
-                    for row, named in judged if row["element"] == element and row["status"] == "gap"]
+                    for row, named in judged if row["element"] == element and row["status"] == "gap"
+                    and row["reason"] not in TOLD_BY_V4]
             if gaps and self.mode == "disclose":
                 self.res.not_proven.append(f"{element}: no authored evidence for {_cut(gaps)}; only checks between "
                                            "generated layers cover these facets; add a gold query, stratum or "
@@ -1155,10 +1180,10 @@ class _Verify:
 
     def element_checks(self):
         """require mode, full-scope runs: one gold_evidence:<element> check per measure, hierarchy and
-        ontology.class_column (when set), after every other check. pass: no facet is a gap; not_run: every gap is
-        gold_not_run or not_in_model (reason: the first of them), and an element without any facet in the model is
+        ontology.class_column (when set), after every other check. pass: no facet is a gap; not_run: every gap is one of
+        NOT_RUN_REASONS (reason: the first of them), and an element without any facet in the model is
         not_in_model; fail: reason = the first other gap in facet order."""
-        left_out = [op for op in mutate.OPERATORS if op not in mutate.selected(self.cfg)]
+        left_out = mutate.left_out(self.cfg)
         elements = [f"measures.{m}" for m in self.cfg.measures] + [f"hierarchies.{h}" for h in self.cfg.hierarchies]
         if self.cfg.ontology.class_column:
             elements.append(evidence.CLASS_ELEMENT)
@@ -1205,7 +1230,7 @@ class _Verify:
         for _i, g in self.golds:
             if g.id not in self.counts:
                 continue
-            compares = sorted(set(g.map.values()))
+            compares = sorted(_compared(g))
             n, nonempty = self._ran(g.id)
             gold.append({"id": g.id, "kind": self.gold_kinds[g.id], "generated_text": list(self.gold_found[g.id]),
                          "compares": compares, "uses_only": sorted(_members(g) - set(compares)), "comparisons": n,
@@ -1358,6 +1383,13 @@ def _element_action(res: Result, c: Check) -> str:
     recorded = getattr(res, "evidence", None)
     rows = [row for row in ((recorded or {}).get("facets") or []) if isinstance(row, dict)
             and row.get("element") == c.config_ref and row.get("status") == "gap"]
+    if c.detail.get("reason") in TOLD_BY_V4:
+        facets = _cut([row["facet"] for row in rows if row.get("reason") == c.detail["reason"]]) or c.config_ref
+        if c.detail["reason"] == "no_effect_on_data":
+            return (f"{c.id}: no row of this data depends on {facets}, so no gold query can show a mistake in it: load rows for "
+                    "which it matters, or list it in verify.accepted_gaps, then rerun verify")
+        return (f"{c.id}: every authored gold query still agreed when {facets} was changed: the not_proven lines of its v4 "
+                "checks say which gold query would show it. Add one, or list it in verify.accepted_gaps, then rerun verify")
     if c.status == "not_run":
         facets = _cut([row["facet"] for row in rows]) or c.config_ref
         return (f"{c.id}: the gold queries that compare {facets} did not run, or the model lacks their cube; fix their "

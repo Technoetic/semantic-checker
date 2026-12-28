@@ -31,8 +31,10 @@ def measure_columns(cfg) -> list[tuple[str, str, list[str]]]:
     """(config_ref, table, columns) of every setting of [measures] that names columns, for stage_build.check_tables."""
     needed = []
     for m in cfg.measures.values():
+        if m.parts:                              # its columns are those of the measures that it names
+            continue
         settings = {"column": [m.column], "by": [m.by], "date_column": [m.date_column] if m.date_column else [],
-                    "filter": list(m.filter), "filter_normalized": list(m.filter_normalized)}
+                    **{key: list(getattr(m, key)) for key in ("filter", "filter_normalized", "filter_not", "filter_range")}}
         needed += [(f"measures.{m.name}.{setting}", cfg.entities[m.entity].table, columns)
                    for setting, columns in settings.items() if columns]
     return needed

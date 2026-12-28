@@ -8,7 +8,7 @@ entry instead of the gold query that happened to notice, narrowed down by what t
               of the member without a difference and compared so many that it would have shown this one (UNSEEN). A
               measure is confirmed in parts: its definition (entity, column, agg, by, filters) also by another measure
               with the same definition, date_column only by a query that filters by date, closure_join only by a query
-              through the closure. The copy of a node table at one end of the closure confirms nothing about the copy at
+              through the closure. A combine or ratio measure is followed by the measures that it is made of. The copy of a node table at one end of the closure confirms nothing about the copy at
               the other end, which holds other nodes (a node without children is no ancestor)
   shared      the entry that explains the most differences comes first, and every entry is named once. When two gold
               queries differ in the same member, its entry is named although a third query confirms it: that is likelier
@@ -26,7 +26,7 @@ import json
 from dataclasses import dataclass, field, replace
 from itertools import combinations
 
-from . import compare, naming
+from . import compare, naming, periods
 
 MAX_TRIED = 5       # gold queries whose first differing comparison trials() repeats
 MAX_EXCHANGED = 4   # differing columns of one gold query whose members are exchanged in pairs
@@ -178,6 +178,11 @@ class _Seen:
     repeated: int = 0                             # keys that came more than once on a side
 
     @property
+    def map(self) -> dict:
+        """Gold column -> Cube member, a period without its granularity."""
+        return periods.members(self.gold.map)
+
+    @property
     def rows_agree(self) -> bool:
         return not (self.missing or self.extra or self.repeated)
 
@@ -201,7 +206,7 @@ def _seen(cfg, res) -> list[_Seen]:
         v1 = [c.detail for c in res.checks if c.id == f"v1:{g.id}"]
         v2 = [c.detail for c in res.checks if c.id.startswith(f"v2:{g.id}:")]
         once = 1 - 1 / e["comparisons"] if v1 and v2 and e.get("comparisons", 0) > 1 else 1   # value_rows hold both
-        s = _Seen(g, f"gold[{i}] {g.id}", {*g.map.values(), *e.get("uses_only", [])},
+        s = _Seen(g, f"gold[{i}] {g.id}", {*periods.members(g.map).values(), *e.get("uses_only", [])},
                   {m: n * once for m, n in e.get("value_rows", {}).items()},
                   e.get("kind") == "authored" and e.get("nonempty_comparisons", 0) > 0)
         for d in v2 or v1:
@@ -227,7 +232,19 @@ class _Cause:
 
 
 def _definition(m) -> tuple:
-    return m.entity, m.column, m.agg, m.by, m.filter, m.filter_normalized
+    return (m.entity, m.column, m.agg, m.by, m.filter, m.filter_normalized, m.filter_not, m.filter_range,
+            m.timezone if m.filter_range else "", m.terms, m.numerator, m.denominator, m.scale)
+
+
+def _settings(m) -> dict:
+    """The settings that define what a measure adds up, as a sentence shows them."""
+    if m.agg == "combine":
+        return {"agg": m.agg, "terms": ", ".join(f"{name} = {factor:f}" for name, factor in m.terms.items())}
+    if m.agg == "ratio":
+        return {"agg": m.agg, "numerator": m.numerator, "denominator": m.denominator, "scale": f"{m.scale:f}"}
+    filters = {key: ", ".join(getattr(m, key)) for key in ("filter", "filter_normalized", "filter_not", "filter_range")
+               if getattr(m, key)}
+    return {"entity": f"entities.{m.entity}", "column": m.column, "agg": m.agg, "by": m.by, **(filters or {"filter": "none"})}
 
 
 class _Search:
@@ -248,7 +265,7 @@ class _Search:
         (in one of its columns: another one that reads the member can be meant to read something else); `also` names a
         member or cube that query must use as well."""
         return any(s.authored and s.rows_agree and (not also or s.uses(also))
-                   and any(m == member and c not in s.columns for c, m in s.gold.map.items())
+                   and any(m == member and c not in s.columns for c, m in s.map.items())
                    and (1 - share) ** s.values.get(member, 0) < UNSEEN for s in self.seen)
 
     def defined(self, share: float, m) -> bool:
@@ -282,16 +299,16 @@ class _Search:
         return not column and any(m.entity == entity and self.defined(share, m) for m in self.cfg.measures.values())
 
     # -- the parts of an entry that can explain a difference; none when all of them are confirmed
-    def measure(self, s: _Seen, share: float, name: str) -> dict:
+    def measure(self, s: _Seen, share: float, name: str, asked: str = "") -> dict:
+        """asked: the measure of the query that this one is a part of."""
         m, cube, parts = self.cfg.measures[name], naming.cube_measure(name), {}
         value = f"{cube}.{naming.MEASURE_VALUE}"
         if not self.defined(share, m):
-            parts = {"entity": f"entities.{m.entity}", "column": m.column, "agg": m.agg, "by": m.by}
-            filters = {"filter": m.filter, "filter_normalized": m.filter_normalized}
-            parts.update({k: ", ".join(v) for k, v in filters.items() if v} or {"filter": "none"})
-        date = f"{cube}.{naming.MEASURE_TS}"
-        if s.uses(date) and not self.confirmed(share, value, date):
+            parts = _settings(m)
+        dates = [f"{naming.cube_measure(n)}.{naming.MEASURE_TS}" for n in (name, asked) if n]
+        if m.date_column and any(map(s.uses, dates)) and not self.confirmed(share, value, dates[0]):
             parts["date_column"] = m.date_column
+            parts.update({"timezone": m.timezone} if m.timezone else {})
         closures = [naming.cube_closure(h) for h in self.cfg.hierarchies if s.uses(naming.cube_closure(h))]
         if m.closure_join and any(not self.confirmed(share, value, c) for c in closures):
             parts["closure_join"] = m.closure_join
@@ -322,8 +339,12 @@ class _Search:
         cube = member.split(".", 1)[0]
         table, name = self.owners.get(cube, ("", ""))
         if table == "measures":
-            entity = self.cfg.measures[name].entity
-            return [(f"measures.{name}", self.measure(s, share, name)), (f"entities.{entity}", self.entity(share, entity))]
+            m = self.cfg.measures[name]
+            inner = [n for n in (m.numerator, m.denominator) if n and self.cfg.measures[n].parts]
+            made_of = dict.fromkeys([*inner, *(t.name for t in m.sources)] if m.parts else [])
+            return [(f"measures.{name}", self.measure(s, share, name)),
+                    *((f"measures.{part}", self.measure(s, share, part, name)) for part in made_of),
+                    *((f"entities.{e}", self.entity(share, e)) for e in dict.fromkeys(t.entity for t in m.sources))]
         if table == "hierarchies":
             return [(f"hierarchies.{name}", self.hierarchy(s, share, name, "" if rows else member))]
         return [(f"entities.{name}", self.entity(share, name, member))] if table == "entities" else []
@@ -331,7 +352,7 @@ class _Search:
     def candidates(self, s: _Seen, column: str, share: float) -> dict[str, dict]:
         """The entry behind the column's member, then what decides which rows the query returns or adds up: the cubes of
         its dimensions, filters and time dimensions. Nothing is confirmed when share is 0."""
-        found = self._owned(s, share, s.gold.map[column], False) if column in s.gold.map else []
+        found = self._owned(s, share, s.map[column], False) if column in s.map else []
         rows = s.members - set(s.gold.cube_query.get("measures", []))
         order = {"measures": 0, "hierarchies": 1}   # a node table only adds columns to the rows of a closure
         for member in sorted(rows, key=lambda m: (order.get(self.owners.get(m.split(".", 1)[0], ("",))[0], 2), m)):
@@ -392,7 +413,7 @@ class _Search:
             left = [d for d in left if cause.entry not in d[2]]
         rest: dict[str, list] = {}   # member, or "" for rows -> differences whose every entry other queries confirm
         for s, column in self.attach(found, self.explain(found, left, 1)):
-            member = s.gold.map.get(column, "")
+            member = s.map.get(column, "")
             entries = {e: p for e, p in self._owned(s, 0.0, member, False) if p} if member else self.candidates(s, column, 0.0)
             rest.setdefault(member, []).append((s, column, entries))
         unexplained = [d for same in rest.values() for d in self.explain(found, same, 2)]
@@ -508,10 +529,10 @@ def _entry_sentence(cfg, cause: _Cause) -> str:
     if cause.why == "swapped":
         said += (f", but the rows agree once ancestor and descendant are exchanged ({ONCE}), so parent and child may be "
                  "swapped")
-    if table == "measures" and "column" not in cause.parts:
+    if table == "measures" and "agg" not in cause.parts:
         compare_it = "Other gold queries confirm the rest of the entry: compare"
     if table == "entities":
-        on_it = [f"measures.{m.name}" for m in cfg.measures.values() if m.entity == name
+        on_it = [f"measures.{m.name}" for m in cfg.measures.values() if name in {t.entity for t in m.sources}
                  and any(s.uses(naming.cube_measure(m.name)) for s, _c in cause.differences)]
         then = [_join(on_it) if on_it else "", *then]
     after = "".join(f", then {place}" for place in then if place)
@@ -530,7 +551,7 @@ def unjoined(cfg, members: set) -> tuple[str, str, str] | None:
             if not m.closure_join and cubes & {naming.cube_closure(h), naming.cube_ancestor(h), naming.cube_descendant(h)}:
                 return f"measures.{m.name}", "closure_join", f"hierarchies.{h}"
         for e in cfg.entities:
-            if naming.cube_entity(e) in cubes and (m.node != e or m.date_column):
+            if naming.cube_entity(e) in cubes and (m.node != e or m.dated):
                 return f"measures.{m.name}", "node", f"entities.{e}"
     return None
 

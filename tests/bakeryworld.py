@@ -55,7 +55,7 @@ SELECT i, 1000 + i / 2, CASE WHEN i % 331 = 0 THEN NULL ELSE {_p('p')} END,
        CASE WHEN p = 11 THEN 0 WHEN p = 13 OR i % 41 = 0 THEN NULL WHEN p = 17 THEN 2000 WHEN i % 43 = 0 THEN 0
             ELSE ((i * 37) % 4000 + 1) / 100.0 END,
        CASE WHEN p = 17 THEN 1753.10 WHEN i % 47 = 0 THEN NULL ELSE ((i * 53) % 2500 + 1) / 100.0 END,
-       CASE WHEN i % 29 = 0 THEN NULL WHEN i % 31 = 0 THEN 0.50 WHEN i % 37 = 0 THEN 100 ELSE ((i * 17) % 9900 + 10) / 100.0 END,
+       CASE WHEN (i + g) % 29 = 0 THEN NULL WHEN i % 31 = 0 THEN 0.50 WHEN i % 37 = 0 THEN 100 ELSE ((i * 17) % 9900 + 10) / 100.0 END,
        ((i * 11) % 97) / 8.0,
        (CASE i % 23 WHEN 0 THEN month_start WHEN 1 THEN month_start - interval '1 second'
                     WHEN 2 THEN month_start - interval '500 microseconds' WHEN 3 THEN month_start + interval '8 hours 59 minutes'

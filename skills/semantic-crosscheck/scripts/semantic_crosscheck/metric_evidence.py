@@ -3,7 +3,7 @@
 from collections import defaultdict
 import re
 
-from . import evidence
+from . import evidence, periods
 
 
 LABELS = {
@@ -28,6 +28,8 @@ REASONS = {
     "no_values": "Gold had no matched row carrying a value for this facet",
     "filter_only": "Gold only uses this facet in the query",
     "no_gold_reads": "No Gold reads this facet",
+    "not_detected": "No authored Gold failed when this setting was changed",
+    "no_effect_on_data": "Changing this setting changes no value of this data",
     "generated_text": "Gold contains generated text",
     "generated_dependency": "Gold depends on a generated relation",
     "lineage_unresolved": "Gold relation lineage could not be established",
@@ -133,7 +135,7 @@ def _observations(cfg, recorded, checks):
         if not isinstance(g, dict) or not isinstance(g.get("id"), str) or g["id"] not in golds:
             continue
         gid = g["id"]
-        members = set(golds[gid].map.values())
+        members = set(periods.members(golds[gid].map).values())
         compared = g.get("compares")
         if not isinstance(compared, list) or not all(isinstance(m, str) for m in compared) or set(compared) != members:
             continue
@@ -160,6 +162,8 @@ def _resolve(facet, rows, gold, generated, kills):
     readers = readers if isinstance(readers, list) else []
     sources = {"authored": [], "generated": []}
     other = defaultdict(list)
+    if facet.kind == "part":   # a right value does not show a setting that it depends on: only a mutant does
+        gold = generated = ()
     for gid, kind, members, values, empty in gold:
         if gid not in readers or not facet.compared(members):
             continue
@@ -187,7 +191,7 @@ def _resolve(facet, rows, gold, generated, kills):
     reason = "accepted" if row["status"] == "accepted" else row["reason"]
     if reason in ("no_rows_compared", "no_values"):
         basis = "zero_rows" if reason == "no_rows_compared" else "no_values"
-    elif reason in ("not_in_model", "gold_not_run"):
+    elif reason in ("not_in_model", "gold_not_run", "no_effect_on_data"):
         basis = "not_run"
     elif generated_ids:
         basis = "generated_only"
@@ -263,7 +267,7 @@ def summarize(cfg, verify, summary, stale):
         baselines = {c["id"]: c for c in checks}
         omitted = set(recorded["mutation"]["operators_not_selected"])
         if isinstance(cfg.verify.mutation_operators, list):
-            omitted.update(set(evidence.MUTATION_OPERATORS) - set(cfg.verify.mutation_operators))
+            omitted.update(set(evidence.catalogue(cfg)) - set(cfg.verify.mutation_operators))
         for c in checks:
             parts = c["id"].split(":")
             if (len(parts) != 3 or parts[0] != "v4" or tuple(parts[1:]) not in targets or parts[1] in omitted

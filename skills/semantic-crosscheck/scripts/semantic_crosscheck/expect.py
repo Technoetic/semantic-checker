@@ -168,8 +168,8 @@ def judge(gold, case, gold_rows: list[dict], cube_rows: list[dict], types: dict 
     coalesces its zero_if_null columns itself), Cube with the declared zero_if_null equivalence, gold with Cube as V1."""
     cols = compared_columns(gold, case)
     view = SimpleNamespace(map={c: gold.map[c] for c in cols}, key=list(gold.key),
-                           zero_if_null=[c for c in gold.zero_if_null if c in cols])
-    strict = SimpleNamespace(map=view.map, key=view.key, zero_if_null=[])
+                           zero_if_null=[c for c in gold.zero_if_null if c in cols], decimals=getattr(gold, "decimals", {}))
+    strict = SimpleNamespace(map=view.map, key=view.key, zero_if_null=[], decimals=view.decimals)
     gold_side = compare.compare_rows(strict, gold_rows, case.rows, types)
     cube_side = compare.compare_rows(view, case.rows, cube_rows, types)
     both = compare.compare_rows(view, gold_rows, cube_rows, types)
@@ -212,7 +212,7 @@ def run_case(conn, client, cfg, gold, case, types: dict | None = None) -> tuple[
         c_rows = compare.cube_rows(client, gold, case.params)
     except errors as e:
         return "error", {**base, "side": "cube", "gold_rows": len(g_rows), **compare.error_detail(e)}
-    return judge(gold, case, g_rows, c_rows, types)
+    return judge(gold, dataclasses.replace(case, rows=compare.read_times(cfg, gold, case.rows)), g_rows, c_rows, types)
 
 
 # ---- the fixture and the inner stages ----------------------------------------------------------------------
@@ -329,6 +329,8 @@ def _notes(res: Result, cases: list, compared: list, unset: list) -> None:
         res.not_proven.append(UNSET_NOTE.format(names=", ".join(unset)))
     if any(c.source == "authored" for _gi, _g, _i, c in cases):
         res.not_proven.append(AUTHORED_NOTE)
+    rounded = {g.id: compare.decimals_lines(g) for _gi, g, _i, _c in cases}
+    res.not_proven += [f"expect {line}" for lines in rounded.values() for line in lines]
     captured = sum(1 for _gi, _g, _i, c in cases if c.source == "captured")
     if captured:
         res.not_proven.append(CAPTURED_NOTE.format(n=captured))

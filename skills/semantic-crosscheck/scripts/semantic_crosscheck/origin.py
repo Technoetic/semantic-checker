@@ -39,7 +39,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from . import db, ident, naming
+from . import db, ident, naming, periods
 from .result import Result, StageError
 
 DATA_STAGES = ("build", "reason", "cube", "verify")
@@ -233,8 +233,9 @@ def configured_columns(cfg) -> dict[str, set]:
     for shape in cfg.shapes:
         used[shape.target] |= {shape.path} - {""}
     for m in cfg.measures.values():
-        used[m.entity] |= ({m.column, m.by, m.date_column} | set(m.filter) | set(m.filter_normalized)) - {""}
-    members = [m for g in cfg.gold for m in [*g.map.values(), *_strings(g.cube_query)]]
+        for table_measure in m.sources:
+            used[table_measure.entity] |= set(table_measure.columns)
+    members = [m for g in cfg.gold for m in [*periods.members(g.map).values(), *_strings(g.cube_query)]]
     members += [p.values_of for g in cfg.gold for p in g.params.values()]
     for cube, _, column in (m.partition(".") for m in members):
         if cube in cubes and column:

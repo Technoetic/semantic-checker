@@ -23,8 +23,9 @@ UTC date ranges select whole calendar days whatever the session time zone is. A 
 unless the measure names a timezone: then `ts` is the clock of that zone.
 Rows whose grain column is NULL are not part of a measure (they cannot join to a node).
 
-The model also keeps the column types that the cubes of the kinds avg, count_distinct, combine and ratio were built from
-(`types`, only when there is one), so that a mutation test can generate such a cube again without a catalog.
+The model also keeps the column types that the cubes of the kinds avg, count_distinct, combine and ratio and of a measure
+with a timezone were built from (`types`, only when there is one), so that a mutation test can generate such a cube again
+without a catalog.
 
 The model is a plain dict ({"cubes": [...]}) so mutation tests can patch it; write_model() emits one YAML file
 per cube (block style, JSON-quoted scalars) and the dict as model.json next to the model directory.
@@ -158,18 +159,22 @@ def value_kind(m, cols: dict) -> str:
 
 
 # ---- measure cubes -------------------------------------------------------------------------------
-def _amount(m, agg: str, cols: dict, exact: bool) -> str:
-    """What one row (dated) or one key (undated) of a measure adds to a sum, or to a count with agg = count. exact: as
-    numeric, so that a quotient keeps its decimals and does not depend on the order of the rows."""
+def exact(sql: str, data_type: str) -> str:
+    """A number as numeric, so that a quotient keeps its decimals and does not depend on the order of the rows."""
+    return sql + {"numeric": "", "real": "::double precision::numeric"}.get(data_type, "::numeric")
+
+
+def amount(m, agg: str, cols: dict, divided: bool, per_row: bool) -> str:
+    """What one row or one key of a measure adds to a sum, or to a count with agg = count. divided: the sum is a part of a
+    quotient."""
     col = f"t.{ident.quote(m.column)}"
     if agg == "count":
-        return f"CASE WHEN {col} IS NULL THEN 0 ELSE 1 END" if m.date_column else f"count({col})"
-    if exact and cols[m.column] != "numeric":
-        col += "::double precision::numeric" if cols[m.column] == "real" else "::numeric"
-    return col if m.date_column else f"sum({col})"
+        return f"CASE WHEN {col} IS NULL THEN 0 ELSE 1 END" if per_row else f"count({col})"
+    value = exact(col, cols[m.column]) if divided else col
+    return value if per_row else f"sum({value})"
 
 
-def _times(sql: str, factor: Decimal) -> str:
+def times(sql: str, factor: Decimal) -> str:
     return sql if factor == 1 else f"-{sql}" if factor == -1 else f"{sql} * {factor:f}"
 
 
@@ -220,7 +225,7 @@ def measure_cube(cfg, m, cols: dict) -> dict:
     key_type = cube_type(cols[m.by]) or "string"
     value, column = naming.MEASURE_VALUE, f"t.{ident.quote(m.column)}"
     if m.agg == "avg":
-        parts = {part: _amount(m, agg, cols, True) for part, agg in zip(naming.MEASURE_PARTS, ("sum", "count"))}
+        parts = {part: amount(m, agg, cols, True, m.dated) for part, agg in zip(naming.MEASURE_PARTS, ("sum", "count"))}
         return _cube(m, _rows_sql(cfg, m, cols, parts), key_type, _quotient(Decimal(1)))
     if m.date_column:
         return _cube(m, _rows_sql(cfg, m, cols, {"v": column}), key_type, [_member(value, "v", m.agg, value_kind(m, cols))])
@@ -240,8 +245,8 @@ def composed_cube(cfg, m, types: dict) -> dict:
     rows = []
     for part in m.parts:
         t, cols = part.measure, types[part.measure.entity]
-        amount = _times(_amount(t, t.agg, cols, m.agg == "ratio"), part.factor)
-        values = {name: amount if name in (part.role, column) else "NULL::numeric" for name in names}
+        value = times(amount(t, t.agg, cols, m.agg == "ratio", m.dated), part.factor)
+        values = {name: value if name in (part.role, column) else "NULL::numeric" for name in names}
         rows.append(_rows_sql(cfg, t, cols, values, f"{part.role}.{t.name}"))
     sql = " UNION ALL ".join(rows)
     if not m.dated:
@@ -297,6 +302,11 @@ def _check_zones(cfg, conn) -> None:
                              "lists the names that it knows")
 
 
+def node_relationship(m) -> str:
+    """The join of the node cube to the cube of a measure: that of a distinct count has one row per value of a key."""
+    return "one_to_many" if m.agg == "count_distinct" else "one_to_one"
+
+
 def closure_cubes(cfg, h, node_cube: dict, key_type: str) -> list[dict]:
     c = naming.cube_closure(h.name)
     anc, desc = naming.cube_ancestor(h.name), naming.cube_descendant(h.name)
@@ -345,9 +355,9 @@ def generate(cfg, conn) -> tuple[dict, list[str]]:
             mc = naming.cube_measure(m.name)
             node_key = cfg.entities[m.node].key[0]
             if len(cfg.entities[m.node].key) == 1:
-                cubes[m.node]["joins"].append({"name": mc, "relationship": "one_to_many" if m.agg == "count_distinct" else "one_to_one",
+                cubes[m.node]["joins"].append({"name": mc, "relationship": node_relationship(m),
                                                "sql": f"{{CUBE}}.{ident.quote(node_key)} = {{{mc}}}.{naming.MEASURE_KEY}"})
-        for t in m.sources if m.agg not in TABLE_KINDS else ():
+        for t in m.sources if m.agg not in TABLE_KINDS or m.timezone else ():
             kept.setdefault(t.entity, {}).update({c: types[t.entity][c] for c in (t.column, t.by, t.date_column) if c})
     hier = []
     for h in cfg.hierarchies.values():
