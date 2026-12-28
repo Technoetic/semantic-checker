@@ -226,7 +226,11 @@ class WriteAccessTest(unittest.TestCase):
         for name in ("inherit_option", "set_option", "pg_get_function_sqlbody"):
             with self.subTest(name):
                 self.assertNotIn(name, old)
-                self.assertIn(name, write_access.attributes_sql(170000) + write_access.tables_sql(170000))
+                self.assertIn(name, write_access.attributes_sql(170000) + write_access.tables_sql(170000)
+                              + write_access.bodies_sql(170000))
+        self.assertNotIn("pg_get_function_sqlbody", write_access.bodies_sql(130000))
+        for sql in (write_access.tables_sql, doctor._privileges_sql):       # a privilege that PostgreSQL 16 does not know
+            self.assertEqual(["oid, 'MAINTAIN')" in sql(version) for version in (160000, 170000)], [False, True], sql)
         self.assertIn("coalesce(c.oid, 0)::bigint AS relation_oid", doctor._privileges_sql(130000))
 
 

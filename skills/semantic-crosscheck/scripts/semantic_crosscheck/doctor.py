@@ -55,7 +55,7 @@ COMPONENTS = ("core", "reason", "cube")
 MIN_PYTHON, MIN_PG, MIN_JAVA = (3, 11), 170000, 11
 MIN_PG_NULLS_NOT_DISTINCT = 150000
 MIN_PG_18 = 180000
-WRITE_PRIVILEGES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "TRIGGER")
+WRITE_PRIVILEGES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "TRIGGER", "MAINTAIN")
 PROBE_TIMEOUT_S = 60
 PLUGIN_ROOT = Path(__file__).resolve().parents[4]          # holds requirements/ (the repository root)
 
@@ -102,6 +102,7 @@ def _privileges_sql(server_version_num: int = MIN_PG) -> str:
         if ver >= MIN_PG_18
         else "0"
     )
+    maintain = "coalesce(c.relkind = 'm' AND has_table_privilege(c.oid, 'MAINTAIN'), false)" if ver >= MIN_PG else "false"
     return f"""
     SELECT n.oid IS NOT NULL AS schema_exists, c.oid IS NOT NULL AS table_exists,
            coalesce(c.oid, 0)::bigint AS relation_oid,
@@ -132,6 +133,7 @@ def _privileges_sql(server_version_num: int = MIN_PG) -> str:
            coalesce(has_table_privilege(c.oid, 'DELETE'), false) AS can_delete,
            coalesce(has_table_privilege(c.oid, 'TRUNCATE'), false) AS can_truncate,
            coalesce(has_table_privilege(c.oid, 'TRIGGER'), false) AS can_trigger,
+           {maintain} AS can_maintain,
            coalesce(pg_has_role(c.relowner, 'MEMBER'), false) AS member_of_owner,
            coalesce(c.relrowsecurity, false) AS row_security,
            coalesce(c.relforcerowsecurity, false) AS force_row_security,
@@ -489,7 +491,7 @@ def select_hint(cfg, name: str, row: dict) -> str:
 def write_findings(row: dict) -> dict:
     """What the check role itself holds on the source table or its schema: the part of the detail of
     privileges:no_write that is always there. write_access.findings() adds the ways that lead there from elsewhere."""
-    return {"held": ",".join(p for p in WRITE_PRIVILEGES if row[f"can_{p.lower()}"]),
+    return {"held": ",".join(p for p in WRITE_PRIVILEGES if row.get(f"can_{p.lower()}")),
             "member_of_owner": row["member_of_owner"], "schema_owner": row["schema_owner"],
             "schema_create": row["schema_create"]}
 
@@ -807,8 +809,11 @@ def _no_write(conn, cfg, rows: dict, res: Result, hints: dict, server_version_nu
         itself, others = write_findings(r), write_access.findings(attributes, access.get(name, write_access.Access()))
         res.add(cid, _st(not (any(itself.values()) or others)), ref, **itself, **others)
         if any(itself.values()) or others:
-            hints.setdefault(cid, HOLDS_ITSELF if any(itself.values()) and not attributes
-                             else write_access.hint(cfg.entities[name].table, others))
+            table, held = cfg.entities[name].table, [value for value in itself.values() if value]
+            text = write_access.hint(table, others) if attributes or not held else HOLDS_ITSELF
+            if held == [write_access.MAINTAIN] and not attributes:
+                text = write_access.refresh_hint(f"the materialized view {table}", table)
+            hints.setdefault(cid, text)
     covered = frozenset().union(*(a.covered for a in access.values()))
     read, unknown = write_access.gold_tables(conn, cfg)
     only_gold = {gold: [oid for oid in oids if oid not in covered] for gold, oids in read.items()}
@@ -821,6 +826,9 @@ def _no_write(conn, cfg, rows: dict, res: Result, hints: dict, server_version_nu
         res.add(cid, _st(not (found.own or others)), ref, tables=found.tables, held=",".join(found.own), **others)
         if found.own or others:
             place = f"the {found.tables} table(s) that only gold query {gold.id} reads"
+            if found.own == (write_access.MAINTAIN,) and not attributes:
+                hints.setdefault(cid, write_access.refresh_hint(f"a materialized view that only gold query {gold.id} reads",
+                                                                "<materialized view>"))
             hints.setdefault(cid, write_access.hint(place, others) if attributes or not found.own else
                              f"the check role can change {place}: revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on "
                              "them, CREATE on their schema and any ownership, or point source.dsn_env at a read-only role")
