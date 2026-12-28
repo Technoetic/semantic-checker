@@ -1,23 +1,30 @@
 """Measures over columns whose values Cube and PostgreSQL write differently, and entities on materialized views.
 
 Why: a max over timestamps failed v3:total on every configuration, because the two spellings of one time were compared as
-text. A materialized view passed doctor and build, then cube called it missing. A check that always fails cannot be
-corrected by anybody, so a person learns to ignore it.
+text. A sum over double precision numbers depends on the order of addition, and the next step blamed the configuration or
+the gold SQL for its last digit. A materialized view passed doctor and build, then cube called it missing. A check that
+always fails and a next step that names the wrong place cannot be corrected by anybody, so a person learns to ignore them.
 
-The unit tests need no server. The integration tests use a throw-away database, one of them with Cube.
+The unit tests need no server. The integration tests use a throw-away database, two of them with Cube.
 """
 
+import contextlib
 import datetime as dt
+import io
+import json
 import os
 import shutil
 import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest import mock
 
 import pgfixture
-from semantic_crosscheck import config, cube_gen, cube_run, db, shape_q
-from test_compare_unit import FakeClient, FakeConn, demo_cfg, demo_model
+import sxc
+from semantic_crosscheck import config, cube_gen, cube_run, db, next_step, shape_q, stage_verify
+from semantic_crosscheck.result import Result
+from test_compare_unit import DEMO_COLUMNS, FakeClient, FakeConn, demo_cfg, demo_model
 
 ENABLED = pgfixture.available() and shutil.which("node") is not None and cube_run.installed(cube_run.cube_home())
 NEEDS_CUBE = "needs node on PATH and an installed Cube adapter (SXC_CUBE_HOME)"
@@ -90,6 +97,69 @@ class TotalOfAMeasureTest(unittest.TestCase):
             if t["kind"] == "total" and "hierarchy" in t:
                 client = FakeClient(data=[{t["members"][0]: "12"}])
                 self.assertEqual(shape_q.run_test(FakeConn(scalar=Decimal("12.0")), client, cfg, {}, t)[0], "pass")
+
+
+class FloatMeasureTest(unittest.TestCase):
+    """The next step of verify when a measure over a real or double precision column differs (sxc_demo.stock.qty here)."""
+    NOTE = ("measures.on_hand: column qty is {}, whose last digits differ between Cube and PostgreSQL and with the order of "
+            "addition; cast it to numeric in a view and use that view as the entity")
+    ALONE = ", then rerun build, cube and verify. A difference that stays after that has another cause"
+
+    def step(self, *checks, column_type: str = "double precision", agg: str = "sum", tried=None) -> tuple[str, str]:
+        """(the next step, the next step that verify would give without looking at the column type)"""
+        cfg = demo_cfg()
+        cfg.measures["on_hand"].agg = agg
+        stock = [(c, column_type if c == "qty" else t) for c, t in DEMO_COLUMNS["sxc_demo.stock"]]
+        with mock.patch.dict(DEMO_COLUMNS, {"sxc_demo.stock": stock}):
+            model = demo_model(cfg)
+        res = Result("verify")
+        for cid, ref, detail in checks:
+            res.add(cid, "fail", ref, **detail)
+        return (stage_verify._next_action(res, cfg, tried, next_step.float_notes(cfg, model)),
+                stage_verify._next_action(res, cfg, tried))
+
+    @staticmethod
+    def differs(gold: str, *columns, **detail) -> tuple:
+        return f"v1:{gold}", f"gold[x] {gold}", {"gold_rows": 9, "mismatched_columns": dict.fromkeys(columns, 2), **detail}
+
+    def test_a_difference_of_a_float_measure_names_the_type_first(self):
+        total = ("v3:total:m_on_hand.value", "measures.on_hand", {"equal": False})
+        additive = ("v3:additive:m_on_hand.value:part.part_class", "measures.on_hand", {"equal": False, "orphan_rows": 0})
+        for column_type in ("double precision", "real"):
+            for check in (self.differs("q03_stock", "on_hand"), total, additive):
+                with self.subTest(check=check[0], column_type=column_type):
+                    self.assertEqual(self.step(check, column_type=column_type)[0], self.NOTE.format(column_type) + self.ALONE)
+
+    def test_another_difference_next_to_it_is_still_named(self):
+        note = self.NOTE.format("double precision")
+        both = [self.differs("q03_stock", "on_hand"), self.differs("q02_where_used", "firm_open")]
+        for checks in (both, both[::-1]):
+            self.assertEqual(self.step(*checks)[0], note + self.ALONE + "; also look at measures.firm_open (column firm_open "
+                             "differs in q02_where_used)")
+        said, before = self.step(("v3:additive:m_on_hand.value:part.part_class", "measures.on_hand", {"orphan_rows": 3}))
+        self.assertEqual(said, f"{note}; also {before}")
+
+    def test_everything_else_keeps_its_text(self):
+        float_total = ("v3:total:m_on_hand.value", "measures.on_hand", {"equal": False})
+        for name, checks, setting in (
+                ("another measure", [self.differs("q02_where_used", "firm_open")], {}),
+                ("a change that removes the difference", [self.differs("q03_stock", "on_hand")],
+                 {"tried": {"q03_stock": {"zero_if_null": ["on_hand"]}}}),
+                ("rows on one side only", [self.differs("q03_stock", missing_in_cube=2)], {}),
+                ("another total", [("v3:total:m_firm_open.value", "measures.firm_open", {"equal": False})], {}),
+                ("a pair of measures", [("v3:pair:m_firm_open.value+m_on_hand.value", "measures.firm_open", {})], {}),
+                ("a numeric column", [self.differs("q03_stock", "on_hand")], {"column_type": "numeric"}),
+                ("the total of a numeric column", [float_total], {"column_type": "numeric"}),
+                ("a count", [self.differs("q03_stock", "on_hand")], {"agg": "count"}),
+                ("the total of a count", [float_total], {"agg": "count"})):
+            with self.subTest(name):
+                said, before = self.step(*checks, **setting)
+                self.assertEqual(said, before)
+                self.assertNotIn("double precision", said)
+
+    def test_the_model_of_other_columns_does_not_change(self):
+        meta = [m.get("meta") for c in demo_model(demo_cfg())["cubes"] for m in c["measures"] if m.get("meta")]
+        self.assertEqual(meta, [{"sxc_kind": "number"}] * 4)
 
 
 @unittest.skipUnless(pgfixture.available(), "SXC_TEST_ADMIN_DSN is not set")
@@ -167,6 +237,43 @@ class ValueTypesPgTest(unittest.TestCase):
             with self.subTest(table), self.assertRaises(ValueError) as caught:
                 cube_gen.generate(self.load(ENTITIES.replace("sxc_demo.event", table)), conn)
             self.assertEqual(str(caught.exception), f"entities.event: table {table} not found or not readable")
+
+    @unittest.skipUnless(ENABLED, NEEDS_CUBE)
+    def test_float_measures_and_materialized_views_through_the_stages(self):
+        text = (ENTITIES + '[entities.part_of]\ntable = "sxc_demo.part_of"\nkey = ["parent", "child"]\n'
+                '[entities.event_exact]\ntable = "sxc_demo.event_exact"\nkey = ["event_id"]\n'
+                '[entities.event_copy]\ntable = "sxc_demo.event_copy"\nkey = ["event_id"]\n'
+                '[hierarchies.contains]\nedge = "part_of"\nnode = "item"\nparent = "parent"\nchild = "child"\n'
+                'quantity = "qty"\n' + measure("max_rate", "rate", "max") + measure("sum_share", "share", "sum")
+                + measure("rates", "rate", "count") + measure("max_half", "half", "max")
+                + measure("exact_rate", "rate", "max", "event_exact") + measure("exact_sum", "rate", "sum", "event_exact")
+                + measure("moved", "qty", "sum", "event_copy") + measure("last_booked", "booked", "max", "event_copy"))
+        golds = {}
+        for name, column, agg, table in (("max_rate", "rate", "max", "event"), ("exact_rate", "rate", "max", "event_exact"),
+                                         ("moved", "qty", "sum", "event_copy")):
+            golds[name] = (f"SELECT i.item_id, {agg}(e.{column}) AS value FROM sxc_demo.item i "
+                           f"LEFT JOIN sxc_demo.{table} e ON e.item_id = i.item_id GROUP BY i.item_id")
+            text += (f'[[gold]]\nid = "{name}"\nsql = "{name}.sql"\nkey = "item_id"\n[gold.cube_query]\n'
+                     f'dimensions = ["item.item_id"]\nmeasures = ["m_{name}.value"]\n[gold.map]\n'
+                     f'item_id = "item.item_id"\nvalue = "m_{name}.value"\n')
+        project = Path(tempfile.mkdtemp(dir=self.tmp))
+        (project / "crosscheck.toml").write_text(text, encoding="utf-8", newline="\n")
+        for name, sql in golds.items():
+            (project / f"{name}.sql").write_text(sql + "\n", encoding="utf-8", newline="\n")
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            codes = [sxc.main([*stage, "--config", str(project / "crosscheck.toml"), "--out", str(project / "out")])
+                     for stage in (["build"], ["cube"], ["verify", "--only", "v1,v2,v3"])]
+        self.assertEqual(codes, [0, 0, 1], said.getvalue())
+        result = json.loads((project / "out" / "verify" / "result.json").read_text(encoding="utf-8"))
+        failed = {c["id"] for c in result["checks"] if c["status"] == "fail"}
+        self.assertTrue({"v1:max_rate", "v2:max_rate:all", "v3:total:m_sum_share.value"} <= failed, failed)
+        self.assertFalse({i for i in failed if "max_rate" not in i and "sum_share" not in i},
+                         "numeric values, a count, exact halves and the columns of a materialized view agree")
+        self.assertEqual(result["next_safe_action"], "measures.max_rate: column rate is double precision, whose last digits "
+                         "differ between Cube and PostgreSQL and with the order of addition; cast it to numeric in a view and "
+                         "use that view as the entity, then rerun build, cube and verify. A difference that stays after that "
+                         "has another cause")
 
     @unittest.skipUnless(ENABLED, NEEDS_CUBE)
     def test_a_total_over_times_agrees_and_one_second_is_found(self):

@@ -248,7 +248,7 @@ measure `value`.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `entity` | string | required | Entity holding the rows to aggregate. |
-| `column` | string | required | Column to aggregate. |
+| `column` | string | required | Column to aggregate. Use a `numeric` or integer column for amounts: the last digits of a `real` or `double precision` value differ between Cube and PostgreSQL and with the order of addition, and `verify` has no tolerance. Such a column is not refused, but its `sum`, `min` or `max` can fail V1, V2, `v3:total` and `v3:additive` on correct data. Cast it to `numeric` in a view and use that view as the entity. |
 | `agg` | string | required | `"sum"`, `"count"`, `"min"` or `"max"`. |
 | `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. |
 | `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. Since v0.67.0 a value with a backslash, `{` or `}` is refused (exit 2) here and in `filter_normalized`, because Cube reads these characters as an escape or a template and would select other rows: filter on another column, for example one that a view over the table adds. |

@@ -759,6 +759,9 @@ well, so the step names them after the entry. What the run already knows narrows
   that removes the difference, the step says so ("tried on one comparison"). No status depends on it. Every other member
   costs one more Cube query, so at most six are tried per gold query, and a column has to hold at least three values
   before its agreement counts.
+- A measure over a `real` or `double precision` column comes first when no such change explains its difference: both
+  sides can be right and differ in the last digits. The step names the column and its type and asks for a view that casts
+  it to `numeric`. `v3:total` and `v3:additive` do the same. There is no tolerance, and no status depends on it.
 
 When the comparisons of the run confirm every entry a query uses, the step names the gold query itself. A comparison
 cannot tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.

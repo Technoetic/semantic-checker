@@ -160,6 +160,9 @@ stages on a quiet copy of the database before you change the configuration or th
   differs (`'1.10'` and `'1.1'` are different text).
 - `v3:total:<member>` fails: Cube's total differs from SQL computed from the configuration (filters,
   normalisation, rows whose grain column is NULL).
+- The `next:` line says that a column is `real` or `double precision`: the last digits of such values differ between Cube
+  and PostgreSQL and with the order of addition, so V1, V2, `v3:total` and `v3:additive` can fail on correct data. Cast
+  the column to `numeric` in a view and use that view as the entity.
 - `v3:additive:<member>:<member>` fails: the groups, NULL group included, do not add up to the total
   (`equal` false: a relationship declared many-to-one that is one-to-many in the data, such as a node key repeated
   since the last build, whose `node_key:<entity>` check counts such keys, or measure keys missing from the node table),

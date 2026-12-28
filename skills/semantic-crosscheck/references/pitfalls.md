@@ -244,6 +244,11 @@ gold SQL and `crosscheck.toml` avoid them too.
   gold query that formats a number differently from the source fails. Cast in the gold SQL rather than
   relying on a numeric reading. `number` columns compare exact decimals (`2.50` equals `2.5`); there is
   no tolerance.
+- **Measures over `real` and `double precision` columns can fail on correct data.** Cube can return another last digit
+  than PostgreSQL (`120.33333333333331` for `120.33333333333333`), and a sum of such values depends on the order of
+  addition, so the sum of the groups can differ from the total. Since v0.67.0 the `next:` line of `verify` names the
+  column and its type first when V1, V2, `v3:total` or `v3:additive` fails for such a measure. Cast the column to
+  `numeric` in a view and use that view as the entity. A `count` is not affected.
 - **Times are compared in UTC, to the millisecond.** Cube answers `YYYY-MM-DDTHH:MM:SS.mmm`, so finer digits of a
   gold value are cut off before the comparison and two timestamps within one millisecond count as equal. A date
   equals its midnight, an aware timestamp is converted to UTC, and Cube's output is read as UTC (which is how the

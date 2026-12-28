@@ -27,7 +27,8 @@ from pathlib import Path
 from . import db, ident, naming
 
 STRING_TYPES = {"text", "character varying", "character", "uuid", "name", "citext"}
-NUMBER_TYPES = {"smallint", "integer", "bigint", "numeric", "real", "double precision"}
+FLOAT_TYPES = {"real", "double precision"}   # binary: the last digits depend on who reads them and on the order of addition
+NUMBER_TYPES = {"smallint", "integer", "bigint", "numeric", *FLOAT_TYPES}
 DATE_TYPES = {"date", "timestamp without time zone"}
 TIMESTAMPTZ = "timestamp with time zone"
 
@@ -142,6 +143,13 @@ def value_kind(m, cols: dict) -> str:
     return cube_type(cols.get(m.column, "")) or "string"
 
 
+def value_meta(m, cols: dict) -> dict:
+    """What verify reads about a measure value: its comparison kind and, only for a value that comes from a real or double
+    precision column, that type (for the next step after a difference)."""
+    source = {"sxc_type": cols[m.column]} if m.agg != "count" and cols.get(m.column) in FLOAT_TYPES else {}
+    return {"sxc_kind": value_kind(m, cols), **source}
+
+
 def measure_cube(cfg, m, cols: dict) -> dict:
     ent = cfg.entity(m.entity, f"measures.{m.name}")
     table = ident.qualified(ent.table)
@@ -160,7 +168,7 @@ def measure_cube(cfg, m, cols: dict) -> dict:
                     {"name": naming.MEASURE_KEY, "sql": f"{{CUBE}}.{naming.MEASURE_KEY}", "type": key_type},
                     {"name": naming.MEASURE_TS, "sql": f"{{CUBE}}.{naming.MEASURE_TS}", "type": "time"}],
                 "measures": [{"name": naming.MEASURE_VALUE, "sql": "{CUBE}.v", "type": m.agg,
-                              "meta": {"sxc_kind": value_kind(m, cols)}}],
+                              "meta": value_meta(m, cols)}],
                 "joins": []}
     sql = f"SELECT {by} AS {naming.MEASURE_KEY}, {m.agg}({col}) AS {naming.MEASURE_VALUE} FROM {table} t WHERE {where_sql(m)} GROUP BY {by}"
     reagg = {"sum": "sum", "count": "sum", "min": "min", "max": "max"}[m.agg]
@@ -168,7 +176,7 @@ def measure_cube(cfg, m, cols: dict) -> dict:
             "dimensions": [{"name": naming.MEASURE_KEY, "sql": f"{{CUBE}}.{naming.MEASURE_KEY}", "type": key_type,
                             "primary_key": True, "public": True}],
             "measures": [{"name": naming.MEASURE_VALUE, "sql": f"{{CUBE}}.{naming.MEASURE_VALUE}", "type": reagg,
-                          "meta": {"sxc_kind": value_kind(m, cols)}}],
+                          "meta": value_meta(m, cols)}],
             "joins": []}
 
 
