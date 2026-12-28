@@ -14,8 +14,9 @@ Validation runs before any stage does work. An invalid entry stops the run with 
 message that names the entry where it can, for example `crosscheck.toml [measures.on_hand]: ...`.
 Unknown option keys are rejected at the top level (only the tables below exist) and in `[source]`,
 `[entities.*]`, `[hierarchies.*]`, `[[shapes]]`, `[measures.*]`, `[ontology]`, `[[ontology.defined]]`,
-`[cube]`, `[verify]`, `[[gold]]`, `[gold.params.*]`, `[[gold.expect]]` and `[data_rules]`. The message lists the keys
-that table allows (`unknown configuration key (allowed: ...)`), and a key that is required but absent is named
+`[cube]`, `[verify]`, `[[gold]]`, `[gold.params.*]`, `[[gold.expect]]` and `[data_rules]`. The message names the wrong key
+and lists the keys that table allows (`unknown configuration key sweepk (allowed: ...)`); a key that is no plain
+lower-case name is not repeated, because it can be a pasted secret. A key that is required but absent is named
 (`missing required key(s): ...`). User-defined keys in mappings such as
 `ontology.classes`, measure filters, `gold.map` and parameter bindings remain supported; they are not option
 names. The file is read as UTF-8, with or without a byte order mark.
@@ -24,7 +25,9 @@ names. The file is read as UTF-8, with or without a byte order mark.
 
 - **Identifiers** (entity, hierarchy, measure, shape and gold ids, schema, table and column names) must
   be plain lower-case SQL identifiers: `^[a-z_][a-z0-9_]{0,62}$`. They are quoted when used in SQL;
-  mixed-case or quoted names in the database are not supported.
+  mixed-case or quoted names in the database are not supported. PostgreSQL ends a name after 63 characters, and longer
+  names are made from some ids, so a hierarchy name has at most 52 characters (`<h>_descendant`), a shape id 55
+  (`v_shape_<id>`), a measure name 61 (`m_<measure>`), and entity names and gold ids 63.
 - **Tables** are schema-qualified: `"schema.table"`.
 - **Cube members** are written `cube.member`, for example `"m_on_hand.value"`. Cube names come from
   the configuration: `<entity>`, `<h>_closure`, `<h>_ancestor`, `<h>_descendant` and `m_<measure>`.
@@ -194,7 +197,7 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 | `edge` | string | required | Entity holding one row per parent/child line. Several lines between the same pair form one edge whose quantity is their sum. |
 | `node` | string | required | Entity whose single-column key identifies the nodes. |
 | `parent` | string | required | Parent column of the edge entity. |
-| `child` | string | required | Child column of the edge entity. A row without a parent or a child is no edge. When no row has both, `build` passes and says in a NOT PROVEN line that nothing about the empty hierarchy is checked (since v0.67.0). |
+| `child` | string | required | Child column of the edge entity. The same column as `parent` is refused (exit 2). A row without a parent or a child is no edge. When no row has both, `build` passes and says in a NOT PROVEN line that nothing about the empty hierarchy is checked (since v0.67.0). |
 | `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. |
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
@@ -251,14 +254,14 @@ measure `value`.
 |---|---|---|---|
 | `entity` | string | required | Entity holding the rows to aggregate. |
 | `column` | string | required | Column to aggregate. Use a `numeric` or integer column for amounts: the last digits of a `real` or `double precision` value differ between Cube and PostgreSQL and with the order of addition, and `verify` has no tolerance. Such a column is not refused, but its `sum`, `min` or `max` can fail V1, V2, `v3:total` and `v3:additive` on correct data. Cast it to `numeric` in a view and use that view as the entity. |
-| `agg` | string | required | `"sum"`, `"count"`, `"min"` or `"max"`. |
-| `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. |
+| `agg` | string | required | `"sum"`, `"count"`, `"min"` or `"max"`. Since v0.67.0 `build` stops with exit 2 when PostgreSQL has no such aggregate for the type of `column`, for example a sum over text. |
+| `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. Since v0.67.0 `build` stops with exit 2 when PostgreSQL cannot compare it with the key of `node`, for example an integer with a text key; types it can compare may differ. |
 | `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. Since v0.67.0 a value with a backslash, `{` or `}` is refused (exit 2) here and in `filter_normalized`, because Cube reads these characters as an escape or a template and would select other rows: filter on another column, for example one that a view over the table adds. |
 | `filter_normalized` | table of lists | `{}` | Match on `upper(btrim(column))`. Values must already be upper-case and trimmed strings. A column cannot be in both filters. |
-| `date_column` | string | `""` | Makes the measure row-level with a time dimension `ts`, for date-window gold queries. Date and timestamp-without-time-zone columns are exposed as UTC timestamps. |
+| `date_column` | string | `""` | Makes the measure row-level with a time dimension `ts`, for date-window gold queries. Date and timestamp-without-time-zone columns are exposed as UTC timestamps. Such a measure is never joined to an entity or a closure: a gold query can combine it with its own `key` and `ts` only, not with a column of an entity (HTTP 400). Use a measure without `date_column` for that. |
 | `closure_join` | string | `""` | `"ancestor"` or `"descendant"`: join the measure to that end of the closure cube. Needs exactly one hierarchy; not allowed with `date_column`. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
-| `node` | string | `""` | Entity whose key `by` refers to. Defaults to the node entity of the only hierarchy. |
+| `node` | string | `""` | Entity whose key `by` refers to. Defaults to the node entity of the only hierarchy. The measure is joined to it unless it has a `date_column`. |
 
 ## `[ontology]`
 

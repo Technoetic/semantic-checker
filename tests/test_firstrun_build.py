@@ -146,6 +146,20 @@ class PartialBuildAndHints(unittest.TestCase):
         self.assertIn("SELECT on the source tables or CREATE on the output schema", action)
         self.assertNotIn("TEMPORARY", action)                  # only the closure uses temporary tables
 
+    def test_a_type_that_holds_a_name_of_build_is_named(self):
+        """42710: PostgreSQL gives every table and view a row type of its own name, so an enum or domain is in the way."""
+        for check_id, ref, detail, name in (
+                ("closure:has_component", "hierarchies.has_component", {}, "has_component_closure or has_component_cycles"),
+                ("shape:qty_positive", "shapes[1] qty_positive", {"view": "sxc_out.v_shape_qty_positive"}, "v_shape_qty_positive"),
+                ("rule_view:r1", "rules[0] r1", {"view": "sxc_out.v_rule_r1"}, "v_rule_r1")):
+            with self.subTest(check_id):
+                res = Result("build")
+                res.add(check_id, "error", ref, sqlstate="42710", **detail)
+                self.assertEqual(stage_build.next_action(self.cfg, res),
+                                 f"{check_id} hit a database error (SQLSTATE 42710): a type named {name} exists in output schema "
+                                 "sxc_out, and no table or view can have the name of a type: drop or rename that type, then "
+                                 "rerun build")
+
 
 @unittest.skipUnless(pgfixture.available(), "set SXC_TEST_ADMIN_DSN to run PostgreSQL integration tests")
 class BuildIntegration(unittest.TestCase):

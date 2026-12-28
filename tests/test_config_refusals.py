@@ -104,6 +104,8 @@ CASES = (
     ("verify.accepted_gaps[1]", {"verify.accepted_gaps": ["measures.on_hand", "measures.gone"]},
      "names no measure, hierarchy, ontology.class_column, facet or V4 check"),
     # [hierarchies] and [[shapes]]
+    ("hierarchies." + "h" * 53, {"hierarchies." + "h" * 53: SECOND}, "the name has 53 characters, at most 52 are allowed"),
+    ("hierarchies.has", {"hierarchies.has.child": "parent_id"}, "parent and child are the same column 'parent_id'"),
     ("hierarchies.has", {"hierarchies.has.node": "line"}, "the node entity needs a single-column key"),
     ("hierarchies.has", {"hierarchies.has.on_cycle": "skip"}, "on_cycle must be error or report"),
     ("shapes[1] known_child", {"shapes.1.id": "known_child"}, "duplicate shape id"),
@@ -189,7 +191,7 @@ CASES = (
     ("gold[0] stock expect[0]", case(rows=[ROW, ROW]), "rows[0] and rows[1] have the same key"),
 )
 # helper functions of config.py whose every refusal must have a case above
-WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_known_keys", "_named_tables", "_table_array", "_decimal",
+WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_id", "_known_keys", "_named_tables", "_table_array", "_decimal",
          "_relative_file", "_census", "_claims_sources", "_challenge", "_pairs", "_data_rules", "entity", "hierarchy", "_member",
          "_expect_cases", "_expect_rows", "_accepted_gaps")
 
@@ -292,10 +294,12 @@ class RefusalTest(unittest.TestCase):
         for place, (path, key, allowed, _required) in self.KEYS.items():
             with self.subTest(place=place):
                 text = self.refused({f"{path}.{key}": 1})
-                self.assertTrue(text.startswith(f"crosscheck.toml [{place}]: unknown configuration key (allowed: "), text)
+                self.assertTrue(text.startswith(f"crosscheck.toml [{place}]: unknown configuration key {key} (allowed: "), text)
                 self.assertIn(allowed, text)
                 self.assertNotIn("name, edge", text, "the name of a [table.<name>] entry is not a key")
-                self.assertTrue(text.endswith(f"; remove or rename {key}"), text)
+                self.assertTrue(text.endswith(")"), text)
+        text = self.refused({"verify.sweep": 1, "verify.sead": 7, "verify.SECRET": 1})
+        self.assertIn("[verify]: unknown configuration keys sead, sweep (allowed: ", text)
 
     def test_a_missing_key_is_named(self):
         for place, (path, _key, _allowed, required) in self.KEYS.items():
@@ -311,6 +315,7 @@ class RefusalTest(unittest.TestCase):
         for key in (SECRET, "SECRET", "secret9"):
             with self.subTest(key=key):
                 text = self.refused({"verify": {key: 1}})
+                self.assertIn("[verify]: unknown configuration key (allowed: ", text)
                 self.assertTrue(text.endswith(")"), text)
                 self.assertNotIn("secret9", text)
 

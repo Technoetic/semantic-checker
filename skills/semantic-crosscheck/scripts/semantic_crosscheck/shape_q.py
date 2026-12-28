@@ -60,14 +60,16 @@ and held in memory for the baseline run. Above the budget the test keeps the sam
 keys; only tests above the key budget keep the sample. Details hold counts, flags and durations, never totals or keys.
 A pair test that passes without comparing a key (compared_no_key; with the modes as they are, an unfiltered test whose
 together answer held no key, while its alone answers may hold keys) gets empty = true in its detail and a not_proven
-line from verify; its status stays.
+line from verify; its status stays. An unfiltered test whose alone answers all hold keys, none of which the together
+answer has, says no_key_joined = true: no row of these measures finds the node table.
 
 The additive tests are bounded by the configuration: one per additive measure and cube with the class column that
 Cube can join it to (in a generated model: the node cube of each measure with a node, and the ancestor and
 descendant copies for `qty` and `pairs`), with as many groups as the column has values. The NULL group's SQL side
 (null_group_sql) is read once per test, like a pair test's key sample, and reused by every replay; its detail holds
 whether the two NULL groups are equal and the row counts of the SQL NULL group and of the source rows with no
-dimension row (null_group_rows, orphan_rows; under a backward path the orphans are counted but are no NULL group).
+dimension row (null_group_rows, orphan_rows; under a backward path the orphans are counted but are no NULL group), and
+no_value_joined when no value of the measure found a dimension row at all.
 """
 
 import math
@@ -842,6 +844,9 @@ def _run_additive(conn, client, cfg, test: dict) -> tuple[str, dict]:
     null_equal = canon.same(cube_null, sql_null)
     detail = {"equal": equal, "groups": len(groups), "null_class_groups": sum(1 for g in groups if g.get(dim) is None),
               "null_group_equal": null_equal, "null_group_rows": null_rows, "orphan_rows": orphans}
+    if orphans and (null_rows == orphans and all(g.get(dim) is None for g in groups) if test["root"] == "measure"
+                    else all(g.get(measure) is None for g in groups)):
+        detail["no_value_joined"] = True   # every source row is an orphan: the key is a likelier mistake than the rows
     return ("pass" if equal and null_equal else "fail"), detail
 
 
@@ -926,6 +931,8 @@ def _compare(client, test: dict, restrict, asked: list | None = None, witness: "
         out["answered_keys"] = len(answered)
         if witness is not None:
             witness.observe(asked, together, alones)
+    elif all(alones.values()) and all(alone_only[m] == len(alones[m]) for m in measures):
+        out["no_key_joined"] = True
     return out
 
 

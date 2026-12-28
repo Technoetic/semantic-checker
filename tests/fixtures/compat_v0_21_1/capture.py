@@ -6,7 +6,8 @@ the consoles, report.md and report.json of the scenario "fail" for the line abou
 build_pass/ and build_fail/ and checks.txt changed in v0.67.0, when build began to mark its tables and views (marks.py),
 to write its temporary tables as pg_temp.<name>, to look for objects it did not make before it changes anything, to ask
 the relation of every entity for a row (source:rows), to count the keys of the node table (node_key:part) and to say at
-the end how many source tables its views hold in place:
+the end how many source tables its views hold in place. The two statements.sql hold as well how build asks for the
+aggregates and joins of the measures (EXPLAIN) and, after violations of child_exists, whether one row finds its part:
 
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py --write     # write the goldens, static/stages.txt excepted
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py             # compare the current code with them
@@ -103,7 +104,9 @@ class RecordingConnection:
         if text.startswith("SELECT has_schema_privilege"):
             return [[True, True]]
         if text.startswith("SELECT EXISTS (SELECT 1 FROM "):
-            return [[True]]                                # source:rows: every relation has rows
+            return [[True]]                                # source:rows: every relation has rows; a line finds its part
+        if text.startswith("EXPLAIN SELECT "):
+            return []                                      # the aggregates and joins of the measures exist
         if text.startswith("SELECT pg_advisory_xact_lock"):
             return [[None]]
         view = re.fullmatch(r'SELECT count\(\*\) FROM "sxc_out"\."v_shape_([a-z0-9_]+)"', text)

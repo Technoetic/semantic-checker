@@ -195,7 +195,7 @@ class BuildCleanTest(_BuildCase):
         no_table.entities["stock"].table = "sxc_demo.no_such_table"
         edge = copy.deepcopy(self.cfg)
         edge.hierarchies["has_component"].quantity = "qty"
-        for cfg, ref, name in ((typo, "shapes[4] typo", "qty_perr"), (no_table, "shapes[2] stock_nonnegative", "no_such_table"),
+        for cfg, ref, name in ((typo, "shapes[4] typo", "qty_perr"), (no_table, "entities.stock", "no_such_table"),
                                (edge, "hierarchies.has_component", "column qty ")):
             with self.assertRaises(StageError) as e:
                 stage_build.run(cfg, args(), self.tmp / "typo")
@@ -214,7 +214,7 @@ class BuildCleanTest(_BuildCase):
             with self.assertRaises(StageError) as e:
                 stage_build.run(cfg, args(), self.tmp / "unreadable")
             self.assertEqual(e.exception.exit_code, EXIT_ENV)
-            self.assertIn(f"cannot read {table} (used by [shapes[2] stock_nonnegative])", str(e.exception))
+            self.assertIn(f"cannot read {table} (used by [entities.stock])", str(e.exception))
 
     def test_only_the_named_hierarchy_is_built(self):
         cfg = copy.deepcopy(self.cfg)

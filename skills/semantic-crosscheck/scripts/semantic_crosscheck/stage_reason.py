@@ -985,8 +985,9 @@ def _contradiction_action(cfg, detail: dict) -> list[str]:
     if leaves:
         inside = detail.get("no_children_in_hierarchy", leaves)
         found = f"{leaves} of the {inside} items of the ontology.no_children classes in the hierarchy {_have(leaves)} a child"
-        out.append(f"hierarchies.{h.name}: {found}, so parent and child may be swapped: compare them with the columns of "
-                   f"{edge.table}, correct the entry and rerun build, or fix the rows" if leaves >= SWAPPED_SHARE * inside
+        out.append(f"hierarchies.{h.name}: {found}, so parent and child may be swapped or ontology.no_children names the wrong "
+                   f"class: compare both entries with the rows of {edge.table}, correct the wrong one and rerun build, or fix "
+                   "the rows" if leaves >= SWAPPED_SHARE * inside
                    else f"ontology.no_children: {found}, so fix the rows of {edge.table} or {node.table}, or the entry")
     if twice:
         out.append(f"ontology.class_column: {twice} item{'' if twice == 1 else 's'} of {node.table} {_have(twice)} two different "

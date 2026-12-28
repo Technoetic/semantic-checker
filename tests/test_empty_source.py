@@ -131,14 +131,44 @@ class SourceRowsTest(unittest.TestCase):
             self.assertEqual(caught.exception.exit_code, code)
             self.assertIn(text, str(caught.exception))
 
-    def test_the_catalog_is_asked_once_per_relation_and_a_shape_is_named_first(self):
+    def test_the_catalog_is_asked_once_per_relation(self):
         conn, cfg = Relations(), demo()
         stage_build.check_sources(conn, cfg, list(cfg.hierarchies.values()))
         self.assertEqual(conn.statements, [stage_build.SOURCE_SQL] * len(cfg.entities))
-        without = {t: c for t, c in COLUMNS.items() if t != "sxc_demo.stock"}
+
+    def refused(self, conn, cfg) -> str:
         with self.assertRaises(StageError) as caught:
-            stage_build.check_sources(Relations(tables=without), cfg, list(cfg.hierarchies.values()))
-        self.assertIn("[shapes[2] stock_nonnegative]: table sxc_demo.stock does not exist", str(caught.exception))
+            stage_build.check_sources(conn, cfg, list(cfg.hierarchies.values()))
+        self.assertEqual(caught.exception.exit_code, EXIT_CONFIG)
+        return str(caught.exception)
+
+    def test_a_wrong_table_or_key_is_named_at_its_entity(self):
+        """Also where a shape, a hierarchy or a measure reads the table: the message named that entry, and the next step
+        told the user to correct it, although it names neither the table nor the key."""
+        for name, key in (("part", "part_id"), ("bom_line", "line_no"), ("bom_line", "child_id"), ("sales_order", "order_id"),
+                          ("stock", "location_id")):
+            table = f"sxc_demo.{name}"
+            for shapes in (True, False):
+                with self.subTest(entity=name, key=key, shapes=shapes):
+                    cfg = demo()
+                    cfg.shapes = cfg.shapes if shapes else []
+                    self.assertEqual(self.refused(Relations(tables={t: c for t, c in COLUMNS.items() if t != table}), cfg),
+                                     f"crosscheck.toml [entities.{name}]: table {table} does not exist in the connected database "
+                                     "(fix the entity, or load the data first)")
+                    self.assertEqual(self.refused(Relations(tables={**COLUMNS, table: [c for c in COLUMNS[table] if c != key]}), cfg),
+                                     f"crosscheck.toml [entities.{name}]: column {key} not found in {table}")
+
+    def test_a_wrong_column_of_another_entry_is_named_there(self):
+        for entry, setting, value, text in (
+                (lambda c: c.shapes[1], "path", "quantity", "[shapes[1] qty_positive]: column quantity not found in sxc_demo.bom_line"),
+                (lambda c: c.hierarchies["has_component"], "parent", "above", "[hierarchies.has_component]: column above not found in "),
+                (lambda c: c.hierarchies["has_component"], "child", "below", "[hierarchies.has_component]: column below not found in "),
+                (lambda c: c.hierarchies["has_component"], "quantity", "n", "[hierarchies.has_component]: column n not found in "),
+                (lambda c: c.measures["on_hand"], "by", "item", "[measures.on_hand.by]: column item not found in sxc_demo.stock")):
+            with self.subTest(text):
+                cfg = demo()
+                setattr(entry(cfg), setting, value)
+                self.assertIn(text, self.refused(Relations(), cfg))
 
     def test_next_action_names_the_entry_and_both_ways_out(self):
         _check, res = rows_check(Relations(empty=["sxc_demo.stock"]), demo())
@@ -162,6 +192,7 @@ class BuildOrderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="sxc_t_empty_") as tmp, \
                 mock.patch.object(stage_build.db, "connect", return_value=conn), \
                 mock.patch.object(stage_build, "check_sources", lambda *a: calls.append("sources")), \
+                mock.patch.object(stage_build.node_keys, "check_types", lambda c, g: calls.append("types")), \
                 mock.patch.object(stage_build, "source_rows", lambda c, g, res: (
                     calls.append("rows"), res.add("source:rows", "pass", "", entities=4))), \
                 mock.patch.object(stage_build.node_keys, "add_checks", lambda c, g, res: calls.append("keys")), \
@@ -173,7 +204,7 @@ class BuildOrderTest(unittest.TestCase):
 
     def test_the_check_comes_before_the_output_schema_is_touched(self):
         _res, calls = self.build(demo())
-        self.assertEqual(calls, ["sources", "rows", "keys", "schema", "shapes", "closure"])
+        self.assertEqual(calls, ["sources", "types", "rows", "keys", "schema", "shapes", "closure"])
 
     def test_a_build_with_nothing_to_build_stays_not_run(self):
         """One passing check would turn a configuration without shapes and hierarchies into a passing build."""

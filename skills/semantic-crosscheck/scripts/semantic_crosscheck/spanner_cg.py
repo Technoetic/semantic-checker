@@ -390,7 +390,7 @@ def impact_report(old_cfg, new_cfg) -> dict:
         elif head == "measures":
             stages.update({"reason", "cube", "verify"})
             setting = parts[2] if len(parts) > 2 else ""
-            if setting not in ("agg", "closure_join", "decision"):     # build looks up the columns and the node
+            if setting not in ("closure_join", "decision"):     # build looks up the columns, the node and the aggregate
                 stages.add("build")
             if setting == "node":
                 prefixes.add(node_keys.PREFIX)

@@ -28,7 +28,7 @@ flowchart TD
 | `config_ref` | 점검·수정할 `crosscheck.toml` 위치 |
 | `WARN` | `severity = "warning"`인 규칙을 어긴 행이 있음(`violations=<건수>`). 검사는 통과이고 종료 코드도 그대로이며, 규칙을 검사한 단계와 `report`가 콘솔에, `report.md`가 `## Warnings`에 한 줄로 알림 |
 | `mismatched_columns` | gold 질의와 Cube의 값이 다른 열과 행 수. 콘솔과 `report.md`에 `on_hand=12, consigned=3`처럼 많은 순서로 다섯 개까지 표시 |
-| `next_safe_action` | 원인을 처리하고 다음에 수행할 행동. gold 비교가 실패하면 차이가 난 열의 값을 정하는 설정 항목(`measures.<m>`, `hierarchies.<h>`, `entities.<e>`)과 gold SQL에 먼저 견줄 설정 키를 말하고, 다른 gold 질의가 그 항목을 확인했으면 `gold[i]`를 말함. 어느 쪽이 틀렸는지는 비교만으로 알 수 없음([예](#gold-difference)) |
+| `next_safe_action` | 원인을 처리하고 다음에 수행할 행동. gold 비교가 실패하면 차이가 난 열의 값을 정하는 설정 항목(`measures.<m>`, `hierarchies.<h>`, `entities.<e>`)과 gold SQL에 먼저 견줄 설정 키를 말하고, 다른 gold 질의가 그 항목을 확인했으면 `gold[i]`를 말함. 노드 엔터티의 키로 찾은 값이 하나도 없거나 모두 다르면 `entities.<e>.key`를 맨 앞에 말함. 어느 쪽이 틀렸는지는 비교만으로 알 수 없음([예](#gold-difference)) |
 
 판정 우선순위는 **error → fail → not_run → 모두 pass**입니다. 자원 제한을 넘긴 SHACL·OWL도 `reason=resource_limit`과 명시적 `not_run`을 남깁니다. `--only`·`--gold`·`--hierarchy`·`--rule`로 좁힌 실행을 전체 검증의 완료 근거로 사용하지 않습니다.
 

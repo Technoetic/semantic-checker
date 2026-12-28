@@ -411,6 +411,7 @@ class ClassCountsStageTest(unittest.TestCase):
                 step = res.next_safe_action
                 self.assertTrue(step.startswith(f"hierarchies.has_component: {with_children} of the {inside} items "), step)
                 self.assertIn("parent and child may be swapped", step)
+                self.assertIn("or ontology.no_children names the wrong class", step)     # the counts cannot tell the two apart
                 self.assertIn("sxc_demo.bom_line", step)
                 self.assertIn("rerun build", step)
 
@@ -634,8 +635,17 @@ class DemoRowsStageTest(unittest.TestCase):
         self.assertGreater(n, 100)
         self.assertEqual((c["status"], c["detail"]["no_children_with_children"], c["detail"]["items_with_two_classes"]), ("fail", n, 0))
         self.assertTrue(result["next_safe_action"].startswith(f"hierarchies.has_component: {n} of the {n} items "))
-        self.assertIn("parent and child may be swapped", console)
+        self.assertIn("parent and child may be swapped or ontology.no_children names the wrong class", console)
         self.assertIn(f"no_children_with_children={n} items_with_two_classes=0", console)
+
+    def test_a_wrong_class_in_no_children_names_both_entries(self):
+        """Assemblies have children, and the hierarchy and the rows are right: only the class of the rule is wrong."""
+        c, result, console = self.reason(self.configured(('no_children = ["raw"]', 'no_children = ["assembly"]')))
+        n = c["detail"]["no_children_with_children"]
+        self.assertEqual((c["status"], n), ("fail", c["detail"]["no_children_in_hierarchy"]))
+        self.assertGreater(n, 100)
+        self.assertTrue(result["next_safe_action"].startswith(f"hierarchies.has_component: {n} of the {n} items "))
+        self.assertIn("parent and child may be swapped or ontology.no_children names the wrong class", console)
 
     def test_one_raw_part_with_a_child_names_the_rows(self):
         parent = min(p for p, kind in self.part_class.items() if kind == "raw" and p not in self.leaves)

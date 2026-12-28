@@ -189,9 +189,10 @@ gold SQL and `crosscheck.toml` avoid them too.
   with code 0 and infers nothing, and owlready2 raises no error, so "no exception" is not "consistent". Encode the
   address and ask for an inference that only a reasoner that read the file can give, as `owl.hermit` does.
 - **Swapped parent and child look like contradictory rows.** With `parent` and `child` of a hierarchy exchanged,
-  every leaf item gets children, and `owl:consistency` fails as it does for one wrong row. Read the counts in its
-  detail before changing rows: when `no_children_with_children` is (nearly) as large as `no_children_in_hierarchy`,
-  the entry is wrong, not the data.
+  every leaf item gets children, and `owl:consistency` fails as it does for one wrong row. A wrong class in
+  `ontology.no_children` looks the same. Read the counts in its detail before changing rows: when
+  `no_children_with_children` is (nearly) as large as `no_children_in_hierarchy`, one of the two entries is wrong, not
+  the data.
 - **A class value no item has switches its rules off.** `ontology.classes` and `ontology.no_children` compare text
   with `ontology.class_column`. After a typing error or a renamed code the rule meets no item and nothing can fail.
   `reason` lists such a value, and the number of items without a configured class, as NOT PROVEN.
