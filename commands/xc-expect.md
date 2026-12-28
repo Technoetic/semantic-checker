@@ -77,7 +77,9 @@ Rows written from the business specification (`source = "authored"`, with `spec`
 independent evidence; captured rows are regression evidence only and are listed in `not_proven`. The result is
 reported separately: `report` does not read it and a pass widens neither operational V1-V5 nor report coverage.
 Results hold counts, ids and a fixture hash only, never rows, parameter values or DSNs. The hash is not salted, so
-someone holding the result and the schema can confirm guessed fixture rows: keep the fixture synthetic. The cases
+someone holding the result and the schema can confirm guessed fixture rows: keep the fixture synthetic. When gold SQL and
+Cube might share a wrong date filter, use the
+[date-window fixture](../docs/parameter-pair-coverage.md). The cases
 live in the operational `crosscheck.toml`, so editing one makes earlier `build`, `reason`, `cube` and `verify`
 results stale for `report` until they are rerun. `SXC_CUBE_DEBUG=1` can write fixture values to `expect/server.log`
 and `expect/cube/server.log`.

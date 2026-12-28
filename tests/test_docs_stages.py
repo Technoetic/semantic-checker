@@ -6,7 +6,8 @@ What was enforced for its command page still holds there: the page says how to r
 parser accepts, the files that it names exist, and the section to read before a run is short. The tables of `xc-dev` name
 exactly the stages without a command, with a link to the page that `sxc.py` names when the stage stops, and `--help`
 describes these stages with the same words.
-The options of the stages are compared in tests/test_docs_cli.py. No database or network is needed.
+The options of the stages are compared in tests/test_docs_cli.py. SKILL.md is held to its size and its order, and to the
+code where it lists stages and exit codes. No database or network is needed.
 """
 
 import re
@@ -16,12 +17,14 @@ from pathlib import Path
 import pgfixture
 import sxc
 from semantic_crosscheck import stage_maturity
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS
 from test_docs_cli import COMMAND_DOC, COMMANDS, STAGE_PAGE, parses, read, stage_parsers
 from test_docs_facts import refuse_config
 from test_packaging import frontmatter, invocations
 
 ROOT = pgfixture.ROOT
 DEV = COMMANDS / "xc-dev.md"
+SKILL = ROOT / "skills" / "semantic-crosscheck" / "SKILL.md"
 FOURTEEN = {"xc-install", "xc-doctor", "xc-demo", "xc-build", "xc-reason", "xc-cube", "xc-verify", "xc-report", "xc-expect",
             "xc-measure-oracle", "xc-data-rules", "xc-contracts", "xc-check-model", "xc-dev"}
 SCRIPT = "skills/semantic-crosscheck/scripts/sxc.py"
@@ -47,6 +50,43 @@ def tables() -> dict:
         rows = re.findall(r"(?m)^\| \[`([a-z0-9-]+)`\]\(\.\./([^)]+)\) \| ([^|]+) \|$", part)
         out[part.split("\n", 1)[0]] = [(stage, page, words.strip()) for stage, page, words in rows]
     return out
+
+
+class SkillTest(unittest.TestCase):
+    """An assistant reads all of SKILL.md whenever it uses the skill. Until v0.67.0 it had 37,885 bytes, and the first
+    command line stood at byte 15,326."""
+
+    ORDER = ["Which way fits", "Running a stage", "Rules that keep a result honest", "Reading a result", "After a failure",
+             "Single stages", "Where the rest stands"]
+
+    def sections(self) -> dict:
+        parts = re.split(r"(?m)^## ", read(SKILL))[1:]
+        return {part.split("\n", 1)[0]: part.split("\n", 1)[1] for part in parts}
+
+    def test_it_is_short_and_a_command_line_comes_early(self):
+        raw = SKILL.read_bytes()
+        self.assertLessEqual(len(raw), 20_000)
+        self.assertTrue(0 < raw.find(b'scripts/sxc.py" ') < 5_000)
+
+    def test_the_order_is_the_choice_the_run_the_rules_and_the_result(self):
+        self.assertEqual(list(self.sections()), self.ORDER)
+        ways = re.findall(r"(?m)^\d\. \*\*(.+?)\*\* Use (?:the )?`?([a-z-]+)`?", self.sections()["Which way fits"])
+        self.assertEqual([way for _when, way in ways], ["check-model", "pipeline"])
+
+    def test_it_names_no_version_of_this_plugin(self):
+        """In which release something came stands in the changelog."""
+        self.assertEqual(re.findall(r"(?i)\bsince v?\d[\d.]*|\bv\d+\.\d+|(?<![\d.])0\.\d+\.\d+", read(SKILL)), [])
+
+    def test_the_stages_and_exit_codes_are_those_of_the_code(self):
+        sections = self.sections()
+        steps = re.findall(r"(?m)^\d\. `([a-z-]+)`: ", sections["Running a stage"])
+        self.assertEqual(steps, [stage for stage in sxc.PIPELINE if stage not in ("demo", "cube-install")])
+        for stage in ("demo", "cube-install"):
+            self.assertIn(f"- `{stage}` ", sections["Running a stage"])
+        alone = re.findall(r"(?m)^- `([a-z-]+)`: ", sections["Single stages"])
+        self.assertEqual(sorted(alone), sorted(sxc.GROUPS["useful on its own"]))
+        codes = re.findall(r"(?m)^\| (\d) \|", sections["Reading a result"])
+        self.assertEqual([int(code) for code in codes], [EXIT_PASS, EXIT_FAIL, EXIT_CONFIG, EXIT_ENV])
 
 
 class CommandsTest(unittest.TestCase):

@@ -29,7 +29,7 @@ agy plugin install /path/to/semantic-crosscheck/antigravity
 | 엔진·어댑터 | `skills/semantic-crosscheck/scripts/`의 Python 엔진 전체와 `skills/semantic-crosscheck/adapters/cube/`의 Cube 1.8.47 어댑터 파일 |
 | 실행 지원 파일 | `requirements/`(4개 고정 파일), `demo/`, `examples/`, `docs/setup-roles.sql`, 스킬·명령이 링크한 `docs/` 문서 사본 |
 
-- **스킬 본문 크기 분기:** `agy plugin validate --strict`는 24,000바이트를 넘는 스킬 본문에 경고합니다. 생성기는 `skills/semantic-crosscheck/SKILL.md`의 선택 단계 절(`## Optional data rules` 이후)을 `skills/semantic-crosscheck/references/optional-stages.md`로 분리해 본문을 한도 안에 유지합니다.
+- **스킬 본문 크기:** `agy plugin validate --strict`는 24,000바이트를 넘는 스킬 본문에 경고합니다. 공용 스킬은 20,000바이트 이하이므로(시험으로 확인) 0.68.0부터 나누지 않고 그대로 복사합니다. 23,500바이트를 넘는 본문이 있으면 생성기가 실패합니다.
 - **자리표시자 치환:** 패키지 안의 `skills/**/*.md`에서는 `${CLAUDE_PLUGIN_ROOT}`를 `<PLUGIN_ROOT>`로, `$ARGUMENTS`를 `<ARGUMENTS>`로 치환합니다. `<PLUGIN_ROOT>`는 설치된 플러그인 루트(각 `SKILL.md`에서 두 단계 상위 폴더, 보통 `~/.gemini/config/plugins/semantic-crosscheck`)입니다.
 - **링크 재작성:** 패키지 안에 포함된 대상은 상대 링크로 유지하고, 릴리스 노트 등 패키지 밖 저장소 파일은 같은 릴리스 태그(`v0.67.0`)의 GitHub 주소로 바꿉니다.
 - **호스트 훅 없음:** semantic-crosscheck는 Claude Code/Antigravity 세션 훅을 사용하지 않으므로 `hooks.json`을 포함하지 않습니다.
