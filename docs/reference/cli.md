@@ -85,7 +85,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 <a id="optional-stages"></a>
 ## 선택 단계가 찾는 것과 필요한 것
 
-선택 단계는 41개이고, `report`는 그 결과를 요구하지 않습니다(설정에 `[semantic_preflight]`가 있으면 `semantic-preflight`만 요구합니다). 위의 17개는 사용자의 데이터·모델·온톨로지·SQL·매핑에서 잘못을 찾을 수 있습니다. '없음'으로 시작하는 24개는 그런 잘못을 찾지 못하며, 대신 무엇을 확인하는지 적었습니다. 통과해도 확인되지 않은 것은 `NOT PROVEN` 줄에 나옵니다.
+선택 단계는 41개이고, `report`는 그 결과를 요구하지 않습니다(설정에 `[semantic_preflight]`가 있으면 `semantic-preflight`만 요구합니다). 표의 위쪽 17개는 사용자의 데이터·모델·온톨로지·SQL·매핑에서 잘못을 찾을 수 있습니다. '없음'으로 시작하는 24개는 그런 잘못을 찾지 못하며, 대신 무엇을 확인하는지 적었습니다. 통과해도 확인되지 않은 것은 `NOT PROVEN` 줄에 나옵니다.
 
 `check-model`이 아닌 단계는 PostgreSQL 17부터 됩니다. Cube 어댑터는 `cube-install`로 설치합니다. 성숙도는 `doctor --maturity`가 알려 주는 값입니다. `beta`는 시험을 거쳐 쓸 수 있지만 사용법이 바뀔 수 있고, `experimental`은 예고 없이 바뀔 수 있습니다.
 
@@ -122,7 +122,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `decisions` | 설정의 `[decisions]` | 없음: 고른 선택지가 목록에 있고 제외되지 않았는지 확인 | 없음 | `experimental` |
 | `claims` | 설정에 적은 주장과 인용한 파일 | 없음: 인용문이 그 파일에 그대로 있는지, 잠근 파일이 바뀌지 않았는지 확인 | 없음 | `experimental` |
 | `universes` | 설정의 `[universes]`와 저장된 단계 결과 | 없음: 결과를 만들 때 고른 선택지가 지금 설정과 같은지 확인 | `--universe`로 먼저 실행한 단계 | `experimental` |
-| `impact` | 바꾸기 전과 후의 설정 | 없음: 다시 실행할 단계와 관련 검사를 알림 | 없음 | `experimental` |
+| `impact` | 바꾸기 전과 후의 설정과 거기 적힌 파일(gold SQL 등) | 없음: 다시 실행할 단계와 관련 검사를 알림 | 없음 | `experimental` |
 | `constant-sensitivity` | 설정과 gold SQL | 없음: gold 쿼리가 직접 적은 상수를 알림 | 없음 | `experimental` |
 | `error-report` | 수치 쌍과 되풀이한 계산의 차이(JSON, 직접 작성) | 없음: 적어 준 차이가 되풀이한 계산의 차이보다 큰지 계산 | 없음 | `experimental` |
 | `guardrail` | 설정, gold SQL, 저장된 단계 결과 | 없음: 미리 정한 검사를 그 설정으로 실행했는지 확인 | 먼저 실행한 `build`·`reason`·`cube`·`verify` | `experimental` |
@@ -180,7 +180,7 @@ The first two are standalone diagnostics outside the default report pipeline. Th
 | `claims` | Since v0.61.0, ASTRA quote and artifact binding diagnostic (`--artifacts LABEL=PATH`, `--lock FILE`, `--write-lock FILE`); offline only |
 | `universes` | Since v0.61.0, ASTRA `[universes]` derivation and stale check (`--out-root DIR`); stages that load a configuration also accept `--universe ID` |
 | `census` | Since v0.61.0, SpannerCG-style scan boundary (`--root DIR`, `--include-fixtures`); `[census] exclude` adds patterns |
-| `impact` | Since v0.61.0, blast-radius report (`--config-new FILE`); `report --blast-radius OLD_TOML` embeds the same block. Since v0.68.0, the stages to run again follow the rule by which `report` calls a stage stale: any change of the configuration file concerns all of them, a change of gold SQL alone only `verify` |
+| `impact` | Since v0.61.0, blast-radius report (`--config-new FILE`); `report --blast-radius OLD_TOML` embeds the same block. Since v0.68.0, the stages to run again follow the rule by which `report` calls a stage stale: any change of the configuration file concerns all of them, a change of gold SQL alone only `verify`, and a change of the contract or plan of `[semantic_preflight]` alone only `semantic-preflight` |
 | `error-report` | Since v0.61.0, FlashProve numeric error report (`--spec FILE`); no database connection. Input format: [error-report](../error-report.md) |
 | `guardrail` | Since v0.61.0, FlashProve guardrail `commit`/`receipt`; `report --guardrail-check FILE` verifies the three-way match. Since v0.67.0, a receipt passes only for the committed run (configuration, gold SQL, plugin version and scope); see [guardrail](../guardrail.md) |
 | `constant-sensitivity` | Since v0.61.0, PFE altered-constant plan (`--cases N`); no database connection. Since v0.68.0, a constant that a gold query writes itself is a note and no failure, and without one the result is `not_run` |

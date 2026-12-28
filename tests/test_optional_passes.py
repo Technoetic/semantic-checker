@@ -314,7 +314,7 @@ class TableTest(OptionalCase):
         found = [stage for stage, (_reads, finds, _needs, _maturity) in rows.items() if not finds.startswith("없음: ")]
         self.assertEqual(set(found), {stage for stage, _argv, _check in mistakes(self)} | set(FOUND_IN))
         self.assertEqual(list(rows)[:len(found)], found, "the stages that find something come first")
-        for number in f"선택 단계는 {len(rows)}개", f"위의 {len(found)}개", f"{len(rows) - len(found)}개는 그런 잘못을 찾지 못하며":
+        for number in f"선택 단계는 {len(rows)}개", f"표의 위쪽 {len(found)}개", f"{len(rows) - len(found)}개는 그런 잘못을 찾지 못하며":
             self.assertIn(number, section())
         for stage, module in FOUND_IN.items():
             self.assertIn(stage, NEEDS)

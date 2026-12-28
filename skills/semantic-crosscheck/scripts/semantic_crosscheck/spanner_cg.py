@@ -384,17 +384,32 @@ def _measure_member(name: str) -> str:
     return naming.member(naming.cube_measure(name), naming.MEASURE_VALUE)
 
 
+def _same_declarations(old_cfg, new_cfg) -> bool:
+    """Whether semantic-preflight reads the same configuration, contract and plan with both: report binds its result to
+    the bytes of these three files. A file that is missing is not the same."""
+    if old_cfg.semantic_preflight is None:
+        return False
+    try:
+        old, new = ([path.read_bytes() for path in (cfg.path, *cfg.semantic_preflight.paths(cfg))] for cfg in (old_cfg, new_cfg))
+    except OSError:
+        return False
+    return old == new
+
+
 def rerun_stages(old_cfg, new_cfg) -> tuple[list[str], list[str]]:
-    """(the stages the new configuration needs, those of them whose results made with the old one no longer count).
+    """(the stages that report requires for the new configuration, those of them whose results made with the old one no
+    longer count).
 
     The second list is what report.staleness says of such results, so `impact` cannot call a stage reusable that report
     then refuses. Neither a database nor the output folder is looked at."""
-    from . import report
+    from . import contract_evidence, report
     now = time.strftime(report._TIME)
     made_with = inputs_fingerprint(old_cfg)
-    needed = [s for s in report.required_stages(new_cfg) if s in report.PIPELINE]
-    results = {s: {"inputs": made_with, "started_at": now, "finished_at": now} for s in needed}
-    stale = report.staleness(results, inputs_fingerprint(new_cfg), require_doctor="doctor" in needed)
+    needed = report.required_stages(new_cfg)
+    results = {s: {"inputs": made_with, "started_at": now, "finished_at": now} for s in needed if s in report.PIPELINE}
+    stale = set(report.staleness(results, inputs_fingerprint(new_cfg), require_doctor="doctor" in needed))
+    if contract_evidence.STAGE in needed and not _same_declarations(old_cfg, new_cfg):
+        stale.add(contract_evidence.STAGE)
     return needed, [s for s in needed if s in stale]
 
 
@@ -510,24 +525,39 @@ def run_impact(cfg, args, out) -> Result:
     return res
 
 
+def _same_files(old_cfg, new_cfg) -> list[str]:
+    """What both configurations read from one and the same file, of the files that decide whether a result still counts."""
+    def files(cfg):
+        yield from (("gold files", g.sql_path(cfg)) for g in cfg.gold)
+        if cfg.source.data_revision_sql_file:
+            yield "data revision query", cfg.base_dir() / cfg.source.data_revision_sql_file
+        if cfg.semantic_preflight is not None:
+            yield from (("contract or plan", path) for path in cfg.semantic_preflight.paths(cfg))
+    old = {(kind, path.resolve()) for kind, path in files(old_cfg)}
+    return list(dict.fromkeys(kind for kind, path in files(new_cfg) if (kind, path.resolve()) in old))
+
+
 def _impact_notes(res: Result, old_cfg, new_cfg, report: dict) -> None:
     """The answer in words for the console, and what it does not cover."""
+    from . import contract_evidence
     rerun = report["must_rerun_stages"]
     setattr(res, "_note_lines", ["NOTE  results that still count with the new configuration: "
                                  + (", ".join(report["reusable_stages"]) or "none")])
     if rerun:
-        names = [f"`sxc.py {stage}`" for stage in rerun]
+        names = [f"`sxc.py {'semantic-preflight --contract FILE --plan FILE' if s == contract_evidence.STAGE else s}`" for s in rerun]
         res.next_safe_action = "run " + " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) + " with the new configuration"
-    res.not_proven.append("impact: the stages follow from the two configuration files and their gold SQL alone. Whether the "
+    res.not_proven.append("impact: the stages follow from the two configuration files and the files they name alone. Whether the "
                           "data, the database or the plugin changed too, and whether the earlier results passed, only "
                           "`sxc.py report` says")
     res.not_proven.append("impact: the check ids are those that such a change can concern, from a fixed list; no check was run")
     if rerun and not report["changed_count"]:
-        res.not_proven.append("impact: the files differ, but in no entry that is compared here, for example only in a comment. "
+        place = " or in the contract or plan" if contract_evidence.STAGE in rerun else ""
+        res.not_proven.append(f"impact: the files differ, but in no entry that is compared here, for example only in a comment{place}. "
                               "report compares the whole file, so the stages have to run again all the same")
-    old_gold = {g.id: g.sql_path(old_cfg).resolve() for g in old_cfg.gold}
-    if any(old_gold.get(g.id) == g.sql_path(new_cfg).resolve() for g in new_cfg.gold):
-        res.not_proven.append("impact: both configurations read the same gold files, so a change of their text does not show here")
+    same = _same_files(old_cfg, new_cfg)
+    if same:
+        res.not_proven.append(f"impact: both configurations read the same {' and the same '.join(same)}, so a change of "
+                              "their text does not show here")
 
 
 def render_md(report: dict) -> list[str]:

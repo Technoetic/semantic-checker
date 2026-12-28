@@ -209,7 +209,7 @@ class ImpactTest(DemoCase):
         before = self.tmp / f"before-{self.project.name}"
         shutil.copytree(self.project, before, ignore=shutil.ignore_patterns(".sxc"))
         if isinstance(change, str):
-            self.edit(append="\n-- reviewed\n", path=self.project / change)
+            self.edit(append="\n", path=self.project / change)
         elif change:
             self.edit(change)
         return before / "crosscheck.toml"
@@ -236,23 +236,61 @@ class ImpactTest(DemoCase):
                 self.stage("report", "--blast-radius", before)
                 self.assertEqual(self.lists("report"), want)
 
+    def test_a_required_contract_is_in_the_answer_too(self):
+        """With [semantic_preflight], report wants the result of that stage, bound to the configuration, contract and plan."""
+        stage, files = "semantic_preflight", ("contract.json", "plan.json")
+        for number, (change, expected) in enumerate(((("version = 1\n", "version = 1   # reviewed\n"), [*STAGES, stage]),
+                                                     ("gold/q01_explosion.sql", ["verify"]), ("plan.json", [stage]),
+                                                     ("missing", [stage]))):
+            with self.subTest(change=change):
+                self.fresh(f"c{number}")
+                for name in files:
+                    shutil.copyfile(pgfixture.ROOT / "examples/semantic-preflight" / name, self.project / name)
+                self.edit(append='\n[semantic_preflight]\ncontract = "contract.json"\nplan = "plan.json"\n')
+                self.pipeline()
+                self.stage("semantic-preflight", "--contract", self.project / files[0], "--plan", self.project / files[1])
+                self.assertEqual(self.stale(), [])
+                before = self.changed(None if change == "missing" else change)
+                if change == "missing":                     # report calls that an error and asks for the stage again
+                    (self.project / files[1]).unlink()
+                else:
+                    self.assertEqual(self.stale(), expected)
+                want = (expected, [s for s in (*STAGES, stage) if s not in expected])
+                _code, text = self.stage("impact", "--config-new", self.cfg_path, config=before)
+                self.assertEqual(self.lists("impact"), want)
+                self.assertEqual("`sxc.py semantic-preflight --contract FILE --plan FILE`" in text, stage in expected)
+                self.assertEqual("for example only in a comment or in the contract or plan. " in text, stage in expected)
+                self.stage("report", "--blast-radius", before)
+                self.assertEqual(self.lists("report"), want)
+
     def test_the_console_says_what_to_run_and_what_was_not_looked_at(self):
         before = self.changed(self.CHANGES["a comment"][0])
         _code, text = self.stage("impact", "--config-new", self.cfg_path, config=before)
         self.assertIn("next: run `sxc.py build`, `sxc.py reason`, `sxc.py cube` and `sxc.py verify`", text)
         self.assertIn("NOTE  results that still count with the new configuration: none", text)
-        self.assertIn("NOT PROVEN  impact: the stages follow from the two configuration files and their gold SQL alone", text)
+        self.assertIn("NOT PROVEN  impact: the stages follow from the two configuration files and the files they name alone", text)
         self.assertIn("NOT PROVEN  impact: the files differ, but in no entry that is compared here, for example only in a comment", text)
         _code, text = self.stage("impact", "--config-new", self.cfg_path)   # the same file twice
         self.assertIn("NOTE  results that still count with the new configuration: build, reason, cube, verify", text)
         self.assertNotIn("next:", text)
         self.assertNotIn("the files differ", text)
 
-    def test_two_configurations_with_the_same_gold_files_cannot_show_a_change_of_these(self):
-        old = self.file("old.toml", self.cfg_path.read_text(encoding="utf-8"))
-        words = "both configurations read the same gold files, so a change of their text does not show here"
-        self.assertIn(words, self.stage("impact", "--config-new", self.cfg_path, config=old)[1])
-        self.assertNotIn(words, self.stage("impact", "--config-new", self.cfg_path, config=self.changed(None))[1])
+    def test_two_configurations_that_read_the_same_files_cannot_show_a_change_of_these(self):
+        """An old copy of crosscheck.toml beside the new one names the same gold files, contract, plan and revision query."""
+        contract = '\n[semantic_preflight]\ncontract = "contract.json"\nplan = "plan.json"\n'
+        revision = ("[source]\n", '[source]\ndata_revision_sql_file = "revision.sql"\n')
+        for name, (pairs, append, files) in {
+                "plain": ((), "", "gold files"), "contract": ((), contract, "gold files and the same contract or plan"),
+                "revision": ((revision,), "", "gold files and the same data revision query")}.items():
+            with self.subTest(files=files):
+                self.fresh(name)
+                self.file("revision.sql", "SELECT 'r1'\n")
+                self.edit(*pairs, append=append)
+                words = "impact: both configurations read the same "
+                old = self.file("old.toml", self.cfg_path.read_text(encoding="utf-8"))
+                self.assertIn(f"{words}{files}, so a change of their text does not show here\n",
+                              self.stage("impact", "--config-new", self.cfg_path, config=old)[1])
+                self.assertNotIn(words, self.stage("impact", "--config-new", self.cfg_path, config=self.changed(None))[1])
 
     def test_a_stage_that_the_configuration_does_not_need_is_in_neither_list(self):
         text = self.cfg_path.read_text(encoding="utf-8")
