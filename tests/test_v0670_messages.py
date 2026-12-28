@@ -5,6 +5,7 @@ No database is needed. What only PostgreSQL can show is in test_v0670_messages_p
 
 import contextlib
 import io
+import re
 import tempfile
 import unittest
 from dataclasses import fields
@@ -12,8 +13,8 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, console
-from semantic_crosscheck.result import EXIT_CONFIG, Result
+from semantic_crosscheck import config, console, naming
+from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
 
 DEMO = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
 
@@ -54,6 +55,67 @@ class ConsoleTest(unittest.TestCase):
         stage, shape = (console.check_line("ERROR", c, sxc.BRIEF) for c in res.checks)
         self.assertTrue(stage.endswith("message=" + long), stage)
         self.assertEqual(len(shape.partition("reason=")[2]), sxc.BRIEF - len("reason="))
+
+
+class NameLengthTest(unittest.TestCase):
+    """PostgreSQL ends a name after 63 characters, and build and cube make longer names from the ids. A hierarchy of 53
+    characters passed build and stopped cube, one of 56 ended build with an internal error, and no message gave a length."""
+
+    KINDS = {   # section -> (the id in the demo, how the texts of the demo write it, the longest id, the names made from it)
+        "hierarchies": ("has_component", r"\bhas_component(?=\]|\"|_)", 52, lambda cfg, n: (
+            naming.closure_table(cfg, n), naming.cycles_table(cfg, n), naming.cube_ancestor(n), naming.cube_descendant(n))),
+        "shapes": ("qty_positive", r"\bqty_positive\b", 55, lambda cfg, n: (naming.shape_view(cfg, n),)),
+        "measures": ("on_hand", r"(?<=measures\.)on_hand\b|(?<=\bm_)on_hand\b", 61, lambda cfg, n: (naming.cube_measure(n),)),
+        "entities": ("stock", r"(?<=entities\.)stock\b|(?<=\")stock(?=\")", 63, lambda cfg, n: (naming.cube_entity(n),)),
+        "gold": ("q01_explosion", r"(?<=\")q01_explosion(?=\")", 63, lambda cfg, n: ())}
+
+    def load(self, section: str, length: int):
+        old, pattern, _longest, _made = self.KINDS[section]
+        text, places = re.subn(pattern, old[0] * length, DEMO)
+        self.assertGreater(places, 0)
+        return config.loads(text.encode("utf-8"), pgfixture.DEMO_CONFIG), old[0] * length
+
+    def test_the_longest_allowed_id_gives_names_that_postgresql_takes(self):
+        for section, (_old, _pattern, longest, made) in self.KINDS.items():
+            with self.subTest(section):
+                cfg, name = self.load(section, longest)
+                self.assertLessEqual(max([len(n.rpartition(".")[2]) for n in made(cfg, name)], default=0), 63)
+
+    def test_one_character_more_is_refused_at_its_entry_with_the_limit(self):
+        """Also where a gold query uses the closure, which used to be named instead of the hierarchy."""
+        place = {"hierarchies": "hierarchies.{}", "shapes": "shapes[1] {}", "measures": "measures.{}", "entities": "entities.{}",
+                 "gold": "gold[0] {}"}
+        for section, (_old, _pattern, longest, _made) in self.KINDS.items():
+            for length in (longest + 1, 64, 90):
+                with self.subTest(section, length=length), self.assertRaises(StageError) as caught:
+                    _cfg, _name = self.load(section, length)
+                name = self.KINDS[section][0][0] * length
+                self.assertEqual(caught.exception.exit_code, EXIT_CONFIG)
+                self.assertTrue(str(caught.exception).startswith(f"crosscheck.toml [{place[section].format(name)}]: the name has "
+                                                                 f"{length} characters, at most {longest} are allowed"),
+                                str(caught.exception))
+
+    def test_a_name_of_another_form_keeps_its_message(self):
+        with self.assertRaises(StageError) as caught:
+            config.loads(DEMO.replace("qty_positive", "Qty-Positive").encode("utf-8"), pgfixture.DEMO_CONFIG)
+        self.assertEqual(str(caught.exception), "crosscheck.toml: invalid identifier: 'Qty-Positive' (use ^[a-z_][a-z0-9_]*$)")
+
+
+class SameColumnTest(unittest.TestCase):
+    def test_parent_and_child_with_the_same_column_are_refused(self):
+        """Every row was a cycle of one item, and build asked for other rows or on_cycle = "report"."""
+        with self.assertRaises(StageError) as caught:
+            config.loads(DEMO.replace('child = "child_id"', 'child = "parent_id"').encode("utf-8"), pgfixture.DEMO_CONFIG)
+        self.assertEqual(caught.exception.exit_code, EXIT_CONFIG)
+        self.assertEqual(str(caught.exception),
+                         "crosscheck.toml [hierarchies.has_component]: parent and child are the same column 'parent_id': name the "
+                         "column of the item above as parent and the column of the item below it as child")
+
+    def test_the_two_columns_the_other_way_round_are_loaded(self):
+        text = DEMO.replace('parent = "parent_id"\nchild = "child_id"', 'parent = "child_id"\nchild = "parent_id"')
+        self.assertNotEqual(text, DEMO)
+        h = config.loads(text.encode("utf-8"), pgfixture.DEMO_CONFIG).hierarchies["has_component"]
+        self.assertEqual((h.parent, h.child), ("child_id", "parent_id"))
 
 
 if __name__ == "__main__":

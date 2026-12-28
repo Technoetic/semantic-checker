@@ -104,6 +104,8 @@ CASES = (
     ("verify.accepted_gaps[1]", {"verify.accepted_gaps": ["measures.on_hand", "measures.gone"]},
      "names no measure, hierarchy, ontology.class_column, facet or V4 check"),
     # [hierarchies] and [[shapes]]
+    ("hierarchies." + "h" * 53, {"hierarchies." + "h" * 53: SECOND}, "the name has 53 characters, at most 52 are allowed"),
+    ("hierarchies.has", {"hierarchies.has.child": "parent_id"}, "parent and child are the same column 'parent_id'"),
     ("hierarchies.has", {"hierarchies.has.node": "line"}, "the node entity needs a single-column key"),
     ("hierarchies.has", {"hierarchies.has.on_cycle": "skip"}, "on_cycle must be error or report"),
     ("shapes[1] known_child", {"shapes.1.id": "known_child"}, "duplicate shape id"),
@@ -189,7 +191,7 @@ CASES = (
     ("gold[0] stock expect[0]", case(rows=[ROW, ROW]), "rows[0] and rows[1] have the same key"),
 )
 # helper functions of config.py whose every refusal must have a case above
-WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_known_keys", "_named_tables", "_table_array", "_decimal",
+WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_id", "_known_keys", "_named_tables", "_table_array", "_decimal",
          "_relative_file", "_census", "_claims_sources", "_challenge", "_pairs", "_data_rules", "entity", "hierarchy", "_member",
          "_expect_cases", "_expect_rows", "_accepted_gaps")
 

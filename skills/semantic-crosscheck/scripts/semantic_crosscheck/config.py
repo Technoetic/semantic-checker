@@ -87,6 +87,16 @@ def _top_level(raw: dict):
         _err(unknown[0], f"unknown top-level key (expected {', '.join(TABLES)})")
 
 
+def _id(ref: str, name, made: str = "") -> None:
+    """An id of the configuration: a plain identifier, short enough for the longest name that is made from it (naming.py),
+    given as `made` with {} for the id. PostgreSQL ends a name after 63 characters."""
+    longest = 63 - len(made.format(""))
+    if isinstance(name, str) and len(name) > longest:
+        _err(ref, f"the name has {len(name)} characters, at most {longest} are allowed"
+                  + (f", because {made.format('<name>')} is made from it and PostgreSQL ends a name after 63" if made else ""))
+    ident.check(name)
+
+
 def _known_keys(table: dict, allowed: tuple[str, ...], ref: str, required: tuple[str, ...] = ()):
     """Reject unimplemented options without echoing values or arbitrary quoted key text, then missing required keys."""
     if not isinstance(table, dict):
@@ -636,7 +646,7 @@ def _parse(text: str, p: Path) -> Config:
     entities = {}
     for name, e in _named_tables(raw, "entities").items():
         ref = f"entities.{name}"
-        ident.check(name)
+        _id(ref, name)
         _known_keys(e, ("table", "key", "allow_empty"), ref, ("table", "key"))
         if not e.get("key"):
             _err(ref, "key is required")
@@ -733,7 +743,7 @@ def _parse(text: str, p: Path) -> Config:
 
     for name, h in _named_tables(raw, "hierarchies").items():
         ref = f"hierarchies.{name}"
-        ident.check(name)
+        _id(ref, name, "{}_descendant")
         _check_keys(h, Hierarchy, ref)
         hh = Hierarchy(name=name, **h)
         cfg.entity(hh.edge, ref)
@@ -742,6 +752,9 @@ def _parse(text: str, p: Path) -> Config:
             _err(ref, "the node entity needs a single-column key")
         for c in (hh.parent, hh.child, hh.quantity):
             ident.check(c)
+        if hh.parent == hh.child:
+            _err(ref, f"parent and child are the same column {hh.parent!r}: name the column of the item above as parent and the "
+                      "column of the item below it as child")
         if hh.on_cycle not in ("error", "report"):
             _err(ref, "on_cycle must be error or report")
         _int(f"{ref}.max_depth", hh.max_depth, 1, 64)
@@ -754,8 +767,7 @@ def _parse(text: str, p: Path) -> Config:
         _check_keys(s, Shape, f"shapes[{i}]")
         sh = Shape(**{"class_" if key == "class" else key: value for key, value in s.items()})
         ref = f"shapes[{i}] {sh.id}"
-        ident.check(sh.id)
-        ident.check("v_shape_" + sh.id)
+        _id(ref, sh.id, "v_shape_{}")
         if sh.id in seen:
             _err(ref, "duplicate shape id")
         seen.add(sh.id)
@@ -785,8 +797,7 @@ def _parse(text: str, p: Path) -> Config:
 
     for name, m in _named_tables(raw, "measures").items():
         ref = f"measures.{name}"
-        ident.check(name)
-        ident.check("m_" + name)
+        _id(ref, name, "m_{}")
         _check_keys(m, Measure, ref)
         mm = Measure(name=name, **m)
         cfg.entity(mm.entity, ref)
@@ -855,7 +866,7 @@ def _parse(text: str, p: Path) -> Config:
         params = g.pop("params", {}) or {}
         expects = g.pop("expect", [])
         gg = Gold(**g)
-        ident.check(gg.id)
+        _id(ref, gg.id)
         if gg.id in gold_ids:
             _err(ref, "duplicate gold id")
         gold_ids.add(gg.id)

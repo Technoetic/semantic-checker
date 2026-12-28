@@ -25,7 +25,9 @@ names. The file is read as UTF-8, with or without a byte order mark.
 
 - **Identifiers** (entity, hierarchy, measure, shape and gold ids, schema, table and column names) must
   be plain lower-case SQL identifiers: `^[a-z_][a-z0-9_]{0,62}$`. They are quoted when used in SQL;
-  mixed-case or quoted names in the database are not supported.
+  mixed-case or quoted names in the database are not supported. PostgreSQL ends a name after 63 characters, and longer
+  names are made from some ids, so a hierarchy name has at most 52 characters (`<h>_descendant`), a shape id 55
+  (`v_shape_<id>`), a measure name 61 (`m_<measure>`), and entity names and gold ids 63.
 - **Tables** are schema-qualified: `"schema.table"`.
 - **Cube members** are written `cube.member`, for example `"m_on_hand.value"`. Cube names come from
   the configuration: `<entity>`, `<h>_closure`, `<h>_ancestor`, `<h>_descendant` and `m_<measure>`.
@@ -193,7 +195,7 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 | `edge` | string | required | Entity holding one row per parent/child line. Several lines between the same pair form one edge whose quantity is their sum. |
 | `node` | string | required | Entity whose single-column key identifies the nodes. |
 | `parent` | string | required | Parent column of the edge entity. |
-| `child` | string | required | Child column of the edge entity. |
+| `child` | string | required | Child column of the edge entity. The same column as `parent` is refused (exit 2). |
 | `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. |
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
