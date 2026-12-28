@@ -31,7 +31,7 @@
 | reason | `shacl:astrea:<id>` | 0.50.0부터, `reason --astrea`일 때만: Astrea 유도 shape에 대한 pySHACL 위반 대상과 SQL 정의에서 계산한 기대 위반 집합 일치. 불일치는 `shacl:<id>` 판정을 바꾸지 않음 |
 | reason | `shacl:jena:<group>` | 0.50.0부터, `reason --jena`일 때만: 값 그룹마다 Apache Jena와 pySHACL의 (focus, path, component, severity) 위반 튜플 집합 일치. Jena가 없으면 not_run |
 | reason | `owl:owlrl` | 0.50.0부터, `reason --owlrl`일 때만: OWL 2 RL 온톨로지를 owlrl로 닫아 추론한 노드 클래스 타이핑과 단언한 서브클래스 타이핑 일치. DL·EL 온톨로지는 검사 없이 not_proven만 남김. HermiT 판정은 바꾸지 않음 |
-| ontop | `ontop:<entity>` | 0.48.0부터: Ontop SPARQL 멤버십 답변과 직접 SQL 키 일치. Ontop이 없거나 JDBC properties 파일이 없으면 not_run |
+| ontop | `ontop:<entity>` | 0.48.0부터: Ontop SPARQL 멤버십 답변과 직접 SQL 키 일치. Ontop이 없거나 JDBC properties 파일이 없으면 not_run, Ontop이 실패하면 error(종료 코드와 오류 첫 줄, 경로·주소·값 제외). 설정에 잘못 적은 테이블·키는 양쪽에 똑같이 들어가 찾지 못한다 |
 | robot | `robot:diff` | 0.50.0부터: 두 설정 파일이 만드는 온톨로지를 `robot diff`로 대조해 공리가 같으면 pass, 다르면 fail. ROBOT이 없으면 not_run |
 | robot | `robot:profile` | 0.50.0부터: 만든 온톨로지가 판정된 OWL 2 프로파일(기본값 `auto`, `--profile`으로 변경)에 맞으면 pass, 아니면 fail. ROBOT이 없으면 not_run |
 | robot | `robot:verify` | 0.50.0부터, `--verify-queries`를 줄 때만: SPARQL 규칙이 모두 통과하면 pass, 하나라도 실패하면 fail. ROBOT이 없으면 not_run |

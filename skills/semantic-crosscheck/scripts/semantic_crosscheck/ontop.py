@@ -27,7 +27,10 @@ as a subprocess, exactly like HermiT. The adapter:
     SPARQL file and a CSV output file (``run_query``). The real CLI exits 0
     even when it fails with a stack trace, so the adapter fails closed on a
     missing output file or an exception on stderr, never on the exit code
-    alone;
+    alone. Ontop reads the mapping and the properties file as a URI, and
+    ``D:\\x`` as one with the scheme D: both are given as file URIs;
+  - shows of an error only the exit code and what ``error_line`` leaves of
+    the first line of the text;
   - maps Ontop's answer IRIs back to key strings (``answer_keys``) and
     compares them with SXC's own answer (``compare_answers``).
 
@@ -52,9 +55,15 @@ import urllib.parse
 from pathlib import Path
 
 from . import ident, naming, procutil
+from .runtime_provenance import RuntimeEvidenceError, _WindowsProbeJob
 
 ONTOP_ENV = "SXC_ONTOP"
 TIMEOUT_S = 300
+_PACKAGE = re.compile(r"(?:[\w$]+\.)+(?=[A-Z][\w$]*(?:Exception|Error)\b)")          # org.postgresql.util.PSQLException
+_OUTER = re.compile(r"^(?:[A-Za-z]+(?:Exception|Error): )+(?=[A-Za-z]+(?:Exception|Error)\b)")   # A: B: C: text -> C: text
+_NAMED = re.compile(r"\b(denied for (?:(?:foreign|materialized) )?\w+|UnknownHostException:) .*")       # names without quotes
+_QUOTED = re.compile(r"\"[^\"]*\"?|(?<!\w)'[^']*'?|`[^`]*`?")
+_PLAIN = re.compile(r"(?:[A-Za-z]+(?:['-][A-Za-z]+)*|jdbc\.[a-z]+|\.obda|TCP/IP)[.,:;!?]*")
 
 
 class OntopUnavailable(Exception):
@@ -168,9 +177,52 @@ def _parse_csv(text: str) -> list:
     return rows
 
 
+def error_line(text: str) -> str:
+    """What can be shown of the first line of an error text of Ontop: the innermost Java exception and plain words.
+    Quoted and bracketed text and every word with a digit, a slash or another sign become `...`: such words can be a
+    path, an address, a name in the database or a value."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    line = next((line for line in lines if re.search("Exception|Error|ERROR", line)), lines[0] if lines else "")
+    line = _NAMED.sub(r"\1 ...", _OUTER.sub("", _PACKAGE.sub("", line).strip()))
+    words = []
+    for word in re.split(r"[(\[{<]", _QUOTED.sub(" ... ", line), maxsplit=1)[0].split():
+        word = word if _PLAIN.fullmatch(word) else "..."
+        if word != "..." or words[-1:] != ["..."]:
+            words.append(word)
+    return " ".join(words)[:200]
+
+
+def _file_uri(path) -> str:
+    """The file URI of a path as Java reads it: a Windows share needs four slashes, not the two of as_uri()."""
+    uri = Path(path).absolute().as_uri()
+    return uri if uri.startswith("file:///") else uri.replace("file://", "file:////", 1)
+
+
+def _environment() -> dict:
+    """The environment with English messages from Ontop: error_line() shows no words of another alphabet."""
+    return {**os.environ, "ONTOP_JAVA_ARGS": f"{os.environ.get('ONTOP_JAVA_ARGS', '')} -Duser.language=en".strip()}
+
+
+def _run(command, *, timeout: int, **options) -> subprocess.CompletedProcess:
+    """subprocess.run for the start script of Ontop. On Windows ontop.bat runs Java as a child, which would go on after the
+    time limit and keep the pipes open, so that nothing would ever return: a job ends both."""
+    if os.name != "nt":
+        return subprocess.run(command, capture_output=True, timeout=timeout, **options)
+    job, process = _WindowsProbeJob(), None
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+        job.assign(process)
+        stdout, stderr = process.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    finally:
+        job.close()
+        if process is not None:
+            process.communicate()   # returns at once: nobody holds the pipes any more
+
+
 def run_query(sparql: str, mapping_text: str, ontology: str, exe=None, *,
               properties: str | None = None, timeout: int = TIMEOUT_S,
-              runner=subprocess.run) -> dict:
+              runner=_run) -> dict:
     """Run one SPARQL query through Ontop and return its answers.
 
     {"status": "pass" | "not_run" | "error", "rows": [str, ...], "reason": str,
@@ -179,40 +231,38 @@ def run_query(sparql: str, mapping_text: str, ontology: str, exe=None, *,
     is the documented ``ontop query`` shape (ontology ``-t``, mapping ``-m``,
     query ``-q``, CSV output ``-o``, and the JDBC properties file ``-p``
     when one is given) and is recorded in full so a failed run can be
-    reproduced by hand. The real CLI exits 0 on failure, so ``pass``
-    requires the output file to exist and stderr to carry no exception;
-    agreement with SXC is decided by compare_answers, not here.
+    reproduced by hand. Ontop 5.5.0 needs a file URI for ``-m`` and ``-p``
+    on Windows, takes none for ``-q`` and ``-o``, and does not decode the one
+    of ``-t``. The real CLI exits 0 on failure, so ``pass`` requires the
+    output file to exist and stderr to carry no exception; agreement with
+    SXC is decided by compare_answers, not here.
     """
     exe = executable() if exe is None else exe
     if not exe:
         return {"status": "not_run", "rows": [], "reason": "no Ontop executable: set SXC_ONTOP or put ontop on PATH",
                 "command": None}
-    with tempfile.TemporaryDirectory(prefix="sxc_ontop_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="sxc_ontop_", ignore_cleanup_errors=True) as tmp:
         mapping_path, ontology_path, query_path, output_path = (
             Path(tmp) / "mapping.obda", Path(tmp) / "ontology.owl",
             Path(tmp) / "query.rq", Path(tmp) / "answers.csv")
         mapping_path.write_text(mapping_text, encoding="utf-8")
         ontology_path.write_text(ontology, encoding="utf-8")
         query_path.write_text(sparql, encoding="utf-8")
-        command = [exe, "query", "-t", str(ontology_path), "-m", str(mapping_path),
+        command = [exe, "query", "-t", str(ontology_path), "-m", _file_uri(mapping_path),
                    "-q", str(query_path), "-o", str(output_path)]
         if properties:
-            command += ["-p", str(properties)]
+            command += ["-p", _file_uri(properties)]
         try:
-            completed = runner(command, capture_output=True, text=True, timeout=timeout)
+            completed = runner(command, timeout=timeout, env=_environment(), text=True, encoding="utf-8", errors="replace")
         except subprocess.TimeoutExpired:
             return {"status": "not_run", "rows": [], "reason": f"Ontop timed out after {timeout}s", "command": command}
-        except OSError as e:
+        except (OSError, RuntimeEvidenceError) as e:
             return {"status": "error", "rows": [], "reason": type(e).__name__, "command": command}
-        if completed.returncode != 0:
-            return {"status": "error", "rows": [],
-                    "reason": f"Ontop exited with status {completed.returncode}", "command": command}
         stderr = completed.stderr or ""
-        if "Exception" in stderr or "ERROR" in stderr:
-            first = next((line.strip() for line in stderr.splitlines() if line.strip()), "Ontop failed")
-            return {"status": "error", "rows": [], "reason": first[:200], "command": command}
-        if not output_path.is_file():
-            return {"status": "error", "rows": [], "reason": "Ontop wrote no output file", "command": command}
+        if completed.returncode != 0 or "Exception" in stderr or "ERROR" in stderr or not output_path.is_file():
+            told = error_line(stderr) or "no error text and no answer"
+            return {"status": "error", "rows": [], "reason": f"Ontop ended with exit code {completed.returncode}: {told}",
+                    "command": command}
         try:
             text = output_path.read_text(encoding="utf-8")
         except OSError as e:
