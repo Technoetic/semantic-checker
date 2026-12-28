@@ -74,7 +74,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
 - Files next to the configuration: `.sxc/build/result.json`, `.sxc/build/build.sql` (every statement,
   for review), `.sxc/build/shapes.ttl` (SHACL shapes generated from the configuration) and, while a shape
   has `fk_ddl = "review_only"`, `.sxc/build/fk_review.sql` (foreign keys written for a person to review,
-  never executed). `--out DIR` changes the directory; `--quiet` prints only the summary line.
+  never executed). `--out DIR` changes the directory; `--quiet` prints only the summary line. In a folder of your
+  own build replaces files of the first three names, whoever wrote them. It replaces or deletes `build/fk_review.sql`
+  only while that reads as build wrote it: a file that somebody wrote or worked on stays, and a NOTE line says so.
 - Since v0.67.0 the result also records the database, the source data and the generated tables, views and files
   (`origin`). `report` compares them with the current state, so a later change of the data or a hand edit of a
   generated table, view or file is no pass: see [/xc-report](xc-report.md), "Failures".

@@ -60,7 +60,9 @@ Common options:
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone
   synthetic stage). `sxc.py` makes a relative path absolute before a stage uses it, so `--out ../x` is the same folder in
   every stage. The stages that write the log of Cube there (`cube`, `verify`, `expect`) refuse a path that leads through a
-  symbolic link or a junction with exit 2, and the message names `--out`.
+  symbolic link or a junction with exit 2, and the message names `--out`. A stage replaces the files that the table names
+  for it, whoever wrote them, with two exceptions since v0.67.0: `cube/model/*.yml` and `build/fk_review.sql` are
+  replaced or deleted only when an earlier run wrote them (section 5).
 - `--quiet` prints only the summary line.
 
 A run goes through these steps:
@@ -81,7 +83,8 @@ A run goes through these steps:
 
 When the stage cannot produce its own checks, the result holds a single `stage` check with status `error`:
 `message` for a `StageError` (exit 2 or 3; `build` adds `reason=unmarked_objects` and the `statements` that remove
-objects it did not make), `reason=interrupted` for Ctrl-C (exit 1), or `exception` (the type)
+objects it did not make, `cube` adds `reason=other_files` and the number of `files` in `cube/model` that the tool did
+not write), `reason=interrupted` for Ctrl-C (exit 1), or `exception` (the type)
 and `sqlstate` for an unexpected exception (exit 1). An unexpected exception prints only its type and location on
 stderr; `SXC_DEBUG=1` prints the full traceback for local debugging (its messages can quote row values).
 The optional diagnostics hold a fixed `reason` instead of the message, because an error text can quote what was typed or
@@ -306,7 +309,7 @@ and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 | `marks` | the comment that build puts on every table and view it creates: `planned(cfg, kind, name, *definition)`, `check(conn, cfg, objects)` (raises `ForeignObjects`, exit 2, for objects without it), `in_schema(conn, cfg)`, `kind_of(cfg, obj)`, `dependencies(conn, cfg)` |
 | `write_access` | what doctor's `no_write` checks follow: `role_attributes(conn, version)`, `to_tables(conn, version, {key: OIDs}) -> {key: Access}`, `gold_tables(conn, cfg) -> (OIDs per gold query, SQLSTATE per query that cannot be prepared)`, `writes(body)`, `findings(attributes, access)`, `hint(place, found)` |
 | `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock; the temporary tables are always written as `pg_temp.<name>` |
-| `cube_gen` | `generate(cfg, conn) -> (model, notes)`, `members(model)`, `to_yaml`, `write_model(model, dir)`, `load_model(out)`, `where_sql(measure)`, `measure_cube(cfg, m, cols)`, `columns(conn, table)` |
+| `cube_gen` | `generate(cfg, conn) -> (model, notes)`, `members(model)`, `to_yaml`, `write_model(model, dir)`, `other_files(dir, recorded)`, `load_model(out)`, `where_sql(measure)`, `measure_cube(cfg, m, cols)`, `columns(conn, table)` |
 | `cube_run` | `cube_home()` (absolute), `install_state(home) -> 'ok'\|'missing'\|'incomplete'\|'stale'`, `installed(home)`, `adapter_hashes()`, `serve(cfg, run_dir, log_path) -> CubeClient` (context manager; `client.runtime` is `runtime_facts` of the started child), `runtime_facts(version, env=None) -> {'cube_version', 'sql_planner'}`, `sql_planner(env) -> 'tesseract'\|'legacy'\|'unknown'`, `PLANNER_ENV`, `ADAPTER_DIR`, `MIN_NODE` |
 | `cube_client` | `CubeClient.load(query) -> list[dict]` (polls "Continue wait", explicit limit 50,000, never `renewQuery`, no proxies; accepts only Cube's load envelope, a JSON object whose `data` is a list of row objects, and raises `CubeResponseError`, a `CubeError`, for any other HTTP 2xx answer without an `error` member instead of returning no rows), `meta()` |
 | `compare` | `run_binding(conn, client, cfg, gold, params, cache=None, types=None)`, `cube_rows(client, gold, params)` (a row without every mapped member raises `MissingMember`, a `CubeResponseError`), `compare_rows(gold, g_rows, c_rows, types=None)`, `member_kinds(model)`, `gold_kinds(gold, kinds)`, `error_detail(e)` (`cube`: `timeout`, `row_limit`, `invalid_response`, `query_error`) |
@@ -365,8 +368,16 @@ comment of v0.66 and earlier counts under every name of a rule view until the ne
   objects stay and are counted. Its only check is `build:clean`, and `build/shapes.ttl` and `build/fk_review.sql` are
   removed, so `reason` stops (exit 2) and `report` cannot pass before the next build. When one object cannot be dropped
   (another relation reads it, or another role owns it), nothing is.
+- A person works on `build/fk_review.sql` before applying it. Build replaces or deletes the file only while it consists
+  of nothing but the text that `fk_review_sql` writes (`shapes.is_fk_review`); otherwise it stays, with a NOTE line.
 
 Cube (see `cube_gen.py` for the exact model):
+- Cube serves every model file in `cube/model/`, and the stage writes that folder anew. Before its first change it asks
+  `cube_gen.other_files` for `.yml` and `.yaml` files, also in subfolders, that no earlier run wrote. When there is one,
+  the stage stops with exit 2 (`other_files`). A file is the tool's own when it reads as `cube/model.json` gives it (line ends
+  and the line breaks of v0.66 aside; the start of the text is enough, because a run can be interrupted) or has the
+  digest that the last result recorded in `origin.files`. So an edited file stops the stage as well.
+  The folders of the V4 mutants and of `cube-replay` belong to the tool alone and are written without this question.
 - `<entity>` cubes; `<h>_closure` with `qty` (sum) and `pairs` (count); `<h>_ancestor` / `<h>_descendant`
   copies of the node cube; `m_<measure>` with `key` and `value` (pre-aggregated per key) or, with a
   `date_column`, a row-level cube with `key`, `ts` and `value`.

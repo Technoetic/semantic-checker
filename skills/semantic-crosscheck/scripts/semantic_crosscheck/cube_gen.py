@@ -21,6 +21,7 @@ The model is a plain dict ({"cubes": [...]}) so mutation tests can patch it; wri
 per cube (block style, JSON-quoted scalars) and the dict as model.json next to the model directory.
 """
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -272,18 +273,55 @@ def to_yaml(obj, indent: int = 0) -> str:
     return "\n".join(lines)
 
 
+def _file_text(cube: dict) -> str:
+    return to_yaml({"cubes": [cube]}) + "\n"
+
+
+def _comparable(text: str) -> str:
+    """The text with a line end for each character of _LINE_BREAKS: v0.66 broke the line there."""
+    for escape in _LINE_BREAKS.values():
+        text = text.replace(escape, "\n")
+    return text
+
+
+def other_files(model_dir: Path, recorded: dict | None = None) -> list[str]:
+    """The .yml and .yaml files below model_dir that no earlier run wrote, or that were changed since, as paths relative
+    to it. What a run wrote is known from ../model.json and from recorded (file name -> sha256). The start of such a text
+    counts as well, because a run can be interrupted while it writes."""
+    model_dir, recorded, texts, others = Path(model_dir), recorded or {}, {}, []
+    try:
+        for cube in json.loads((model_dir.parent / "model.json").read_text(encoding="utf-8"))["cubes"]:
+            texts[f"{cube['name']}.yml"] = _comparable(_file_text(cube))
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        pass                                     # no model.json, or not one of this tool
+    for path in sorted(model_dir.rglob("*")):
+        if path.suffix.lower() not in (".yml", ".yaml"):
+            continue
+        name, own = path.relative_to(model_dir).as_posix(), False
+        try:
+            if path.is_file() and not path.is_symlink():
+                own = (hashlib.sha256(path.read_bytes()).hexdigest() == recorded.get(name)
+                       or name in texts and texts[name].startswith(_comparable(path.read_text(encoding="utf-8"))))
+        except (OSError, ValueError):            # unreadable, or no UTF-8
+            pass
+        if not own:
+            others.append(name)
+    return others
+
+
 def write_model(model: dict, model_dir: Path) -> list[Path]:
-    """Replace the YAML files in model_dir with one file per cube; also write ../model.json."""
+    """Replace the YAML files in model_dir with one file per cube; also write ../model.json, first, so that other_files
+    knows the new files even when the run is interrupted. A folder that is not the tool's alone needs other_files before."""
     model_dir = Path(model_dir)
     model_dir.mkdir(parents=True, exist_ok=True)
     for old in model_dir.glob("*.yml"):
         old.unlink()
+    (model_dir.parent / "model.json").write_text(json.dumps(model, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
     written = []
     for c in model["cubes"]:
         f = model_dir / f"{c['name']}.yml"
-        f.write_text(to_yaml({"cubes": [c]}) + "\n", encoding="utf-8", newline="\n")
+        f.write_text(_file_text(c), encoding="utf-8", newline="\n")
         written.append(f)
-    (model_dir.parent / "model.json").write_text(json.dumps(model, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
     return written
 
 

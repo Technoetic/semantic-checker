@@ -1235,6 +1235,9 @@ def main(argv=None) -> int:
             except StageError:
                 out = None
                 raise
+        if stage == "cube":              # the last result says which model files are the tool's own
+            from semantic_crosscheck import stage_cube
+            args._model_files = stage_cube.recorded_files(out)
         discard(out, result_name)
         if stage == "report":
             discard_report_files(out)
