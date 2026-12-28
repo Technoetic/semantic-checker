@@ -90,9 +90,9 @@
 |---|---|---|
 | 계층 폐포의 독립 검산 `v3:closure_oracle:<h>` | 원본 관계 50,000줄, 노드 10,000개, 폐포 100,000쌍, 그리고 계산 횟수 | `not_run`. 표본 통과로 대신하지 않습니다. |
 | Cube의 답 | 질의마다 50,000행 | 오류. 부분 비교로 통과시키지 않습니다. |
-| 지표 쌍의 키 | 2,000개. `verify.pair_key_budget`으로 올립니다. | 표본 2,000개만 비교 |
-| SHACL로 내보내는 행 | `verify.shacl_max_rows` | `not_run` |
-| OWL의 개체 | `verify.owl_max_individuals` | `not_run` |
+| 지표 쌍의 키 | 2,000개. `verify.pair_key_budget`으로 바꿉니다. | 표본 2,000개만 비교 |
+| SHACL로 내보내는 행 | 200,000행. `verify.shacl_max_rows`로 바꿉니다. | `not_run` |
+| OWL의 개체 | 50,000개. `verify.owl_max_individuals`로 바꿉니다. | `not_run` |
 
 <<SIZE: 폐포 검산의 한도를 바꾸는 설정과 실제로 재 본 크기>>
 

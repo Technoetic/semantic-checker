@@ -181,6 +181,23 @@ class QuickStartDocumentTest(unittest.TestCase):
             with self.subTest(document="xc-demo.md", defect=key):
                 self.assertIn(f"`{check}`", xc_demo)
 
+    def test_the_counts_of_the_planted_errors_are_those_of_demo_py(self):
+        """`N건` and `skipped=N` in a row of the table, and the number of kinds in its heading."""
+        planted = demo.build(True)["expected"]
+        section = quick_start().split('<a id="planted-errors"></a>\n', 1)[1].split("\n## ", 1)[0]
+        self.assertIn(f"심어 둔 오류 {len(demo.REPORTED) + len(demo.EXERCISED)}종", section.split("\n", 1)[0])
+        checks = {**{key: (check,) for key, (_stage, check, _outcome) in demo.REPORTED.items()},
+                  **{key: names for key, (_stage, names, _note) in demo.EXERCISED.items()}}
+        rows, counted = [line for line in section.split("\n") if line.startswith("| ")][1:], 0
+        self.assertEqual(len(rows), len(checks))
+        for key, names in checks.items():
+            row = next(line for line in rows if any(f"`{name}`" in line for name in names))
+            shown = [number for pair in re.findall(r"(\d+)건|skipped=(\d+)", row) for number in pair if number]
+            counted += bool(shown)
+            with self.subTest(defect=key):
+                self.assertLessEqual(set(shown), {str(planted[key])})
+        self.assertGreaterEqual(counted, 6)
+
     def test_ci_runs_the_quick_start_command_lines(self):
         runs = workflow_runs()
         clean = clean_run()

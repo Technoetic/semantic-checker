@@ -28,8 +28,9 @@ from pathlib import Path
 import pgfixture
 import test_docs_quickstart as quickstart
 
-from semantic_crosscheck import (VERSION, closure_oracle, config, cube_client, cube_run, db, doctor, provenance,
+from semantic_crosscheck import (VERSION, closure_oracle, config, cube_client, cube_run, db, demo, doctor, provenance,
                                  runtime_provenance, stage_check_model)
+from semantic_crosscheck.result import EXIT_FAIL, EXIT_PASS
 
 ROOT = pgfixture.ROOT
 README = ROOT / "README.md"
@@ -179,6 +180,16 @@ class FrontPageTest(unittest.TestCase):
                 self.assertEqual(files[0], files[1].replace(".svg", "-dark.svg"))
                 self.assertTrue(all((ROOT / file).is_file() for file in files))
 
+    def test_the_first_picture_counts_the_errors_that_the_demo_plants(self):
+        planted, alt = demo.build(True)["expected"], self.picture("hero")[1]
+        labels = {"없는 부품": "orphan_children", "순환": "cycle", "음수 재고": "negative_stock_rows", "원자재 하위 부품": "raw_with_child",
+                  "변형": "location_variants"}
+        shown = {label: int(n) for label in labels for n in re.findall(rf"{label} (\d+)건[은과]", alt)}
+        self.assertGreaterEqual(len(shown), 3, "the picture has other words now: give its labels here")
+        for label, number in shown.items():
+            with self.subTest(label=label):
+                self.assertEqual(number, planted[labels[label]])
+
     def drawn(self, name: str, data: str) -> dict:
         """The numbers a picture was drawn from; each of them stands in both files of the picture."""
         source = json.loads(read(ROOT / "docs" / "images" / data))
@@ -223,6 +234,22 @@ class FrontPageTest(unittest.TestCase):
         front = commands(read(README))
         self.assertEqual(front, commands(quickstart.quick_start())[:len(quickstart.ORDER)])
         self.assertEqual([quickstart.commands([line])[0] for line in front], quickstart.clean_run())
+        self.assertEqual(len(front), 7)
+        self.assertIn(f"일곱 명령의 종료 코드는 모두 {EXIT_PASS}입니다", read(README))
+
+    def test_the_failing_run_is_explained_like_it_is_printed(self):
+        """tests/test_check_model_pg.py compares the shown run with a real one; the table below it has to fit the shown run."""
+        text = read(README)
+        shown = text.split("```text\n[sxc check-model] ", 1)[1].split("\n```", 1)[0]
+        counts = {word: int(n) for n, word in re.findall(r"(\d+) (pass|fail|error|not_run)", shown.split("\n", 1)[0])}
+        self.assertEqual(set(counts), {"pass", "fail", "error", "not_run"})
+        self.assertIn(f"검사 {sum(counts.values())}개 가운데 {counts['fail']}개가 실패했습니다. 종료 코드는 {EXIT_FAIL}입니다.", text)
+        names = re.findall(r"^\| `([^`]+)` \|", text.split(shown, 1)[1].split("\n\n", 2)[1], re.M)
+        self.assertEqual(len(names), 3)
+        for name in names:
+            for part in name.split("…"):
+                with self.subTest(row=name):
+                    self.assertIn(part.strip(), shown)
 
     def test_the_mapping_is_the_one_of_the_example(self):
         example = ROOT / "examples" / "check-model"
