@@ -17,7 +17,7 @@ python skills/semantic-crosscheck/scripts/sxc.py ontop --config crosscheck.toml 
 - `--universe ID`: 설정의 `[universes.<id>]` 선택 하나로 실행한다.
 - `--quiet`: 요약 한 줄만 출력한다.
 
-Ontop이 오류로 끝나면 해당 엔터티는 `error`가 되고, 결과에는 종료 상태만 남는다.
+Ontop이 오류로 끝나면 해당 엔터티는 `error`가 된다(아래 '매핑').
 
 ## 무엇을 비교하는가
 

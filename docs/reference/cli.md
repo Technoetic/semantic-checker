@@ -8,9 +8,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 
 단계는 `sxc.py --help`와 같은 세 묶음으로 나눕니다. 에이전트에서는 앞의 두 묶음을 `/xc-<단계>` 명령으로 실행하고(`cube-install`은 `/xc-install`), 나머지는 `/xc-dev <단계>`로 실행합니다. '사용법'은 그 단계의 문서로 이어집니다.
 
-## 모든 단계
-
-### 파이프라인
+## 파이프라인
 
 표의 순서대로 실행합니다. `cube-install`은 Cube 어댑터가 없을 때 먼저 한 번 실행하고, `demo`는 가상 데이터로 시험할 때만 씁니다.
 
@@ -25,7 +23,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `report` | 필수 단계의 실행·최신성·통과 여부 종합. 0.67.0부터 DSN 변수가 있으면 DB를 읽어, 검사한 뒤에 바뀐 것이 있는지도 확인. [사용법](../../commands/xc-report.md) | `--require-doctor`, `--permitted-assumptions LIST`, `--epistemic-audit`, `--spec-lock FILE`, `--failure-attribution`, `--blast-radius OLD_TOML`, `--guardrail-check FILE`, `--pair-check`, `--challenge-check FILE` | `report/result.json`, `report.md`, `report.json` |
 | `cube-install` | 사용자별 고정 Cube 어댑터 설치. [사용법](../../commands/xc-install.md) | `--home DIR`, `--native-file PATH`, `--force` | `cube_install/result.json`, `cube_install/npm-ci.log`, `cube_install/smoke.log` |
 
-### 따로 쓸 수 있는 단계
+## 따로 쓸 수 있는 단계
 
 `check-model`은 이미 있는 Cube 모델을 파이프라인 없이 검사합니다. 나머지는 파이프라인을 보완하며, 기본 `report` 판정에는 들어가지 않습니다.
 
@@ -38,7 +36,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `contracts` | `crosscheck.toml`·gold SQL 명세 SHA-256 잠금·드리프트 검사·경로 이동. [사용법](../../commands/xc-contracts.md) | `--snapshot FILE`, `--force`, `--check FILE`, `--move FILE`, `--gold-id ID`, `--to-sql PATH` | `contracts/result.json` |
 
 <a id="optional-diagnostic-contracts"></a>
-### 개발자용·특수한 경우
+## 개발자용·특수한 경우
 
 필요할 때만 쓰는 선택 진단입니다. 기본 `report` 판정에 들어가지 않으며, 통과해도 V1~V5 검사를 대신하지 않습니다. 단계의 성숙도(`stable`·`beta`·`experimental`)는 `doctor --maturity`가 보여 줍니다.
 

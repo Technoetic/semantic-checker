@@ -81,10 +81,9 @@ class StageListsTest(unittest.TestCase):
         """Its tables are the groups of `sxc.py --help`, in the same order. A row holds all options of its stage and leads to
         the page of the stage. The tools of a release stand at the end."""
         text = read(CLI)
-        headings = re.findall(r"(?m)^## (.+)$", text)
-        self.assertEqual((headings[0], headings[-1]), ("모든 단계", "릴리스 검증 도구"))
-        tables = [re.findall(r"(?m)^\| `([a-z0-9-]+)` \| (.+) \|$", part)
-                  for part in text.split("\n## ", 2)[1].split("\n### ")[1:]]
+        sections = text.split("\n## ")[1:]
+        self.assertTrue(sections[-1].startswith("릴리스 검증 도구\n"))
+        tables = [re.findall(r"(?m)^\| `([a-z0-9-]+)` \| (.+) \|$", part) for part in sections[:len(sxc.GROUPS)]]
         self.assertEqual([[stage for stage, _row in rows] for rows in tables], [list(group) for group in sxc.GROUPS.values()])
         for stage, row in (found for rows in tables for found in rows):
             links = {(CLI.parent / target).resolve() for target in re.findall(r"\]\(([^)#]+)", row)}
