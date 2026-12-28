@@ -42,6 +42,9 @@ python skills/semantic-crosscheck/scripts/sxc.py --version
 | `contracts` | since 0.52.0, optional diagnostic: specification-lock snapshot, drift check and controlled gold-path move | `--snapshot FILE [--force]`, `--check FILE`, `--move FILE --gold-id ID --to-sql PATH` | `contracts/result.json` |
 | `self-audit` | since 0.52.0 (extended in 0.55.0, 0.57.0, 0.60.0), optional diagnostic: offline negative-control falsification, AST assert check, SQL anti-cheat, seam check, SHACL static preflight, generational revisit diff, and control-balance / representation-provenance / query-provenance audits | `--falsify`, `--forbid-optimize`, `--sql-anti-cheat`, `--allowlist FILE`, `--allowlist-sha256 HEX`, `--seam-check`, `--shacl-preflight`, `--revisit-before FILE`, `--revisit-after FILE`, `--fail-on-regression`, `--fail-on-coverage-loss`, `--control-balance FILE`, `--representation-audit FILE`, `--query-provenance FILE` | `self_audit/result.json` |
 
+This table holds the pipeline and the optional stages that this document describes. [The reference](reference/cli.md) has
+a row for every stage, in the three groups of `sxc.py --help`.
+
 Common options:
 
 - `--config PATH` names the operational configuration. When supplied to an operational stage, the file must
@@ -54,8 +57,8 @@ Common options:
   `tlp`) reject `--config` with exit 2 and never load a configuration from the working directory. `expect` needs
   the operational configuration like `build`, but connects only to its fixture database.
 - `--universe ID` runs a stage for one `[universes.<id>]` table of the configuration. Without a configuration, and in
-  every stage that does not apply it (the sixteen above, `okf`, `measure-oracle`, `semantic-preflight`), it is a usage
-  error (exit 2); it was ignored there before.
+  every stage that does not apply it (the sixteen above, `check-model`, `measure-oracle`, `okf`, `semantic-preflight`), it
+  is a usage error (exit 2); it was ignored there before.
 - `--out DIR` is the output directory. Default: `.sxc` next to the configuration, or `./.sxc` in the current
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone
   synthetic stage). `sxc.py` makes a relative path absolute before a stage uses it, so `--out ../x` is the same folder in

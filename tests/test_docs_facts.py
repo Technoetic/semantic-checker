@@ -1,12 +1,14 @@
 """Lists and formats that the documents restate, held against the code they come from.
 
 Why: the documents list what the code knows better: the stages that refuse --config, the stages that read SXC_DEBUG,
-the stages that have no command of their own, the allowed top-level tables, the stages whose check ids a page covers. Nothing
+the stages that have no command of their own, the allowed top-level tables, the stages whose check ids a page covers,
+the functions of the package that a page names. Nothing
 failed when such a list fell behind the code, and an outside reading of v0.66.0 found several that had. Each test here
 derives the list from the code and compares it with the document in both directions, so a new stage or table fails the
 test until the documents name it. No database or network is needed.
 """
 
+import ast
 import datetime
 import re
 import unittest
@@ -14,7 +16,7 @@ import unittest
 import pgfixture
 import sxc
 import test_docs_catalogue as catalogue
-from test_docs_cli import COMMAND_DOC, stage_options
+from test_docs_cli import COMMAND_DOC, STAGE_PAGE, stage_options
 
 from semantic_crosscheck import canon, config
 
@@ -26,6 +28,7 @@ CONFIG_MD = SKILL_DIR / "references" / "config.md"
 COMMON = {"--config", "--out", "--quiet", "--universe"}          # listed once for all stages
 DEV = ROOT / "commands" / "xc-dev.md"
 NAMES = re.compile(r"`([a-z][a-z0-9-]*)`")
+FILE_ENDINGS = ("jar", "json", "md", "properties", "py", "sql", "toml", "yaml")
 
 
 def read(path) -> str:
@@ -61,17 +64,35 @@ class StageListsTest(unittest.TestCase):
         listed = [NAMES.findall(line.split("|")[1])[0] for line in read(DEV).split("\n") if line.startswith("| [`")]
         self.assertCountEqual(listed, set(sxc.STAGES) - set(COMMAND_DOC))
 
-    def test_every_option_stands_with_its_stage(self):
-        """An option belongs to the table rows of its stage (or, for reason, to the paragraph about explanations)."""
+    def test_stages_that_refuse_a_universe(self):
+        """The stages that read no configuration, and those that read one without applying `[universes]`."""
+        refuse = {stage for stage in sxc.STAGES if "--universe" not in stage_options(stage)}
+        self.assertLessEqual(refuse_config(), refuse)
+        line = line_with(CLI, "설정을 읽지 않는 16개 단계와", "이 옵션을 거부합니다")
+        design = read(ROOT / "docs" / "design.md").split("in\n  every stage that does not apply it (the sixteen above,", 1)[1]
+        places = {"cli.md": line.split("16개 단계와", 1)[1].split("는 이 옵션을", 1)[0], "design.md": design.split(")", 1)[0]}
+        for name, listed in places.items():
+            with self.subTest(document=name):
+                self.assertEqual(set(NAMES.findall(listed)), refuse - refuse_config())
+        dev = read(DEV).split("also takes `--config FILE` and, except", 1)[1].split("`--universe ID`", 1)[0]
+        self.assertEqual(set(NAMES.findall(dev)), refuse - refuse_config() - set(COMMAND_DOC))
+
+    def test_the_reference_starts_with_one_row_for_each_stage(self):
+        """Its tables are the groups of `sxc.py --help`, in the same order. A row holds all options of its stage and leads to
+        the page of the stage. The tools of a release stand at the end."""
         text = read(CLI)
-        for stage in sxc.STAGES:
-            rows = [line for line in text.split("\n") if line.startswith(f"| `{stage}` |")]
-            if stage == "reason":
-                rows.append(text.split("The opt-in reason diagnostic accepts", 1)[1].split("\n\n", 1)[0])
-            place = "\n".join(rows)
+        headings = re.findall(r"(?m)^## (.+)$", text)
+        self.assertEqual((headings[0], headings[-1]), ("모든 단계", "릴리스 검증 도구"))
+        tables = [re.findall(r"(?m)^\| `([a-z0-9-]+)` \| (.+) \|$", part)
+                  for part in text.split("\n## ", 2)[1].split("\n### ")[1:]]
+        self.assertEqual([[stage for stage, _row in rows] for rows in tables], [list(group) for group in sxc.GROUPS.values()])
+        for stage, row in (found for rows in tables for found in rows):
+            links = {(CLI.parent / target).resolve() for target in re.findall(r"\]\(([^)#]+)", row)}
+            with self.subTest(stage=stage):
+                self.assertTrue(links & {STAGE_PAGE[stage], ROOT / "docs" / f"{stage}.md"})
             for option in stage_options(stage) - COMMON:
                 with self.subTest(stage=stage, option=option):
-                    self.assertRegex(place, rf"{re.escape(option)}(?![\w-])")
+                    self.assertRegex(row, rf"{re.escape(option)}(?![\w-])")
         common = text.split("**공통 옵션**", 1)[1].split("\n| ", 1)[0]
         for option in COMMON:
             with self.subTest(common=option):
@@ -94,6 +115,68 @@ class ConfigurationTest(unittest.TestCase):
         section = read(CONFIG_MD).split("## Top level", 1)[1].split("\n## ", 1)[0]
         sentence = section.split("The other top-level keys are", 1)[1].split("any other key", 1)[0]
         self.assertEqual(set(re.findall(r"`([a-z_]+)`", sentence)) | {"version"}, set(config.TABLES))
+
+
+class OneMaintainerTest(unittest.TestCase):
+    """What SECURITY.md says about an installation when nobody works on the project any more."""
+
+    OPENS = {"cube_client.py",         # the Cube server on 127.0.0.1 that the stage started
+             "cube_install.py",        # npm and the releases of Cube, when the user installs the adapter
+             "oops.py"}                # `reason --oops` uploads the ontology, only when it is asked for
+    PYTHON, NODE = re.compile(r"urlopen|build_opener|HTTPS?Connection\("), re.compile(r"\bfetch\(|https?\.(?:get|request)\(")
+
+    def test_the_plugin_contacts_no_server_of_this_project(self):
+        page = " ".join(read(ROOT / "SECURITY.md").split())
+        self.assertIn("no stage contacts a server of this project, nothing in the plugin reports its use, and Cube's telemetry "
+                      "is switched off", page)
+        opens = set()
+        for path in SKILL_DIR.rglob("*"):
+            if path.suffix in (".py", ".js", ".cjs", ".mjs", ".json") and "node_modules" not in path.parts:
+                text = read(path)
+                with self.subTest(file=path.name):
+                    self.assertNotIn("github.com/technoetic", text.lower())
+                if (self.PYTHON if path.suffix == ".py" else self.NODE).search(text):
+                    opens.add(path.name)
+        self.assertEqual(opens, self.OPENS)
+        self.assertIn('"CUBEJS_TELEMETRY": "false"', read(SKILL_DIR / "scripts" / "semantic_crosscheck" / "cube_run.py"))
+
+    def test_the_lock_files_that_the_page_names_exist(self):
+        for name in ("requirements/core.lock.txt", "requirements/reason.lock.txt",
+                     "skills/semantic-crosscheck/adapters/cube/package-lock.json"):
+            with self.subTest(file=name):
+                self.assertTrue((ROOT / name).is_file())
+
+
+class PythonNamesTest(unittest.TestCase):
+    """`module.name` in a page of the present state must stand in the package, as a definition or in a quoted text (a
+    check id, a file name, a field of a result). References to sources may name a function that was removed when the
+    same entry says so."""
+
+    REMOVED = "0.68.0에서 제거"
+
+    def test_functions_that_a_page_names_exist(self):
+        defined, quoted = {}, set()
+        for path in sorted((SKILL_DIR / "scripts" / "semantic_crosscheck").glob("*.py")):
+            names = defined.setdefault(path.stem, set())
+            for node in ast.walk(ast.parse(read(path))):
+                if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                    names.add(node.name)
+                elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                    names.add(node.id)
+                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    quoted.update(re.findall(r"\w+", node.value))
+        used = 0
+        pages = [page for page in (*catalogue.user_documents(), *sorted((ROOT / "docs").glob("*.md")))
+                 if page.parent.name != "releases" and page.name != "CHANGELOG.md"]     # these tell what was
+        for page in dict.fromkeys(pages):
+            for entry in re.split(r"\n(?=- |\n|\|)", read(page)):
+                for module, name in re.findall(r"(?<![\w./-])([a-z][a-z0-9_]*)\.([A-Za-z_]\w*)(?!\w|\*)", entry):
+                    if module in defined and name not in FILE_ENDINGS:
+                        used += 1
+                        if self.REMOVED not in entry:
+                            with self.subTest(document=page.name, name=f"{module}.{name}"):
+                                self.assertIn(name, defined[module] | quoted)
+        self.assertGreater(used, 100)
 
 
 class TimeFormTest(unittest.TestCase):

@@ -25,6 +25,15 @@ within 7 days and a fix or a mitigation plan for confirmed issues as soon as pra
 published once a fixed release is available. Please give a reasonable time for a fix before any
 disclosure.
 
+## One maintainer
+
+This is the project of one person, run on a best-effort basis, and no successor is named. What you have installed does
+not need that person: no stage contacts a server of this project, nothing in the plugin reports its use, and Cube's
+telemetry is switched off. The ZIP file of a release holds the complete source of the plugin and the lock files for its
+Python and npm packages. The packages themselves, the native module of Cube, Node.js, Java and PostgreSQL come from their
+own publishers and are not in it, so keep copies if you must be able to install without the network. The MIT licence lets
+anyone continue the project as a fork.
+
 ## What is protected
 
 1. **Source data integrity.** No stage may change the source tables.
