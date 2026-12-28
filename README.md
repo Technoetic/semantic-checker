@@ -271,7 +271,7 @@ Cube는 Windows x64, macOS arm64, Linux x64·arm64에서 실행됩니다. 패키
 | 결과 읽기 | [결과 읽기](docs/reference/results.md) · [실패한 실행](docs/reference/results.md#reading-a-failure) · [검사 ID 목록](docs/reference/check-ids.md) |
 | 통과가 증명하지 못하는 것 알기 | [검증 한계](docs/limits.md) |
 | 단계, 옵션, 종료 코드 찾기 | [단계·옵션·종료 코드](docs/reference/cli.md) |
-| 필요할 때만 쓰는 진단 고르기 | [선택 진단](docs/reference/cli.md#optional-diagnostic-contracts) · [업무 정의 사전 점검](docs/reference/cli.md#offline-business-definition-preflight) |
+| 필요할 때만 쓰는 진단 고르기 | [선택 진단](docs/reference/cli.md#optional-diagnostic-contracts) · [업무 정의 사전 점검](docs/reference/cli.md#offline-business-definition-preflight) · <<CLI: 선택 단계마다 찾는 잘못과 필요한 것을 적은 표의 링크(cli.md의 앵커 optional-stages)>> |
 | 결과를 데이터 버전에 묶기 | [데이터 버전 추적](docs/data-versions.md) |
 | 두 SQL의 차이를 합성 데이터로 찾기 | [합성 반례](docs/data-versions.md#counterexamples) |
 | 오류 해결하기 | [문제 해결](docs/troubleshooting.md) |
