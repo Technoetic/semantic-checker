@@ -126,7 +126,16 @@ def _relationships(cfg) -> list[dict[str, Any]]:
     return rels
 
 
+def _filtered(measure) -> bool:
+    return bool(measure.filter or measure.filter_normalized or measure.filter_not or measure.filter_range)
+
+
 def _metric_entry(measure) -> dict[str, Any]:
+    if measure.parts:                       # made of other metrics of this export, which its settings name
+        return {"name": measure.name, "aggregation": measure.agg, "node": measure.node, "closure_join": measure.closure_join,
+                "filter_values_omitted": False, **measure.extras}
+    added = {"excluded_value_columns": sorted(measure.filter_not), "range_columns": sorted(measure.filter_range),
+             "timezone": measure.timezone}
     return {
         "name": measure.name,
         "dataset": measure.entity,
@@ -138,13 +147,13 @@ def _metric_entry(measure) -> dict[str, Any]:
         "closure_join": measure.closure_join,
         "filter_columns": sorted(measure.filter),
         "normalized_filter_columns": sorted(measure.filter_normalized),
-        "filter_values_omitted": bool(measure.filter or measure.filter_normalized),
+        "filter_values_omitted": _filtered(measure), **{name: value for name, value in added.items() if value},
     }
 
 
 def _loss_disclosure(cfg) -> dict[str, Any]:
     partial_measures = sorted(
-        m.name for m in cfg.measures.values() if m.filter or m.filter_normalized or m.closure_join
+        m.name for m in cfg.measures.values() if _filtered(m) or m.closure_join
     )
     omitted_shapes = sorted(s.id for s in cfg.shapes)
     omitted_hierarchies = sorted(cfg.hierarchies)
@@ -157,7 +166,7 @@ def _loss_disclosure(cfg) -> dict[str, Any]:
         "omitted_gold_queries": omitted_gold,
         "omitted_owl_defined_classes": omitted_owl,
         "trusted_sql_omitted": True,
-        "filter_values_omitted": bool(any(m.filter or m.filter_normalized for m in cfg.measures.values())),
+        "filter_values_omitted": any(_filtered(m) for m in cfg.measures.values()),
     }
 
 

@@ -74,12 +74,28 @@ def extract_constants(cfg) -> list[dict]:
                             "column_ref": f"{shape.target}.{shape.path}"})
     for name in sorted(cfg.measures):
         m = cfg.measures[name]
-        for col, values in sorted(m.filter.items()):
-            for v in values:
-                if isinstance(v, int) and not isinstance(v, bool):
-                    out.append({"kind": "filter_scale", "config_ref": f"measures.{name}.filter.{col}",
-                                "target": f"{name}.filter.{col}", "value": str(v), "mutated": str(v * 2),
-                                "column_ref": f"{m.entity}.{col}"})
+        for setting, filters in (("filter", m.filter), ("filter_not", m.filter_not)):
+            for col, values in sorted(filters.items()):
+                for v in values:
+                    if isinstance(v, int) and not isinstance(v, bool):
+                        out.append({"kind": "filter_scale", "config_ref": f"measures.{name}.{setting}.{col}",
+                                    "target": f"{name}.{setting}.{col}", "value": str(v), "mutated": str(v * 2),
+                                    "column_ref": f"{m.entity}.{col}"})
+        for col, bounds in sorted(m.filter_range.items()):
+            for bound, v in sorted(bounds.items()):
+                place = {"config_ref": f"measures.{name}.filter_range.{col}.{bound}",
+                         "target": f"{name}.filter_range.{col}.{bound}", "column_ref": f"{m.entity}.{col}"}
+                if isinstance(v, Decimal):
+                    out.append({"kind": "filter_scale", "value": f"{v:f}", "mutated": f"{v * 2 or 1:f}", **place})
+                else:
+                    day = v.date() if isinstance(v, datetime.datetime) else v
+                    out.append({"kind": "date_window_shift", "value": day.isoformat(),
+                                "mutated": (day + datetime.timedelta(days=1)).isoformat(), **place})
+        factors = {f"terms.{part}": abs(factor) for part, factor in m.terms.items()}
+        for setting, v in {**factors, **({"scale": Decimal(m.scale)} if m.agg == "ratio" else {})}.items():
+            if v != 1:
+                out.append({"kind": "ratio_scale", "config_ref": f"measures.{name}.{setting}", "target": f"{name}.{setting}",
+                            "value": f"{v:f}", "mutated": f"{v * 2:f}", "column_ref": ""})
     for g in cfg.gold:
         for case in g.expect:
             for pname, value in sorted(case.params.items()):

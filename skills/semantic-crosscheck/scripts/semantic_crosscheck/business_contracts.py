@@ -165,7 +165,10 @@ def _contract_reason(cfg, metric):
         return 'gold_membership_mismatch'
     if context['aggregation'] != measure.agg:
         return 'aggregation_mismatch'
-    if context['grain'] != measure.by:
+    grains = {table.by for table in measure.sources}
+    if len(grains) > 1:                    # its parts name the key of the node each in its own way
+        return 'unsupported_measure_kind'
+    if context['grain'] not in grains:
         return 'grain_mismatch'
     return 'declarations_match'
 
@@ -219,8 +222,9 @@ def evaluate(cfg, contract_document, plan_document, *, reject_semi_additive: boo
         reason = _contract_reason(cfg, metric)
         if reason == 'declarations_match' and reject_semi_additive and summ == 'semi_additive_stock':
             reason = 'semi_additive_stock_conflict'
-        result.add(f'contract_{index:03d}', 'pass' if reason == 'declarations_match' else 'fail',
-                   reason=reason, summarizability=summ)
+        unsupported = reason == 'unsupported_measure_kind'
+        result.add(f'contract_{index:03d}', 'pass' if reason == 'declarations_match' else 'not_run' if unsupported else 'fail',
+                   f"measures.{metric['binding']['measure']}" if unsupported else '', reason=reason, summarizability=summ)
         by_id[metric['id']] = metric
         for term in {_normalize(t) for t in [metric['label'], *metric['aliases']]}:
             by_term.setdefault(term, []).append(metric)

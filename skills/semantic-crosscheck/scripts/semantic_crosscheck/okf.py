@@ -14,7 +14,7 @@ import stat
 import sys
 import tempfile
 
-from . import config, knowledge_sources as sources, provenance, stops
+from . import config, knowledge_sources as sources, periods, provenance, stops
 from .result import EXIT_CONFIG, Result, StageError, discard
 
 PROFILE = 'sxc-verification-contract-metadata/v1'
@@ -187,7 +187,9 @@ def _observe(cfg, selected, cfg_sha):
         omitted = asdict(gold)
         if gold.pair_domain is None:
             omitted.pop('pair_domain')
-        contracts.append({'id': gold.id, 'sql_sha256': _sha(sql), 'members': sorted(set(gold.map.values())),
+        if not gold.decimals:
+            omitted.pop('decimals')
+        contracts.append({'id': gold.id, 'sql_sha256': _sha(sql), 'members': sorted(set(periods.members(gold.map).values())),
                           'case_count': len(gold.expect), 'omitted_count': len(gold.expect) + len(gold.params) + len(gold.param_sets),
                           'omitted_sha256': _sha(_json(omitted))})
     snapshot = sources.capture(cfg, _cases(selected))

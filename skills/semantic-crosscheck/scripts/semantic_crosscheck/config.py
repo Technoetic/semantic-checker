@@ -243,6 +243,19 @@ class Measure:
         return self.timezone or next((part.measure.timezone for part in self.parts), "")
 
     @property
+    def extras(self) -> dict:
+        """What v0.68.0 added to measures and this one uses, as plain values. A digest over a measure includes it only when
+        there is something in it, so that it stays what it was for every other measure."""
+        def plain(value) -> str:
+            return f"{value.normalize():f}" if isinstance(value, Decimal) else str(value)
+        found = {"filter_not": self.filter_not, "timezone": self.timezone,
+                 "filter_range": {column: {bound: plain(v) for bound, v in bounds.items()}
+                                  for column, bounds in self.filter_range.items()},
+                 "terms": {name: plain(factor) for name, factor in self.terms.items()}, "numerator": self.numerator,
+                 "denominator": self.denominator, "scale": plain(self.scale) if self.agg == "ratio" else ""}
+        return {name: value for name, value in found.items() if value}
+
+    @property
     def sources(self) -> list:
         """The measures over a table that this measure is made of: itself, or its parts, each once."""
         return list({part.measure.name: part.measure for part in self.parts}.values()) or [self]

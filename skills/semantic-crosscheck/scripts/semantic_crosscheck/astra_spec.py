@@ -1135,6 +1135,9 @@ def validate_override_path(ref: str, cfg, path: str, value) -> None:
         ok = True
         if value not in ("sum", "count", "min", "max"):
             _err(ref, f"override {path} must be sum, count, min or max")
+        if cfg.measures[parts[1]].agg not in ("sum", "count", "min", "max"):
+            _err(ref, f"override {path}: an option can change the agg only between sum, count, min and max, and this measure "
+                      f"has agg = \"{cfg.measures[parts[1]].agg}\"")
     elif parts[0] == "measures" and len(parts) == 3 and parts[1] in cfg.measures and parts[2] == "closure_join":
         ok = True
         if value not in ("", "ancestor", "descendant"):

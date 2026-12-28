@@ -46,8 +46,8 @@ _CUBE_KIND = {'integer': 'number', 'numeric': 'number', 'text': 'string', 'boole
 
 class NotRun(ValueError):
     """An unsupported input or exhausted bound; never a partial comparison."""
-    def __init__(self, reason):
-        self.reason = reason
+    def __init__(self, reason, place=''):
+        self.reason, self.place = reason, place
         super().__init__('measure-oracle: ' + reason)
 
 
@@ -541,6 +541,15 @@ def _model_files(out):
     return [Path(out) / 'cube' / 'result.json', Path(out) / 'cube' / 'model.json', *files]
 
 
+def _refuse_kind(cfg, spec):
+    """A specification adds up or counts one column, and its time_window has the days of UTC."""
+    cube, _, member = spec['cube_query']['measures'][0].partition('.')
+    measure = cfg.measures.get(cube.removeprefix('m_')) if cube.startswith('m_') and member == 'value' else None
+    if measure is not None and (measure.parts or measure.agg in ('avg', 'count_distinct')
+                                or (measure.zone and 'time_window' in spec)):
+        raise NotRun('unsupported_measure_kind', 'measures.' + measure.name)
+
+
 def _prerequisite(cfg, spec, out, captured):
     try:
         paths = _model_files(out)
@@ -683,6 +692,7 @@ def run(cfg, args, out: Path) -> Result:
             raise _Invalid('configuration_changed')
         captured.extend((selected, cfg_source))
         captured.extend(_Captured.read(path, MODEL_LIMIT) for path in protected[1:])
+        _refuse_kind(current_cfg, spec)
         model_paths, group_type = _prerequisite(current_cfg, spec, out, captured)
         res.inputs['measure_oracle'] = {'spec_sha256': spec['spec_sha256'],
                                         'config_sha256': hashlib.sha256(cfg_source.raw).hexdigest()}
@@ -756,7 +766,7 @@ def run(cfg, args, out: Path) -> Result:
                 res.not_proven.append('The scalar Cube answer does not show how often each fact contributed.')
         res.add('measure_oracle', 'pass' if equal else 'fail', **detail)
     except NotRun as exc:
-        res.add('measure_oracle', 'not_run', reason=exc.reason)
+        res.add('measure_oracle', 'not_run', exc.place, reason=exc.reason)
     except _Invalid as exc:
         res.add('measure_oracle', 'error', reason=exc.reason)
     except StageError as exc:

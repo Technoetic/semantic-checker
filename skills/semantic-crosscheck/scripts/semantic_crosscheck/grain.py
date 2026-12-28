@@ -224,6 +224,12 @@ def derive(cfg, contract):
         raise _error() from None
 
 
+def _unsupported(cfg, contract) -> bool:
+    """Whether a contract is about a measure whose kind or filters no field of a grain contract can name."""
+    measure = cfg.measures.get(contract['measure'])
+    return measure is not None and bool(measure.agg not in _AGGS or measure.extras)
+
+
 def mismatches(actual, contract):
     changed = []
     for name, value in actual.items():
@@ -506,7 +512,8 @@ def run(cfg, args, out: Path) -> Result:
     spec = load_spec(source)
     # Validate the entire requested scope before connecting or accumulating a
     # partial pass. Unsupported and unknown operations are configuration errors.
-    operations = [derive(cfg, item) for item in spec['contracts']]
+    unsupported = [(index, item['measure']) for index, item in enumerate(spec['contracts'], 1) if _unsupported(cfg, item)]
+    operations = [] if unsupported else [derive(cfg, item) for item in spec['contracts']]
     result = Result('grain')
     result.inputs = {'grain_spec_sha256': spec['spec_sha256'], 'grain_config_sha256': config_sha}
     result.not_proven = [
@@ -515,6 +522,12 @@ def run(cfg, args, out: Path) -> Result:
         'Date, closure, multi-hop and general DAG semantics are unsupported.',
         'No Cube runtime, generated model, aggregate-value oracle or future snapshot is certified.']
     result.next_safe_action = 'Review failed opaque contract obligations against the authored specification and rerun.'
+    for index, name in unsupported:
+        result.add(f'grain:c{index:04d}:contract', 'not_run', f'measures.{name}', reason='unsupported_measure_kind')
+    if unsupported:
+        result.next_safe_action = ('A grain contract knows sum, count, min and max with filter and filter_normalized. Leave the '
+                                   'contracts of the measures named above out, then rerun grain.')
+        return result
     matches = []
     for index, (contract, actual) in enumerate(zip(spec['contracts'], operations), 1):
         changed = mismatches(actual, contract)
