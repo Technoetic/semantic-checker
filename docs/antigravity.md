@@ -56,4 +56,4 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" doctor --requir
 - `python tools/build_antigravity_package.py check`가 `antigravity/` 폴더의 바이트 동일성과 복사 파일의 git index 모드를 CI `hygiene` 작업에서 검사합니다.
 - 릴리스 전 로컬에서 실제 `agy plugin validate antigravity --strict --json`으로 오류 0건·경고 0건을 확인합니다(릴리스 ZIP 압축 해제본에도 동일하게 검증).
 - 실제 유료/계정 로그인 기반 `agy` 대화 세션 안에서의 모델 호출과 슬래시 명령 인자 전달 동작은 자동 CI로 확인하지 않았습니다.
-- 보안 모델과 DB/Cube 실행 한계는 [SECURITY.md](../SECURITY.md)와 [README](../README.md#limitations-and-not-proven)를 따릅니다.
+- 보안 모델과 DB/Cube 실행 한계는 [SECURITY.md](../SECURITY.md)와 [검증 한계](limits.md)를 따릅니다.

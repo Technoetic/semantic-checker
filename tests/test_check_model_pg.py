@@ -5,6 +5,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import tempfile
 import unittest
@@ -71,6 +72,20 @@ class CheckModel(unittest.TestCase):
         summary = (self.out / "check-model" / "summary.md").read_text(encoding="utf-8")
         self.assertIn("| 01_on_hand_by_part | pass |", summary)
         self.assertNotIn(str(self.root), summary + json.dumps(self.result))
+
+    def test_the_front_page_shows_what_a_wrong_filter_prints(self):
+        """The failing run in README.md: the mistake it describes, made in a copy of the example, prints the shown block. The
+        lines about what is not proven are left out there, and paths are written with `...` and `/`."""
+        readme = (pgfixture.ROOT / "README.md").read_text(encoding="utf-8")
+        self.change("model/parts.yml", *re.search(r"필터 `([^`]+)`를 `([^`]+)`으로 잘못 고치면", readme).groups())
+        code, _, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(code, 1, text)
+        first, *rest = text.rstrip("\n").split("\n")
+        head, path = first.split("  -> ", 1)
+        path = path.replace(str(self.root), ".../examples/check-model").replace("\\", "/")
+        printed = [f"{head}  -> {path}", *(line for line in rest if not line.startswith("NOT PROVEN"))]
+        self.assertEqual(readme.split("```text\n[sxc check-model] ", 1)[1].split("\n```", 1)[0],
+                         "\n".join(printed).removeprefix("[sxc check-model] "))
 
     def test_every_planted_mistake_is_named(self):
         self.change("model/parts.yml", "IN ('MAIN', 'SUB')", "IN ('MAIN')")
@@ -275,6 +290,9 @@ cube(`orders`, {""")
         arguments = ["--model", str(self.root / "model"), "--gold", str(self.root / "reports"), "--config", str(draft)]
         code, checks, text = self.run_stage(*arguments, "--init")
         self.assertEqual((code, checks["model:coverage"][0]), (1, "not_run"), text)
+        readme = (pgfixture.ROOT / "README.md").read_text(encoding="utf-8")
+        verdict = re.search(r"아직 비교한 것이 없으므로 `(\w+)`으로 끝납니다", readme).group(1)
+        self.assertTrue(text.startswith(f"[sxc check-model] {verdict} "), text)
         written = draft.read_text(encoding="utf-8")
         cfg = model_config.load(draft)
         self.assertEqual(set(cfg.files), {"01_on_hand_by_part", "02_firm_open_by_month"})

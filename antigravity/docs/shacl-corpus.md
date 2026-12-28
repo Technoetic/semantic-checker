@@ -263,6 +263,9 @@ their expected reports (18 checks pass, 178 not_run):
 | `core/property/minExclusive-001` | 2 | pass | pass |
 | `core/property/minExclusive-002` | 2 | pass | pass |
 
+On 2026-12-27, with pySHACL 0.40.2 and Apache Jena 6.3.0, the result was the same: 9 of the 98 entries inside the
+profile, and both engines passed all of them.
+
 `core/property/lessThan-002` compares an integer with a string, which SHACL
 counts as incomparable and therefore a violation; both engines report it. The
 other 89 entries are `not_run`: `unsupported_component` 50,

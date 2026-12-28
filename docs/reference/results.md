@@ -1,6 +1,6 @@
 # 결과 읽기
 
-이 문서는 README의 '결과 읽기' 절을 옮긴 참조 문서입니다(v0.27.0). 무엇을 증명하지 못하는지는 [README의 검증 한계와 not_proven](../../README.md#limitations-and-not-proven)에 있습니다.
+단계 결과(`result.json`)와 `report`의 화면을 읽는 법입니다. 무엇을 증명하지 못하는지는 [검증 한계와 not_proven](../limits.md)에 있습니다.
 
 
 각 단계의 `result.json`에는 `status`, `checks`의 ID·상태·`config_ref`·건수 정보, `not_proven`, `next_safe_action`이 들어갑니다.

@@ -151,6 +151,12 @@ class BuildReleaseZipTests(unittest.TestCase):
                         ".sqruff",
                     ):
                         self.assertIn(f"{prefix}{required_dot}", names)
+                    readme = expected["README.md"][1].decode("utf-8")
+                    pages = set(re.findall(r"\]\((docs/[^)#]+)(?:#[^)]*)?\)", readme))
+                    self.assertGreaterEqual(len(pages), 10)
+                    for page in sorted(pages):
+                        with self.subTest(linked_from_readme=page):
+                            self.assertIn(f"{prefix}{page}", names)
                 for info in infos:
                     self.assertTrue(info.filename.startswith(prefix))
                     rel = info.filename[len(prefix) :]

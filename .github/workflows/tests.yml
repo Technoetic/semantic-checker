@@ -273,7 +273,7 @@ jobs:
               raise SystemExit("the SemOps shacl engine is not installed")
           print("integration prerequisites: ok")
           EOF
-      # The roles template exactly as the README runs it: psql, a superuser, four psql variables. The two roles
+      # The roles template exactly as docs/quick-start.md runs it: psql, a superuser, four psql variables. The two roles
       # get the job's throw-away password afterwards (a person sets theirs with \password instead).
       - name: Demo database and roles from docs/setup-roles.sql
         env:
@@ -305,7 +305,7 @@ jobs:
                   print(f"::error::skipped {test.id()}: {reason}")
           sys.exit(0 if result.wasSuccessful() and result.testsRun > 0 and not result.skipped else 1)
           EOF
-      # The README quick start through the command line with the roles above: the clean demo passes every stage,
+      # docs/quick-start.md through the command line with the roles above: the clean demo passes every stage,
       # the dirty variant fails build and report on purpose.
       - name: Demo end to end
         env:

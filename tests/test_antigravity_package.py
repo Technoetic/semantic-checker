@@ -72,6 +72,14 @@ class AntigravityPackageTest(unittest.TestCase):
                 if name != "semantic-crosscheck":
                     self.assertEqual(fm.get("disable-model-invocation"), "true")
 
+    def test_every_page_that_the_readme_links_is_in_the_package(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        linked = set(re.findall(r"\]\((docs/(?:reference/)?[^/)#]+\.md)(?:#[^)]*)?\)", readme))
+        self.assertGreaterEqual(len(linked), 10)
+        self.assertEqual(sorted(linked - set(self.pkg.docs)), [])
+        self.assertLessEqual(set(self.builder.USER_PAGES), linked, "a page for users that README.md does not name")
+        self.assertLessEqual(set(self.pkg.docs), set(self.pkg.files))
+
     def test_relative_links_inside_package_resolve(self):
         for rel, data in self.pkg.files.items():
             if not rel.endswith(".md"):
@@ -105,7 +113,7 @@ class AntigravityPackageTest(unittest.TestCase):
         expected_install = (
             f"agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v{VERSION}/antigravity"
         )
-        for path in (ROOT / "README.md", ROOT / "docs" / "antigravity.md", AGY_DIR / "README.md"):
+        for path in (ROOT / "docs" / "install.md", ROOT / "docs" / "antigravity.md", AGY_DIR / "README.md"):
             text = path.read_text(encoding="utf-8")
             with self.subTest(path=path.name):
                 self.assertIn(expected_install, text)

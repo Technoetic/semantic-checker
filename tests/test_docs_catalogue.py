@@ -1,7 +1,7 @@
 """The check catalogue of docs/design.md against the code and the other documents.
 
-Why: agents read check ids in results and look them up in design.md, the README, SKILL.md and the command
-documents. An id the code emits but the catalogue does not list leaves the agent guessing; an id a document names
+Why: agents read check ids in results and look them up in design.md, the README and its
+pages in docs/, SKILL.md and the command documents. An id the code emits but the catalogue does not list leaves the agent guessing; an id a document names
 but the code never emits sends it after a check that does not exist. This module derives check-id templates from
 the package source (f-strings become patterns: f"shape:{shape.id}" is shape:*) and requires:
 
@@ -34,7 +34,9 @@ PLACEHOLDER = re.compile(r"<[^<>]*>")
 
 def user_documents() -> list[Path]:
     skill = ROOT / "skills" / "semantic-crosscheck"
-    return [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CHANGELOG.md", DESIGN,
+    pages = ("install", "quick-start", "concepts", "data-versions", "limits", "troubleshooting", "security-model", "evidence",
+             "check-model")
+    return [ROOT / "README.md", ROOT / "SECURITY.md", ROOT / "CHANGELOG.md", DESIGN, *(ROOT / "docs" / f"{p}.md" for p in pages),
             *sorted((ROOT / "docs" / "reference").glob("*.md")), *sorted((ROOT / "docs" / "releases").glob("v*.md")), skill / "SKILL.md", *sorted((skill / "references").glob("*.md")),
             *sorted((ROOT / "commands").glob("*.md"))]
 
