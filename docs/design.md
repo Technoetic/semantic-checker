@@ -460,7 +460,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | demo | `demo:load` | never passes | `error`: the load was rolled back (SQLSTATE) |
 | build | `source:rows` | since v0.67.0: the relation of every entity holds at least one row, as the check role sees it (`EXISTS`, never a count; detail `entities`); a relation without a row whose entity has `allow_empty = true` passes, is named under `accepted_empty` and listed in `not_proven`. Runs before the output schema is touched and only when there is a shape, a hierarchy or a rule view to build | `not_run` (`empty_source`; the detail `empty` names the entities, the rest is still built); `error` (SQLSTATE) |
 | build | `node_key:<entity>` | since v0.67.0, for every entity that is the `node` of a hierarchy or of a measure: no row whose key has a NULL (detail `null_keys`) and no key that more than one row has (`duplicate_keys`). Cube joins closures and measures to the node table by this key as one row per key. One read-only scan per entity before the output schema is touched, and only when there is a shape, a hierarchy or a rule view to build | `fail` (`reason` `null_keys` or `duplicate_keys`; the rest is still built); `error` (SQLSTATE) |
-| build | `shape:<id>` | no violations (a `warning` shape passes; its count is in the detail and in a `WARN` line) | `fail`; `error` (SQLSTATE; the view is dropped, the other views still build) |
+| build | `shape:<id>` | no violations (a `warning` shape passes; its count is in the detail and in a `WARN` line) | `fail` (`no_key_found` when no row of the target finds the key of the shape's class entity: `next_safe_action` then names `entities.<class>.key` as well); `error` (SQLSTATE; the view is dropped, the other views still build) |
 | build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth` | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
 | build | `build:clean` | never passes; the only check of `build --clean[=views]` (detail `scope`, `views`, `tables`, `unmarked_left`, `objects`) | `not_run` (`cleaned`: the marked objects are gone); `error` (`dependent_objects`, `not_owner`, `database_error` with the SQLSTATE: everything was rolled back) |
@@ -760,6 +760,10 @@ well, so the step names them after the entry. What the run already knows narrows
   that removes the difference, the step says so ("tried on one comparison"). No status depends on it. Every other member
   costs one more Cube query, so at most six are tried per gold query, and a column has to hold at least three values
   before its agreement counts.
+- The key of a node entity (`entities.<node>.key`) comes before everything else when nothing that Cube looks up by it is
+  found (`no_value_joined` of the additive tests, no shared key in the pair tests) or, in two gold queries or more, every
+  value of the columns looked up by it differs. Two things have to look it up, the `by` of measures over two tables or a
+  hierarchy, and one of them that finds a row or agrees speaks for the key.
 
 When the comparisons of the run confirm every entry a query uses, the step names the gold query itself. A comparison
 cannot tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.
@@ -966,7 +970,8 @@ reaches the measure's (a backward path, a generated node cube's one-to-one join 
 of grouping them, so the NULL group is only the matched rows whose class is NULL. A count's empty NULL group
 counts as 0 on both sides. The test fails unless both hold; its detail adds `null_group_rows` and `orphan_rows`
 (the source rows of the SQL NULL group and those without any dimension row; under a backward path the orphans are
-counted but are not in the NULL group), never the values. Measure rows with values that Cube drops (a measure key
+counted but are not in the NULL group), and `no_value_joined` when no value of the measure found a dimension row, never
+the values. Measure rows with values that Cube drops (a measure key
 missing from the node table, which Cube's node-rooted join leaves out) fail the sum; orphan rows that add up to 0
 change neither side and pass. A join declared many-to-one that matches several rows (a repeated node key) fails the sum.
 The SQL side is read once per test and reused by the V4 replays. An additive path no configuration entry

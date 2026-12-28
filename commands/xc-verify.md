@@ -153,7 +153,9 @@ stages on a quiet copy of the database before you change the configuration or th
   (`mismatched_columns: on_hand=12`) and counts missing, extra and duplicate keys, never a value. The `next:` line
   names the entry of `crosscheck.toml` behind the differing columns or rows, and the settings of it to compare with the
   gold SQL first. It names the gold query itself when other comparisons of the run confirm the entries that query uses,
-  or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`).
+  or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`). It starts with
+  `entities.<node>.key` when nothing that Cube looks up by this key is found or agrees: compare the key with the columns
+  that the line lists before you touch a measure or the gold SQL.
   Either side can be the wrong one. Common causes: a measure `filter` or
   `filter_normalized` that differs from the gold SQL, a wrong `closure_join` end, a `map` entry
   pointing at the wrong member, NULL versus 0 without `zero_if_null`, or a text value whose spelling
@@ -165,7 +167,7 @@ stages on a quiet copy of the database before you change the configuration or th
   since the last build, whose `node_key:<entity>` check counts such keys, or measure keys missing from the node table),
   or Cube's NULL group differs from the rows
   without a classified dimension row (`null_group_equal` false; `orphan_rows` counts the rows with no
-  dimension row at all).
+  dimension row at all, `no_value_joined` says that every value of the measure is on such a row).
 - `v3:pair:<member>+<member>` fails: measures queried together differ from the same measures queried
   alone, which is join fan-out (wrong grain or relationship). A chunked test (since 0.9.0)
   adds up its counts over every chunk and the NULL key group (`null_key_group` holds the latter's own);
