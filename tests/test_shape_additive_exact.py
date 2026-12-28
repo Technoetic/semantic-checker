@@ -11,9 +11,9 @@ from semantic_crosscheck import canon, shape_q
 
 
 class AdditiveExactTest(unittest.TestCase):
-    def judge(self, total, values, sql_null=None):
+    def judge(self, total, values, sql_null=None, agg="sum"):
         measure, dimension = "m_value.value", "entity.class"
-        test = {"kind": "additive", "measure": measure, "dimension": dimension, "agg": "sum",
+        test = {"kind": "additive", "measure": measure, "dimension": dimension, "agg": agg,
                 "sql_null_group": (sql_null, 0, 0)}
         responses = [[{measure: total}], [{measure: value, dimension: f"class-{i}"}
                                          for i, value in enumerate(values)]]
@@ -82,6 +82,18 @@ class AdditiveExactTest(unittest.TestCase):
     def test_finite_float_inputs_keep_decimal_parsing_without_binary_float_summation(self):
         self.assertEqual(self.judge("0.3", [0.1, 0.2])[0], "pass")
         self.assertEqual(self.judge("0.30000000000000004", [0.1, 0.2])[0], "fail")
+
+    def test_a_count_over_no_row_adds_up_to_zero(self):
+        """An empty hierarchy: Cube counts 0 pairs and returns no group, and no group used to add up to NULL."""
+        for total in ("0", 0, None):
+            with self.subTest(total=total):
+                status, detail = self.judge(total, [], agg="count")
+                self.assertEqual((status, detail["equal"], detail["groups"]), ("pass", True, 0))
+        for total, groups in (("3", []), ("0", ["1"]), (None, ["1"]), ("3", ["1", "1"])):
+            with self.subTest(total=total, groups=groups):
+                status, detail = self.judge(total, groups, agg="count")
+                self.assertEqual((status, detail["equal"]), ("fail", False))
+        self.assertEqual(self.judge("0", [])[0], "fail", "a sum over no row is NULL, never 0")
 
 
 if __name__ == "__main__":

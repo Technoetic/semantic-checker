@@ -705,7 +705,8 @@ a failure; a gold query without any binding is `not_run` (`no_binding`) in V1.
 **V3 query shapes** (derived from the model): `total` compares each measure's Cube total with SQL computed from
 the configuration (`cube_gen.where_sql`), and the closure cube's `qty`/`pairs` with the closure table (a NULL
 count total counts as 0, flagged `null_as_zero`); `additive` checks that the groups by the ontology class column
-add up to the total; `pair` checks that measures queried
+add up to the total (since 0.67.0 no group at all adds up to a count of 0, so that an empty hierarchy, accepted with
+`allow_empty`, does not fail here); `pair` checks that measures queried
 together (the closure `qty` with each closure-joined measure, and every two measures joined to the same node
 cube) equal the same measures queried one at a time, per key, which exposes join fan-out. Pair-test keys are
 typed like V1/V2 keys. A pair test whose key source (the node table key, or the closure end) has more than
