@@ -33,6 +33,9 @@ that it still catches what it should.
   console is that of the `result.json` that the stage has just written.
 - Fail closed: a check that could not run is `not_run`, never `pass`; anything a run cannot prove goes to
   `not_proven`.
+- An optional stage says in a `NOT PROVEN` line what its pass does not show, and has a row in the table of optional
+  stages in `docs/reference/cli.md`: what it reads, which mistake of a user it can find, what it needs.
+  `tests/test_optional_passes.py` checks both.
 - Every fix of a false pass comes with a test that fails without the fix.
 - Keep `docs/design.md`, `README.md`, `SKILL.md`, `commands/` and `references/` in step with the code;
   `tests/test_packaging.py` and the docs tests check part of that.

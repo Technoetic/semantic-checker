@@ -1,7 +1,8 @@
-"""Every optional stage: a pass says what it does not show.
+"""Every optional stage: a pass says what it does not show, and docs/reference/cli.md says what the stage can find.
 
-Why: until v0.67.0, 16 of the 41 optional stages could end with a bare PASS, which reads as more than it is. Here every
-optional stage that needs no server and no other program runs with an input that passes.
+Why: until v0.67.0, 16 of the 41 optional stages could end with a bare PASS, which reads as more than it is, and no page
+said which of them can find a mistake of the user at all. Here every optional stage that needs no server and no other
+program runs with an input that passes, and with a planted mistake if the table of the page says that it finds one.
 
 Pure Python over the demo configuration and the examples; no server is needed.
 """
@@ -13,6 +14,8 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
+import shutil
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -20,7 +23,7 @@ from unittest import mock
 import pgfixture
 import sxc
 from test_optional_stages import DemoCase
-from semantic_crosscheck import astra_spec, config, pair_binding, stage_rdfunit
+from semantic_crosscheck import astra_spec, config, pair_binding, stage_maturity, stage_rdfunit
 from semantic_crosscheck.result import Result, inputs_fingerprint
 
 EXAMPLES = pgfixture.ROOT / "examples"
@@ -32,6 +35,10 @@ NEEDS = {"counterexample": "PostgreSQL", "cube-replay": "PostgreSQL", "tlp": "Po
          "rdfunit": "PostgreSQL", "check-model": "PostgreSQL", "ontop": "Ontop", "robot": "ROBOT", "shacl-corpus": "Jena",
          "morph-kgc": "Morph-KGC"}
 PACKAGES = {"sql-structure": "pglast", "shacl-repair": "pyshacl"}      # Python packages that only some installations have
+# Where a planted mistake is found by a stage that this module cannot run.
+FOUND_IN = {"counterexample": "test_counterexample_pg", "expect": "test_expect_pg", "grain": "test_grain_pg",
+            "data-rules": "test_data_rules_pg", "measure-oracle": "test_measure_oracle_pg", "rdfunit": "test_v0500_upgrades",
+            "check-model": "test_check_model_pg", "ontop": "test_ontop", "robot": "test_robot_cli"}
 
 DECISIONS = """
 [decisions.agg]
@@ -58,6 +65,7 @@ SSSOM = ("#mapping_set_id: https://example.org/m/1\n#license: https://creativeco
          "#  ex: https://example.org/a/\n#  fx: https://example.org/b/\n"
          "subject_id\tsubject_label\tpredicate_id\tobject_id\tobject_label\tmapping_justification\tconfidence\n"
          "ex:part\tpart\tskos:exactMatch\tfx:item\titem\tsemapv:{how}\t0.9\n")
+DISTANCE = "SELECT id FROM t WHERE embedding <-> '[1,2,3]' < 0.5 ORDER BY embedding <-> '[1,2,3]' LIMIT 5;\n"
 PGVECTOR = {"version": 1, "extversion": "1.0.0", "settings": {
     "hnsw.iterative_scan": {"setting": "strict_order", "boot_val": "strict_order", "source": "default"},
     "ivfflat.probes": {"setting": "-1", "boot_val": "-1", "source": "default"}}}
@@ -207,6 +215,38 @@ def passing(case: OptionalCase):
     yield "challenge", ("verify", "--config", case.cfg_path), 1                            # no stage has run
 
 
+def mistakes(case: OptionalCase):
+    """(stage, arguments, id of the check that fails) for a mistake that the stage has to find."""
+    cfg = ("--config", case.cfg_path)
+    case.start("contracts", *cfg, "--snapshot", case.tmp / "lock.json")
+    case.edit(("'FIRM'", "'PLANNED'"), path=case.project / "gold/q05_firm_window.sql")
+    yield "contracts", (*cfg, "--check", case.tmp / "lock.json"), "contracts:drift"
+
+    case.fresh("name")
+    case.file("tests/q01_explosion.sql", "SELECT 1\n")
+    yield "census", ("--config", case.cfg_path, "--root", case.project), "census:name_collision"
+
+    case.fresh("limits")
+    case.edit(("min_exclusive = 0", "min_exclusive = 0\nmax_inclusive = 0"))
+    yield "self-audit", ("--shacl-preflight", "--config", case.cfg_path), "self_audit:shacl_preflight"
+    case.fresh("random")
+    case.edit(("status = 'FIRM'", "status = 'FIRM' AND random() < 2"), path=case.project / "gold/q05_firm_window.sql")
+    yield "self-audit", ("--sql-anti-cheat", "--config", case.cfg_path), "self_audit:sql_anti_cheat"
+
+    preflight = case.tmp / "semantic-preflight"
+    shutil.copytree(EXAMPLES / "semantic-preflight", preflight)
+    case.edit(('agg = "sum"', 'agg = "max"'), path=preflight / "crosscheck.toml")
+    yield "semantic-preflight", ("--config", preflight / "crosscheck.toml", "--contract", preflight / "contract.json",
+                                 "--plan", preflight / "plan.json"), "contract_000"
+    text = (EXAMPLES / "sql-structure/half-open.sql").read_text(encoding="utf-8")
+    yield "sql-structure", ("--sql", case.file("closed.sql", text.replace("< ", "<= ")),
+                            "--expect", EXAMPLES / "sql-structure/half-open.expect.json"), "predicates"
+    yield "signature", case.signed("text", kind="text"), "signature:mismatch"
+    yield "pgvector-defaults", ("--show", case.json("show.json", PGVECTOR), "--sql", case.file("distance.sql", DISTANCE),
+                                "--fail-on-warning"), "pgvector:distance_filter"
+    yield "sssom", ("--mappings", case.file("lexical.sssom.tsv", SSSOM.format(how="LexicalMatching"))), "sssom:justification"
+
+
 class OptionalPassTest(OptionalCase):
     def test_every_run_says_what_it_does_not_show(self):
         ran = set()
@@ -220,6 +260,15 @@ class OptionalPassTest(OptionalCase):
                 self.assertRegex(text, r"(?m)^\s*NOT PROVEN  \S")
         self.assertEqual(sorted(ran), sorted(set(OPTIONAL) - set(NEEDS)), "a stage is neither started here nor listed in NEEDS")
 
+    def test_a_planted_mistake_is_found(self):
+        for stage, argv, check in mistakes(self):
+            if stage in PACKAGES and not importlib.util.find_spec(PACKAGES[stage]):
+                continue
+            with self.subTest(stage=stage, check=check):
+                code, text = self.start(stage, *argv)
+                self.assertEqual(code, 1, text)
+                self.assertRegex(text, rf"(?m)^\s*FAIL\s+{re.escape(check)}\b")
+
     def test_a_count_of_rows_says_that_it_is_only_a_count(self):
         """rdfunit needs a database, but its own line does not depend on one."""
         cfg = self.cfg
@@ -228,6 +277,48 @@ class OptionalPassTest(OptionalCase):
             res = stage_rdfunit.run(cfg, SimpleNamespace(minimum=1), self.out)
         self.assertEqual((res.status, len(res.not_proven)), ("pass", 1))
         self.assertIn("at least the minimum number of rows", res.not_proven[0])
+
+
+def section() -> str:
+    """The section about the optional stages in docs/reference/cli.md."""
+    page = (pgfixture.ROOT / "docs/reference/cli.md").read_text(encoding="utf-8")
+    return page.split('<a id="optional-stages"></a>')[1].split("\n## ", 2)[1]
+
+
+def table() -> dict:
+    """{stage: [what it reads, what it finds, what it needs, maturity]} of its table."""
+    rows = re.findall(r"(?m)^\| `([a-z0-9-]+)` \| (.+) \|$", section())
+    if len(rows) != len(dict(rows)):
+        raise AssertionError("a stage stands in the table twice")
+    return {stage: cells.split(" | ") for stage, cells in rows}
+
+
+class TableTest(OptionalCase):
+    """The table of the page against the stages, their maturity and the runs above."""
+
+    def test_every_optional_stage_stands_in_it_with_its_maturity(self):
+        self.assertEqual({stage: cells[3] for stage, cells in table().items()},
+                         {stage: f"`{stage_maturity.REGISTRY[stage][0]}`" for stage in OPTIONAL})
+
+    def test_it_says_what_a_stage_needs(self):
+        for stage, (_reads, _finds, needs, _maturity) in table().items():
+            with self.subTest(stage=stage):
+                if stage in NEEDS:
+                    self.assertIn(NEEDS[stage], needs)
+                else:
+                    self.assertNotRegex(needs, "PostgreSQL|Java|Node")
+                self.assertIn(PACKAGES.get(stage, ""), needs.lower())
+
+    def test_a_stage_that_finds_something_has_a_planted_mistake(self):
+        rows = table()
+        found = [stage for stage, (_reads, finds, _needs, _maturity) in rows.items() if not finds.startswith("없음: ")]
+        self.assertEqual(set(found), {stage for stage, _argv, _check in mistakes(self)} | set(FOUND_IN))
+        self.assertEqual(list(rows)[:len(found)], found, "the stages that find something come first")
+        for number in f"선택 단계는 {len(rows)}개", f"위의 {len(found)}개", f"{len(rows) - len(found)}개는 그런 잘못을 찾지 못하며":
+            self.assertIn(number, section())
+        for stage, module in FOUND_IN.items():
+            self.assertIn(stage, NEEDS)
+            self.assertTrue((pgfixture.ROOT / f"tests/{module}.py").is_file(), module)
 
 
 if __name__ == "__main__":

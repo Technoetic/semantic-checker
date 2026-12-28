@@ -56,14 +56,14 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `challenge` | openai-bsd 독립 challenge 계약: 명세·매니페스트 생성, 산출물 무신뢰 검증 | `build`\|`verify`\|`manifest`(기본 verify), `--catalog SNAPSHOT.json` | `challenge/result.json`, `challenge/challenge.json`, `challenge/challenge.manifest.json` |
 | `signature` | 완전 전개 명세 서명 비교(암묵적 캐스트·별칭·기본값·타입·nullability·key·컬럼 순서) | `--catalog SNAPSHOT.json`, `--gold ID`, `--write-lock FILE` | `signature/result.json` |
 | `pairs` | 짝 아티팩트 `source_id` 교차 바인딩·산출물 다이제스트 검사(진단) | 별도 옵션 없음 | `pairs/result.json` |
-| `ossie` | Apache Ossie(OSI 0.1.1) 시맨틱 모델 YAML 내보내기·독립 재독·손실 공시(진단) | `--export FILE`, `--require-full-coverage` | `ossie/result.json`, 지정한 `--export` 파일 |
+| `ossie` | 설정을 Apache Ossie(OSI) 시맨틱 모델 YAML로 내보내기(진단). 0.68.0부터 공식 0.1.1 스키마를 따르고, 필터가 있는 지표는 metric으로 옮기지 않고 이름을 알림 | `--export FILE`, `--require-full-coverage` | `ossie/result.json`, 지정한 `--export` 파일 |
 | `oracle-ledger` | 오라클 실행 기록 감사: 재시도 체인·품질 게이트 판정, 엔진 실패를 findings·거부와 분리(진단) | `--ledger FILE`; `--config` 불가 | `oracle_ledger/result.json` |
 | `shacl12-profile` | SHACL 1.2 Profiling/Inference Rules 선언 감사: profile import·정의/사용 shape·추론 provenance·node expression 커버리지(실험, Working Draft 규율이며 적합성 주장이 아님) | `--declaration FILE`; `--config` 불가 | `shacl12_profile/result.json` |
 | `sssom` | SSSOM 매핑 근거·네임스페이스·부정 관계 감사 및 메타데이터 보존 내보내기(실험) | `--mappings FILE`, `--export FILE`; `--config` 불가 | `sssom/result.json`, 감사 통과 시 지정한 `--export` 파일 |
 | `mapping-evidence` | 개체 동일성의 범위·모호성·출처 및 선언된 평가 커버리지 감사(실험) | `--spec FILE`; `--config` 불가 | `mapping_evidence/result.json` |
 | `check-model` | 이미 있는 Cube 모델 검사(0.68.0부터): 컴파일, 멤버 SQL, 기본 키, 조인 관계를 확인하고 정답 SQL과 지표 값을 비교. `crosscheck.toml`·`doctor`·`build` 불필요. [사용법과 한계](../check-model.md) | `--model FOLDER`, `--gold FOLDER`, `--init`(매핑 초안 작성), `--structure-only`; `--config FILE` 생략 시 `./cube-check.toml`이 있으면 사용 | `check-model/result.json`, `check-model/summary.md` |
 
-위 표에 없는 일곱 단계 `shacl-repair`·`grain`·`okf`·`knowledge-evolution`·`morph-kgc`·`odcs`·`pgvector-defaults`의 옵션은 영문 부록의 [Optional diagnostic contracts](#optional-diagnostic-contracts) 표에 있습니다.
+위 표에 없는 일곱 단계 `shacl-repair`·`grain`·`okf`·`knowledge-evolution`·`morph-kgc`·`odcs`·`pgvector-defaults`의 옵션은 영문 부록의 [Optional diagnostic contracts](#optional-diagnostic-contracts) 표에 있습니다. 선택 단계마다 어떤 잘못을 찾을 수 있고 무엇이 필요한지는 [선택 단계 표](#optional-stages)에 있습니다.
 
 **공통 옵션**
 
@@ -81,6 +81,57 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | **1** | 검사 실패·오류·미실행, 또는 `--only`·`--gold`·`--hierarchy`·`--rule`로 범위를 좁힌 실행, `build --clean` |
 | **2** | 설정·사용법 오류 |
 | **3** | DSN·DB 버전·Python 패키지·Java·Node.js·Cube 어댑터 등 환경 부족 |
+
+<a id="optional-stages"></a>
+## 선택 단계가 찾는 것과 필요한 것
+
+선택 단계는 41개이고, `report`는 그 결과를 요구하지 않습니다(설정에 `[semantic_preflight]`가 있으면 `semantic-preflight`만 요구합니다). 위의 17개는 사용자의 데이터·모델·온톨로지·SQL·매핑에서 잘못을 찾을 수 있습니다. '없음'으로 시작하는 24개는 그런 잘못을 찾지 못하며, 대신 무엇을 확인하는지 적었습니다. 통과해도 확인되지 않은 것은 `NOT PROVEN` 줄에 나옵니다.
+
+`check-model`이 아닌 단계는 PostgreSQL 17부터 됩니다. Cube 어댑터는 `cube-install`로 설치합니다. 성숙도는 `doctor --maturity`가 알려 주는 값입니다. `beta`는 시험을 거쳐 쓸 수 있지만 사용법이 바뀔 수 있고, `experimental`은 예고 없이 바뀔 수 있습니다.
+
+| 단계 | 읽는 것 | 찾을 수 있는 잘못 | 필요한 것 | 성숙도 |
+|---|---|---|---|---|
+| `check-model` | 이미 있는 Cube 모델과 정답 SQL | 컴파일되지 않는 모델, 실행되지 않는 멤버 SQL, 중복되는 기본 키, 잘못 선언한 조인 관계, 정답 SQL과 다른 지표 값 | PostgreSQL(13부터), Node.js, Cube 어댑터 | `beta` |
+| `expect` | 손으로 적은 기대 행(`[[gold.expect]]`), gold SQL, 설정 | gold SQL과 설정에 똑같이 들어간 잘못(예: 둘 다 부모와 자식을 바꿔 적음) | 검사 전용 PostgreSQL 데이터베이스, Node.js, Cube 어댑터 | `beta` |
+| `measure-oracle` | 지표의 뜻을 따로 적은 파일(JSON)과 원본 행 | 합계·건수 지표의 틀린 필터, 조인으로 부풀어 오른 합계 | PostgreSQL, Node.js, Cube 어댑터, 먼저 실행한 `cube` | `beta` |
+| `counterexample` | 답이 같아야 하는 SELECT 두 개 | 작은 합성 데이터에서 두 답이 달라지는 경우 | 버려도 되는 PostgreSQL 데이터베이스(`--witness-schema`에는 Z3도) | `beta` |
+| `grain` | 합산 단위를 따로 적은 파일(JSON)과 원본 행 | 중복되거나 비어 있는 키, 짝이 없는 행, 적어 둔 것과 다른 합산 단위 | PostgreSQL | `beta` |
+| `data-rules` | 규칙 파일과 원본 행 | 규칙을 어긴 행 | PostgreSQL, 먼저 실행한 `build` | `beta` |
+| `rdfunit` | 엔터티마다 표의 행 수 | 비어 있는 표, 정한 수보다 행이 적은 표 | PostgreSQL | `beta` |
+| `sql-structure` | 표 하나를 읽는 SELECT와 기대 구조(JSON) | 기대와 다른 조건·묶음·집계 | Python 패키지 `pglast` | `beta` |
+| `semantic-preflight` | 지표 정의 파일과 계획 파일(JSON), 설정 | 적어 둔 정의와 다른 집계 방식·묶음 열·단위(필터 값은 보지 않음) | 없음 | `beta` |
+| `signature` | gold 쿼리의 열 목록(JSON, 직접 작성)과 Cube 모델 | Cube 멤버와 맞지 않는 열 이름·타입·키 | 먼저 실행한 `cube` | `experimental` |
+| `contracts` | 잠금 파일, 설정, gold SQL | 잠근 뒤에 바뀐 설정이나 gold SQL | 없음 | `beta` |
+| `self-audit` | 플러그인 자체. 옵션에 따라 설정과 gold SQL | `--shacl-preflight`: 함께 지킬 수 없는 한도. `--sql-anti-cheat`: gold SQL에 쓰면 안 되는 함수(예: `random()`). 옵션이 없으면 플러그인만 확인 | 없음 | `beta` |
+| `robot` | 설정 파일 두 개로 만든 온톨로지, 직접 쓴 SPARQL 규칙 | 두 온톨로지의 차이, 규칙에 걸리는 항목, 고른 OWL 프로파일을 벗어난 표현 | PostgreSQL, Java, ROBOT | `beta` |
+| `ontop` | 키가 한 열인 엔터티의 행 | 키가 비어 있는 행(표나 키 이름을 잘못 적은 것은 찾지 못함) | PostgreSQL, Java, Ontop과 JDBC 드라이버 | `beta` |
+| `census` | gold 파일·ID의 이름과 저장소의 테스트·예제 파일 이름 | 테스트·예제 파일과 이름이 같은 gold 파일·ID | 없음 | `experimental` |
+| `pgvector-defaults` | 저장해 둔 pgvector 설정값, SQL, 재현율 | 거리 조건을 `WHERE`에 쓴 쿼리, pgvector 1.0.0에서 바뀐 기본값을 쓰는 설정, 낮은 재현율(경고이며 `--fail-on-warning`을 붙여야 실패) | 없음(DB에 접속하지 않음) | `experimental` |
+| `sssom` | SSSOM 매핑 파일 | 이름이 같다는 근거뿐인 `exactMatch`, 알 수 없는 근거, 되풀이한 기록 | 없음 | `experimental` |
+| `cube-replay` | 내장된 합성 데이터와 모델 | 없음: 일부러 망가뜨린 내장 모델을 gold SQL과의 비교가 잡아내는지 확인 | 버려도 되는 PostgreSQL 데이터베이스, Node.js, Cube 어댑터 | `beta` |
+| `tlp` | SELECT와 조건(JSON), 합성 데이터 | 없음: PostgreSQL이 조건의 참·거짓·NULL 행을 빠짐없이 나누는지 확인(뜻이 틀린 조건도 통과) | PostgreSQL | `beta` |
+| `plan-compare` | 합성 행과 조건(JSON) | 없음: 실행 계획이 달라도 PostgreSQL이 같은 행을 돌려주는지 확인 | 버려도 되는 PostgreSQL 데이터베이스 | `beta` |
+| `shacl-corpus` | 내장된 SHACL 사례 | 없음: pySHACL과 Jena가 사례마다 적어 둔 답을 내는지 확인 | Java 21, Apache Jena, Python 패키지 `pyshacl` | `beta` |
+| `shacl-repair` | 고치기 전과 후의 그래프(JSON, 직접 작성) | 없음: 고친 그래프가 적어 둔 대로 통과하는지 확인 | Python 패키지 `pyshacl` | `beta` |
+| `knowledge-evolution` | 내장된 사례 | 없음: 근거 문서가 바뀐 뒤 플러그인이 옛 결과를 인정하지 않는지 확인 | 없음 | `beta` |
+| `boundary-schema` | 비교 조건 하나(JSON) | 없음: 조건의 경계값을 계산해 `counterexample --witness-schema`에 쓸 파일을 만듦 | 없음 | `beta` |
+| `okf` | 설정과 gold SQL의 해시 | 없음: gold 쿼리의 설명을 파일로 내보내고, 그 파일이 지금 설정과 맞는지 확인 | 없음 | `beta` |
+| `morph-kgc` | 내장된 사례 | 없음: Morph-KGC가 사례마다 적어 둔 RDF를 만드는지 확인 | Morph-KGC 2.11.0을 설치한 별도 Python | `beta` |
+| `odcs` | 설정 | 없음: 설정을 ODCS 문서로 내보내고 빠진 것을 알림 | 없음(문서 검사까지 통과하려면 datacontract-cli 1.3.0) | `beta` |
+| `ossie` | 설정 | 없음: 설정을 Ossie 문서로 내보내고 빠진 것을 알림 | 없음 | `experimental` |
+| `decisions` | 설정의 `[decisions]` | 없음: 고른 선택지가 목록에 있고 제외되지 않았는지 확인 | 없음 | `experimental` |
+| `claims` | 설정에 적은 주장과 인용한 파일 | 없음: 인용문이 그 파일에 그대로 있는지, 잠근 파일이 바뀌지 않았는지 확인 | 없음 | `experimental` |
+| `universes` | 설정의 `[universes]`와 저장된 단계 결과 | 없음: 결과를 만들 때 고른 선택지가 지금 설정과 같은지 확인 | `--universe`로 먼저 실행한 단계 | `experimental` |
+| `impact` | 바꾸기 전과 후의 설정 | 없음: 다시 실행할 단계와 관련 검사를 알림 | 없음 | `experimental` |
+| `constant-sensitivity` | 설정과 gold SQL | 없음: gold 쿼리가 직접 적은 상수를 알림 | 없음 | `experimental` |
+| `error-report` | 수치 쌍과 되풀이한 계산의 차이(JSON, 직접 작성) | 없음: 적어 준 차이가 되풀이한 계산의 차이보다 큰지 계산 | 없음 | `experimental` |
+| `guardrail` | 설정, gold SQL, 저장된 단계 결과 | 없음: 미리 정한 검사를 그 설정으로 실행했는지 확인 | 먼저 실행한 `build`·`reason`·`cube`·`verify` | `experimental` |
+| `report-audit` | `report`가 쓴 파일과 저장된 단계 결과 | 없음: 보고서가 저장된 결과와 같은지 확인 | 먼저 실행한 `report` | `experimental` |
+| `challenge` | 설정의 `[challenge]`와 저장된 단계 결과 | 없음: 설정에서 나와야 할 검사가 결과에 모두 있는지 확인 | 먼저 실행한 `build`·`reason`·`cube`·`verify`·`report` | `experimental` |
+| `pairs` | 저장된 단계 결과와 산출물 | 없음: 같은 설정·gold SQL·플러그인에서 나왔고 그 뒤 바뀌지 않았는지 확인 | `[pairs] bind = true`로 먼저 실행한 단계 | `experimental` |
+| `oracle-ledger` | 외부 검사 도구의 실행 기록(JSON, 직접 작성) | 없음: 기록된 재시도와 판정이 서로 맞는지 확인 | 없음 | `experimental` |
+| `shacl12-profile` | SHACL 1.2 선언(JSON, 직접 작성) | 없음: 적어 준 선언에 빠진 정의나 돌고 도는 import가 없는지 확인 | 없음 | `experimental` |
+| `mapping-evidence` | 매핑을 평가한 기록(JSON, 직접 작성) | 없음: 적어 준 기록에 빠진 대상이나 모호한 답이 없는지 확인 | 없음 | `experimental` |
 
 [설정 레퍼런스](../../skills/semantic-crosscheck/references/config.md) · [전체 설계 계약](../../docs/design.md)
 
@@ -124,7 +175,7 @@ The first two are standalone diagnostics outside the default report pipeline. Th
 | `morph-kgc` | Since v0.56.0, Morph-KGC 2.11.0 RML materialization oracle on fixed synthetic cases. `--rdf-isomorphic` adds RDFC-1.0 and a blank node. `--out DIR`, `--quiet`; rejects `--config`; `SXC_MORPH_KGC_PYTHON`, `not_run` when absent |
 | `pgvector-defaults` | Since v0.59.0 (extended v0.60.0), pgvector 1.0.0 default-change detection from a captured fixture (`--show FILE`, required), lexical WHERE distance-filter scan (`--sql FILE`, repeatable: operators, distance functions, non-materialized CTE aliases), and captured exact-vs-ANN tail-recall and vector boundary audit (`--recall FILE`, `--min-mean-recall FLOAT`, `--min-tail-recall FLOAT`, `--fail-on-warning`). `--out DIR`, `--quiet`; rejects `--config`; no database connection |
 | `odcs` | Since v0.56.0, ODCS v3.2.0 export of `--config` plus datacontract-cli 1.3.0 lint oracle. `--export FILE`, `--require-full-coverage`; `SXC_DATACONTRACT` or PATH, lint `not_run` when absent |
-| `ossie` | Since v0.63.0, Apache Ossie (OSI 0.1.1) semantic model YAML export of `--config` with independent readback and explicit `loss_disclosure`. `--export FILE`, `--require-full-coverage`; no external CLI required |
+| `ossie` | Since v0.63.0, Apache Ossie (OSI 0.1.1) semantic model YAML export of `--config` with independent readback and explicit `loss_disclosure`. Since v0.68.0, the document follows the official 0.1.1 schema, and a measure with a filter is named instead of becoming a metric. `--export FILE`, `--require-full-coverage`; no external CLI required |
 | `decisions` | Since v0.61.0, ASTRA `[decisions.<id>]`/`excluded` diagnostic; `--decisions-md FILE` writes the human decision log separately; result holds ids, counts and `reason_sha256` only |
 | `claims` | Since v0.61.0, ASTRA quote and artifact binding diagnostic (`--artifacts LABEL=PATH`, `--lock FILE`, `--write-lock FILE`); offline only |
 | `universes` | Since v0.61.0, ASTRA `[universes]` derivation and stale check (`--out-root DIR`); stages that load a configuration also accept `--universe ID` |
