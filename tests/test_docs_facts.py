@@ -9,9 +9,16 @@ test until the documents name it. No database or network is needed.
 """
 
 import ast
+import contextlib
 import datetime
+import io
+import os
 import re
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import pgfixture
 import sxc
@@ -107,6 +114,48 @@ class StageListsTest(unittest.TestCase):
                 continue
             with self.subTest(stage=stage, check=pattern):
                 self.assertTrue(stage in rows or stage.replace("-", "_") in rows or f"`{stage}`" in left_out)
+
+
+class MissingPartsTest(unittest.TestCase):
+    """How a stage ends when its database, its program or the Cube adapter is missing. A script that waits for exit code 3
+    has to know the exceptions: until v0.68.0 the reference named two of eight. Every stage that needs one of them runs
+    once without all of them, except cube-install (it downloads) and reason and verify (they need the result of build)."""
+
+    def test_the_pages_name_every_stage_that_does_not_end_with_3(self):
+        ended = {1: set(), 2: set(), 3: set()}
+        with tempfile.TemporaryDirectory(prefix="sxc_t_missing_") as folder:
+            root = Path(folder)
+            for name in ("demo", "examples"):
+                shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns(".sxc"))
+            examples, demo = root / "examples", ["--config", root / "demo" / "crosscheck.toml"]
+            other = shutil.copy(demo[1], root / "demo" / "other.toml")
+            queries = [examples / "boundary-schema" / f"{name}.sql" for name in ("inclusive", "exclusive")]
+            calls = {"doctor": demo, "demo": demo, "build": demo, "cube": demo, "rdfunit": demo, "ontop": demo,
+                     "robot": [*demo, "--other-config", other], "odcs": [*demo, "--export", root / "contract.yaml"],
+                     "check-model": ["--config", examples / "check-model" / "cube-check.toml"],
+                     "expect": ["--config", examples / "expect" / "crosscheck.toml", "--allow-fixture-database"],
+                     "data-rules": ["--config", examples / "data-rules" / "crosscheck.toml"],
+                     "measure-oracle": ["--config", examples / "measure-oracle" / "crosscheck.toml",
+                                        "--spec", examples / "measure-oracle" / "sum.json"],
+                     "grain": ["--config", examples / "grain" / "crosscheck.toml", "--spec", examples / "grain" / "contract.json"],
+                     "counterexample": ["--reference-sql", queries[0], "--candidate-sql", queries[1]],
+                     "cube-replay": ["--mutation-operator", "measure_agg_to_max", "--allow-scratch-schema"],
+                     "plan-compare": ["--spec", examples / "plan-compare" / "integer-index.json"],
+                     "tlp": ["--spec", examples / "tlp" / "sum-null.json"], "morph-kgc": [], "shacl-corpus": []}
+            env = {name: value for name, value in os.environ.items() if not name.startswith(("SXC_", "PG", "JAVA"))}
+            env |= {"PATH": folder, "SXC_CUBE_HOME": str(root / "none")}
+            for stage, argv in calls.items():
+                with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()) as said, \
+                        contextlib.redirect_stderr(said), self.subTest(stage=stage):
+                    code = sxc.main([stage, *map(str, argv), "--out", str(root / "out" / stage)])
+                    self.assertIn(code, ended, said.getvalue())
+                    ended[code].add(stage)
+        named = {1: set(), 2: set()}
+        for part in line_with(CLI, "| **3** |").split("예외: ", 1)[1].split(", "):
+            named[int(re.findall(r" ([123])(?:[ .]|$)", part)[-1])] |= set(NAMES.findall(part))
+        self.assertEqual(named, {1: ended[1], 2: ended[2]})
+        dev = " ".join(read(DEV).split()).split("end with 1 and `not_run` checks instead:", 1)[1].split(". ", 1)[0]
+        self.assertEqual(set(NAMES.findall(dev)), ended[1] - set(COMMAND_DOC))
 
 
 class ConfigurationTest(unittest.TestCase):

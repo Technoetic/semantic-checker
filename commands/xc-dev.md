@@ -21,8 +21,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" grain -
    directory. A stage that reads `crosscheck.toml` also takes `--config FILE` and, except `okf` and `semantic-preflight`,
    `--universe ID` for one `[universes.<id>]` selection.
 3. Exit codes: 0 pass; 1 a check failed, had an error or did not run; 2 a wrong option or input; 3 a program, a package or
-   a database is missing. Some stages end with 1 and `not_run` checks for that reason, for example `tlp` and
-   `plan-compare`. After exit code 2 an older result file can still be there.
+   a database is missing. Six stages then end with 1 and `not_run` checks instead: `plan-compare` and `tlp` without a
+   database, `morph-kgc`, `odcs`, `ontop` and `robot` without their program. After exit code 2 an older result file can
+   still be there.
 
 Rules for all of them:
 

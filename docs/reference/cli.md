@@ -96,7 +96,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | **0** | 통과 |
 | **1** | 검사 실패·오류·미실행, 또는 `--only`·`--gold`·`--hierarchy`·`--rule`로 범위를 좁힌 실행, `build --clean` |
 | **2** | 설정·사용법 오류 |
-| **3** | DSN·DB 버전·Python 패키지·Java·Node.js·Cube 어댑터 등 환경 부족. 예외: `plan-compare`는 DSN이 없거나 연결하지 못하면 1, `measure-oracle`은 Cube나 원본 조회 환경이 없으면 2 |
+| **3** | DSN·DB 버전·Python 패키지·Java·Node.js·Cube 어댑터 등 환경 부족. 예외: `doctor`는 부족한 것을 검사 결과로 알리므로 1, DB에 연결할 수 없는 `plan-compare`·`tlp`와 외부 도구가 없는 `morph-kgc`·`odcs`·`ontop`·`robot`은 검사를 실행하지 못했으므로(`not_run`) 1, `measure-oracle`은 Cube나 원본 조회 환경이 없으면 2 |
 
 [설정 레퍼런스](../../skills/semantic-crosscheck/references/config.md) · [전체 설계 계약](../../docs/design.md)
 
