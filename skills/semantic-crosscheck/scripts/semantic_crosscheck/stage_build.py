@@ -25,9 +25,9 @@ Order of work:
 With [data_rules] views = true (only then) the rule file is loaded before connecting (exit 2), the columns its rules
 read join the source check, one catalog query gives their type plan and every rule view is rendered before the output
 schema is touched (exit 2 on a type-incompatible rule). After the shape views, one more write transaction (lock first)
-drops v_rules_subjects, creates or replaces v_rule_<id> for every rule under a savepoint (marked by a fixed comment;
-rule_view:<id>), drops the marked rule views the rule file no longer generates (never an unmarked object, never
-CASCADE) and creates v_rules_subjects over the subject rules' views (rule_subjects:view). sxc.py data-rules certifies
+drops v_rules_subjects, creates or replaces v_rule_<id> for every rule under a savepoint (its comment names the rule;
+rule_view:<id>), drops the marked rule views the rule file no longer generates (never an unmarked or renamed one, never
+CASCADE; one NOTE line) and creates v_rules_subjects over the subject rules' views (rule_subjects:view). sxc.py data-rules certifies
 those views; build records them in build.sql in literal form. Without [data_rules] nothing of this runs.
 Two runs on the same output schema (two terminals, two agents) would otherwise race on the same views and closure
 tables and fail with a unique violation: every write transaction starts by taking a transaction-level advisory
@@ -346,11 +346,11 @@ def build_rule_views(conn, cfg, spec, plan, res: Result, executed: list[str]) ->
     from . import data_rules, data_rules_sql as dsql, stage_data_rules as sdr
     unusable, views, subjects_sql = sdr.view_statements(cfg, spec, plan)
     subjects_view = data_rules.subjects_view_name(cfg)
-    outcomes, blocks, kept, subjects_code = {}, [], 0, None
+    outcomes, blocks, kept, subjects_code, gone = {}, [], 0, None, []
     try:
         with db.write_tx(conn, cfg.source.statement_timeout_ms):
             lock = lock_output_schema(conn, cfg)
-            marks.check(conn, cfg, marks.planned_rule_views(cfg, [r.id for r in spec.rules if r.id not in unusable]))
+            old = marks.check(conn, cfg, marks.planned_rule_views(cfg, [r.id for r in spec.rules if r.id not in unusable]))
             drop = dsql.drop_view_statement(subjects_view)
             conn.run(drop)
             blocks.append(drop + ";")
@@ -359,18 +359,21 @@ def build_rule_views(conn, cfg, spec, plan, res: Result, executed: list[str]) ->
                     outcomes[rule.id], block = _rule_view(conn, cfg, spec, plan, rule, views[rule.id])
                     blocks.append(block)
             created = {data_rules.VIEW_PREFIX + rule_id for rule_id, code in outcomes.items() if not code}
-            text, params = dsql.orphan_statement(cfg).parameterized()
-            for row in conn.run(text, **params) or []:
-                statement = "" if row[0] in created else sdr.drop_statement(cfg, row[0])
+            for obj in marks.in_schema(conn, cfg):
+                orphan = marks.kind_of(cfg, obj) == marks.RULE and obj.name not in created
+                statement = sdr.drop_statement(cfg, obj.name) if orphan else ""
                 if not statement:
                     continue
                 code, _ = sdr.attempt(conn, [(statement, {})])
                 kept += bool(code)
+                gone += [] if code else [obj.name]
                 blocks.append(f"-- a marked rule view the rule file no longer generates was not dropped (SQLSTATE "
                               f"{code})" if code else statement + ";")
             if spec.subject_rules and subjects_sql and all(outcomes.get(r.id) == "" for r in spec.subject_rules):
                 subjects_code, block = _subjects_view(conn, cfg, subjects_sql)
                 blocks.append(block)
+            if not spec.subject_rules and subjects_view in old:
+                gone.append(data_rules.SUBJECTS_VIEW)
     except Exception as e:
         code = shapes.sqlstate(e)
         if not code:
@@ -385,6 +388,9 @@ def build_rule_views(conn, cfg, spec, plan, res: Result, executed: list[str]) ->
                     subject_rules=len(spec.subject_rules))
         return
     executed += ["-- data rule views (one transaction)", lock] + blocks
+    if gone:
+        note(res, f"{cfg.source.output_schema}: dropped {len(gone)} data rule view(s) that this build no longer creates: "
+                  f"{', '.join(gone)}")
     for rule in spec.rules:
         detail = {"kind": rule.kind, "view": data_rules.view_name(cfg, rule.id)}
         if rule.id in unusable:

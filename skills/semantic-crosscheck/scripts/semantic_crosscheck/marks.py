@@ -9,9 +9,10 @@ it belongs to and the SHA-256 of its definition (what decides which rows it hold
   semantic-crosscheck shape view: shape child_exists, definition 07be...
 
 It never holds a path, a time or a version, so the next release finds its objects again and the same configuration
-always writes the same text. The views of data rules keep their fixed text (data_rules_sql.VIEW_MARKER). An object
-without a mark, of another kind, or renamed by someone after build made it is foreign: build stops before it changes
-anything (ForeignObjects), and `build --clean` leaves it in place.
+always writes the same text. The views of data rules name their rule (data_rules_sql.view_marker). An object without a
+mark, of another kind, or renamed by someone after build made it is foreign: build stops before it changes anything
+(ForeignObjects), and `build --clean` leaves it in place. Only the rule views of v0.66 and earlier, which all have one
+fixed text (data_rules_sql.VIEW_MARKER), count under every name of a rule view until the next build marks them again.
 """
 
 import hashlib
@@ -81,7 +82,7 @@ def planned(cfg, kind: str, name: str, *definition) -> Planned:
 def planned_rule_views(cfg, rule_ids) -> list[Planned]:
     """The views of the given data rules and v_rules_subjects, which build drops first whenever it builds rule views."""
     names = [data_rules.view_name(cfg, rule_id) for rule_id in rule_ids] + [data_rules.subjects_view_name(cfg)]
-    return [Planned(name, VIEW, data_rules_sql.VIEW_MARKER) for name in names]
+    return [Planned(name, VIEW, data_rules_sql.view_marker(ident.split(name)[1])) for name in names]
 
 
 def comment_statement(obj: Planned) -> str:
@@ -93,7 +94,7 @@ def comment_statement(obj: Planned) -> str:
 
 def kind_of(cfg, obj: Existing) -> str:
     """The kind of a relation build made under this very name, or '' (no mark, another kind, or a renamed object)."""
-    if obj.comment == data_rules_sql.VIEW_MARKER:
+    if obj.comment in (data_rules_sql.VIEW_MARKER, data_rules_sql.view_marker(obj.name)):
         named = obj.name.startswith(data_rules.VIEW_PREFIX) or obj.name == data_rules.SUBJECTS_VIEW
         return RULE if named and obj.relkind == VIEW else ""
     m = _MARK.fullmatch(obj.comment)

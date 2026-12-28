@@ -334,7 +334,8 @@ PostgreSQL, in the output schema:
     over the rules that name a subject, with the worst severity (`violation` rank 0, `warning` rank 1), the number of
     rules and their ids as `text[]` in configuration order; `ord` orders by severity rank, then subject.
 
-  Both carry the fixed comment `semantic-crosscheck data rule view: rows are cross-checked only by sxc.py data-rules`.
+  Each carries the comment `semantic-crosscheck data rule view: rule <id>, rows are cross-checked only by sxc.py
+  data-rules` (`subjects` in place of the rule for `v_rules_subjects`; without that part until v0.66).
   A rule id whose `v_rule_<id>` would equal a name `naming.py` generates is refused (exit 2); `v_rules_` has `s` at
   index 6, where every `v_rule_<id>` has `_`, so the subjects view never collides with a rule view.
 
@@ -343,7 +344,8 @@ and cycle tables and the shape views: `semantic-crosscheck <closure table|cycle 
 <id>, definition <sha256>`. The digest covers what decides which rows the object holds (a closure: edge table, parent,
 child and quantity column and `on_cycle`; a shape view: its SELECT) and nothing that changes with a release, a path or
 the time. `marks.kind_of` counts an object as build's own only when the mark, the name and the kind of relation fit
-together, so a renamed copy belongs to whoever renamed it.
+together, so a renamed copy belongs to whoever renamed it. The mark of a data rule view names its rule; the one fixed
+comment of v0.66 and earlier counts under every name of a rule view until the next build marks the view again.
 - Before its first change build looks up every name it is going to use. A relation without the mark stops the run
   (exit 2, `unmarked_objects`): all of them are listed, each with the exact `DROP` statement, and none is changed.
   Each write transaction asks again under the build lock. Objects of v0.66 or earlier have no mark (data rule views
@@ -463,7 +465,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth` | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
 | build | `build:clean` | never passes; the only check of `build --clean[=views]` (detail `scope`, `views`, `tables`, `unmarked_left`, `objects`) | `not_run` (`cleaned`: the marked objects are gone); `error` (`dependent_objects`, `not_owner`, `database_error` with the SQLSTATE: everything was rolled back) |
-| build | `rule_view:<id>` | with `[data_rules] views = true`: `v_rule_<id>` was created or replaced from the current rule file and marked by the fixed comment (detail `kind`, `view`) | `error` (SQLSTATE; the view is dropped and the other views still build; every rule view after an error outside the savepoints); `not_run` (`column_type`, `collation`: the rule reads a column of an unsupported type or a nondeterministic collation, so it gets no view) |
+| build | `rule_view:<id>` | with `[data_rules] views = true`: `v_rule_<id>` was created or replaced from the current rule file and marked by a comment that names the rule (detail `kind`, `view`) | `error` (SQLSTATE; the view is dropped and the other views still build; every rule view after an error outside the savepoints); `not_run` (`column_type`, `collation`: the rule reads a column of an unsupported type or a nondeterministic collation, so it gets no view) |
 | build | `rule_subjects:view` | `v_rules_subjects` was created over the views of every rule that names a subject | `not_run` (`rule_view_missing`; `column_type` when the node key has no supported type); `error` (SQLSTATE) |
 | data-rules | `data_rules:snapshot` | the row budget was counted, the gates were read and the export was complete in one READ ONLY REPEATABLE READ snapshot (detail `rows_<entity>`, `rows_total`, `limit`) | `not_run` (`resource_limit`, with a `not_proven` line: no rule, lookup or export statement ran; `server_encoding`); `error` (SQLSTATE outside the rule savepoints; `export_incomplete`) |
 | data-rules | `data_rules:key:<entity>` | the node entity, and any entity a rule reports by key, has no NULL and no duplicate key | `fail` (`null_keys`, `duplicate_keys`); the rules depending on it are `not_run` (`key_null`, `key_not_unique`) |
@@ -1308,9 +1310,10 @@ both evaluation paths implement separately. The stage (`stage_data_rules.py`):
 columns its rules read to the source check, reads their type plan and renders every view statement before the output
 schema is touched (exit 2 on an incompatible rule); it applies no data-dependent gate. After the shape transaction and
 before the closures, one more write transaction (advisory lock first) drops `v_rules_subjects`, creates or replaces
-`v_rule_<id>` per rule under a savepoint (dropped and created again on 42P16, then marked with the fixed comment;
+`v_rule_<id>` per rule under a savepoint (dropped and created again on 42P16, then marked with its comment;
 `rule_view:<id>`, `error` with the view dropped when either fails), drops the marked rule views the rule file no
-longer generates (never an unmarked object, never CASCADE; a drop that fails leaves a `not_proven` line) and creates
+longer generates (never an unmarked or renamed one, never CASCADE; one NOTE line names them, and a drop that fails
+leaves a `not_proven` line) and creates
 `v_rules_subjects` when every subject rule's view exists (`rule_subjects:view`, else `not_run`,
 `rule_view_missing`). An error outside the savepoints makes every `rule_view:<id>` an `error`. A rule that reads an
 unusable column gets no view (`not_run`, `column_type` or `collation`). `build.sql` records the statements in

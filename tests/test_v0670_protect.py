@@ -129,7 +129,22 @@ class KindTest(unittest.TestCase):
             self.assertEqual(self.kind(name, relkind, comment), "", (name, relkind, comment))
         self.assertEqual(self.kind("x_closure", "r", table.replace("hierarchy h", "hierarchy " + "a" * 60)), "")
 
-    def test_the_views_of_data_rules_keep_their_fixed_text(self):
+    def test_the_views_of_data_rules_name_their_rule(self):
+        mark = data_rules_sql.view_marker
+        self.assertEqual(mark("v_rule_x"), "semantic-crosscheck data rule view: rule x, rows are cross-checked only by "
+                                           "sxc.py data-rules")
+        self.assertEqual(marks.planned_rule_views(self.cfg, ["x"]),
+                         [marks.Planned("sxc_out.v_rule_x", "v", mark("v_rule_x")),
+                          marks.Planned("sxc_out.v_rules_subjects", "v", mark("v_rules_subjects"))])
+        self.assertEqual(self.kind("v_rule_x", "v", mark("v_rule_x")), marks.RULE)
+        self.assertEqual(self.kind("v_rules_subjects", "v", mark("v_rules_subjects")), marks.RULE)
+        for name, relkind, comment in (("v_rule_y", "v", mark("v_rule_x")), ("my_rows", "v", mark("v_rule_x")),
+                                       ("v_rules_subjects", "v", mark("v_rule_x")), ("v_rule_x", "v", mark("v_rules_subjects")),
+                                       ("my_rows", "v", mark("v_rules_subjects")), ("v_rule_x", "r", mark("v_rule_x")),
+                                       ("v_rule_x", "v", mark("v_rule_x") + " "), ("v_rule_x", "v", "")):
+            self.assertEqual(self.kind(name, relkind, comment), "", (name, relkind, comment))
+
+    def test_the_fixed_text_of_v066_still_counts_for_every_rule_view(self):
         marker = data_rules_sql.VIEW_MARKER
         self.assertEqual(self.kind("v_rule_x", "v", marker), marks.RULE)
         self.assertEqual(self.kind("v_rules_subjects", "v", marker), marks.RULE)
