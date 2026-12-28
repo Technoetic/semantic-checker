@@ -526,7 +526,8 @@ class NextStepTest(VerifyRun):
 
     def test_the_additive_checks_show_a_wrong_key_without_gold_sql(self):
         for answers, named in (({"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.LOST}, True),
-                               ({"additive:m_on_hand": self.LOST, "additive:m_consigned": self.LOST}, False),    # one column by
+                               ({"additive:m_on_hand": self.LOST, "additive:m_consigned": self.LOST}, True),
+                               ({"additive:m_on_hand": self.LOST}, False),
                                ({"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.ALL_FOUND}, False)):
             with self.subTest(list(answers)):
                 self.v3(answers)
@@ -568,10 +569,29 @@ class NextStepTest(VerifyRun):
         self.cfg.gold = [q03, replace(q03, id="q03_again")]       # and a second one with the same mistake
         self.bindings["q03_again"] = self.bindings["q03_stock"]
         self.gold_rows = lambda gid, params: wrong("q03_stock", params)
-        self.v3({"pair:": ("pass", {"keys": 7, "mismatched": {}, "duplicate_keys": 0, "alone_only_keys": {"a": 0, "b": 0}})})
+        self.v3({"pair:": self.pair()})                           # a few rows of both measures lack their part
         self.assertNotIn("entities.part.key", self.step())
-        self.v3({"pair:": ("pass", {"keys": 7, "mismatched": {}, "duplicate_keys": 0, "alone_only_keys": {"a": 5, "b": 3}})})
+        self.v3({"pair:": self.pair(no_key_joined=True)})
         self.assertTrue(self.step().startswith("entities.part.key: "), "no pair of measures finds a key either")
+
+    @staticmethod
+    def pair(**more) -> tuple:
+        return "pass", {"keys": 7, "mismatched": {}, "duplicate_keys": 0, "alone_only_keys": {"a": 5, "b": 3}, **more}
+
+    def test_one_fact_table_without_a_hierarchy_shows_a_wrong_key(self):
+        """Its measures look the key up by one column, so entities.stock was named, a correct entry, and the key was not."""
+        self.cfg.gold, self.cfg.shapes, self.cfg.ontology = [self.gold_of("q03_stock")], [], type(self.cfg.ontology)()
+        self.cfg.hierarchies.clear()
+        for name in ("firm_open", "firm_open_dated"):
+            del self.cfg.measures[name]
+        self.v3({"pair:": self.pair(no_key_joined=True)})
+        self.assertEqual(self.step(key_found=False),
+                         "entities.part.key: columns consigned and on_hand differ in q03_stock, and nothing that Cube looks up by "
+                         "this key agrees. Compare part_id of sxc_demo.part with measures.on_hand.by (part_id) first, then with the "
+                         "gold SQL of q03_stock, correct the wrong side, then rerun build, cube and verify")
+        self.v3({"pair:": self.pair()})
+        self.assertNotIn("entities.part.key", self.step(key_found=False), "other rows find their part")
+        self.assertTrue(self.step(on_hand=(max, ("MAIN", "SUB"))).startswith("measures.on_hand: "))
 
     def test_the_key_leaves_another_mistake_visible(self):
         text = self.step(key_found=False, edges=[(p, c, 1) for p, c, _q in EDGES])

@@ -487,6 +487,21 @@ class ShapeCatalogueTest(unittest.TestCase):
         together[0][a] = "2.00"
         self.assertEqual(shape_q.run_test(FakeConn(), client, self.cfg, {}, t)[0], "pass")
 
+    def test_a_pair_whose_keys_are_all_missing_from_the_node_table_says_so(self):
+        """The test passes, because the measures agree together and alone; the next step reads it as a wrong key."""
+        t = next(t for t in shape_q.tests(self.cfg, demo_model(self.cfg)) if t["id"] == "pair:m_firm_open.value+m_on_hand.value")
+        a, b = t["measures"]
+        together = [{"part.part_id": key, a: None, b: None} for key in ("p1", "p2")]
+        for keys_a, keys_b, missing in ((("x", "y"), ("x",), True), (("x",), ("x", "p1"), False),   # one row finds its part
+                                        (("x",), ("p1", "p2"), False),                               # one measure has a wrong by
+                                        (("x",), (), False), ((), (), False)):                       # no row says nothing
+            client = FakeClient(answers={
+                (("part.part_id",), (a, b)): together, (("m_firm_open.key",), (a,)): [{"m_firm_open.key": k, a: None} for k in keys_a],
+                (("m_on_hand.key",), (b,)): [{"m_on_hand.key": k, b: None} for k in keys_b]})
+            st, detail = shape_q.run_test(FakeConn(), client, self.cfg, {}, t)
+            self.assertEqual((st, detail.get("no_key_joined"), detail["alone_only_keys"][a]),
+                             ("pass", True if missing else None, len(keys_a)), (keys_a, keys_b))
+
     def test_cube_errors_become_error_status_without_messages(self):
         t = shape_q.tests(self.cfg, demo_model(self.cfg))[0]
         st, detail = shape_q.run_test(FakeConn(), FakeClient(error=CubeError(f"HTTP 400: {SECRET}")), self.cfg, {}, t)

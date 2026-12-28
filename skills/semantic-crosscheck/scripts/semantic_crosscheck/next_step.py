@@ -14,8 +14,8 @@ entry instead of the gold query that happened to notice, narrowed down by what t
               queries differ in the same member, its entry is named although a third query confirms it: that is likelier
               than two wrong gold queries, and the third may ask for rows where the mistake does not show
   key         when nothing that Cube looks up by the key of a node entity is found (V3 additive and pair checks) or
-              agrees (gold queries), the key comes before the entries that look it up. Two of them have to show it, the
-              `by` of measures over two tables or the ends of a hierarchy, and one that finds a row speaks for the key
+              agrees (gold queries), the key comes before the entries that look it up. Two of them have to show it, two
+              measures or a measure and a hierarchy, and one that finds a row speaks for the key
   tried       trials() repeats the first differing comparison of up to MAX_TRIED gold queries with one thing changed in
               memory: columns moved into or out of zero_if_null, the members of two columns exchanged in map, one column
               reading another member (the value of another measure, another depth or count of the closure), the two ends
@@ -326,18 +326,19 @@ class _Search:
 
     # -- a node entity whose key nothing finds
     def seeker(self, node: str, cube: str, beside: set) -> tuple:
-        """What looks for the key of a node entity when a query reads this cube beside others: (table, by) of a measure that
-        is joined to it, (hierarchy,) for a closure end, () for every other cube."""
+        """What looks for the key of a node entity when a query reads this cube beside others: (measure, table, by) of a
+        measure that is joined to it, (hierarchy, edge, parent) for a closure end, () for every other cube."""
         table, name = self.owners.get(cube, ("", ""))
         if table == "measures":
             m = self.cfg.measures[name]
-            return (m.entity, m.by) if m.node == node and not m.date_column and naming.cube_entity(node) in beside else ()
-        return next(((h.name,) for h in self.cfg.hierarchies.values() if h.node == node
+            return (name, m.entity, m.by) if m.node == node and not m.date_column and naming.cube_entity(node) in beside else ()
+        return next(((h.name, h.edge, h.parent) for h in self.cfg.hierarchies.values() if h.node == node
                      and cube in (naming.cube_ancestor(h.name), naming.cube_descendant(h.name))), ())
 
     def wrong_key(self, node: str) -> bool:
-        """Whether two seekers of this key find no row and none finds one. Gold queries alone have to be two, because one
-        gold SQL can be wrong in all its columns; a V3 check says it without gold SQL."""
+        """Whether two seekers of this key find no row and none finds one. A V3 check says it without gold SQL. Gold queries
+        alone have to be two and to look by two columns, because one gold SQL, or the table of the measures, can be wrong
+        in every value."""
         own, lost, golds, v3 = {naming.cube_entity(node)}, set(), set(), False
         for c in self.checks:
             d, cubes = c.detail, [m.split(".", 1)[0] for m in re.split("[:+]", c.id)[2:]]
@@ -349,8 +350,9 @@ class _Search:
                     lost.add(seeker)
                     v3 = True
             elif c.id.startswith("v3:pair:") and "alone_only_keys" in d and all(self.seeker(node, cube, own) for cube in cubes):
-                if d["answered_keys"] if "answered_keys" in d else not all(d["alone_only_keys"].values()):
+                if d["answered_keys"] if "answered_keys" in d else not d.get("no_key_joined"):
                     return False
+                lost.update(self.seeker(node, cube, own) for cube in cubes if "no_key_joined" in d)
                 v3 = True
         for s in self.seen if len(self.cfg.entities[node].key) == 1 else ():
             for column, differs in s.whole.items() if s.authored else ():
@@ -360,7 +362,7 @@ class _Search:
                 if seeker:
                     lost.add(seeker)
                     golds.add(s.gold.id)
-        return len(lost) > 1 and (v3 or len(golds) > 1)
+        return len(lost) > 1 and (v3 or len(golds) > 1 and len({seeker[1:] for seeker in lost}) > 1)
 
     # -- candidates for one difference, the likeliest first
     def _owned(self, s: _Seen, share: float, member: str, rows: bool) -> list[tuple[str, dict]]:

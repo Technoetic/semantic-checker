@@ -173,7 +173,7 @@ stages on a quiet copy of the database before you change the configuration or th
   adds up its counts over every chunk and the NULL key group (`null_key_group` holds the latter's own);
   when it is `error`, `chunks_compared` says how many chunks finished, and when it is `not_run`
   (`keys_not_answered`), `answered_keys` is below `compared_keys`: Cube's together or alone answers left keys
-  out, and those keys were not compared.
+  out, and those keys were not compared. `no_key_joined`, also in a pass: no row of the two measures finds the node table.
 - `v3w:pair_witness:<member>+<member>` (since 0.11.0, with `verify.existence_witness`)
   fails: an alone answer left out a key the measure has rows for under `crosscheck.toml`'s filters in
   both reads (`absent_with_facts`; for the closure `qty`, a key the closure table still has), or a key

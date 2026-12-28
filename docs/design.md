@@ -761,9 +761,9 @@ well, so the step names them after the entry. What the run already knows narrows
   costs one more Cube query, so at most six are tried per gold query, and a column has to hold at least three values
   before its agreement counts.
 - The key of a node entity (`entities.<node>.key`) comes before everything else when nothing that Cube looks up by it is
-  found (`no_value_joined` of the additive tests, no shared key in the pair tests) or, in two gold queries or more, every
-  value of the columns looked up by it differs. Two things have to look it up, the `by` of measures over two tables or a
-  hierarchy, and one of them that finds a row or agrees speaks for the key.
+  found (`no_value_joined` of the additive tests, `no_key_joined` or no answered key of the pair tests) or, in two gold
+  queries or more, every value of the columns looked up by it differs. Two of them have to show it, two measures or a
+  measure and a hierarchy, and one of them that finds a row or agrees speaks for the key.
 
 When the comparisons of the run confirm every entry a query uses, the step names the gold query itself. A comparison
 cannot tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.
@@ -942,7 +942,9 @@ count of each mode: `keys` 0 (unfiltered), `answered_keys` 0 (sampled), `answere
 `null_key_group` (chunked); a count the detail does not hold is never read as 0. With the modes as they are only an
 unfiltered test can pass that way, when Cube's together answer holds no key (its alone answers may hold keys:
 `alone_only_keys`, which is no failure). The status, the V4 baseline and the replays stay as they are, in both
-`gold_observation` modes.
+`gold_observation` modes. An unfiltered pair test says `no_key_joined = true` when every alone answer holds keys and the
+together answer has none of them: it can pass, but no row of these measures finds the node table, which `verify` reads
+as a wrong key ("After a difference").
 
 **V3 additivity over join paths.** Predefined joins inflate totals when a row matches several rows of the
 joined cube ("Aggregation Consistency Errors in Semantic Layers and How to Avoid Them", HILDA 2023,
