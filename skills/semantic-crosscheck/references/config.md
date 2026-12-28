@@ -157,8 +157,9 @@ to plaintext). A malformed DSN is exit 3 naming only the variable.
 
 ### DSN parameters
 
-Since v0.67.0 no parameter is dropped without a word. Names are case-insensitive, the first three rows may be given
-once, and a refusal is exit 3 and names the parameter, never its value.
+Since v0.67.0 every parameter is honoured, refused, or listed here as accepted without effect. Names are
+case-insensitive, the first three rows may be given once, and a refusal names the parameter, never its value: exit 3,
+in `doctor` a failed `connect` with exit 1.
 
 | Parameter | What happens |
 |---|---|

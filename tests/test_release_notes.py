@@ -38,20 +38,34 @@ class PageTextTest(unittest.TestCase):
             "![a](../images/flow.PNG)": f"![a]({notes.REPO}/raw/{TAG}/docs/images/flow.PNG)",
             "[a]: ../references.md": f"[a]: {AT}/docs/references.md",
             '<a href="../references.md">a</a>': f'<a href="{AT}/docs/references.md">a</a>',
+            "[![a](../images/flow.PNG)](../references.md)":
+                f"[![a]({notes.REPO}/raw/{TAG}/docs/images/flow.PNG)]({AT}/docs/references.md)",
+            "[b ![a](../images/flow.PNG) c ![d](../images/flow.PNG 't')](https://example.org/x) [e](v1.2.2.md)":
+                f"[b ![a]({notes.REPO}/raw/{TAG}/docs/images/flow.PNG) c ![d]({notes.REPO}/raw/{TAG}/docs/images/flow.PNG 't')]"
+                f"(https://example.org/x) [e]({AT}/docs/releases/v1.2.2.md)",
+            "[a](\n../references.md)": f"[a](\n{AT}/docs/references.md)",
+            "[a](  ../references.md )": f"[a](  {AT}/docs/references.md )",
+            '<source media="x" srcset="../images/flow.PNG">':
+                f'<source media="x" srcset="{notes.REPO}/raw/{TAG}/docs/images/flow.PNG">',
+            "<img src='../images/flow.PNG' srcset='../images/flow.PNG 1x, ../images/flow.PNG 2x'>":
+                f"<img src='{notes.REPO}/raw/{TAG}/docs/images/flow.PNG' srcset='{notes.REPO}/raw/{TAG}/docs/images/flow.PNG 1x, "
+                f"{notes.REPO}/raw/{TAG}/docs/images/flow.PNG 2x'>",
         }.items():
             with self.subTest(written):
                 self.assertEqual(notes.page_text(f"Text {TAG}.\n\n{written}\n", TAG, PATHS), f"Text {TAG}.\n\n{expected}\n")
 
     def test_everything_else_stays_as_it_is(self):
         text = ("# Notes\n\n[doi](https://doi.org/10.1000/x) [mail](mailto:a@example.org) <https://example.org/a>\n\n"
-                "`[a](../missing.md)` and `<a href=\"missing\">`\n\n```md\n[a](../missing.md)\n[b]: ../missing.md\n```\n")
+                "`[a](../missing.md)` and `<a href=\"missing\">`\n\n```md\n[a](../missing.md)\n[b]: ../missing.md\n```\n\n"
+                "[`![a](../missing.png)` in code](https://example.org/b) `<source srcset=\"../missing.png\">`\n")
         self.assertEqual(notes.page_text(text, TAG, PATHS), text)
 
     def test_a_link_that_leads_nowhere_is_refused(self):
         for target in ("../missing.md", "../References.md", "references.md", "../../../other/README.md", "/docs/references.md",
                        "//example.org/a", "..\\references.md", "", "../references.md/", "../images/none.png"):
-            for written in (f"[a]({target})", f'<img src="{target}">'):
-                if not target and written.startswith("<"):
+            for written in (f"[a]({target})", f'<img src="{target}">', f"[![a]({target})](https://example.org/x)",
+                            f"[a](\n{target})", f'<source srcset="../images/flow.PNG 1x, {target} 2x">'):
+                if not target and "<" in written:
                     continue
                 with self.subTest(written), self.assertRaisesRegex(ValueError, "does not lead to a file of v1.2.3"):
                     notes.page_text(written, TAG, PATHS)

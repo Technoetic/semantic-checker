@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import verify_release_bundle as bundle
@@ -32,6 +33,26 @@ def rewrite(path, level=1, change=None, comment=b"", method=zipfile.ZIP_DEFLATED
         for info, data in members:
             target.writestr(info, data, method, level)
         target.comment = comment
+
+
+def deflate(data, level):
+    packer = zlib.compressobj(level, zlib.DEFLATED, -zlib.MAX_WBITS)
+    return packer.compress(data) + packer.flush()
+
+
+def with_stream(data, stream):
+    """The ZIP with other compressed bytes for its first file. Sizes and offsets follow, CRC and length stay, so that
+    only a look at the contents can tell the difference."""
+    begin = 30 + sum(int.from_bytes(data[k:k + 2], "little") for k in (26, 28))
+    before = int.from_bytes(data[18:22], "little")
+    moved, size = len(stream) - before, len(stream).to_bytes(4, "little")
+    listing = bytearray(data[int.from_bytes(data[-6:-2], "little"):])
+    listing[20:24] = size
+    second = 46 + sum(int.from_bytes(listing[k:k + 2], "little") for k in (28, 30, 32))
+    for place in (second + 42, len(listing) - 6):    # where the second file and where the file list start
+        listing[place:place + 4] = (int.from_bytes(listing[place:place + 4], "little") + moved).to_bytes(4, "little")
+    files = data[begin + before:int.from_bytes(data[-6:-2], "little")]
+    return data[:18] + size + data[22:begin] + stream + files + bytes(listing)
 
 
 class ReleaseBundleTest(unittest.TestCase):
@@ -164,6 +185,24 @@ class ReleaseBundleTest(unittest.TestCase):
             self.zip.write_bytes(raw)
             self.approve()
             with self.subTest(label), self.assertRaisesRegex(ValueError, "does not match the local tag"):
+                self.check()
+
+    def test_other_bytes_under_the_same_checksum_and_length_are_refused(self):
+        original = self.zip.read_bytes()
+        with zipfile.ZipFile(self.zip) as source:
+            text = source.read(MODULE)
+        self.zip.write_bytes(with_stream(original, deflate(text, 0)))
+        self.approve()
+        self.assertEqual(self.check()["archive"], "same contents, different compression")
+        for label, stream in {
+            "other contents": deflate(text.replace(b"1.2.3", b"9.9.9"), 9),
+            "bytes behind the end of the stream": deflate(text, 9) + b"import os",
+            "a second stream": deflate(text, 9) + deflate(b"import os", 9),
+            "a stream without its end": deflate(text, 9)[:-1],
+        }.items():
+            self.zip.write_bytes(with_stream(original, stream))
+            self.approve()
+            with self.subTest(label), self.assertRaisesRegex(ValueError, f"{MODULE} has other contents"):
                 self.check()
 
     def test_the_command_prints_the_reason_of_a_failure_and_no_local_path(self):

@@ -11,8 +11,8 @@ it, unverified: pg8000's default), require (TLS, unverified), verify-ca (TLS, ce
 or the system store) and verify-full (verify-ca plus the host name). Client certificates and revocation lists are not
 supported and are refused rather than silently ignored.
 
-No parameter is dropped without a word: HONOURED ones work as in libpq, WITHOUT_EFFECT ones only tune the connection
-and are accepted, and every other name is refused, whether libpq knows it (REFUSED says what to do instead) or not.
+HONOURED parameters work as in libpq, WITHOUT_EFFECT ones only tune the connection and are accepted (config.md lists
+them), and every other name is refused, whether libpq knows it (REFUSED says what to do instead) or not.
 """
 
 import os

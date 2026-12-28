@@ -307,28 +307,36 @@ def _parse_dest(block: str, start: int) -> tuple[tuple[int, int], int] | None:
     return (start, clamped), clamped
 
 
+def _link_at(block: str, opening: int, starts: list[int],
+             spans: list[tuple[int, int]]) -> tuple[int, tuple[int, int], int] | None:
+    """The end of the text, the target and the end of the inline link or image whose `[` stands at opening."""
+    if _in_spans(opening, starts, spans) or (opening and block[opening - 1] == "\\"):
+        return None
+    closing = _find_bracket_close(block, opening, starts, spans)
+    if closing < 0 or block[closing + 1:closing + 2] != "(":
+        return None
+    first = closing + 2
+    while block[first:first + 1].isspace():
+        first += 1
+    parsed = _parse_dest(block, first)
+    tail = LINK_TAIL_RE.match(block, parsed[1]) if parsed else None
+    return (closing, parsed[0], tail.end()) if parsed and tail else None
+
+
 def _block_links(block: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     starts = [span[0] for span in spans]
     found: list[tuple[int, int]] = []
-    size, index = len(block), 0
-    while True:
-        opening = block.find("[", index)
-        if opening < 0:
-            return found
-        index = opening + 1
-        if _in_spans(opening, starts, spans) or (opening and block[opening - 1] == "\\"):
-            continue
-        closing = _find_bracket_close(block, opening, starts, spans)
-        if closing < 0 or closing + 1 >= size or block[closing + 1] != "(":
-            continue
-        parsed = _parse_dest(block, closing + 2)
-        if parsed is None:
-            continue
-        destination, after = parsed
-        tail = LINK_TAIL_RE.match(block, after)
-        if tail:
-            found.append(destination)
-            index = tail.end()
+    parts = [(0, len(block))]
+    while parts:
+        index, end = parts.pop()
+        while (opening := block.find("[", index, end)) >= 0:
+            link = _link_at(block, opening, starts, spans)
+            index = opening + 1
+            if link:
+                closing, target, index = link
+                found.append(target)
+                parts.append((opening + 1, closing))    # the text of a link may hold an image with a target of its own
+    return sorted(found)
 
 
 def link_destinations(text: str) -> list[tuple[int, int]]:

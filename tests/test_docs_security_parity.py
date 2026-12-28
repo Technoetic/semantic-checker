@@ -192,6 +192,37 @@ class DocSecurityParityAndAuditReportTest(unittest.TestCase):
                 self.assertEqual((res["missing_commands"], res["other_tags"]), (missing, stale))
                 self.assertEqual(res["ok"], label == "complete")
 
+    def test_every_spelling_of_a_workflow_right_is_read_or_refused(self) -> None:
+        head = "on: push\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: x\n"
+        row = "| `a.yml` | `build` | `contents: %s` |\n"
+
+        def ok(workflow: str, right: str = "read") -> bool:
+            with tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / ".github" / "workflows"
+                folder.mkdir(parents=True)
+                (folder / "a.yml").write_text(workflow, encoding="utf-8")
+                (Path(tmp) / "SECURITY.md").write_text(row % right, encoding="utf-8")
+                return doc_parity.check_workflow_rights(Path(tmp))["ok"]
+
+        self.assertTrue(ok(head))
+        self.assertTrue(ok(head + "    steps:\n      - uses: a/b\n        with: {permissions: x}\n      - run: |\n"
+                                  "          permissions: write-all\n"))
+        deeper = head.replace("    runs-on: x\n", "        runs-on: x\n        permissions:\n          contents: write\n")
+        self.assertFalse(ok(deeper))
+        self.assertTrue(ok(deeper, "write"))
+        for key in ("permissions:", '"permissions":', "'permissions':", "permissions :", '"permissions" :'):
+            own = head + f"    {key}\n      contents: write\n"
+            with self.subTest(key):
+                self.assertFalse(ok(own))
+                self.assertTrue(ok(own, "write"))
+        for unknown in ("    permissions: write-all\n", "    permissions: {contents: write}\n",
+                        "    permissions: &rights\n      contents: write\n",
+                        "    ? permissions\n    : contents: write\n",
+                        "  other: {runs-on: x, permissions: {contents: write}}\n"):
+            with self.subTest(unknown):
+                self.assertFalse(ok(head + unknown))
+                self.assertFalse(ok(head + unknown, "write"))
+
     def test_the_table_of_workflow_rights_must_match_the_workflow_files(self) -> None:
         flow = ("name: A\non:\n  push:\n\npermissions:  # of the token\n  contents: read\n\njobs:\n  one:\n    runs-on: x\n"
                 "    steps:\n      - run: |\n          permissions: write-all\n  two:\n    permissions:\n"
