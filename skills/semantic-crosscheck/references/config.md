@@ -412,30 +412,34 @@ SQL that built it (`v3:closure_oracle:<h>`). Every line and every pair passes th
 four `closure_max_*` keys limit it. Before 0.68.0 the limits were fixed at 50,000 lines, 10,000 nodes, 100,000 pairs and
 2,000,000 operations, which is less than the bill of materials of a company.
 
-The defaults keep this check below 2 GB and below three minutes. Measured once each, with made-up data, on a PC with 16
-cores that did other work at the same time (70 to 95 % CPU load) and also ran PostgreSQL 17.12:
+The defaults keep this check below 2 GB and below three minutes. Measured two or three times each, with made-up data, on a
+PC with 16 cores that did other work at the same time (30 to 95 % CPU load) and also ran PostgreSQL 17.12:
 
 | Hierarchy | Lines | Nodes | Pairs | Operations | Time | Memory (Python) |
 |---|---|---|---|---|---|---|
-| A bill of materials of a company, up to 12 levels deep | 105,000 | 15,600 | 901,322 | 2,122,804 | 10 s | 0.2 GB |
-| Close to all four defaults, 2 levels deep | 997,680 | 198,784 | 1,967,880 | 29,768,400 | 73 s | 0.7 GB |
-| Close to all four defaults, 19 levels deep | 950,240 | 191,200 | 1,792,400 | 28,037,920 | 78 s | 0.7 GB |
+| A bill of materials of a company, up to 12 levels deep | 105,000 | 15,600 | 901,322 | 2,122,804 | 10 to 18 s | 0.2 GB |
+| Close to all four defaults, 2 levels deep | 997,680 | 198,784 | 1,967,880 | 29,768,400 | 36 to 73 s | 0.7 GB |
+| Close to all four defaults, 19 levels deep | 950,240 | 191,200 | 1,792,400 | 28,037,920 | 42 to 78 s | 0.7 GB |
 
 For a larger hierarchy raise the keys that the `WARN` line of `doctor` or `build` names. The time grows with the operations,
 the memory with the lines and the pairs. The other way is a view with fewer lines, for example of one plant.
 
-The whole pipeline on the first of these hierarchies took 7 min 48 s, with two measures, three gold queries, all nine
-mutation operators and an ontology of three classes. No limit had to be raised for it; only `pair_key_budget` was 20000,
-so that the pair tests compared every item and not a sample:
+`build` has no such limit, but its statements take longer: on the second hierarchy `closure:<h>` was an `error` (SQLSTATE
+57014) after the 60 seconds that `source.statement_timeout_ms` allows by default. With `statement_timeout_ms = 600000` the
+stage passed in 181 s.
+
+The whole pipeline on the first of these hierarchies took between 4 min 51 s and 7 min 48 s in three runs on the same busy
+PC, with two measures, three gold queries, all nine mutation operators and an ontology of three classes. No limit had to be
+raised for it; only `pair_key_budget` was 20000, so that the pair tests compared every item and not a sample:
 
 | Stage | Time | Largest processes |
 |---|---|---|
-| `doctor` | 17 s | 0.1 GB (Python) |
-| `build` | 32 s | 0.1 GB (Python); PostgreSQL does the work |
-| `reason` | 71 s | 0.9 GB (Java), 0.7 GB (Python) |
-| `cube` | 18 s | 0.9 GB (Node.js) |
-| `verify` | 322 s | 0.9 GB (Node.js), 0.2 GB (Python) |
-| `report` | 8 s | 0.1 GB (Python) |
+| `doctor` | 9 to 17 s | 0.1 GB (Python) |
+| `build` | 32 to 47 s | 0.1 GB (Python); PostgreSQL does the work |
+| `reason` | 65 to 74 s | 0.9 GB (Java), 0.7 GB (Python) |
+| `cube` | 15 to 18 s | 0.9 GB (Node.js) |
+| `verify` | 162 to 322 s | 0.9 GB (Node.js), 0.2 GB (Python) |
+| `report` | 4 to 8 s | 0.1 GB (Python) |
 
 Half of `verify` is V4, which starts Cube once for each of eight changed models (the next section shortens that), and most
 of the rest are Cube queries over all pairs. With more than 2,000 items every measure needs a row for every item, see
@@ -451,7 +455,7 @@ to 41 % CPU load):
 | 48,500 | 326,000 | 2,813,645 | 188 s | 1.6 GB | 1.4 GB |
 
 The last one is just below the default of `owl_max_individuals`; nothing larger was measured. The time varies: the first one
-took 30 s and 52 s in two other runs. Where HermiT does not finish within `hermit_timeout_s`, raise that key, or take
+took 29 to 52 s in four other runs. Where HermiT does not finish within `hermit_timeout_s`, raise that key, or take
 `[ontology]` out of the configuration. Then nothing checks the class rules and the defined classes, and OWL no longer
 compares the closure; `verify` still calculates it again. The rows for SHACL (120,600 in the pipeline above: the lines and
 the items) are limited by `shacl_max_rows`.
