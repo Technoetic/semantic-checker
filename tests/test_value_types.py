@@ -91,6 +91,13 @@ class TotalOfAMeasureTest(unittest.TestCase):
         self.assertEqual(self.total("sum", "number", "10.6", Decimal("10.5"))[0], "fail")
         self.assertEqual(self.total("count", "number", None, 0), ("pass", {"equal": True, "null_as_zero": True}))
 
+    def test_a_model_file_without_the_value_still_gives_the_test(self):
+        """Somebody edited cube/model.json: Cube says what is missing, and verify does not end before that."""
+        cfg = demo_cfg()
+        model = demo_model(cfg)
+        next(c for c in model["cubes"] if c["name"] == "m_on_hand")["measures"] = []
+        self.assertIn("total:m_on_hand.value", [t["id"] for t in shape_q.tests(cfg, model)])
+
     def test_closure_totals_have_no_column_type(self):
         cfg = demo_cfg()
         for t in shape_q.tests(cfg, demo_model(cfg)):

@@ -110,7 +110,7 @@ def _totals(cfg, cubes: dict, kinds: dict) -> list[dict]:
         if mc in cubes:
             member = _m(mc, naming.MEASURE_VALUE)
             out.append({"id": f"total:{member}", "kind": "total", "members": [member], "measure": m.name,
-                        "kinds": {member: kinds[member]}, "config_ref": f"measures.{m.name}"})
+                        "kinds": {member: kinds.get(member)}, "config_ref": f"measures.{m.name}"})
     for h in cfg.hierarchies.values():
         cc = naming.cube_closure(h.name)
         if cc in cubes:
