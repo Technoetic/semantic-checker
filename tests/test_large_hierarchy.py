@@ -1,7 +1,7 @@
 """A made-up bill of materials of the size of a company's (large_bom.py): what verify could not judge before 0.68.0.
 
 Why: the re-calculation of a closure stopped at 10,000 nodes, 50,000 lines and 100,000 pairs, and nothing but the last stage
-said so. The hierarchy that runs here is above all three. The one of a whole company (COMPANY) takes about ten minutes
+said so. The hierarchy that runs here is above all three. The one of a whole company (COMPANY) takes five to eight minutes
 through all stages, so it is run by hand; references/config.md has its times.
 
 The counterparts: the old limits refuse this hierarchy, and with the present ones a missing pair, a changed quantity and a

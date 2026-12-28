@@ -114,10 +114,11 @@ def other_keys(conn, cfg, h, ends) -> Obstacle | None:
 
 
 # ---- what the stages say --------------------------------------------------------------------------------
-def ahead(conn, cfg, hierarchies, built: bool) -> tuple[list[str], bool]:
-    """(one WARN text per hierarchy that verify will not be able to re-calculate, whether there is one). A hierarchy whose
-    lines could not be counted gets a text as well, because nothing is known about it then."""
-    texts, found = [], False
+def ahead(conn, cfg, hierarchies, built: bool) -> tuple[list[str], str]:
+    """(one WARN text per hierarchy that verify will not be able to re-calculate, what to do about all of them or ""). The
+    texts are for the console; the second stands in the next step, which result.json keeps. A hierarchy whose lines could
+    not be counted gets a text as well, because nothing is known about it then."""
+    texts, steps = [], []
     for h in hierarchies:
         try:
             with db.read_only(conn, cfg.source.statement_timeout_ms):
@@ -130,8 +131,8 @@ def ahead(conn, cfg, hierarchies, built: bool) -> tuple[list[str], bool]:
             continue
         if obstacle:
             texts.append(obstacle.warning(h))
-            found = True
-    return texts, found
+            steps.append(f"for hierarchies.{h.name} {obstacle.step}")
+    return texts, "; ".join(steps)
 
 
 def _obstacle(conn, cfg, h, built: bool) -> Obstacle | None:

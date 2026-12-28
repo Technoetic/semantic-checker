@@ -68,7 +68,8 @@ Since v0.68.0 doctor also counts the lines and nodes of every hierarchy and look
 line that starts with `hierarchies.<h>: verify will end as NOT_RUN` says that `verify` will not be able to re-calculate this
 closure, and what to do: raise the named key of `[verify]` to the named value
 ([what the limits mean](../skills/semantic-crosscheck/references/config.md#how-large-a-hierarchy-may-be)), or point the edge
-entity to a view. The status and the exit code stay as they are. Tell the user, and settle it before `build`.
+entity to a view. The status and the exit code stay as they are. The `next:` line repeats what to do, because the `WARN`
+line stands only on the console and not in `result.json`. Tell the user, and settle it before `build`.
 
 Since v0.67.0 the `no_write` checks also follow, from the catalogs:
 

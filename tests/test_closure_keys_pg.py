@@ -72,7 +72,7 @@ class KeyTypesPgTest(unittest.TestCase):
                 self.assertEqual(self.closure(), expected)
                 status, detail = closure_oracle.run(self.conn, cfg, h)
                 self.assertEqual((status, detail["expected_pairs"], detail.get("extra_pairs")), ("pass", len(expected), 0), detail)
-                self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], False))
+                self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], ""))
 
     def test_a_wrong_closure_over_such_keys_fails(self):
         for kind in ("character(3)", "sxc_demo.item_no", "sxc_demo.item_code"):
@@ -98,10 +98,12 @@ class KeyTypesPgTest(unittest.TestCase):
         status, detail = closure_oracle.run(self.conn, cfg, h)
         self.assertEqual((status, detail), ("not_run", {"reason": "unsupported_key_type_or_collation"}))
         for built in (False, True):                                          # doctor and build say the same
-            texts, found = closure_limits.ahead(self.conn, cfg, [h], built)
-            self.assertEqual((len(texts), found), (1, True), texts)
-        why, step = texts[0].removeprefix("hierarchies.tree: verify will end as NOT_RUN, because ").split(". ", 1)
-        self.assertEqual(closure_limits.next_step(self.conn, cfg, h, detail), f"because {why}: {step[0].lower()}{step[1:-1]}")
+            texts, step = closure_limits.ahead(self.conn, cfg, [h], built)
+            self.assertEqual(len(texts), 1, texts)
+            why, what = texts[0].removeprefix("hierarchies.tree: verify will end as NOT_RUN, because ").split(". ", 1)
+            what = f"{what[0].lower()}{what[1:-1]}"
+            self.assertEqual(step, f"for hierarchies.tree {what}")
+        self.assertEqual(closure_limits.next_step(self.conn, cfg, h, detail), f"because {why}: {what}")
         return texts[0]
 
     def test_other_types_are_refused_and_named_before_verify(self):
@@ -141,12 +143,12 @@ class KeyTypesPgTest(unittest.TestCase):
         cfg, h = self.built("sxc_demo.line_text")
         status, detail = closure_oracle.run(self.conn, cfg, h)
         self.assertEqual((status, detail["matched_pairs"]), ("pass", len(TWO_KEYS)), detail)
-        self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], False))
+        self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], ""))
 
     def test_a_missing_column_is_left_to_build(self):
         cfg, h = self.hierarchy("text", "text")
         h.child = "no_such_column"
-        self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=False), ([], False))
+        self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=False), ([], ""))
         self.assertEqual(closure_oracle.run(self.conn, cfg, h)[1], {"reason": "unsupported_key_type_or_collation"})
 
 

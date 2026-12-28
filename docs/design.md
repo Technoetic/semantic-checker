@@ -303,7 +303,7 @@ and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 | `write_access` | what doctor's `no_write` checks follow: `role_attributes(conn, version)`, `to_tables(conn, version, {key: OIDs}) -> {key: Access}`, `gold_tables(conn, cfg) -> (OIDs per gold query, SQLSTATE per query that cannot be prepared)`, `findings(attributes, access)`, `hint(place, found)` |
 | `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock; the temporary tables are always written as `pg_temp.<name>` |
 | `closure_oracle` | `run(conn, cfg, h, *, limits=None) -> (status, detail)`: the independent re-calculation of section 7; `Limits`, `limits_of(cfg)`, `KEYS` (limit to key of `[verify]`), `key_types(conn, table, h)`, `common_type(ends)`, `expected_quantities(edges)` |
-| `closure_limits` | whether verify can re-calculate a closure, said before verify runs: `ahead(conn, cfg, hierarchies, built) -> (WARN texts, found)` for doctor (`built=False`) and build, `next_step(conn, cfg, h, detail)` for verify, `count(conn, cfg, h, built)`, `enough(key, counted)` |
+| `closure_limits` | whether verify can re-calculate a closure, said before verify runs: `ahead(conn, cfg, hierarchies, built) -> (WARN texts, step)` for doctor (`built=False`) and build, `next_step(conn, cfg, h, detail)` for verify, `count(conn, cfg, h, built)`, `enough(key, counted)` |
 | `cube_gen` | `generate(cfg, conn) -> (model, notes)`, `members(model)`, `to_yaml`, `write_model(model, dir)`, `load_model(out)`, `where_sql(measure)`, `measure_cube(cfg, m, cols)`, `columns(conn, table)` |
 | `cube_run` | `cube_home()` (absolute), `install_state(home) -> 'ok'\|'missing'\|'incomplete'\|'stale'`, `installed(home)`, `adapter_hashes()`, `serve(cfg, run_dir, log_path) -> CubeClient` (context manager; `client.runtime` is `runtime_facts` of the started child), `runtime_facts(version, env=None) -> {'cube_version', 'sql_planner'}`, `sql_planner(env) -> 'tesseract'\|'legacy'\|'unknown'`, `PLANNER_ENV`, `ADAPTER_DIR`, `MIN_NODE` |
 | `cube_client` | `CubeClient.load(query) -> list[dict]` (polls "Continue wait", explicit limit 50,000, never `renewQuery`, no proxies; accepts only Cube's load envelope, a JSON object whose `data` is a list of row objects, and raises `CubeResponseError`, a `CubeError`, for any other HTTP 2xx answer without an `error` member instead of returning no rows), `meta()` |
@@ -704,7 +704,8 @@ has the measured numbers. The numeric-size bounds stay in `closure_oracle.Limits
 No matching prefix can pass when a limit is exceeded: the check is `not_run` (`budget_exceeded`), and the next step names
 every key to raise with a value that is enough, also when another check failed. `closure_limits` says it before that:
 `doctor` counts lines and nodes, `build` knows pairs and operations as well, and both print one `WARN` line per hierarchy
-that `verify` will not be able to re-calculate, without changing a status. The number of operations follows from counts
+that `verify` will not be able to re-calculate, without changing a status; their next step repeats what to do, because the
+`WARN` line is not part of `result.json`. The number of operations follows from counts
 that PostgreSQL gives: one per line, two per edge, one per descendant that an edge hands up and one per pair, and for
 the search for cycles at most three per node and four per edge.
 A raw cycle fails in `on_cycle = error` mode.

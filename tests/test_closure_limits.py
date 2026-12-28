@@ -173,6 +173,21 @@ class AdviceTest(unittest.TestCase):
         self.assertEqual(said.step, "point [entities.bom_line] to a view with fewer lines, for example of one plant "
                                     "(verify.closure_max_lines can be at most 10000000)")
 
+    def test_the_step_says_what_to_do_about_every_hierarchy_that_needs_it(self):
+        """The next step is all that result.json keeps of the WARN lines."""
+        obstacles = {"has_component": closure_limits.Obstacle("the hierarchy has 9 lines (limit 8)",
+                                                              "set verify.closure_max_lines = 9 in crosscheck.toml"),
+                     "contains": closure_limits.Obstacle("parent_id and child_id of erp.bom have the type erp.kind",
+                                                         "point [entities.bom_line] to a view that casts both to text")}
+        tree = [dataclasses.replace(self.h, name=name) for name in ("has_component", "belongs_to", "contains")]
+        conn = mock.Mock(autocommit=False)
+        with mock.patch.object(closure_limits, "_obstacle", lambda _conn, _cfg, h, _built: obstacles.get(h.name)):
+            texts, step = closure_limits.ahead(conn, self.cfg, tree, built=False)
+            self.assertEqual(closure_limits.ahead(conn, self.cfg, tree[1:2], built=False), ([], ""))
+        self.assertEqual([text.split(":")[0] for text in texts], ["hierarchies.has_component", "hierarchies.contains"])
+        self.assertEqual(step, "for hierarchies.has_component set verify.closure_max_lines = 9 in crosscheck.toml; for "
+                               "hierarchies.contains point [entities.bom_line] to a view that casts both to text")
+
     def test_a_count_that_fails_is_said_and_changes_nothing_else(self):
         class Refusing:
             autocommit = False
@@ -185,10 +200,10 @@ class AdviceTest(unittest.TestCase):
 
         for code, more in (("57014", ". Raise source.statement_timeout_ms in crosscheck.toml."), ("42501", ".")):
             with self.subTest(code=code):
-                texts, found = closure_limits.ahead(Refusing(), self.cfg, [self.h], built=False)
-                self.assertEqual((texts, found), ([
+                texts, step = closure_limits.ahead(Refusing(), self.cfg, [self.h], built=False)
+                self.assertEqual((texts, step), ([
                     f"hierarchies.has_component: its lines could not be counted (SQLSTATE {code}), so it is open whether verify can "
-                    f"re-calculate this closure{more}"], False))
+                    f"re-calculate this closure{more}"], ""))
                 self.assertEqual(closure_limits.next_step(Refusing(), self.cfg, self.h, {
                     "reason": "budget_exceeded", "limit": "max_raw_rows"}), "")
 

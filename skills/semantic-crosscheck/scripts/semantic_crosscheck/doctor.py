@@ -861,9 +861,9 @@ def _hierarchies(conn, cfg, res: Result):
     """One WARN line per hierarchy that verify will not be able to re-calculate. A table that the check role cannot read
     has a failed check already."""
     readable = {c.id.rpartition(":")[2] for c in res.checks if c.id.startswith("privileges:select:") and c.status == "pass"}
-    texts, found = closure_limits.ahead(conn, cfg, [h for h in cfg.hierarchies.values() if h.edge in readable], built=False)
+    texts, step = closure_limits.ahead(conn, cfg, [h for h in cfg.hierarchies.values() if h.edge in readable], built=False)
     setattr(res, "_note_lines", [f"WARN    {text}" for text in texts])
-    setattr(res, "_stops_verify", found)
+    setattr(res, "_before_verify", step)
 
 
 def _refusal(cause) -> tuple[str, dict]:
@@ -974,9 +974,8 @@ def _next_action(cfg, res: Result, hints: dict) -> str:
     if cfg is None:
         return ("rerun doctor with --config crosscheck.toml to check the check role's privileges and the output schema "
                 "(for the demo, run `sxc.py demo` first: it creates the tables)")
-    if getattr(res, "_stops_verify", False):
-        return ("ready, but verify cannot pass as things stand: do what the WARN line about the hierarchy says, then run "
-                "`sxc.py build`")
+    if step := getattr(res, "_before_verify", ""):
+        return f"ready, but verify cannot pass as things stand: {step}, then run `sxc.py build`"
     return "ready: run `sxc.py build`"
 
 

@@ -68,6 +68,7 @@ class LimitsPgTest(unittest.TestCase):
         for stage, keys in (("doctor", ["closure_max_lines", "closure_max_nodes"]), ("build", list(counted))):
             code, warned, step, result = self.stage(stage, {key: counted[key] for key in keys})
             self.assertEqual((code, warned), (0, []), stage)                                  # exactly at the limits
+            self.assertNotIn("verify cannot pass", step)
             quiet = [(c["id"], c["status"]) for c in result["checks"]]
             for key in keys:
                 with self.subTest(stage=stage, key=key):
@@ -78,7 +79,8 @@ class LimitsPgTest(unittest.TestCase):
                     self.assertEqual(warned, [
                         f"  WARN    hierarchies.has_component: verify will end as NOT_RUN, because the hierarchy has {counted[key]} "
                         f"{closure_limits.COUNTED[key]} (limit {counted[key] - 1}). Set verify.{key} = {wanted} in crosscheck.toml."])
-                    self.assertIn("do what the WARN line about the hierarchy says", step)
+                    self.assertIn(f"for hierarchies.has_component set verify.{key} = {wanted} in crosscheck.toml", step)
+                    self.assertEqual(result["next_safe_action"], step)          # result.json does not have the WARN line
                     self.assertGreaterEqual(wanted, counted[key])
 
     def test_doctor_knows_nothing_of_the_pairs(self):

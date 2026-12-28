@@ -671,7 +671,7 @@ def run(cfg, args, out: Path) -> Result:
             build_closure(conn, cfg, h, res, executed)
         views, sources = marks.dependencies(conn, cfg)
         applied = {c.id.partition(":")[2] for c in res.checks if c.detail.get("closure_applied")}
-        ahead, stops_verify = closure_limits.ahead(conn, cfg, [h for h in hierarchies if h.name in applied], built=True)
+        ahead, before_verify = closure_limits.ahead(conn, cfg, [h for h in hierarchies if h.name in applied], built=True)
     finally:
         conn.close()
     exclude_hierarchies(cfg, hierarchies, res)
@@ -680,7 +680,7 @@ def run(cfg, args, out: Path) -> Result:
     warn(res, ahead)
     write_files(out, executed, ttl, fk_sql)
     res.next_safe_action = next_action(cfg, res)
-    if stops_verify and res.status == "pass":
-        res.next_safe_action = ("do what the WARN line about the hierarchy says and rerun build, because verify cannot pass "
-                                "before that; or " + res.next_safe_action)
+    if before_verify and res.status == "pass":
+        res.next_safe_action = (f"{before_verify} and rerun build, because verify cannot pass before that; or "
+                                + res.next_safe_action)
     return res
