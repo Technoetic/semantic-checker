@@ -30,7 +30,7 @@ import test_docs_quickstart as quickstart
 from test_docs_cli import stage_parsers
 
 from semantic_crosscheck import (VERSION, closure_oracle, config, cube_client, cube_run, db, demo, doctor, provenance, report,
-                                 runtime_provenance, stage_check_model)
+                                 runtime_provenance, stage_check_model, write_access)
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS
 
 ROOT = pgfixture.ROOT
@@ -329,6 +329,7 @@ class QuickStartProseTest(unittest.TestCase):
         notes = [line for item in expected.values() for line in item["not_proven"]]
         unbound = (NOTE + provenance.UNBOUND_NOTE, NOTE + runtime_provenance.UNBOUND_NOTE)
         revision, runtime = notes.count(unbound[0]), notes.count(unbound[1])
+        self.assertEqual(expected["doctor"]["not_proven"], [NOTE + write_access.UNCHECKED])
         other = {stage: sum(1 for line in item["not_proven"] if line not in unbound) for stage, item in expected.items()}
         prose = quickstart.quick_start()
         self.assertEqual(re.findall(r"`NOT PROVEN` (\d+)줄", prose), [str(len(notes))])
