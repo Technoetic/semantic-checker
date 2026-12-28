@@ -1349,9 +1349,13 @@ writes nothing to the database. Since 0.67.0 it reads it, in one read-only trans
 origin and the variable named by `source.dsn_env` is set ("What a result belongs to" below).
 
 - **Required stages** are `build`, `cube` and `verify`, plus `reason` when the configuration has an `[ontology]`
-  or any `[[shapes]]`, plus `semantic_preflight` when `[semantic_preflight]` is configured, and (since 0.26.0)
-  `doctor` when `[verify] doctor_observation = "require"` or `sxc.py report --require-doctor` is set. A required
-  stage without a result is `stage:<name>` `not_run` (`reason=missing`).
+  or a shape that `reason` can compare, plus `semantic_preflight` when `[semantic_preflight]` is configured, and (since
+  0.26.0) `doctor` when `[verify] doctor_observation = "require"` or `sxc.py report --require-doctor` is set. A required
+  stage without a result is `stage:<name>` `not_run` (`reason=missing`). `reason` can compare a shape with a `class` or
+  a bound and without an `sql_violation`, and with `verify.shacl_pairs = true` also a property pair
+  (`shapes.only_in_sql` lists the others). Before 0.67.0 any shape counted, so a configuration whose only rules are
+  `sql_violation` predicates could not pass. Without a `reason` result the report itself says in a `not_proven` line per
+  shape that it is checked only in SQL.
 - **Staleness.** Dependencies: `build` after `demo`; `reason` and `cube` after `build`; `verify` after `build`
   and `cube`. A stage that started before a dependency finished its latest run is stale (`why=newer`), so is a
   stage that depends on a stale one (`stale_dependency`) and one whose run times cannot be read

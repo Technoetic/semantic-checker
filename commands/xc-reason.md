@@ -50,7 +50,9 @@ no violations (that is `shape:<id>` in `build`). One kind of shape is not compar
 listed as not proven, "checked only in SQL":
 
 - `sql_violation`: a shape with an `sql_violation` predicate, also combined with `class` or bounds (no
-  SHACL form).
+  SHACL form). When every shape is of this kind and there is no `[ontology]`, the stage has nothing to compare and
+  ends with exit code 1 (`not_run`); `report` does not require it then (since v0.67.0), so go on with
+  [/xc-cube](xc-cube.md).
 
 Since 0.11.0, `verify.shacl_pairs = true` in `crosscheck.toml` adds `shacl:pair:<id>` for a shape
 whose only constraint is an `sql_violation` of exactly the form `t.<a> <op> t.<b>` (`>`, `>=`, `<`, `<=`):

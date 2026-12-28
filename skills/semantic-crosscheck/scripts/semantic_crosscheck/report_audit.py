@@ -37,7 +37,7 @@ import stat
 from datetime import datetime
 from pathlib import Path
 
-from . import config, console, cube_run, evidence as kinds, metric_evidence, origin, provenance, runtime_provenance
+from . import config, console, cube_run, evidence as kinds, metric_evidence, origin, provenance, runtime_provenance, shapes
 from .result import Result, inputs_fingerprint
 from .result_contract import ResultContractError, decode_result, invalid_result, validate_result
 
@@ -208,7 +208,7 @@ def _when(text):
 
 
 def _required(cfg) -> list[str]:
-    reason = cfg is None or bool(cfg.ontology.hierarchy) or bool(cfg.shapes)
+    reason = cfg is None or bool(cfg.ontology.hierarchy) or len(shapes.only_in_sql(cfg)) < len(cfg.shapes)
     need_doc = cfg is not None and getattr(cfg.verify, "doctor_observation", "disclose") == "require"
     required = [s for s in PIPELINE if s in ALWAYS_REQUIRED or (s == "reason" and reason) or (s == "doctor" and need_doc)]
     if cfg is not None and cfg.semantic_preflight is not None:
@@ -534,6 +534,8 @@ def _derive(cfg, out: Path, view: dict) -> dict:
     not_proven.extend(origin.notes(results, found, stale, say_not_contacted=repeated))
     if getattr(cfg, "data_rules", None) is not None:
         not_proven.append(DATA_RULES_NOTE)
+    if "reason" not in results and "reason" not in required:
+        not_proven.extend(shapes.only_in_sql_notes(cfg))
     for stage in _order(required):
         if stage not in results:
             if stage == "doctor":

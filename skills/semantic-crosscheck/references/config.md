@@ -232,7 +232,7 @@ not only the new shape's, is `not_run` (`resource_limit`).
 | `min_exclusive` | number | none | `path` must be greater than this. SHACL form: `sh:minExclusive`. |
 | `min_inclusive` | number | none | `path` must be at least this. SHACL form: `sh:minInclusive`. |
 | `max_inclusive` | number | none | `path` must be at most this. SHACL form: `sh:maxInclusive`. |
-| `sql_violation` | string | `""` | Trusted SQL predicate over the alias `t` that is true for violating rows, for example `"t.qty_open > t.qty_total"`. It has no SHACL form, so `reason` lists the shape as not proven. Since 0.11.0, with `verify.shacl_pairs = true` a predicate of exactly `t.<a> <op> t.<b>` is also compared (`shacl:pair:<id>`). Reports label it as trusted SQL. |
+| `sql_violation` | string | `""` | Trusted SQL predicate over the alias `t` that is true for violating rows, for example `"t.qty_open > t.qty_total"`. It has no SHACL form, so `build` checks it and `reason` lists the shape as not proven; `report` does not ask for `reason` when every shape is of this kind and there is no `[ontology]` (since v0.67.0). Since 0.11.0, with `verify.shacl_pairs = true` a predicate of exactly `t.<a> <op> t.<b>` is also compared (`shacl:pair:<id>`). Reports label it as trusted SQL. |
 | `severity` | string | `"violation"` | `"violation"` fails `shape:<id>` when rows violate it; `"warning"` passes and prints a `WARN` line with the count in build, reason and report (exit code unchanged). |
 | `fk_ddl` | string | `"none"` | `"review_only"` writes a `NOT VALID` foreign-key statement for a `class` shape to `build/fk_review.sql`, for a person to review. It is never executed. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
@@ -261,7 +261,7 @@ measure `value`.
 ## `[ontology]`
 
 Optional. When present, `reason` builds an OWL ontology for one hierarchy (and `report` then requires
-`reason`, as it does when there are `[[shapes]]`).
+`reason`, as it does when it can compare one of the `[[shapes]]` with SHACL).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
