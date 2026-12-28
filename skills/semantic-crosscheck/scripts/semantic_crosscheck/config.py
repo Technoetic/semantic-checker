@@ -530,7 +530,7 @@ def _bound(ref: str, v) -> Decimal | datetime.date:
             return datetime.date.fromisoformat(v)
         if isinstance(v, (int, float, str)) and not isinstance(v, bool) and Decimal(str(v)).is_finite():
             return Decimal(str(v))
-    except ArithmeticError:
+    except (ArithmeticError, ValueError):                      # ValueError: a day that no calendar has
         pass
     _err(ref, "a bound is a number, a number as text such as \"0.50\" or a day such as \"2026-01-31\"")
 

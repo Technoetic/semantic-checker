@@ -33,7 +33,7 @@ def summarizability_class(period_kind: str, aggregation: str) -> str:
     """Classify (period_kind, aggregation) under Mazon, Lechtenborger & Trujillo (2009)."""
     if aggregation in ('min', 'max'):
         return 'distributive_extremum'
-    if aggregation in ('sum', 'count'):
+    if aggregation in ('sum', 'count', 'combine'):         # a combine adds up like the sums and counts it is made of
         if period_kind == 'range':
             return 'additive_flow'
         if period_kind == 'as_of':

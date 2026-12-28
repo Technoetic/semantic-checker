@@ -146,17 +146,19 @@ class Decisions(StageTest):
 
 
 class Preflight(StageTest):
-    def judged(self, *metrics):
+    def judged(self, *metrics, period="none", flags=()):
+        dated = {"kind": period, **({"date": "2026-01-31"} if period == "as_of" else {})}
+
         def entry(measure, gold, aggregation, grain="product_id", denominator="not_applicable", timezone="not_applicable"):
             binding = {"measure": measure, "gold": gold, "cube_member": f"m_{measure}.value"}
             context = {"unit": "krw", "grain": grain, "population": "all_orders", "aggregation": aggregation, "denominator": denominator,
                        "time_basis": "order_date", "timezone": timezone}
             return ({"id": measure, "label": measure, "aliases": [], "definition": "made up", "review": "reviewed", "binding": binding,
-                     "context": context, "period_kind": "none"},
-                    {"metric_id": measure, "term": measure, "binding": binding, "context": context, "period": {"kind": "none"}})
+                     "context": context, "period_kind": period},
+                    {"metric_id": measure, "term": measure, "binding": binding, "context": context, "period": dated})
         pairs = [entry(*m) if isinstance(m, tuple) else entry(**m) for m in metrics]
         code, _said, result = self.stage("semantic-preflight", "--contract", self.document("c.json", {"version": 1, "metrics": [p[0] for p in pairs]}),
-                                         "--plan", self.document("p.json", {"version": 1, "selections": [p[1] for p in pairs]}))
+                                         "--plan", self.document("p.json", {"version": 1, "selections": [p[1] for p in pairs]}), *flags)
         return code, [(c["detail"]["reason"], c.get("config_ref", "")) for c in result["checks"] if c["id"].startswith("contract_")]
 
     def test_right_declarations(self):
@@ -174,6 +176,16 @@ class Preflight(StageTest):
                                (("profit_by_day", "month_profit", "combine"), "timezone_mismatch")):
             with self.subTest(metric[0], reason=reason):
                 self.assertEqual(self.judged(metric), (1, [(reason, "")]))
+
+    def test_a_combination_of_stocks_is_a_stock(self):
+        """Stock less reserved stock adds up over products and not over days, as each of the two does. A ratio of stocks adds
+        up over neither, which its own note says."""
+        wrong = "semi_additive_stock_conflict"
+        for metric, found in ((("revenue", "margin", "sum"), wrong), (("profit", "margin", "combine"), wrong),
+                              (("margin_pct", "margin", "ratio", "product_id", "revenue"), "declarations_match")):
+            with self.subTest(metric[0]):
+                self.assertEqual(self.judged(metric, period="as_of", flags=["--reject-semi-additive"]), (int(found == wrong), [(found, "")]))
+                self.assertEqual(self.judged(metric, period="as_of"), (0, [("declarations_match", "")]))
 
     def test_parts_with_two_grain_columns(self):
         """The contract names one grain column, and the parts of this measure have one each."""

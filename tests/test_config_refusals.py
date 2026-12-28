@@ -323,6 +323,21 @@ class RefusalTest(unittest.TestCase):
         left = [line for line, function in refusals().items() if function in WHOLE and line not in reached]
         self.assertEqual(len(left), 2, f"refusals of config.py without a case here: lines {left}")
 
+    def test_a_bound_that_is_no_value(self):
+        """A day that no calendar has is refused like a word is, and the message names the measure, the column and the bound."""
+        def bounds(value) -> dict:
+            return {"measures.on_hand.filter_range": {"qty": {"max_inclusive": value}}}
+
+        for value in ("much", "2026-02-30", "2026-13-01", "2026-2-3", "inf", "", True, [1]):
+            with self.subTest(value=value):
+                self.assertEqual(self.refused(bounds(value)),
+                                 "crosscheck.toml [measures.on_hand.filter_range.qty.max_inclusive]: a bound is a number, a number "
+                                 'as text such as "0.50" or a day such as "2026-01-31"')
+        for value in ("2026-02-28", "2028-02-29", "0.50", "-3", 5, 0.5):
+            with self.subTest(value=value):
+                bound = self.load(bounds(value)).measures["on_hand"].filter_range["qty"]["max_inclusive"]
+                self.assertEqual(str(bound), str(value))
+
     # -- keys
     KEYS = {   # table -> (path in BASE, a misspelled key, some of its allowed keys, its required keys)
         "source": ("source", "schema", "dsn_env, owner_dsn_env, schemas", ()),

@@ -1388,6 +1388,9 @@ def _element_action(res: Result, c: Check) -> str:
         if c.detail["reason"] == "no_effect_on_data":
             return (f"{c.id}: no row of this data depends on {facets}, so no gold query can show a mistake in it: load rows for "
                     "which it matters, or list it in verify.accepted_gaps, then rerun verify")
+        if left_out := c.detail.get("operators_not_selected"):
+            return (f"{c.id}: no authored gold query is shown to see a change of {facets}, and verify.mutation_operators leaves out "
+                    f"{_cut(left_out)}: name the operators that change it, or list it in verify.accepted_gaps, then rerun verify")
         return (f"{c.id}: every authored gold query still agreed when {facets} was changed: the not_proven lines of its v4 "
                 "checks say which gold query would show it. Add one, or list it in verify.accepted_gaps, then rerun verify")
     if c.status == "not_run":
