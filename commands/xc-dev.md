@@ -36,25 +36,25 @@ Rules for all of them:
 
 | Stage | What it is for |
 |---|---|
-| [`census`](../docs/stages/census.md) | Sorts repository files and finds names shared with fixtures |
-| [`challenge`](../docs/challenge-contract.md) | Builds or checks a separately written statement of what must hold |
-| [`claims`](../docs/stages/claims.md) | Checks quoted evidence and artifact hashes behind written claims |
-| [`constant-sensitivity`](../docs/stages/constant-sensitivity.md) | Finds gold SQL that repeats constants of the configuration |
-| [`decisions`](../docs/stages/decisions.md) | Checks decisions, rejected options and the log of reasons |
-| [`grain`](../docs/grain.md) | Checks measure grain and join keys against an independently written contract |
-| [`guardrail`](../docs/guardrail.md) | Records that the announced checks were the ones that ran |
-| [`impact`](../docs/stages/impact.md) | Names the stages that a changed configuration can affect |
-| [`odcs`](../docs/stages/odcs.md) | Exports the configuration as an ODCS data contract |
-| [`okf`](../docs/okf.md) | Exports selected gold contracts as metadata, or previews such a bundle |
-| [`ontop`](../docs/ontop.md) | Compares Ontop's answers with direct SQL keys for each entity |
-| [`ossie`](../docs/stages/ossie.md) | Exports the configuration as an Apache Ossie semantic model |
-| [`pairs`](../docs/pair-source-binding.md) | Checks that stored artifacts belong to the same configuration |
-| [`rdfunit`](../docs/rdfunit.md) | Fails when an entity has fewer rows than a minimum |
-| [`report-audit`](../docs/report-meta-audit.md) | Derives the report again from the stage results and compares |
-| [`robot`](../docs/robot.md) | Compares the ontologies of two configuration files with ROBOT |
-| [`semantic-preflight`](../docs/semantic-preflight.md) | Compares business definitions and a query plan with the configured metrics |
-| [`signature`](../docs/challenge-contract.md) | Compares column names, types and nullability of gold SQL and Cube |
-| [`universes`](../docs/stages/universes.md) | Finds results that belong to an older selection of decisions |
+| [`census`](../docs/stages/census.md) | Sort repository files and find names shared with fixtures |
+| [`challenge`](../docs/challenge-contract.md) | Build or check a separately written statement of what must hold |
+| [`claims`](../docs/stages/claims.md) | Check quoted evidence and artifact hashes behind written claims |
+| [`constant-sensitivity`](../docs/stages/constant-sensitivity.md) | Find gold SQL that repeats constants of the configuration |
+| [`decisions`](../docs/stages/decisions.md) | Check decisions, rejected options and the log of reasons |
+| [`grain`](../docs/grain.md) | Check measure grain and join keys against an independently written contract |
+| [`guardrail`](../docs/guardrail.md) | Record that the announced checks were the ones that ran |
+| [`impact`](../docs/stages/impact.md) | Name the stages that a changed configuration can affect |
+| [`odcs`](../docs/stages/odcs.md) | Export the configuration as an ODCS data contract |
+| [`okf`](../docs/okf.md) | Export selected gold contracts as metadata, or preview such a bundle |
+| [`ontop`](../docs/ontop.md) | Compare Ontop's answers with direct SQL keys for each entity |
+| [`ossie`](../docs/stages/ossie.md) | Export the configuration as an Apache Ossie semantic model |
+| [`pairs`](../docs/pair-source-binding.md) | Check that stored artifacts belong to the same configuration |
+| [`rdfunit`](../docs/rdfunit.md) | Fail when an entity has fewer rows than a minimum |
+| [`report-audit`](../docs/report-meta-audit.md) | Derive the report again from the stage results and compare |
+| [`robot`](../docs/robot.md) | Compare the ontologies of two configuration files with ROBOT |
+| [`semantic-preflight`](../docs/semantic-preflight.md) | Compare business definitions and a query plan with the configured metrics |
+| [`signature`](../docs/challenge-contract.md) | Compare column names, types and nullability of gold SQL and Cube |
+| [`universes`](../docs/stages/universes.md) | Find results that belong to an older selection of decisions |
 
 ## Stages with an input of their own
 
@@ -62,23 +62,23 @@ These reject `--config`; only `self-audit` takes it for some of its options.
 
 | Stage | What it is for |
 |---|---|
-| [`boundary-schema`](../docs/boundary-schema.md) | Derives boundary values for test data from one SQL comparison |
-| [`counterexample`](../docs/stages/counterexample.md) | Searches generated data for a case where two SQL files disagree |
-| [`cube-replay`](../docs/cube-replay.md) | Runs a planted model error through real Cube on synthetic data |
-| [`error-report`](../docs/error-report.md) | Compares numeric errors with the drift between equal runs |
-| [`knowledge-evolution`](../docs/knowledge-evolution.md) | Replays fixed changes of source contracts to test this plugin |
-| [`mapping-evidence`](../docs/mapping-evidence.md) | Audits scoped identity evidence and its declared coverage |
-| [`morph-kgc`](../docs/stages/morph-kgc.md) | Compares RML materialization by Morph-KGC with written expectations |
-| [`oracle-ledger`](../docs/stages/oracle-ledger.md) | Audits the record of external oracle runs |
-| [`pgvector-defaults`](../docs/pgvector-defaults.md) | Finds effects of the changed defaults in pgvector 1.0.0 |
-| [`plan-compare`](../docs/plan-compare.md) | Compares the rows of one query under two PostgreSQL plans |
-| [`self-audit`](../docs/stages/self-audit.md) | Tests the checks of this plugin with planted faults |
-| [`shacl-corpus`](../docs/shacl-corpus.md) | Compares pySHACL and Apache Jena on synthetic or W3C cases |
-| [`shacl-repair`](../docs/shacl-repair.md) | Checks before and after graphs of a written SHACL repair |
-| [`shacl12-profile`](../docs/stages/shacl12-profile.md) | Audits a declaration of SHACL 1.2 profiles and inference rules |
-| [`sql-structure`](../docs/sql-structure.md) | Compares the structure of one SQL file with a written expectation |
-| [`sssom`](../docs/stages/sssom.md) | Audits the evidence behind SSSOM mappings |
-| [`tlp`](../docs/tlp.md) | Tests one SQL aggregate over true, false and NULL partitions |
+| [`boundary-schema`](../docs/boundary-schema.md) | Derive boundary values for test data from one SQL comparison |
+| [`counterexample`](../docs/stages/counterexample.md) | Search generated data for a case where two SQL files disagree |
+| [`cube-replay`](../docs/cube-replay.md) | Run a planted model error through real Cube on synthetic data |
+| [`error-report`](../docs/error-report.md) | Compare numeric errors with the drift between equal runs |
+| [`knowledge-evolution`](../docs/knowledge-evolution.md) | Replay fixed changes of source contracts to test this plugin |
+| [`mapping-evidence`](../docs/mapping-evidence.md) | Audit scoped identity evidence and its declared coverage |
+| [`morph-kgc`](../docs/stages/morph-kgc.md) | Compare RML materialization by Morph-KGC with written expectations |
+| [`oracle-ledger`](../docs/stages/oracle-ledger.md) | Audit the record of external oracle runs |
+| [`pgvector-defaults`](../docs/pgvector-defaults.md) | Find effects of the changed defaults in pgvector 1.0.0 |
+| [`plan-compare`](../docs/plan-compare.md) | Compare the rows of one query under two PostgreSQL plans |
+| [`self-audit`](../docs/stages/self-audit.md) | Test the checks of this plugin with planted faults |
+| [`shacl-corpus`](../docs/shacl-corpus.md) | Compare pySHACL and Apache Jena on synthetic or W3C cases |
+| [`shacl-repair`](../docs/shacl-repair.md) | Check before and after graphs of a written SHACL repair |
+| [`shacl12-profile`](../docs/stages/shacl12-profile.md) | Audit a declaration of SHACL 1.2 profiles and inference rules |
+| [`sql-structure`](../docs/sql-structure.md) | Compare the structure of one SQL file with a written expectation |
+| [`sssom`](../docs/stages/sssom.md) | Audit the evidence behind SSSOM mappings |
+| [`tlp`](../docs/tlp.md) | Test one SQL aggregate over true, false and NULL partitions |
 
 `doctor --maturity` lists which stages are `stable`, `beta` or `experimental`. The stages with a command of their own are
 in the [skill](../skills/semantic-crosscheck/SKILL.md), and the options of all stages in

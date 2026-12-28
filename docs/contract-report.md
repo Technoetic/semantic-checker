@@ -59,8 +59,9 @@ and plan bytes, a generator hash and a selected-file binding hash. The latter
 binds the normalized resolved identities of all three selected paths without
 retaining plaintext paths. The generator covers the parser, evaluator, path/byte
 guards, naming, Result contract and evidence code. This is independent of the
-existing generic operational engine fingerprint, which still invalidates old
-operational stage evidence after an engine upgrade.
+engine fingerprint of the pipeline, which makes stored stage results stale when an
+update changes a file that the pipeline uses
+([what it covers](../skills/semantic-crosscheck/references/config.md#what-the-engine-fingerprint-covers)).
 
 With the section enabled, report captures the configured files and the saved
 `<out>/semantic_preflight/result.json` under the existing input guards. It

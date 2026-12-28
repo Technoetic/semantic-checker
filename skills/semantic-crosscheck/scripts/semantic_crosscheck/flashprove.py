@@ -61,8 +61,8 @@ TOLERANCE_BASES = ("exact", "bounded_error", "threshold")
 ERROR_VERDICTS = ("within_self_drift", "exceeds_self_drift", "undetermined_no_baseline", "invalid_input")
 GUARDRAIL_STAGES = ("build", "reason", "cube", "verify")
 EXECUTED = ("pass", "fail")   # an error or a not_run check reached no verdict: its rule was not executed
-COMMITTED_FIELDS = {"config_sha256": "configuration", "engine_sha256": "plugin version", "gold_sha256": "gold SQL",
-                    "rules_sha256": "rules", "safeguard_spec_sha256": "safeguard rules"}
+COMMITTED_FIELDS = {"config_sha256": "configuration", "engine_sha256": "verification engine",
+                    "gold_sha256": "gold SQL", "rules_sha256": "rules", "safeguard_spec_sha256": "safeguard rules"}
 STAGE_INPUTS = ("config_sha256", "engine_sha256", "gold_sha256")   # what every stage result records of these
 SAFEGUARD_NOTE = ("guardrail: this receipt proves that the committed safeguard rules were executed on the recorded "
                   "results; it does not prove their effectiveness or the legitimacy of the safeguard policy")
@@ -471,8 +471,8 @@ def _changed(commit: dict, current: dict) -> list[str]:
 def _run_problem(cfg, commit: dict, recorded: dict) -> dict:
     """{} when the recorded results are the run that the commitment describes, else the reason and what differs.
 
-    Results that are missing or reached no verdict, that another configuration, gold SQL or plugin version produced,
-    or that a run of another scope wrote, prove nothing about the committed rules: each of them fails the receipt."""
+    Results that are missing or reached no verdict, that another configuration, gold SQL or engine produced, or that a
+    run of another scope wrote, prove nothing about the committed rules: each of them fails the receipt."""
     from .report import required_stages
     executed = {stage for stage, r in recorded.items() if any(status in EXECUTED for _cid, status in r["checks"])}
     missing = [s for s in required_stages(cfg) if s in GUARDRAIL_STAGES and s not in executed]

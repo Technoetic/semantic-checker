@@ -18,7 +18,7 @@ from pathlib import Path
 import pgfixture
 
 import sxc
-from semantic_crosscheck import config, cube_client, cube_install, cube_run, db, doctor, shape_q, stops
+from semantic_crosscheck import config, cube_client, cube_install, cube_run, db, doctor, shape_q, stage_check_model, stops
 from semantic_crosscheck.result import EXIT_CONFIG, StageError
 
 ROOT = pgfixture.ROOT
@@ -28,8 +28,8 @@ COMMANDS = ROOT / "commands"
 WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
 SKILL_DIR = ROOT / "skills" / "semantic-crosscheck"
 CONFIG_MD = SKILL_DIR / "references" / "config.md"
-PAGES = {stage: ROOT / stops.document(stage) for stage in sxc.STAGES}   # the command of a stage, or its page below docs/
-COMMAND_DOC = {stage: page for stage, page in PAGES.items() if page.parent == COMMANDS}
+STAGE_PAGE = {stage: ROOT / stops.document(stage) for stage in sxc.STAGES}   # the command of a stage, or its page below docs/
+COMMAND_DOC = {stage: page for stage, page in STAGE_PAGE.items() if page.parent == COMMANDS}
 OPTION = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")   # digits too: --w3c-suite
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 TOML_SECTION = {"[source]": "source", "[hierarchies.<name>]": "hierarchies.h", "[cube]": "cube", "[verify]": "verify"}
@@ -45,7 +45,7 @@ def read(path: Path) -> str:
 
 def stage_pages() -> list[Path]:
     """Every page that describes a stage: the commands, and the page below docs/ of each stage without one."""
-    return sorted({*COMMANDS.glob("*.md"), *(ROOT / "docs" / "stages").glob("*.md"), *PAGES.values()})
+    return sorted({*COMMANDS.glob("*.md"), *(ROOT / "docs" / "stages").glob("*.md"), *STAGE_PAGE.values()})
 
 
 def documents() -> list[Path]:
@@ -120,8 +120,8 @@ def with_value(section: str, key: str, value: str) -> str:
 
 class OptionsTest(unittest.TestCase):
     def test_every_stage_option_is_documented_on_its_page(self):
-        self.assertEqual(set(PAGES), set(stage_parsers()))
-        for stage, page in PAGES.items():
+        self.assertEqual(set(STAGE_PAGE), set(stage_parsers()))
+        for stage, page in STAGE_PAGE.items():
             text = read(page)
             for option in stage_options(stage):
                 with self.subTest(stage=stage, option=option):
@@ -176,9 +176,10 @@ class VersionTest(unittest.TestCase):
         for doc, minor in self.mentions(r"Python 3\.(\d+) (?:or (?:later|newer)|이상)"):
             with self.subTest(document=doc, runtime="python"):
                 self.assertEqual((3, int(minor)), doctor.MIN_PYTHON)
-        for doc, major in self.mentions(r"PostgreSQL (\d+) (?:or later|이상)"):
-            with self.subTest(document=doc, runtime="postgresql"):
-                self.assertEqual(int(major) * 10000, db.MIN_SERVER_VERSION)
+        minimum = {"": db.MIN_SERVER_VERSION, "`check-model` needs ": stage_check_model.OLDEST_SERVER}
+        for doc, (stage, major) in self.mentions(r"(`check-model` needs |)PostgreSQL (\d+) (?:or later|이상)"):
+            with self.subTest(document=doc, stage=stage, runtime="postgresql"):
+                self.assertEqual(int(major) * 10000, minimum[stage])
         self.assertIn(f"'3.{doctor.MIN_PYTHON[1]}'", read(WORKFLOW))
 
     def test_glibc_minimums(self):

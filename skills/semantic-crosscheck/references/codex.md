@@ -133,8 +133,8 @@ Never promote caller-asserted `reviewed` status to authenticated approval, or
 matching unit/population/denominator/time declarations and a plan period to SQL
 proof. Unresolved selections remain `not_run`; complete conflicts fail. It adds
 no operational report authority by default. Explicit paired `[semantic_preflight]`
-sidecars opt report into current preflight evidence; see [report binding](../../../docs/contract-report.md). The new Python engine
-fingerprint requires operational reruns after upgrade. See [schema and example](../../../docs/semantic-preflight.md).
+sidecars opt report into current preflight evidence; see [report binding](../../../docs/contract-report.md) and
+[schema and example](../../../docs/semantic-preflight.md).
 
 ## Arguments and execution
 

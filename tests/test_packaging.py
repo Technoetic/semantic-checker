@@ -22,8 +22,8 @@ from pathlib import Path
 import pgfixture
 
 import sxc
-from test_docs_cli import PAGES, stage_pages
-from semantic_crosscheck import VERSION, config, cube_run
+from test_docs_cli import STAGE_PAGE, stage_pages
+from semantic_crosscheck import VERSION, config, cube_run, optional_stages
 from semantic_crosscheck.result import EXIT_CONFIG, StageError
 
 ROOT = pgfixture.ROOT
@@ -331,7 +331,7 @@ class CommandDocumentTest(unittest.TestCase):
                 stages = set(STAGE_MENTION.findall(read(path)))
                 self.assertTrue(stages, "no sxc.py stage named")
                 self.assertLessEqual(stages, set(sxc.STAGES))
-        for stage, page in PAGES.items():
+        for stage, page in STAGE_PAGE.items():
             with self.subTest(stage=stage):
                 self.assertNotEqual(page.name, "cli.md", "neither a command nor a page describes it")
                 self.assertIn(stage, STAGE_MENTION.findall(read(page)))
@@ -361,11 +361,15 @@ class CommandDocumentTest(unittest.TestCase):
                 self.assertIn("](../skills/semantic-crosscheck/references/codex.md)", read(path))
 
     def test_sxc_module_docstring_lists_every_stage(self):
-        m = re.search(r"Stages:\s*([^.]+)\.", sxc.__doc__ or "", re.S)
-        self.assertIsNotNone(m, "sxc.py docstring has no Stages: sentence")
-        listed = [item.strip() for item in m.group(1).replace("\n", " ").split(",") if item.strip()]
-        self.assertEqual(set(listed), set(sxc.STAGES))
-        self.assertEqual(len(listed), len(sxc.STAGES))
+        """sxc.py names the stages of the pipeline, optional_stages.py all others."""
+        for module, stages in ((sxc, sxc.PIPELINE), (optional_stages, optional_stages.OPTIONAL)):
+            with self.subTest(module=module.__name__):
+                m = re.search(r"Stages:\s*([^.]+)\.", module.__doc__ or "", re.S)
+                self.assertIsNotNone(m, "the docstring has no Stages: sentence")
+                listed = [item.strip() for item in m.group(1).replace("\n", " ").split(",") if item.strip()]
+                self.assertEqual(sorted(listed), sorted(stages))
+        self.assertEqual({**sxc.PIPELINE, **optional_stages.OPTIONAL}, sxc.STAGES)
+        self.assertFalse(set(sxc.PIPELINE) & set(optional_stages.OPTIONAL))
 
 
 class DocumentTest(unittest.TestCase):
@@ -414,7 +418,7 @@ class DocumentTest(unittest.TestCase):
             stage = {"xc-preflight": "semantic-preflight"}.get(name, name.removeprefix("xc-"))
             with self.subTest(command=name):
                 self.assertFalse((COMMANDS / f"{name}.md").exists())
-                self.assertIn(f"| [`{stage}`](../{PAGES[stage].relative_to(ROOT).as_posix()}) |", text)
+                self.assertIn(f"| [`{stage}`](../{STAGE_PAGE[stage].relative_to(ROOT).as_posix()}) |", text)
 
     def test_relative_links_resolve(self):
         for path in docs():

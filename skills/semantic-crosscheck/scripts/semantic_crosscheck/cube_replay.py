@@ -110,7 +110,7 @@ def fixture_payload(operator, seed):
                 'generator_version': mutation_fixtures.GENERATOR_VERSION, 'version': VERSION}
     return {'format': FORMAT, 'schema_version': VERSION, 'synthetic': True,
             'mutation_operator': operator, 'seed': seed, 'case_index': 0,
-            'contract_sha256': _hash(contract), 'engine_sha256': provenance.engine_fingerprint(),
+            'contract_sha256': _hash(contract), 'engine_sha256': provenance.engine_fingerprint('cube_replay'),
             'tables_sha256': _hash(fixture), 'tables': fixture,
             'scope': 'Generated synthetic Cube fixture only; no operational V4 or general equivalence verdict.'}
 
@@ -423,7 +423,7 @@ def run(cfg, args, out):
                             or _hash(db.dsn_from_env(env_name)) != endpoint
                             or not _replay_unchanged(replay_path, replay_digest)
                             or hashlib.sha256(config_path.read_bytes()).hexdigest() != config_hash
-                            or provenance.engine_fingerprint() != payload['engine_sha256']):
+                            or provenance.engine_fingerprint('cube_replay') != payload['engine_sha256']):
                         raise ValueError('inputs changed')
                 original, mutant = comparisons
                 status = comparison_status(original['equal'], mutant['equal'])

@@ -1,10 +1,11 @@
-"""Fourteen commands, and one page for every stage that has none.
+"""Fourteen commands, one page for every stage that has none, and three groups in `sxc.py --help`.
 
 Why: until v0.67.0 almost every stage had a command of its own, and every session loaded the names and descriptions of
 all of them. Fourteen commands are left. `xc-dev` runs the other stages, and the page of such a stage stands below docs/.
 What was enforced for its command page still holds there: the page says how to run the stage with a command line that the
 parser accepts, the files that it names exist, and the section to read before a run is short. The tables of `xc-dev` name
-exactly the stages without a command, with a link to the page that `sxc.py` names when the stage stops.
+exactly the stages without a command, with a link to the page that `sxc.py` names when the stage stops, and `--help`
+describes these stages with the same words.
 The options of the stages are compared in tests/test_docs_cli.py. No database or network is needed.
 """
 
@@ -14,7 +15,8 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from test_docs_cli import COMMAND_DOC, COMMANDS, PAGES, parses, read
+from semantic_crosscheck import stage_maturity
+from test_docs_cli import COMMAND_DOC, COMMANDS, STAGE_PAGE, parses, read, stage_parsers
 from test_docs_facts import refuse_config
 from test_packaging import frontmatter, invocations
 
@@ -29,7 +31,7 @@ MAX_WORDS = 12
 
 
 def without_command() -> dict:
-    return {stage: page for stage, page in PAGES.items() if stage not in COMMAND_DOC}
+    return {stage: page for stage, page in STAGE_PAGE.items() if stage not in COMMAND_DOC}
 
 
 def running(page: Path) -> str:
@@ -61,8 +63,33 @@ class CommandsTest(unittest.TestCase):
             self.assertEqual(rows, sorted(rows))
         for stage, page, words in (*reads, *own):
             with self.subTest(stage=stage):
-                self.assertEqual(ROOT / page, PAGES[stage])
+                self.assertEqual(ROOT / page, STAGE_PAGE[stage])
                 self.assertLessEqual(len(words.split()), MAX_WORDS)
+
+
+class HelpTest(unittest.TestCase):
+    def test_the_stages_stand_in_three_groups(self):
+        """The pipeline in the order in which it runs, the other stages with a command, then the stages of xc-dev."""
+        pipeline, useful, others = sxc.GROUPS.values()
+        self.assertEqual(pipeline, tuple(sxc.PIPELINE))
+        self.assertEqual(set(pipeline), {stage for stage, (level, _) in stage_maturity.REGISTRY.items() if level == "stable"})
+        self.assertEqual({*pipeline, *useful}, set(COMMAND_DOC) | {"cube-install"})
+        self.assertEqual(others, tuple(sorted(without_command())))
+        text = sxc.parser().format_help()
+        parts = re.split(r"(?m)^  (pipeline|useful on its own|for developers and special cases):$", text)
+        self.assertEqual(parts[1::2], list(sxc.GROUPS))
+        for title, listed in zip(parts[1::2], parts[2::2]):
+            with self.subTest(group=title):
+                self.assertEqual(re.findall(r"(?m)^    ([a-z][a-z0-9-]+)(?:  .*)?$", listed), list(sxc.GROUPS[title]))
+
+    def test_help_describes_a_stage_of_xc_dev_as_its_table_does(self):
+        texts = {choice.dest: choice.help for action in sxc.parser()._actions if action.dest == "stage"
+                 for choice in action._choices_actions}
+        self.assertEqual(set(texts), set(sxc.STAGES))
+        for stage, _page, words in (row for rows in tables().values() for row in rows):
+            with self.subTest(stage=stage):
+                self.assertEqual(texts[stage], words[0].lower() + words[1:])
+                self.assertTrue(stage_parsers()[stage].description)
 
 
 class PageTest(unittest.TestCase):
@@ -93,7 +120,7 @@ class PageTest(unittest.TestCase):
 
     def test_codex_finds_the_page_of_every_stage(self):
         text = read(ROOT / "skills" / "semantic-crosscheck" / "references" / "codex.md")
-        for stage, page in PAGES.items():
+        for stage, page in STAGE_PAGE.items():
             with self.subTest(stage=stage):
                 self.assertRegex(text, rf"(?m)^\| [^|]*`{stage}`[^|]* \| \[{re.escape(page.name)}\]"
                                        rf"\(\.\./\.\./\.\./{re.escape(page.relative_to(ROOT).as_posix())}\) \|")

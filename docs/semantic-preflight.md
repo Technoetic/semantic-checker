@@ -186,9 +186,6 @@ current matching successful evidence in addition to the ordinary required
 `build`/`reason`/`cube`/`verify` stages. It cannot replace them or override a
 non-pass. See [binding and freshness](contract-report.md). Its explicit
 `not_proven` disclosures remain material.
-Adding the new Python engine code changes the existing engine fingerprint, so
-rerun operational stages after upgrading; the unchanged default stage order
-does not preserve old execution evidence as current.
 
 ## Existing references reused for this application
 

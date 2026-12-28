@@ -196,7 +196,7 @@ def _observe(cfg, selected, cfg_sha):
         states = {item['state'] for item in public['items'] if item['state'] != 'current'}
         raise _Issue('source_' + (next(iter(states)) if len(states) == 1 else 'noncurrent'), public['count'])
     identities.extend(e.identity for e in snapshot.entries)
-    inputs = {'configuration_sha256': cfg_sha, 'engine_sha256': provenance.engine_fingerprint(), 'contracts': contracts}
+    inputs = {'configuration_sha256': cfg_sha, 'engine_sha256': provenance.engine_fingerprint('okf'), 'contracts': contracts}
     return inputs, public, identities
 
 

@@ -3,7 +3,7 @@
 Why: `guardrail receipt` passed without a single result under --out, with a commitment for `--only v1 --gold q01` over
 the results of a full run, and over results that another configuration had produced. Each time it printed that the
 committed safeguard rules "were executed on the recorded results", which was not true. A receipt now needs executed
-checks in every required stage, the committed configuration, gold SQL and plugin version in every recorded stage, and
+checks in every required stage, the committed configuration, gold SQL and engine in every recorded stage, and
 the committed scope; report --guardrail-check applies the same rules to the results it reads.
 
 Pure Python over the demo configuration with synthetic stage results; no server is needed.
@@ -148,7 +148,7 @@ class ReceiptTest(GuardrailCase):
 
     def test_a_single_stage_of_another_run(self):
         commit = self.committed()
-        for inputs, label in (({"engine_sha256": "0" * 64}, "plugin version"), ({"config_sha256": ""}, "configuration"),
+        for inputs, label in (({"engine_sha256": "0" * 64}, "verification engine"), ({"config_sha256": ""}, "configuration"),
                               ({"universe": {"id": "alternative"}}, "universe")):
             with self.subTest(label=label):
                 self.write(inputs={"cube": inputs})

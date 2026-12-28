@@ -413,4 +413,5 @@ or the rule file, rerun build and data-rules).
 - **Single-column node key.** The hierarchy node entity needs a one-column key.
 - **Report separation.** `report` never reads the data-rules result; run data-rules and read its result separately.
 - **No file of keys.** The keys a rule found are only in the database views, never written to a file.
-- **Upgrading.** New engine modules change the engine fingerprint, so rerun the operational stages after upgrading.
+- **Upgrading.** `build` creates the rule views, so an update that changes the modules of the data rules makes the stored
+  results of the pipeline stale: rerun `build` and the stages after it.
