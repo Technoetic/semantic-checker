@@ -16,11 +16,13 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" grain -
 1. Read the page of the stage first; the tables link it, and the pages are in `${CLAUDE_PLUGIN_ROOT}/docs/`. The section
    "Running it" holds the options, what must be installed and which database the stage may touch. The pages write the
    paths of files of this plugin from its folder: put `${CLAUDE_PLUGIN_ROOT}/` in front of them.
-2. Every stage takes `--out DIR` (default: `.sxc` next to the configuration, or in the working directory) and `--quiet`.
-   A stage that reads `crosscheck.toml` also takes `--config FILE` and, except `okf` and `semantic-preflight`,
+2. Every stage takes `--quiet` and `--out DIR`. Without `--out` the results go to the folder `.sxc` next to the
+   configuration, for `sql-structure` next to the SQL file, and for a stage without a configuration in the working
+   directory. A stage that reads `crosscheck.toml` also takes `--config FILE` and, except `okf` and `semantic-preflight`,
    `--universe ID` for one `[universes.<id>]` selection.
 3. Exit codes: 0 pass; 1 a check failed, had an error or did not run; 2 a wrong option or input; 3 a program, a package or
-   a database is missing, and the `next:` line names it. After exit code 2 an older result file can still be there.
+   a database is missing. Some stages end with 1 and `not_run` checks for that reason, for example `tlp` and
+   `plan-compare`. After exit code 2 an older result file can still be there.
 
 Rules for all of them:
 

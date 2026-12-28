@@ -10,7 +10,11 @@ The options of the stages are compared in tests/test_docs_cli.py. SKILL.md is he
 code where it lists stages and exit codes. No database or network is needed.
 """
 
+import contextlib
+import io
 import re
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -105,6 +109,29 @@ class CommandsTest(unittest.TestCase):
             with self.subTest(stage=stage):
                 self.assertEqual(ROOT / page, STAGE_PAGE[stage])
                 self.assertLessEqual(len(words.split()), MAX_WORDS)
+
+    def test_xc_dev_says_where_results_go_without_out(self):
+        """Each of the three stages runs in one folder and gets its files from another one."""
+        examples = ROOT / "examples"
+        cases = (("next to the configuration", "input", ["decisions", "--config", "crosscheck.toml"]),
+                 ("for `sql-structure` next to the SQL file", "input",
+                  ["sql-structure", "--sql", "half-open.sql", "--expect", "half-open.expect.json"]),
+                 ("for a stage without a configuration in the working directory", "here", ["boundary-schema", "--spec", "integer.json"]))
+        text = " ".join(read(DEV).split())
+        for words, place, argv in cases:
+            with self.subTest(stage=argv[0]), tempfile.TemporaryDirectory(prefix="sxc_t_place_") as folder:
+                root = Path(folder).resolve()      # Windows and macOS give a second name of the folder
+                given, here = root / "input", root / "here"
+                here.mkdir()
+                shutil.copytree(ROOT / "demo", given, ignore=shutil.ignore_patterns(".sxc"))
+                for file in (*(examples / "sql-structure").glob("half-open.*"), examples / "boundary-schema" / "integer.json"):
+                    shutil.copy(file, given)
+                paths = [str(given / word) if "." in word else word for word in argv]
+                with contextlib.chdir(here), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    sxc.main(paths)
+                self.assertEqual([path.relative_to(root).as_posix() for path in root.rglob("result.json")],
+                                 [f"{place}/.sxc/{argv[0].replace('-', '_')}/result.json"])
+                self.assertIn(words, text)
 
 
 class HelpTest(unittest.TestCase):
