@@ -1,9 +1,10 @@
 """Measures over columns whose values Cube and PostgreSQL write differently, and entities on materialized views.
 
 Why: a max over timestamps failed v3:total on every configuration, because the two spellings of one time were compared as
-text. A check that always fails cannot be corrected by anybody, so a person learns to ignore it.
+text. A materialized view passed doctor and build, then cube called it missing. A check that always fails cannot be
+corrected by anybody, so a person learns to ignore it.
 
-The unit tests need no server. The integration tests start one Cube over a throw-away database.
+The unit tests need no server. The integration tests use a throw-away database, one of them with Cube.
 """
 
 import datetime as dt
@@ -19,6 +20,7 @@ from semantic_crosscheck import config, cube_gen, cube_run, db, shape_q
 from test_compare_unit import FakeClient, FakeConn, demo_cfg, demo_model
 
 ENABLED = pgfixture.available() and shutil.which("node") is not None and cube_run.installed(cube_run.cube_home())
+NEEDS_CUBE = "needs node on PATH and an installed Cube adapter (SXC_CUBE_HOME)"
 SEOUL = dt.timezone(dt.timedelta(hours=9))
 
 ENTITIES = """version = 1
@@ -90,8 +92,8 @@ class TotalOfAMeasureTest(unittest.TestCase):
                 self.assertEqual(shape_q.run_test(FakeConn(scalar=Decimal("12.0")), client, cfg, {}, t)[0], "pass")
 
 
-@unittest.skipUnless(ENABLED, "needs SXC_TEST_ADMIN_DSN, node on PATH and an installed Cube adapter (SXC_CUBE_HOME)")
-class ValueTypesWithCubeTest(unittest.TestCase):
+@unittest.skipUnless(pgfixture.available(), "SXC_TEST_ADMIN_DSN is not set")
+class ValueTypesPgTest(unittest.TestCase):
     NAME = "sxc_t_value_types"
     TIMES = {"last_booked": "booked", "last_seen": "seen", "last_day": "day", "last_midnight": "midnight", "never": "never"}
 
@@ -109,11 +111,29 @@ class ValueTypesWithCubeTest(unittest.TestCase):
                     "CREATE TABLE item (item_id text PRIMARY KEY, kind text)",
                     "INSERT INTO item SELECT 'I' || g, CASE WHEN g < 4 THEN 'made' ELSE 'raw' END FROM generate_series(1, 12) g",
                     "CREATE TABLE event (event_id int PRIMARY KEY, item_id text, booked timestamp, seen timestamptz, day date, "
-                    "midnight timestamp, never timestamptz, code text, qty numeric, rate double precision, share real)",
+                    "midnight timestamp, never timestamptz, code text, qty numeric, rate double precision, share real, "
+                    "half double precision)",
                     "INSERT INTO event SELECT g, 'I' || (g % 12 + 1), timestamp '2026-01-01 08:15:30.123456' + g * interval '5 h', "
                     "timestamptz '2026-01-01 08:15:30.987654+09' + g * interval '7 h', date '2026-01-01' + g, "
-                    "timestamp '2026-01-01' + g * interval '1 day', NULL, lpad(g::text, 3, '0'), g + 0.5, g / 3.0, g / 3.0 "
-                    "FROM generate_series(1, 200) g"):
+                    "timestamp '2026-01-01' + g * interval '1 day', NULL, lpad(g::text, 3, '0'), g + 0.5, (g + 160) / 3.0, "
+                    # row 1 and row 13 of one item cancel out; the 1 in between is lost only when all rows are added in order
+                    "CASE g WHEN 1 THEN 33554432 WHEN 2 THEN 1 WHEN 13 THEN -33554432 ELSE 0 END, g / 2.0 "
+                    "FROM generate_series(1, 200) g",
+                    "CREATE VIEW event_exact AS SELECT event_id, item_id, rate::numeric AS rate FROM event",
+                    "CREATE MATERIALIZED VIEW event_copy AS SELECT event_id, item_id, qty, booked FROM event",
+                    "CREATE MATERIALIZED VIEW part_of AS SELECT 'I' || g / 3 AS parent, 'I' || g AS child, g::numeric AS qty "
+                    "FROM generate_series(3, 12) g",
+                    "CREATE DOMAIN amount AS numeric(10, 2)",
+                    "CREATE DOMAIN labels AS text[]",
+                    "CREATE TYPE mood AS ENUM ('ok', 'bad')",
+                    "CREATE TABLE kinds (k int, t text, v varchar(8), c char(3), n numeric(12, 2), d date, ts timestamp(3), "
+                    "tz timestamptz, b boolean, u uuid, dom amount, doms labels, arr int[], e mood, r real, f float8, secret text)",
+                    "CREATE VIEW kinds_view AS SELECT * FROM kinds",
+                    "CREATE MATERIALIZED VIEW kinds_copy AS SELECT * FROM kinds",
+                    "CREATE MATERIALIZED VIEW locked AS SELECT * FROM kinds",
+                    f'REVOKE SELECT ON kinds, kinds_view, kinds_copy, locked FROM "{cls.fx.check}"',
+                    *(f'GRANT SELECT (k, t, v, c, n, d, ts, tz, b, u, dom, doms, arr, e, r, f) ON {t} TO "{cls.fx.check}"'
+                      for t in ("kinds", "kinds_view", "kinds_copy"))):
                 a.run(statement)
         finally:
             a.close()
@@ -129,6 +149,26 @@ class ValueTypesWithCubeTest(unittest.TestCase):
         path.write_text(text, encoding="utf-8", newline="\n")
         return config.load(path)
 
+    def test_a_materialized_view_has_the_columns_of_a_table(self):
+        conn = db.connect("SXC_PG_DSN")
+        self.addCleanup(conn.close)
+        table, view, copy = (cube_gen.columns(conn, f"sxc_demo.{t}") for t in ("kinds", "kinds_view", "kinds_copy"))
+        self.assertEqual((view, copy), (table, table))
+        self.assertEqual(dict(table), {
+            "k": "integer", "t": "text", "v": "character varying", "c": "character", "n": "numeric", "d": "date",
+            "ts": "timestamp without time zone", "tz": "timestamp with time zone", "b": "boolean", "u": "uuid",
+            "dom": "numeric", "doms": "ARRAY", "arr": "ARRAY", "e": "USER-DEFINED", "r": "real", "f": "double precision"},
+            "the column that the check role may not read is left out")
+
+    def test_a_missing_or_unreadable_relation_keeps_its_message(self):
+        conn = db.connect("SXC_PG_DSN")
+        self.addCleanup(conn.close)
+        for table in ("sxc_demo.gone", "sxc_demo.locked"):
+            with self.subTest(table), self.assertRaises(ValueError) as caught:
+                cube_gen.generate(self.load(ENTITIES.replace("sxc_demo.event", table)), conn)
+            self.assertEqual(str(caught.exception), f"entities.event: table {table} not found or not readable")
+
+    @unittest.skipUnless(ENABLED, NEEDS_CUBE)
     def test_a_total_over_times_agrees_and_one_second_is_found(self):
         cfg = self.load(ENTITIES + "".join(measure(n, c, "max") for n, c in self.TIMES.items())
                         + measure("first_booked", "booked", "min") + measure("first_code", "code", "min")

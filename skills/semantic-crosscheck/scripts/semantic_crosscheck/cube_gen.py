@@ -59,12 +59,27 @@ def time_sql(expr: str, data_type: str) -> str:
     return expr if data_type == TIMESTAMPTZ else f"({expr}::timestamp AT TIME ZONE 'UTC')"
 
 
+# information_schema.columns leaves out materialized views. The types are named here as it names those of a table (a
+# domain by its base type), and a column counts only when the role may read it.
+_MATERIALIZED_COLUMNS = """SELECT a.attname::text, CASE WHEN t.typelem <> 0 AND t.typlen = -1 THEN 'ARRAY'
+         WHEN n.nspname = 'pg_catalog' THEN pg_catalog.format_type(t.oid, NULL) ELSE 'USER-DEFINED' END
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+JOIN pg_catalog.pg_type d ON d.oid = a.atttypid
+JOIN pg_catalog.pg_type t ON t.oid = CASE WHEN d.typtype = 'd' THEN d.typbasetype ELSE d.oid END
+JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+WHERE s.nspname = :s AND c.relname = :t AND c.relkind = 'm'
+  AND pg_catalog.has_column_privilege(c.oid, a.attnum, 'SELECT')
+ORDER BY a.attnum"""
+
+
 def columns(conn, table: str) -> list[tuple[str, str]]:
-    """[(column, data_type)] in ordinal order."""
+    """[(column, data_type)] in ordinal order, for a table, a view or a materialized view."""
     schema, name = ident.split(table)
     rows = conn.run("""SELECT column_name, data_type FROM information_schema.columns
                        WHERE table_schema = :s AND table_name = :t ORDER BY ordinal_position""", s=schema, t=name)
-    return [(r[0], r[1]) for r in rows]
+    return [(r[0], r[1]) for r in rows or conn.run(_MATERIALIZED_COLUMNS, s=schema, t=name)]
 
 
 def where_clauses(m, alias: str = "t") -> list[str]:

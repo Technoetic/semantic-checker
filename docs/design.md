@@ -184,7 +184,7 @@ exit 3, so one run lists everything to fix.
   sampling, witnesses, V3 SQL) run in `READ ONLY` transactions with `source.statement_timeout_ms`
   (`db.read_only`). The SQL reads inside one check share one snapshot: where a check combines the results of
   several statements, they run in one `REPEATABLE READ` transaction (the key count and the key sample of a V3
-  pair test, and the `information_schema` reads the `cube` stage builds the model from, through
+  pair test, and the catalog reads the `cube` stage builds the model from, through
   `db.read_only(..., isolation="repeatable read")`; the row exports of `reason` and the counterexample
   comparisons set the same level inside their transaction). A read of one statement (gold SQL, a witness, a
   strata sample, a V3 total) keeps the default `READ COMMITTED`, under which that statement sees one snapshot.
