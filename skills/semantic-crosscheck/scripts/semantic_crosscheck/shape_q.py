@@ -834,10 +834,11 @@ def _run_additive(conn, client, cfg, test: dict) -> tuple[str, dict]:
             # Non-numeric comparison values retain canon's existing semantics,
             # including leading-zero text; malformed group values still error.
             pass
-    cube_null = _sum([g.get(measure) for g in groups if g.get(dim) is None])
-    if test["agg"] == "count":   # a count over no rows is 0 in SQL, NULL as a sum of per-key counts
-        cube_null, sql_null = cube_null or 0, sql_null or 0
-    equal = canon.same(_sum([g.get(measure) for g in groups]), total)
+    cube_null, added = _sum([g.get(measure) for g in groups if g.get(dim) is None]), _sum([g.get(measure) for g in groups])
+    if test["agg"] == "count":   # a count over no rows is 0 in SQL and as a Cube total, NULL as a sum of per-key counts
+        cube_null, sql_null, added = cube_null or 0, sql_null or 0, added or 0
+        total = 0 if total is None else total
+    equal = canon.same(added, total)
     null_equal = canon.same(cube_null, sql_null)
     detail = {"equal": equal, "groups": len(groups), "null_class_groups": sum(1 for g in groups if g.get(dim) is None),
               "null_group_equal": null_equal, "null_group_rows": null_rows, "orphan_rows": orphans}
