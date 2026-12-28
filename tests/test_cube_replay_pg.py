@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pgfixture
 from semantic_crosscheck import cube_run, db, mutate
 from test_cube_replay import arguments, replay
+from semantic_crosscheck.cube_client import CubeError
 from semantic_crosscheck.result import StageError
 
 ENABLED = pgfixture.available() and shutil.which('node') and cube_run.installed(cube_run.cube_home())
@@ -63,6 +64,24 @@ class CubeReplayPgTest(unittest.TestCase):
             self.assertNotEqual(result.status, 'pass')
             self.assertFalse((Path(tmp) / 'cube_replay/fixture.json').exists())
             self.assertNotIn('private DSN secret path', json.dumps(result.to_dict()))
+        self.assertEqual(self.schemas(), before)
+
+    def test_a_cube_that_answers_too_late_has_its_own_reason_and_next_step(self):
+        self.assertIsNotNone(replay, 'actual Cube replay missing')
+        before = self.schemas()
+        for problem, reason, step in [
+                (CubeError('timed out waiting for Cube'), 'cube_timeout', '--statement-timeout-ms'),
+                (CubeError('HTTP 400: timed out, private engine text'), 'runtime_execution_failed', 'Review the bound'),
+                (ValueError('timed out, private engine text'), 'runtime_execution_failed', 'Review the bound')]:
+            with self.subTest(problem=str(problem)), tempfile.TemporaryDirectory() as tmp:
+                with patch.object(replay.cube_run, 'serve', side_effect=problem):
+                    result = replay.run(None, arguments(), tmp)
+                self.assertEqual({c.id: (c.status, c.detail.get('reason')) for c in result.checks},
+                                 {'cube_replay:runtime': ('error', reason), 'cube_replay:cleanup': ('pass', None)})
+                self.assertEqual(result.status, 'error')
+                self.assertIn(step, result.next_safe_action)
+                self.assertNotIn('private', json.dumps(result.to_dict()))
+                self.assertFalse((Path(tmp) / 'cube_replay/fixture.json').exists())
         self.assertEqual(self.schemas(), before)
 
     def test_malformed_mutant_response_is_error_and_cleanup_still_runs(self):
@@ -120,6 +139,8 @@ class CubeReplayPgTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             first = replay.run(None, arguments(), tmp)
             self.assertEqual(first.status, 'pass', first.to_dict())
+            self.assertEqual(first.next_safe_action,
+                             'Review the bound synthetic replay separately from operational V1-V5 results.')
             fixture = Path(tmp) / 'cube_replay/fixture.json'
             second = replay.run(None, arguments(replay=str(fixture)), tmp)
             self.assertEqual(second.status, 'pass', second.to_dict())

@@ -281,7 +281,7 @@ class World:
         self.errors: dict = {}            # statement text -> SQLSTATE
         self.extra: dict = {}             # statement text -> answer (build tests)
         self.hooks: dict = {}             # statement text -> callable run before answering
-        self.orphans: list = []           # relation names the orphan-view query returns (build)
+        self.orphans: list = []           # (name, comment) of the views that build finds under its lock (build)
         self.relations: list = []         # (name, relkind, SQL name, comment) of the output schema (build)
         self.selection: list = []         # the --rule ids of the current run
         self.conn = None
@@ -354,8 +354,8 @@ class World:
             return []                                                     # build asks whether an aggregate or a join exists
         if sql in {node_keys.statement(self.cfg.entities[name]) for name in node_keys.node_entities(self.cfg)}:
             return [[0, 0]]                                               # build's node_key: every key has one row
-        if self.spec is not None and sql == dsql.orphan_statement(self.cfg).text:
-            return [list(r) for r in self.orphans]
+        if sql == marks.SCHEMA_SQL:
+            return [[name, "v", f"sxc_out.{name}", comment] for name, comment in self.orphans]
         if sql == stage_build.SOURCE_SQL:
             conn.columns = [{"name": n} for n in ("found", "usage", "readable", "columns")]
             entity = next((e for e, ent in self.cfg.entities.items() if ent.table == f"{params['s']}.{params['t']}"),
@@ -1266,7 +1266,8 @@ class BuildViewsTest(StageCase):
                              (f"SAVEPOINT {sdr.SAVEPOINT}", f"RELEASE SAVEPOINT {sdr.SAVEPOINT}"))
             self.assertEqual(sql[i + 3], dsql.comment_statement(data_rules.view_name(w.cfg, rule_id)))
         subjects = dsql.subjects_view_statement(w.cfg, w.spec, w.plan)
-        self.assertLess(sql.index(dsql.orphan_statement(w.cfg).text), sql.index(subjects[:-1]))
+        self.assertLess(sql.index(marks.SCHEMA_SQL), sql.index(subjects[:-1]))
+        self.assertEqual(self.dropped(res), [], "a build that dropped no view says nothing about it")
         self.assertEqual(sql[sql.index(subjects[:-1]):].index("COMMIT") > 0, True)
         self.assertFalse(any("CASCADE" in s for s in sql))
         recorded = self.build_sql(w)
@@ -1317,13 +1318,24 @@ class BuildViewsTest(StageCase):
         self.assertNotIn("run `sxc.py data-rules`", res.next_safe_action)
         self.assertIn("another run was writing output schema sxc_out", res.next_safe_action)
 
+    def dropped(self, res: Result) -> list:
+        """The NOTE lines about rule views that build dropped."""
+        return [line for line in getattr(res, "_note_lines", []) if "data rule view(s)" in line]
+
     def test_only_marked_views_the_rule_file_no_longer_generates_are_dropped(self):
         w = self.clean_room()
-        w.orphans = [["v_rule_old_rule"], ["v_rule_qty_over_limit"], ["v_rule_Bad-Name"], ["v_rule_kept"]]
+        old, mark = dsql.VIEW_MARKER, dsql.view_marker          # the comment of v0.66, and the one that names the rule
+        w.orphans = [("v_rule_old_rule", old), ("v_rule_gone", mark("v_rule_gone")), ("v_rule_Bad-Name", old),
+                     ("v_rule_qty_over_limit", mark("v_rule_qty_over_limit")), ("v_rule_kept", mark("v_rule_kept")),
+                     ("v_rule_renamed", mark("v_rule_gone")), ("my_rows", mark("v_rule_gone")), ("v_rule_mine", "")]
         w.errors['DROP VIEW IF EXISTS "sxc_out"."v_rule_kept"'] = "2BP01"
         res = self.build(w)
         sql = w.conn.sql()
         self.assertIn('DROP VIEW IF EXISTS "sxc_out"."v_rule_old_rule"', sql)
+        self.assertIn('DROP VIEW IF EXISTS "sxc_out"."v_rule_gone"', sql)
+        self.assertFalse([s for s in sql if s.startswith("DROP") and ("renamed" in s or "my_rows" in s or "mine" in s)])
+        self.assertEqual(self.dropped(res), ["NOTE  sxc_out: dropped 2 data rule view(s) that this build no longer "
+                                             "creates: v_rule_old_rule, v_rule_gone"])
         self.assertFalse(any(s.startswith("DROP") and "Bad-Name" in s for s in sql))
         self.assertEqual(sql.count('DROP VIEW IF EXISTS "sxc_out"."v_rule_qty_over_limit"'), 0)
         recorded = self.build_sql(w)
@@ -1333,6 +1345,18 @@ class BuildViewsTest(StageCase):
         self.assertTrue(any("1 marked view(s) the rule file no longer generates could not be dropped" in n
                             for n in res.not_proven))
         self.assertEqual(statuses(res)["rule_subjects:view"], "pass")
+
+    def test_the_subjects_view_is_named_when_no_rule_names_a_subject_any_more(self):
+        rules = ('version = 1\n[[rule]]\nid = "plain"\nkind = "row"\nentity = "part"\nseverity = "warning"\n'
+                 'where = [{ column = "name", op = "is_null" }]\n')
+        for relations, said in (
+                ([("v_rules_subjects", "v", "sxc_out.v_rules_subjects", dsql.VIEW_MARKER)],
+                 ["NOTE  sxc_out: dropped 1 data rule view(s) that this build no longer creates: v_rules_subjects"]),
+                ([], [])):
+            w = self.clean_room(rules=rules)
+            w.relations = relations
+            res = self.build(w)
+            self.assertEqual((statuses(res)["rule_view:plain"], self.dropped(res)), ("pass", said))
 
     def test_a_view_without_the_marker_stops_build_before_the_first_transaction(self):
         marker = dsql.VIEW_MARKER

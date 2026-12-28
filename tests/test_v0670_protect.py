@@ -1,29 +1,34 @@
-"""v0.67.0 without a database: the marks on generated tables and views, how build reports objects it did not make, what
-doctor makes of the ways to a source table, what a DSN may ask for, and which filter values a measure may have.
+"""v0.67.0 without a database: the marks on generated tables and views, how build reports objects it did not make, which
+files the stages replace, what doctor makes of the ways to a source table, what a DSN may ask for, and which filter values
+a measure may have.
 
 The same behaviour against PostgreSQL 17 is in test_v0670_protect_pg.py.
 """
 
 import contextlib
 import copy
+import dataclasses
 import io
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pgfixture
 import sxc
 from semantic_crosscheck import (closure, config, cube_gen, cube_run, data_rules_sql, db, doctor, evidence, marks,
-                                 runtime_provenance, shapes, stage_build, write_access)
+                                 runtime_provenance, shapes, stage_build, stage_cube, write_access)
 from semantic_crosscheck.marks import Existing
-from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, Result, StageError
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_PASS, Result, StageError
+from test_compare_unit import demo_model
 
 HEX = "0" * 64
 DEMO = pgfixture.DEMO_CONFIG
@@ -129,7 +134,22 @@ class KindTest(unittest.TestCase):
             self.assertEqual(self.kind(name, relkind, comment), "", (name, relkind, comment))
         self.assertEqual(self.kind("x_closure", "r", table.replace("hierarchy h", "hierarchy " + "a" * 60)), "")
 
-    def test_the_views_of_data_rules_keep_their_fixed_text(self):
+    def test_the_views_of_data_rules_name_their_rule(self):
+        mark = data_rules_sql.view_marker
+        self.assertEqual(mark("v_rule_x"), "semantic-crosscheck data rule view: rule x, rows are cross-checked only by "
+                                           "sxc.py data-rules")
+        self.assertEqual(marks.planned_rule_views(self.cfg, ["x"]),
+                         [marks.Planned("sxc_out.v_rule_x", "v", mark("v_rule_x")),
+                          marks.Planned("sxc_out.v_rules_subjects", "v", mark("v_rules_subjects"))])
+        self.assertEqual(self.kind("v_rule_x", "v", mark("v_rule_x")), marks.RULE)
+        self.assertEqual(self.kind("v_rules_subjects", "v", mark("v_rules_subjects")), marks.RULE)
+        for name, relkind, comment in (("v_rule_y", "v", mark("v_rule_x")), ("my_rows", "v", mark("v_rule_x")),
+                                       ("v_rules_subjects", "v", mark("v_rule_x")), ("v_rule_x", "v", mark("v_rules_subjects")),
+                                       ("my_rows", "v", mark("v_rules_subjects")), ("v_rule_x", "r", mark("v_rule_x")),
+                                       ("v_rule_x", "v", mark("v_rule_x") + " "), ("v_rule_x", "v", "")):
+            self.assertEqual(self.kind(name, relkind, comment), "", (name, relkind, comment))
+
+    def test_the_fixed_text_of_v066_still_counts_for_every_rule_view(self):
         marker = data_rules_sql.VIEW_MARKER
         self.assertEqual(self.kind("v_rule_x", "v", marker), marks.RULE)
         self.assertEqual(self.kind("v_rules_subjects", "v", marker), marks.RULE)
@@ -211,7 +231,11 @@ class WriteAccessTest(unittest.TestCase):
         for name in ("inherit_option", "set_option", "pg_get_function_sqlbody"):
             with self.subTest(name):
                 self.assertNotIn(name, old)
-                self.assertIn(name, write_access.attributes_sql(170000) + write_access.tables_sql(170000))
+                self.assertIn(name, write_access.attributes_sql(170000) + write_access.tables_sql(170000)
+                              + write_access.bodies_sql(170000))
+        self.assertNotIn("pg_get_function_sqlbody", write_access.bodies_sql(130000))
+        for sql in (write_access.tables_sql, doctor._privileges_sql):       # a privilege that PostgreSQL 16 does not know
+            self.assertEqual(["oid, 'MAINTAIN')" in sql(version) for version in (160000, 170000)], [False, True], sql)
         self.assertIn("coalesce(c.oid, 0)::bigint AS relation_oid", doctor._privileges_sql(130000))
 
 
@@ -579,20 +603,22 @@ class CleanTest(unittest.TestCase):
             for s in "ab")
     MINE = ("notes", "r", "sxc_out.notes", "")
 
-    def clean(self, relations, *options, refuse=None, before=()):
+    REVIEW = shapes.fk_review_sql(config.load(DEMO))
+
+    def clean(self, relations, *options, refuse=None, before=None):
         conn = SchemaConn(relations, refuse)
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(db, "connect", return_value=conn):
             out = Path(tmp) / "out"
-            for name in before:
+            for name, text in (before or {}).items():
                 (out / "build").mkdir(parents=True, exist_ok=True)
-                (out / "build" / name).write_text("old", encoding="utf-8")
+                (out / "build" / name).write_text(text, encoding="utf-8", newline="")
             code, console = console_of(["build", "--config", str(DEMO), "--out", str(out), *(options or ("--clean",))])
             files = {p.name: p.read_text(encoding="utf-8") for p in (out / "build").iterdir()} if (out / "build").is_dir() else {}
         return code, console, json.loads(files["result.json"]) if "result.json" in files else {}, conn, files
 
     def test_marked_objects_go_and_the_result_is_no_pass(self):
         code, console, result, conn, files = self.clean([self.CLOSURE, self.MINE, self.A, self.B],
-                                                        before=("shapes.ttl", "fk_review.sql", "build.sql"))
+                                                        before={"shapes.ttl": "old", "fk_review.sql": self.REVIEW, "build.sql": "old"})
         self.assertEqual(code, 1, console)
         self.assertEqual([r[0] for r in conn.relations], ["notes"])
         drops = [s for s in conn.sent if s.startswith("DROP ")]
@@ -609,6 +635,25 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(sorted(files), ["build.sql", "result.json"])      # nothing left that a later stage could read
         for statement in drops:
             self.assertIn(statement + ";", files["build.sql"])
+
+    def test_only_a_review_file_as_build_writes_it_is_removed(self):
+        """A person works on build/fk_review.sql before it is applied."""
+        cfg = config.load(DEMO)
+        cfg.shapes += [dataclasses.replace(s, id=s.id + "_too") for s in cfg.shapes]
+        two = shapes.fk_review_sql(cfg)
+        self.assertEqual([text.count("NOT VALID;") for text in (self.REVIEW, two)], [1, 2])
+        for name, text, own in (("as written", self.REVIEW, True), ("of another configuration", two, True),
+                                ("with other line ends", self.REVIEW.replace("\n", "\r\n"), True),
+                                ("a file of the user", "-- written by me\n", False), ("an empty file", "", False),
+                                ("with a remark", self.REVIEW + "-- agreed\n", False),
+                                ("with a remark in between", two.replace("\n\n-- shapes", "\n-- agreed\n\n-- shapes", 1), False),
+                                ("ready to run", self.REVIEW.replace("\n-- ALTER TABLE", "\nALTER TABLE"), False),
+                                ("without NOT VALID", self.REVIEW.replace(") NOT VALID;", ");"), False)):
+            with self.subTest(name):
+                code, console, _result, _conn, files = self.clean([], before={"fk_review.sql": text})
+                self.assertEqual((code, files.get("fk_review.sql")), (1, None if own else text), console)
+                self.assertEqual("NOTE  build/fk_review.sql was not written by build or was changed since, so it stays as it is"
+                                 in console, not own)
 
     def test_views_only(self):
         for option in (("--clean=views",), ("--clean", "views")):
@@ -683,6 +728,162 @@ class CleanTest(unittest.TestCase):
         self.assertIn("sxc_out: 3 view(s) now depend on 2 source table(s)", res._note_lines[0])
         for words in ("ALTER COLUMN TYPE", "DROP COLUMN", "build --clean"):
             self.assertIn(words, res._note_lines[0])
+
+
+class ModelFolderTest(unittest.TestCase):
+    """The cube stage replaces the files in cube/model that an earlier run wrote, and stops before it changes anything when
+    the folder holds another .yml or .yaml file: with --out in a project of the user it may be a model of the user."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.model = demo_model(config.load(DEMO))
+        cls.first = cls.model["cubes"][0]["name"]
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.out = Path(folder.name) / "out"
+        self.folder = self.out / "cube" / "model"
+
+    def cube(self, model=None) -> tuple:
+        """The stage from the command line, with a Cube that serves exactly the model; exit code, console, result."""
+        model = model or self.model
+        listed = [{"name": name} for name in stage_cube.public_members(model)]
+        client = SimpleNamespace(meta=lambda: {"cubes": [{"dimensions": listed}]}, runtime={})
+        with (mock.patch.object(stage_cube, "generate", return_value=(model, [])), mock.patch.dict(os.environ),
+              mock.patch.object(cube_run, "serve", return_value=contextlib.nullcontext(client))):
+            os.environ.pop("SXC_PG_DSN", None)
+            code, console = console_of(["cube", "--config", str(DEMO), "--out", str(self.out)])
+        return code, console, json.loads((self.out / "cube" / "result.json").read_text(encoding="utf-8"))
+
+    def put(self, name: str, text: str = "# written by me\n") -> Path:
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def files(self) -> dict:
+        return {p.relative_to(self.out).as_posix(): p.read_bytes() for p in self.out.rglob("*")
+                if p.is_file() and p.name not in ("result.json", ".gitignore")}
+
+    def assert_stopped(self, *names: str, model=None) -> tuple:
+        before = self.files()
+        code, console, result = self.cube(model)
+        self.assertEqual((code, self.files()), (EXIT_CONFIG, before), console)
+        detail = result["checks"][0]["detail"]
+        self.assertEqual((detail["reason"], detail["files"]), ("other_files", len(names)))
+        self.assertIn(f"cube/model in the output folder of this stage holds {len(names)} .yml or .yaml file(s)", detail["message"])
+        for name in names:
+            self.assertIn(name, detail["message"])
+        for text in (detail["message"], result["next_safe_action"]):
+            self.assertIn(text, console)
+            self.assertLessEqual(text.count(". "), 1)
+        for words in ("--out", "move these files"):
+            self.assertIn(words, result["next_safe_action"])
+        return console, result
+
+    def assert_written(self, model=None) -> None:
+        model = model or self.model
+        code, console, result = self.cube(model)
+        self.assertEqual((code, result["status"]), (EXIT_PASS, "pass"), console)
+        self.assertEqual({p.relative_to(self.folder).as_posix(): p.read_bytes() for p in self.folder.rglob("*") if p.is_file()},
+                         {f"{c['name']}.yml": (cube_gen.to_yaml({"cubes": [c]}) + "\n").encode() for c in model["cubes"]})
+        self.assertEqual(cube_gen.load_model(self.out), model)
+
+    def test_a_file_of_the_user_stops_the_stage(self):
+        for name in ("orders.yml", "orders.yaml", "ORDERS.YML", "cubes/orders.yml", f"{self.first}.yml", f"{self.first}.yaml"):
+            for earlier in (False, True):
+                with self.subTest(name, earlier=earlier):
+                    shutil.rmtree(self.out, ignore_errors=True)
+                    if earlier:
+                        self.assert_written()
+                    self.put(name)
+                    self.assert_stopped(name)
+
+    def test_a_model_json_of_the_user_makes_no_file_the_tools_own(self):
+        for text in ("[]", "{", "null", '{"cubes": [1]}', '{"cubes": {"orders": 1}}', '{"cubes": [{"name": "orders"}]}'):
+            with self.subTest(text):
+                shutil.rmtree(self.out, ignore_errors=True)
+                self.put("orders.yml")
+                (self.out / "cube" / "model.json").write_text(text, encoding="utf-8")
+                self.assert_stopped("orders.yml")
+
+    def test_a_result_of_another_folder_makes_no_file_the_tools_own(self):
+        """The result names the files and says what was in them: a file of the same name with another text is not meant."""
+        self.assert_written()
+        result = (self.out / "cube" / "result.json").read_bytes()
+        shutil.rmtree(self.out)
+        self.put(f"{self.first}.yml")
+        (self.out / "cube" / "result.json").write_bytes(result)
+        self.assert_stopped(f"{self.first}.yml")
+
+    def test_an_edited_file_is_not_lost(self):
+        self.assert_written()
+        path = self.folder / f"{self.first}.yml"
+        path.write_text(path.read_text(encoding="utf-8").replace("name:", "title: \"Mine\"\n    name:", 1), encoding="utf-8")
+        self.assert_stopped(path.name)
+        self.assert_stopped(path.name)                             # and not at the second try either
+        path.rename(self.out / "mine.yml")
+        self.assert_written()
+        self.assertIn("Mine", (self.out / "mine.yml").read_text(encoding="utf-8"))
+
+    def test_only_plain_names_are_shown(self):
+        for name in ("a.yml", "b.yml", "c.yml", "d.yml", "e.yml", "f.yml", "someone's secret.yml"):
+            self.put(name)
+        code, console, result = self.cube()
+        self.assertEqual(code, EXIT_CONFIG)
+        self.assertIn("holds 7 .yml or .yaml file(s)", console)
+        self.assertIn(": a.yml, b.yml, c.yml, d.yml, e.yml and 2 more. ", console)
+        self.assertNotIn("secret", console + json.dumps(result))
+        shutil.rmtree(self.folder)
+        self.put("someone's secret.yml")
+        code, console, result = self.cube()
+        self.assertIn("were changed since. cube stopped", console)
+        self.assertNotIn("secret", console + json.dumps(result))
+
+    def test_the_files_of_an_earlier_run_are_replaced(self):
+        """Between two runs an entity left the configuration and another one changed. The folder may come from v0.66, whose
+        result does not name the files and which broke the line at a line separator, its model.json may be gone, and a
+        run may have been interrupted."""
+        spare = {"name": "spare", "sql": "SELECT 'a\u2028b' AS id",
+                 "dimensions": [{"name": "id", "sql": "{CUBE}.id", "type": "string", "primary_key": True, "public": True}]}
+        before = {"cubes": [*self.model["cubes"], spare]}
+        after = {"cubes": [{**self.model["cubes"][0], "title": "changed"}, *self.model["cubes"][1:]]}
+        result, old = self.out / "cube" / "result.json", self.folder / "spare.yml"
+
+        def from_v066():
+            result.unlink()
+            text = old.read_text(encoding="utf-8")
+            self.assertIn("\\u2028", text)
+            old.write_text(text.replace("\\u2028", "\n"), encoding="utf-8", newline="\n")
+
+        def interrupted():
+            result.write_text("{}", encoding="utf-8")
+            old.write_bytes(old.read_bytes()[:40])
+
+        for name, change in (("nothing happened", lambda: None), ("v0.66", from_v066), ("no result", result.unlink),
+                             ("no model.json", lambda: (self.out / "cube" / "model.json").unlink()),
+                             ("other line ends", lambda: old.write_bytes(old.read_bytes().replace(b"\n", b"\r\n"))),
+                             ("interrupted", interrupted), ("a file is missing", old.unlink)):
+            with self.subTest(name):
+                shutil.rmtree(self.out, ignore_errors=True)
+                self.assert_written(before)
+                change()
+                self.assert_written(after)
+
+    def test_other_files_beside_the_model_stay(self):
+        """As before: only .yml and .yaml files are a model of their own for Cube beside the generated one."""
+        self.put("README.md")
+        (self.out / "cube" / "cube.js").write_text("module.exports = {}", encoding="utf-8")
+        code, console, _result = self.cube()
+        self.assertEqual(code, EXIT_PASS, console)
+        self.assertLessEqual({"cube/model/README.md", "cube/cube.js"}, set(self.files()))
+
+    def test_a_folder_of_the_tool_alone_is_written_without_a_question(self):
+        """verify/mutants/<operator>__<target>, also of an earlier version, and the folders of cube-replay."""
+        self.put("left_from_an_older_version.yml")
+        cube_gen.write_model(self.model, self.folder)
+        self.assertEqual({p.stem for p in self.folder.iterdir()}, {c["name"] for c in self.model["cubes"]})
 
 
 if __name__ == "__main__":

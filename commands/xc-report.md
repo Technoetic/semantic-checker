@@ -26,7 +26,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" report 
 - Leave the DSN variable set as for the other stages. Without it `report` judges the saved results alone,
   and one NOT PROVEN line says that later changes are not seen.
 - The stage writes `report/result.json`, plus `report.md` and `report.json` at the top of the output
-  directory (`.sxc/report.md` next to the configuration by default).
+  directory (`.sxc/report.md` next to the configuration by default). It replaces files of these names, whoever wrote
+  them, so do not point `--out` at a folder with a `report.md` of your own.
 - Codex: replace `${CLAUDE_PLUGIN_ROOT}` as described in
   [references/codex.md](../skills/semantic-crosscheck/references/codex.md).
 
@@ -128,7 +129,7 @@ stages it depends on and passed.
   |---|---|---|
   | `data_changed` | rows, or a view, that the stage read (`names`: the entries) | run every stage again from `build` on |
   | `generated_tables_changed` | a closure table or a generated view was changed or removed by something other than `build` | run every stage again from `build` on |
-  | `generated_files_changed` | a file in `build/` or `cube/model/` was edited or removed, or one was added to `cube/model/` | run the named stage and the later ones again; change `crosscheck.toml`, not the generated file |
+  | `generated_files_changed` | a file in `build/` or `cube/model/` was edited or removed, or one was added to `cube/model/` | run the named stage and the later ones again; move an edited or added `.yml` or `.yaml` file out of `cube/model/` first, because `cube` does not replace it; change `crosscheck.toml`, not the generated file |
   | `database_changed` | the stages ran on another database than the one the variable names now, or not all on the same one | correct the variable and rerun `report`, or run every stage on the database you mean |
   | `database_unreachable` | the variable is set, but no connection is possible | start the server or correct the variable, then rerun `report` |
   | `data_unverified` | the data could not be read to compare it (time limit, missing right), or a result does not record it | raise `source.statement_timeout_ms`, grant SELECT, or set `source.data_fingerprint = "disclose"`; then run every stage again from `build` on |

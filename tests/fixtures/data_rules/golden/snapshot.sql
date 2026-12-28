@@ -42,6 +42,3 @@ SELECT v."parent_id", v."child_id", v."qty_per", v."mode", v."n", v.ord FROM "sx
 
 -- lookup subjects: limit bigint
 SELECT v.subject, v.severity, v.severity_rank, v.rule_count, v.rules, v.ord FROM "sxc_out"."v_rules_subjects" v ORDER BY v.ord LIMIT CAST(:limit AS bigint);
-
--- orphan views: p1 text, p2 text, p3 text, p4 text
-SELECT CAST(c.relname AS text) AS relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace JOIN pg_catalog.pg_description d ON d.objoid = c.oid AND d.classoid = CAST('pg_catalog.pg_class' AS regclass) AND d.objsubid = 0 WHERE ns.nspname = CAST(:p1 AS text) AND c.relkind = 'v' AND d.description = CAST(:p2 AS text) AND (starts_with(CAST(c.relname AS text), CAST(:p3 AS text)) OR CAST(c.relname AS text) = CAST(:p4 AS text)) ORDER BY 1;

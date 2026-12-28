@@ -11,7 +11,7 @@
 | 단계 | 검사 ID | 통과 조건 |
 |---|---|---|
 | doctor | `python`, `pg8000`, `dsn`, `connect`, `pg_version`, `privileges:temporary` | 필수 환경·PostgreSQL 버전·임시 테이블 권한 충족 |
-| doctor | `privileges:select:<entity>`, `privileges:no_write:<entity>`, `output_schema` | 원본 조회 가능, 원본 쓰기·소유·스키마 생성 불가, 출력 스키마 사용 가능. `no_write`는 0.67.0부터 `SET ROLE`이나 `ADMIN OPTION`으로 쓸 수 있는 역할, 파티션·상속 표, 뷰 아래의 표, `SECURITY DEFINER` 함수, 슈퍼유저·`CREATEROLE`·데이터베이스 소유자까지 확인 |
+| doctor | `privileges:select:<entity>`, `privileges:no_write:<entity>`, `output_schema` | 원본 조회 가능, 원본 쓰기·소유·스키마 생성 불가, 출력 스키마 사용 가능. `no_write`는 0.67.0부터 `SET ROLE`이나 `ADMIN OPTION`으로 쓸 수 있는 역할, 파티션·상속 표, 뷰 아래의 표, 구체화된 뷰의 `MAINTAIN`(`REFRESH`), `SECURITY DEFINER` 함수, 슈퍼유저·`CREATEROLE`·데이터베이스 소유자까지 확인 |
 | doctor | `privileges:no_write_gold:<gold>` | 0.67.0부터, 엔터티에 없는 표를 읽는 gold 질의에만 나옴: 그 표에도 같은 조건 |
 | doctor | `reason:*`, `cube:*` | 필요한 구성 요소 준비; 선택 요소 누락은 not_proven으로 보고 |
 | doctor | `maturity:*` | 0.64.0부터 `--maturity` 옵션: 단계 성숙도 레지스트리(stable/beta/experimental) 단계 목록 보고 |

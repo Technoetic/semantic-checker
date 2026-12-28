@@ -20,6 +20,13 @@ database again, so the DSN variable must be set. Without it the audit checks the
 when the report's own verdict rests on that comparison, all four checks are `not_run` (`database_not_contacted`).
 After a change of the database between the two runs the audit reports findings: run `report` again first.
 
+A report that nobody touched has no finding. `source_text:<stage>.config` and `source_text:<stage>.gold` name a stage
+that ran with another `crosscheck.toml` or other gold SQL than the current files. They are given for the stages that
+`report` judges by these files: `build`, `reason`, `cube` and `verify`, and `doctor` with
+`verify.doctor_observation = "require"`. `report` takes an older `doctor` or `demo` result as current, so a change of
+`crosscheck.toml` after them is no finding; their status, counts and failing checks in the view are compared like those
+of every other stage.
+
 Findings: `drop_edge`, `add_edge`, `edge_flag`, `ext_drop`, `ext_add`, `ext_project`, `rename`,
 `flag_mismatch`, `kind_relabel`, `source_text`, `link_target`, `range`, `drop_stage`, `used_off`,
 `used_on`, `root`, `cone`, `dominator`, `count_mismatch`. Exit 1 when any finding exists.

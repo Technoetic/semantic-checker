@@ -58,15 +58,17 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   `build`. A marked object of another definition (the entry in `crosscheck.toml` has changed) is replaced; a NOTE
   line names it, and another one counts the rows that a rebuild deleted from a closure table. Give every
   configuration an output schema of its own: two that share one replace each other's objects of the same name.
-  A generated object that somebody renamed is no longer build's own.
+  A generated object that somebody renamed is no longer build's own. (The views that v0.66 or earlier made for data
+  rules have a comment without the name of the rule: build still takes a renamed one for its own while its name starts
+  with `v_rule_`.)
 - With `[data_rules]` and `views = true` (only then) build also loads the rule file before connecting (exit 2
   when it is invalid), checks the columns its rules read (exit 2 or 3) and renders every rule view from their
   catalog types (exit 2 on a type-incompatible rule) before the output schema is touched. After the shape
   views, one more write transaction creates or replaces `v_rule_<id>` for every rule (its output rows plus
   `ord`) and `v_rules_subjects` (one row per node key the subject rules found, with the worst severity and
-  the rule ids), each marked with a fixed comment. A view of one of these names without the comment stops the
-  run like any other unmarked object; of the other views whose names start with `v_rule_`, build drops only
-  marked ones the rule file no longer generates, never with CASCADE. The views hold row values in the output schema,
+  the rule ids), each marked with a comment that names the rule. A view of one of these names without the comment stops
+  the run like any other unmarked object; of the other views whose names start with `v_rule_`, build drops only
+  marked ones the rule file no longer generates, never with CASCADE, and one NOTE line names them. The views hold row values in the output schema,
   like `v_shape_<id>`; the rule's constants appear as literals in their definitions and in `build.sql`.
   Without `[data_rules]` none of this runs. See [docs/data-rules.md](../docs/data-rules.md).
 - Every write transaction first takes an advisory lock on the output schema, so two builds of the same
@@ -74,7 +76,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
 - Files next to the configuration: `.sxc/build/result.json`, `.sxc/build/build.sql` (every statement,
   for review), `.sxc/build/shapes.ttl` (SHACL shapes generated from the configuration) and, while a shape
   has `fk_ddl = "review_only"`, `.sxc/build/fk_review.sql` (foreign keys written for a person to review,
-  never executed). `--out DIR` changes the directory; `--quiet` prints only the summary line.
+  never executed). `--out DIR` changes the directory; `--quiet` prints only the summary line. In a folder of your
+  own build replaces files of the first three names, whoever wrote them. It replaces or deletes `build/fk_review.sql`
+  only while that reads as build wrote it: a file that somebody wrote or worked on stays, and a NOTE line says so.
 - Since v0.67.0 the result also records the database, the source data and the generated tables, views and files
   (`origin`). `report` compares them with the current state, so a later change of the data or a hand edit of a
   generated table, view or file is no pass: see [/xc-report](xc-report.md), "Failures".

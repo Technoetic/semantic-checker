@@ -21,7 +21,7 @@ import time
 from . import (canon, closure, config, constraints, counterexample as ce, cube_gen,
                cube_run, db, ident, mutate, mutation_fixtures, naming, procutil, provenance, stops)
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
-from .cube_client import _deadline, _remaining
+from .cube_client import CubeError, _deadline, _remaining
 
 FORMAT = 'sxc-synthetic-cube-replay'
 VERSION = 1
@@ -370,7 +370,7 @@ def run(cfg, args, out):
     conn = None
     owned = []
     runtime_cfg = None
-    succeeded = False
+    succeeded = late = False
     try:
         endpoint = _hash(db.dsn_from_env(env_name, 'a dedicated throw-away PostgreSQL 17 database'))
         _require_cube()
@@ -442,10 +442,12 @@ def run(cfg, args, out):
             text = re.sub(rf'(?:environment variable )?\b{env_name}\b', stops.shown_variable(env_name), text)
             raise StageError(f'cube-replay: {text}', problem.exit_code) from None
         result.add('cube_replay:runtime', 'not_run', reason='runtime_dependency_or_connection_failed', synthetic_only=True)
-    except Exception:
+    except Exception as problem:
         # Error messages, SQLSTATE payloads, paths and arbitrary class names are
         # deliberately omitted: external engines can include private text there.
-        result.add('cube_replay:runtime', 'error', reason='runtime_execution_failed', synthetic_only=True)
+        late = isinstance(problem, CubeError) and str(problem).startswith('timed out')   # the client's own words
+        result.add('cube_replay:runtime', 'error', reason='cube_timeout' if late else 'runtime_execution_failed',
+                   synthetic_only=True)
     finally:
         if conn is not None:
             try:
@@ -487,5 +489,6 @@ def run(cfg, args, out):
             temporary.unlink(missing_ok=True)
             artifact.unlink(missing_ok=True)
             result.add('cube_replay:artifact', 'error', reason='fixture_write_failed', synthetic_only=True)
-    result.next_safe_action = 'Review the bound synthetic replay separately from operational V1-V5 results.'
+    result.next_safe_action = ('Cube did not answer in time: raise --statement-timeout-ms (at most 120000) or repeat on a quiet PC.'
+                               if late else 'Review the bound synthetic replay separately from operational V1-V5 results.')
     return result

@@ -262,15 +262,29 @@ def create_views(conn, cfg) -> list[dict]:
     return views
 
 
+_FK_REVIEW_HEAD = (
+    "-- semantic-crosscheck: foreign keys proposed by shapes with fk_ddl = \"review_only\" (generated from crosscheck.toml).",
+    "-- FOR REVIEW ONLY: the tool never executes this file; a person decides whether to apply it.",
+    "-- NOT VALID adds a constraint without checking existing rows. Fix the rows listed by the shape's view first,",
+    "-- then run the commented VALIDATE CONSTRAINT. The referenced key needs a primary key or unique constraint.",
+    "",
+)
+_FK_REVIEW = re.compile(re.escape("\n".join(_FK_REVIEW_HEAD)) + r"""(?:
+-- .*: violating rows in .*
+ALTER TABLE (.*) ADD CONSTRAINT (.*) FOREIGN KEY \(.*\)
+  REFERENCES .* \(.*\) NOT VALID;
+-- ALTER TABLE \1 VALIDATE CONSTRAINT \2;
+)*""")
+
+
+def is_fk_review(text: str) -> bool:
+    """Whether the text reads as fk_review_sql() writes it for some configuration: a person has added nothing to it."""
+    return _FK_REVIEW.fullmatch(text) is not None
+
+
 def fk_review_sql(cfg) -> str:
     """NOT VALID foreign keys for the shapes with fk_ddl = "review_only", for a person to review."""
-    lines = [
-        "-- semantic-crosscheck: foreign keys proposed by shapes with fk_ddl = \"review_only\" (generated from crosscheck.toml).",
-        "-- FOR REVIEW ONLY: the tool never executes this file; a person decides whether to apply it.",
-        "-- NOT VALID adds a constraint without checking existing rows. Fix the rows listed by the shape's view first,",
-        "-- then run the commented VALIDATE CONSTRAINT. The referenced key needs a primary key or unique constraint.",
-        "",
-    ]
+    lines = list(_FK_REVIEW_HEAD)
     for shape in cfg.shapes:
         if shape.fk_ddl != "review_only":
             continue
