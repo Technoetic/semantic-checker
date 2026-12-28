@@ -41,7 +41,7 @@ class Shape:
 
 
 # Their lines, items, pairs and longest path are counted, and stated, in tests/test_large_hierarchy.py (NUMBERS).
-COMPANY =Shape(finished=1_600, subassemblies=5_500, raw=8_500, lines=105_000, second_sub_percent=6, repeated=2_000)
+COMPANY = Shape(finished=1_600, subassemblies=5_500, raw=8_500, lines=105_000, second_sub_percent=6, repeated=2_000)
 CI = Shape(finished=1_500, subassemblies=2_500, raw=8_050, lines=55_000, depth=3, second_sub_percent=15, repeated=500)
 
 
@@ -143,7 +143,6 @@ dsn_env = "SXC_PG_DSN"
 owner_dsn_env = "SXC_PG_OWNER_DSN"
 schemas = ["{schema}"]
 output_schema = "{out}"
-statement_timeout_ms = 600000
 
 [entities.item]
 table = "{schema}.item"
