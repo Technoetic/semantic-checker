@@ -374,6 +374,50 @@ class PassBelongsToItsData(OriginCase):
                     self.owner("UPDATE sxc_demo.part SET unit = left(unit, -1)")
                 self.assertEqual({key for key in before if before[key] != after[key]}, {("entities.part",)} if seen else set())
 
+    def test_session_settings_of_the_check_role_change_nothing(self):
+        """They decide how PostgreSQL writes a date, a time or a number as text, which is what a digest is made of."""
+        def role(verb: str):
+            conn = pgfixture._admin()
+            try:
+                for name, value in (("datestyle", "SQL, DMY"), ("timezone", "Asia/Kathmandu"), ("intervalstyle", "iso_8601"),
+                                    ("extra_float_digits", "0"), ("bytea_output", "escape")):
+                    conn.run(f'ALTER ROLE "{self.fixture.check}" IN DATABASE "{self.fixture.name}" '
+                             + (f"SET {name} = '{value}'" if verb == "SET" else f"RESET {name}"))
+            finally:
+                conn.close()
+        role("SET")
+        self.addCleanup(role, "RESET")
+        conn = self.fixture.check_conn()
+        try:
+            self.assertEqual(conn.run("SELECT day::text, seen::text, pause::text, share::text, code::text FROM sxc_demo.holiday "
+                                      "WHERE extract(year FROM day) = 2026"),
+                             [["05/05/2026", "01/01/2026 04:45:00 +0545", "P1DT2H", "0.3", "\\000\\377"]])
+        finally:
+            conn.close()
+        self.assert_pass()
+        self.change("UPDATE sxc_demo.holiday SET seen = seen + interval '1 hour'", "UPDATE sxc_demo.holiday SET seen = seen - interval '1 hour'")
+        self.assert_stale("data_changed", "gold.q06_plants", stages=("verify",))
+        self.change("UPDATE sxc_demo.sales_order SET due_date = due_date + 1", "UPDATE sxc_demo.sales_order SET due_date = due_date - 1")
+        self.assert_stale("data_changed", "entities.sales_order", stages=("build", "reason", "cube"))
+
+    def test_one_reading_is_one_snapshot(self):
+        """Rows that change while the tables are read one after the other belong to the next reading."""
+        cfg, contents, changed = config.load(self.config), origin._contents, []
+
+        def read() -> dict:
+            return origin._observe(cfg, source=True, generated=False, gold=True)["relations"]
+
+        def changing(*args) -> list:
+            if not changed:
+                changed.append("UPDATE sxc_demo.stock SET qty = qty + 1")
+                self.change(changed[0], "UPDATE sxc_demo.stock SET qty = qty - 1")
+            return contents(*args)
+        before = read()
+        with mock.patch.object(origin, "_contents", changing):
+            during = read()
+        self.assertEqual((len(changed), during), (1, before))
+        self.assertEqual({label for label, state in read().items() if state != before[label]}, {"entities.stock"})
+
     def test_a_helper_view_in_the_output_schema_is_source_data(self):
         """The check role can create objects nowhere else, so its own views for gold SQL are there."""
         first, second = (f"CREATE OR REPLACE VIEW sxc_out.v_helper AS SELECT part_id, {c} AS class FROM sxc_demo.part"
@@ -516,6 +560,17 @@ class PassBelongsToItsDatabase(OriginCase):
         self.assertIn(f"{ENV} names another database than the one that was checked: correct the variable",
                       self.assert_stale("database_changed", ENV)["next_safe_action"])
 
+    def test_equal_rows_of_two_databases_have_different_digests(self):
+        """So nobody confirms a guess about a small table with a result file: the salt is the identity of the database."""
+        cfg, states = config.load(self.config), []
+        for database in (self.first, self.other):
+            self.on(database)
+            state = origin._observe(cfg, source=True, generated=True, gold=True)
+            states.append({**state["relations"], **state["generated"]})
+        first, other = states
+        self.assertEqual({label: s.get("rows") for label, s in first.items()}, {label: s.get("rows") for label, s in other.items()})
+        self.assertEqual([label for label in first if first[label]["sha256"] == other[label]["sha256"]], [])
+
     def test_without_the_variable_the_saved_results_are_judged_alone(self):
         self.on(None)
         line = (f"{ENV} is not set, so the database was not contacted: changes of the source data or the generated tables after the last "
@@ -640,6 +695,21 @@ class SettingAndLimits(OriginCase):
                          "again and rerun report")
         config, out, _consoles = self.run_all("slow-disclosed", statement_timeout_ms=1000, data_fingerprint="disclose")
         self.assert_pass(said + ' (build, reason, cube, verify; source.data_fingerprint = "disclose")', out=out, config=config)
+
+    def test_a_reading_may_take_longer_than_the_connection_attempt(self):
+        """The driver keeps the time limit of the attempt on its socket; statement_timeout_ms alone ends a reading."""
+        self.owner("CREATE OR REPLACE VIEW sxc_demo.v_plant AS SELECT plant_id, lower(city) || left(pg_sleep(1)::text, 0) AS city "
+                   "FROM sxc_demo.plant")                  # two rows, so two seconds without an answer
+        self.addCleanup(self.owner, "CREATE OR REPLACE VIEW sxc_demo.v_plant AS SELECT plant_id, lower(city) AS city FROM sxc_demo.plant")
+        attempt = db.connect
+
+        def connect(env_name: str):
+            conn = attempt(env_name)
+            conn._usock.settimeout(1)      # as after an attempt with one second; a real one may need more on a busy PC
+            return conn
+        with mock.patch.object(db, "connect", connect):
+            state = origin._observe(config.load(self.config), source=True, generated=False, gold=True)
+        self.assertEqual((state["reason"], state["names"], len(state["relations"])), ("", [], 6))
 
     def test_a_table_the_role_may_not_read_is_no_pass_and_names_the_remedy(self):
         role = self.fixture.check
