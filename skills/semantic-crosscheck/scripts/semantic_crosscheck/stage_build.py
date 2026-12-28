@@ -475,8 +475,8 @@ def error_hint(cfg, c) -> str:
     if code == "42501":
         needs = ("TEMPORARY on the database for the closure's temporary tables, " if c.id.startswith("closure:") else "")
         return (f"the check role lacks a privilege the build needs ({needs}SELECT on the source tables or CREATE on the "
-                "output schema) or does not own an object that an earlier build made: run `sxc.py doctor --config` to "
-                f"see which privilege, or fix [{c.config_ref}] in {where}")
+                "output schema) or does not own an object that an earlier build made: run `sxc.py doctor "
+                f"--config crosscheck.toml` to see which privilege, or fix [{c.config_ref}] in {where}")
     return f"fix [{c.config_ref}] in {where} or the check role's privileges"
 
 

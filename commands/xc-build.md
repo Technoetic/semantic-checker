@@ -55,7 +55,10 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   looks up every name it is going to use: a table or view without the mark stops the run with exit code 2 and
   stays as it is, and the message lists the `DROP` statement of each one. Objects made by v0.66 or earlier have
   no mark, so after the update this happens once: run the listed statements as the check role, then rerun
-  `build`. A marked object of another definition (the entry in `crosscheck.toml` has changed) is replaced; a NOTE
+  `build`. A `DROP` also takes the rights that were granted on the object, so write them down first (`\dp` in psql
+  lists them) and grant them again after the build. When a view of your own reads one of these objects, PostgreSQL
+  refuses the `DROP`: save the definition of that view, drop it and create it again after the build. Do not add
+  `CASCADE`, which drops such views without asking. A marked object of another definition (the entry in `crosscheck.toml` has changed) is replaced; a NOTE
   line names it, and another one counts the rows that a rebuild deleted from a closure table. Give every
   configuration an output schema of its own: two that share one replace each other's objects of the same name.
   A generated object that somebody renamed is no longer build's own. (The views that v0.66 or earlier made for data

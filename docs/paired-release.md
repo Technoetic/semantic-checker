@@ -26,7 +26,7 @@ python tools/paired_release.py --plan examples/paired-release/plan.json --baseli
 
 ## 내려받은 릴리스 파일 확인하기
 
-릴리스 노트의 수치를 인용하거나 ZIP을 설치하기 전에, 받은 파일이 공개된 그 파일인지 확인한다. 저장소를 복제한 폴더에서 실행하고, GitHub CLI는 2.93.0 이상을 쓴다(그전 버전은 서명 키를 나눠 주는 서버에 로그인 토큰을 보낼 수 있었다).
+릴리스 노트의 수치를 인용하거나 ZIP을 설치하기 전에, 받은 파일이 공개된 그 파일인지 확인한다. 저장소를 복제한 폴더에서 실행하고, GitHub CLI는 2.102.0 이상을 쓴다. 2.93.0보다 낮은 판은 서명 키를 나눠 주는 서버에 로그인 토큰을 보낼 수 있었고, 2.102.0보다 낮은 판은 심볼릭 링크를 따라 지정한 폴더 밖에 파일을 쓸 수 있었다.
 
 ```sh
 gh release download v0.67.0 --repo Technoetic/semantic-crosscheck --dir release-files

@@ -121,7 +121,9 @@ using a more privileged role.
 
 Results hold counts, not the names of tables, functions or roles that the configuration does not name. These
 statements list them; run them in psql as the check role, and again after `SET ROLE <role>` for every role that
-`\drg` shows (role memberships with their options).
+`\drg` shows (role memberships with their options). PostgreSQL refuses `SET ROLE` for a role that `\drg` shows without
+the option `SET`. If it shows `ADMIN` there, the membership itself is the finding, because the check role can give
+itself `SET`: revoke the membership, or let an administrator run the statements after `SET ROLE <role>`.
 
 ```sql
 -- tables and views that this role can change (leave the output schema out: it is meant to be writable)

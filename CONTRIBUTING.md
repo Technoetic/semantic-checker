@@ -29,8 +29,10 @@ that it still catches what it should.
 
 ## Rules for changes
 
-- Results and console output carry counts and ids only: never row values, secrets or local paths. The one path on the
-  console is that of the `result.json` that the stage has just written.
+- Results and console output carry counts and ids only: never row values, secrets or local paths. The console has two
+  exceptions: the `result.json` that the stage has just written, and commands and hints that name the interpreter, files
+  of the plugin or a Cube folder given with `--home`. A result file holds placeholders for the interpreter and the
+  plugin, and the Cube folder only as the user typed it.
 - Fail closed: a check that could not run is `not_run`, never `pass`; anything a run cannot prove goes to
   `not_proven`.
 - Every fix of a false pass comes with a test that fails without the fix.
@@ -50,6 +52,8 @@ that it still catches what it should.
   `python tools/check_npm_advisories.py`. It compares the advisories known for both lock files with the reviewed
   list `tools/npm-advisories.json`: write a reason for a new one and delete an entry that no longer applies. A
   changed Cube lock file makes an installed adapter outdated, so run `sxc.py cube-install` before the Cube tests.
+  When `npm update` changes nothing because a parent package pins the old version, add the new version to `overrides` in
+  the `package.json` of the adapter, run the command again and write the reason into `THIRD_PARTY.md`.
 - PostgreSQL image: the integration job names `postgres:17` with a digest, so a new minor version arrives only with
   a commit. Take the digest under the heading `postgres:17` of `repos/postgres/remote/17.md` in the GitHub repository
   docker-library/repo-info and write the version and the date of the list into the comment above it.

@@ -27,7 +27,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ matrix.python }}
-      # The lock files name every package with its SHA-256 (tools/lock_requirements.py); pip installs nothing else.
+      # The lock files name every package with its SHA-256 (tools/lock_requirements.py). owlready2 is published as source
+      # only: to build it, pip fetches setuptools, wheel and Cython without a hash.
       - name: Install core requirements
         run: python -m pip install --disable-pip-version-check --require-hashes -r requirements/core.lock.txt -r requirements/witness.lock.txt -r requirements/sql-structure.lock.txt
       # Only the integration job installs the reason packages; here pip downloads them and compares every file.
