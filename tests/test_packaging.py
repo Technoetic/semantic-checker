@@ -380,10 +380,12 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(set(STAGE_MENTION.findall(read(REFERENCES / "codex.md"))), set(sxc.STAGES))
 
     def test_the_install_page_lists_every_command(self):
-        """The list of added commands in the Claude Code section names every file in commands/ once."""
+        """The list of added commands in the Claude Code section names every file in commands/ once, and the page gives
+        their number."""
         section = read(INSTALL).split('<a id="claude-code"></a>', 1)[1].split('<a id="codex"></a>', 1)[0]
         listed = [name for line in section.split("\n") if line.startswith("- ") for name in SLASH_COMMAND.findall(line)]
         self.assertEqual(sorted(listed), sorted(path.stem for path in command_files()))
+        self.assertEqual(set(re.findall(r"(\d+)개 `?/xc-\*", read(INSTALL))), {str(len(command_files()))})
 
     def test_slash_commands_exist(self):
         for path in docs():

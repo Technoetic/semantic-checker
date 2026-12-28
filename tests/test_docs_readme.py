@@ -140,6 +140,11 @@ class AnchorTest(unittest.TestCase):
                     with self.subTest(document=path.name, readme_anchor=fragment):
                         self.assertIn(fragment, ANCHOR.findall(read(README)))
 
+    def test_the_table_of_topics_links_no_page_twice(self):
+        links = re.findall(r"\]\(([\w-]+\.md)\)", section_behind(read(ROOT / "docs" / "concepts.md"), "more-documents")[1])
+        self.assertGreater(len(links), 15)
+        self.assertEqual(sorted(links), sorted(set(links)))
+
 
 class FrontPageTest(unittest.TestCase):
     """Since v0.68.0 README.md is a front page: short, with the first command on the first screen. Whatever it repeats

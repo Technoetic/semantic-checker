@@ -57,7 +57,7 @@ python skills/semantic-crosscheck/scripts/sxc.py counterexample --reference-sql 
 
 - **차이를 찾으면 `fail`이고 종료 코드는 1입니다.** 반례를 찾았다는 정상적인 결과입니다. 같은 명령에 `--replay .sxc/counterexample/fixture.json`을 추가하면 재현합니다.
 - **정해진 횟수 안에서 찾지 못하면 `not_run`입니다.** 두 SQL이 같다는 증명이 아닙니다.
-- **쿼리 오류는 반례로 세지 않습니다.**
+- **쿼리 오류는 반례로 세지 않습니다.** <<CLI: v0.68.0부터 실행 전에 거부하는 SQL(합성 표가 아닌 이름, 스키마를 붙인 이름, 파라미터)과 그 종료 코드>>
 - 줄인 데이터가 행을 하나씩 더 지울 수 없는 상태인지, 전체에서 가장 작은지는 구분해서 적습니다.
 - 일반 검증 파이프라인의 최종 판정(`report`)과 구분해서 읽습니다.
 
