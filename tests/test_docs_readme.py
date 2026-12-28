@@ -313,6 +313,15 @@ class FrontPageTest(unittest.TestCase):
                       read(ROOT / "docs" / "limits.md"))
         self.assertIn(f"만드는 지표는 {', '.join(self.KINDS[agg] for agg in config.AGGS)}입니다", limits)
 
+    def test_a_pass_of_v4_and_the_first_stage_after_a_change_are_told_like_on_their_pages(self):
+        text = read(README)
+        row = next(line for line in read(ROOT / "docs" / "concepts.md").split("\n") if line.startswith("| **V4"))
+        self.assertIn("다시 실행한 검사 항목 하나라도 실패하는가?", row)
+        self.assertIn("하나라도 실패해야 V4가 통과합니다", section_behind(text, "verification")[1])
+        changed = next(line for line in read(RESULTS).split("\n") if line.startswith("| `data_changed` |"))
+        stage = re.search(r"`(\w+)`부터 모든 단계를 다시 실행", changed).group(1)
+        self.assertIn(f"이때는 `{stage}`부터 다시 실행합니다", section_behind(text, "limitations-and-not-proven")[1])
+
 
 class QuickStartProseTest(unittest.TestCase):
     def test_prose_counts_the_not_proven_lines_of_the_expected_output(self):
@@ -502,6 +511,8 @@ class ReleaseArchiveTest(unittest.TestCase):
                 self.assertIn(word, steps)
         self.assertIn(f"`build`가 종료 코드 {EXIT_CONFIG}로 한 번 멈추고", after)
         self.assertIn(f"exit code {EXIT_CONFIG}", steps)
+        for version in re.findall(r"(v[\d.]+\d) 이하에서 올리면", read(README)):
+            self.assertIn(f"{version} 이하에서 올리면 첫 `build`가", after)
 
     def test_the_contributing_guide_names_the_pages_with_the_version(self):
         """Whoever changes the version finds them there: commands with the tag, links to it and the badge."""
