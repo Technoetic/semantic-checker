@@ -87,7 +87,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 
 선택 단계는 41개이고, `report`는 그 결과를 요구하지 않습니다(설정에 `[semantic_preflight]`가 있으면 `semantic-preflight`만 요구합니다). 표의 위쪽 17개는 사용자의 데이터·모델·온톨로지·SQL·매핑에서 잘못을 찾을 수 있습니다. '없음'으로 시작하는 24개는 그런 잘못을 찾지 못하며, 대신 무엇을 확인하는지 적었습니다. 통과해도 확인되지 않은 것은 `NOT PROVEN` 줄에 나옵니다.
 
-`check-model`이 아닌 단계는 PostgreSQL 17부터 됩니다. Cube 어댑터는 `cube-install`로 설치합니다. 성숙도는 `doctor --maturity`가 알려 주는 값입니다. `beta`는 시험을 거쳐 쓸 수 있지만 사용법이 바뀔 수 있고, `experimental`은 예고 없이 바뀔 수 있습니다.
+PostgreSQL은 17부터 지원하고, `check-model`만 13부터 지원합니다. Cube 어댑터는 `cube-install`로 설치합니다. 성숙도는 `doctor --maturity`가 알려 주는 값입니다. `beta`는 시험을 거쳐 쓸 수 있지만 사용법이 바뀔 수 있고, `experimental`은 예고 없이 바뀔 수 있습니다.
 
 | 단계 | 읽는 것 | 찾을 수 있는 잘못 | 필요한 것 | 성숙도 |
 |---|---|---|---|---|
@@ -102,14 +102,14 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `semantic-preflight` | 지표 정의 파일과 계획 파일(JSON), 설정 | 적어 둔 정의와 다른 집계 방식·묶음 열·단위(필터 값은 보지 않음) | 없음 | `beta` |
 | `signature` | gold 쿼리의 열 목록(JSON, 직접 작성)과 Cube 모델 | Cube 멤버와 맞지 않는 열 이름·타입·키 | 먼저 실행한 `cube` | `experimental` |
 | `contracts` | 잠금 파일, 설정, gold SQL | 잠근 뒤에 바뀐 설정이나 gold SQL | 없음 | `beta` |
-| `self-audit` | 플러그인 자체. 옵션에 따라 설정과 gold SQL | `--shacl-preflight`: 함께 지킬 수 없는 한도. `--sql-anti-cheat`: gold SQL에 쓰면 안 되는 함수(예: `random()`). 옵션이 없으면 플러그인만 확인 | 없음 | `beta` |
+| `self-audit` | 플러그인 자체. 옵션에 따라 설정, gold SQL, 직접 적은 JSON | `--shacl-preflight`: 함께 지킬 수 없는 한도. `--sql-anti-cheat`: gold SQL에 쓰면 안 되는 함수(예: `random()`). `--ddl-equivalence`: `ALTER TABLE`로 고쳐 온 표와 새로 만드는 표의 차이. 옵션이 없으면 플러그인만 확인 | 없음 | `beta` |
 | `robot` | 설정 파일 두 개로 만든 온톨로지, 직접 쓴 SPARQL 규칙 | 두 온톨로지의 차이, 규칙에 걸리는 항목, 고른 OWL 프로파일을 벗어난 표현 | PostgreSQL, Java, ROBOT | `beta` |
 | `ontop` | 키가 한 열인 엔터티의 행 | 키가 비어 있는 행(표나 키 이름을 잘못 적은 것은 찾지 못함) | PostgreSQL, Java, Ontop과 JDBC 드라이버 | `beta` |
 | `census` | gold 파일·ID의 이름과 저장소의 테스트·예제 파일 이름 | 테스트·예제 파일과 이름이 같은 gold 파일·ID | 없음 | `experimental` |
 | `pgvector-defaults` | 저장해 둔 pgvector 설정값, SQL, 재현율 | 거리 조건을 `WHERE`에 쓴 쿼리, pgvector 1.0.0에서 바뀐 기본값을 쓰는 설정, 낮은 재현율(경고이며 `--fail-on-warning`을 붙여야 실패) | 없음(DB에 접속하지 않음) | `experimental` |
 | `sssom` | SSSOM 매핑 파일 | 이름이 같다는 근거뿐인 `exactMatch`, 알 수 없는 근거, 되풀이한 기록 | 없음 | `experimental` |
 | `cube-replay` | 내장된 합성 데이터와 모델 | 없음: 일부러 망가뜨린 내장 모델을 gold SQL과의 비교가 잡아내는지 확인 | 버려도 되는 PostgreSQL 데이터베이스, Node.js, Cube 어댑터 | `beta` |
-| `tlp` | SELECT와 조건(JSON), 합성 데이터 | 없음: PostgreSQL이 조건의 참·거짓·NULL 행을 빠짐없이 나누는지 확인(뜻이 틀린 조건도 통과) | PostgreSQL | `beta` |
+| `tlp` | SELECT와 조건(JSON), 합성 데이터 | 없음: PostgreSQL이 조건의 참·거짓·NULL 행을 빠짐없이 나누는지 확인(뜻이 틀린 조건도 통과) | 버려도 되는 PostgreSQL 데이터베이스 | `beta` |
 | `plan-compare` | 합성 행과 조건(JSON) | 없음: 실행 계획이 달라도 PostgreSQL이 같은 행을 돌려주는지 확인 | 버려도 되는 PostgreSQL 데이터베이스 | `beta` |
 | `shacl-corpus` | 내장된 SHACL 사례 | 없음: pySHACL과 Jena가 사례마다 적어 둔 답을 내는지 확인 | Java 21, Apache Jena, Python 패키지 `pyshacl` | `beta` |
 | `shacl-repair` | 고치기 전과 후의 그래프(JSON, 직접 작성) | 없음: 고친 그래프가 적어 둔 대로 통과하는지 확인 | Python 패키지 `pyshacl` | `beta` |

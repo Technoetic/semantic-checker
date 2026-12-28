@@ -232,6 +232,9 @@ def mistakes(case: OptionalCase):
     case.fresh("random")
     case.edit(("status = 'FIRM'", "status = 'FIRM' AND random() < 2"), path=case.project / "gold/q05_firm_window.sql")
     yield "self-audit", ("--sql-anti-cheat", "--config", case.cfg_path), "self_audit:sql_anti_cheat"
+    forgotten = {**AUDITED["--ddl-equivalence"], "evolution_ddl": ["CREATE TABLE t (id INT PRIMARY KEY);",
+                                                                   "ALTER TABLE t ADD COLUMN qty INT DEFAULT 0;"]}
+    yield "self-audit", ("--ddl-equivalence", case.json("ddl.json", forgotten)), "self_audit:ddl_equivalence"
 
     preflight = case.tmp / "semantic-preflight"
     shutil.copytree(EXAMPLES / "semantic-preflight", preflight)
@@ -308,6 +311,17 @@ class TableTest(OptionalCase):
                 else:
                     self.assertNotRegex(needs, "PostgreSQL|Java|Node")
                 self.assertIn(PACKAGES.get(stage, ""), needs.lower())
+
+    def test_a_stage_that_makes_its_own_rows_asks_for_a_database_to_throw_away(self):
+        """Such a stage takes no configuration, and its queries can still reach the real tables of the database."""
+        own_rows = {stage for stage in OPTIONAL if NEEDS.get(stage) == "PostgreSQL" and stage not in sxc.NEEDS_CONFIG}
+        self.assertEqual({stage for stage, cells in table().items() if "버려도 되는 PostgreSQL 데이터베이스" in cells[2]},
+                         own_rows - {"check-model"})
+
+    def test_an_option_that_stands_in_it_exists_and_is_run_here(self):
+        """The row of self-audit names options; each one finds its planted mistake above."""
+        named = set(re.findall(r"`(--[a-z-]+)`: ", table()["self-audit"][1]))
+        self.assertEqual(named, {argv[0] for stage, argv, _check in mistakes(self) if stage == "self-audit"})
 
     def test_a_stage_that_finds_something_has_a_planted_mistake(self):
         rows = table()
