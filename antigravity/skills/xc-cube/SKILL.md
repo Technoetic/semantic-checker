@@ -38,7 +38,10 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" cube --config c
 - Adapter errors go to `.sxc/cube/server.log`, one line each with only the error class, its SQLSTATE and a
   coarse category (`SXC_CUBE_ERROR`, `SXC_ERROR`; model compile errors keep their text); request logs and console output
   of the Cube packages are dropped because they contain values. Cube is stopped when the stage ends.
-- `--out DIR` changes the output directory; `--quiet` prints only the summary line.
+- `--out DIR` changes the output directory; `--quiet` prints only the summary line. In a folder of your own the stage
+  replaces `cube/result.json`, `cube/model.json` and `cube/server.log`, whoever wrote them, but in `cube/model/` only
+  what an earlier run wrote. When that folder holds any other `.yml` or `.yaml` file (the model of your own Cube
+  project, or a generated file that was edited), it stops with exit code 2 before it changes anything.
 - Since v0.67.0 the result also records the database, the source data and a digest of every generated model file
   (`origin`). `report` compares them with the current state, so an edited file in `cube/model/` is no pass: see
   [/xc-report](../xc-report/SKILL.md), "Failures".
@@ -55,13 +58,14 @@ names exists and is public). Then continue with [/xc-verify](../xc-verify/SKILL.
 
 ## Failures
 
-Fix `crosscheck.toml`, never the generated YAML or `model.json`: they are rewritten on every run and
-the mutation tests patch copies of `model.json`.
+Fix `crosscheck.toml`, never the generated YAML or `model.json`: every run writes them anew, an edited YAML
+file stops it, and the mutation tests patch copies of `model.json`.
 
 - Exit code 2: the model could not be generated (an entity's table is missing or not readable by the
   check role, a key or measure column does not exist); the message names the `crosscheck.toml` entry.
   `cube:model` itself only ever passes; columns of types Cube does not get are skipped and listed as not
-  proven.
+  proven. With `reason=other_files` (since v0.67.0) `cube/model` holds `.yml` or `.yaml` files that the tool did not
+  write, or that were changed since: move them out of that folder, or choose another one with `--out`.
 - `cube:meta` fails or is `error`: Cube did not serve the generated model as expected. Compare
   `cube/model` with `crosscheck.toml`, find the entry the failing cube came from (`<entity>`,
   `m_<measure>`, `<h>_closure`, `<h>_ancestor`, `<h>_descendant`) and fix that entry. `server.log` names

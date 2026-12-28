@@ -18,7 +18,9 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" cube-replay --m
 - `--mutation-operator` is required and selects one of the existing nine named mutation templates.
 - `--allow-scratch-schema` explicitly authorizes creating and removing only this invocation's private synthetic schema. Without it the stage refuses to write.
 - `--dsn-env` defaults to `SXC_CUBE_REPLAY_DSN`; set that variable to a dedicated throw-away PostgreSQL database. Never select an operational source or loader connection.
-- `--seed` defaults to 7. `--statement-timeout-ms` defaults to 10000 and bounds SQL execution.
+- `--seed` defaults to 7. `--statement-timeout-ms` defaults to 10000 (at most 120000) and bounds every SQL statement and
+  every answer of Cube, the first one with the first start of Cube included, so values of a few seconds cannot succeed.
+  `cube_replay:runtime` with `reason=cube_timeout` means that Cube needed longer: raise the value or repeat on a quiet PC.
 - `--replay FILE` accepts only the generated, strictly bound synthetic replay artifact.
 - `--out DIR` defaults to `.sxc` in the working directory. `--quiet` prints only the summary.
 - `--config` is rejected; a working-directory configuration is never loaded.

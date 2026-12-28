@@ -985,8 +985,9 @@ def _contradiction_action(cfg, detail: dict) -> list[str]:
     if leaves:
         inside = detail.get("no_children_in_hierarchy", leaves)
         found = f"{leaves} of the {inside} items of the ontology.no_children classes in the hierarchy {_have(leaves)} a child"
-        out.append(f"hierarchies.{h.name}: {found}, so parent and child may be swapped: compare them with the columns of "
-                   f"{edge.table}, correct the entry and rerun build, or fix the rows" if leaves >= SWAPPED_SHARE * inside
+        out.append(f"hierarchies.{h.name}: {found}, so parent and child may be swapped or ontology.no_children names the wrong "
+                   f"class: compare both entries with the rows of {edge.table}, correct the wrong one and rerun build, or fix "
+                   "the rows" if leaves >= SWAPPED_SHARE * inside
                    else f"ontology.no_children: {found}, so fix the rows of {edge.table} or {node.table}, or the entry")
     if twice:
         out.append(f"ontology.class_column: {twice} item{'' if twice == 1 else 's'} of {node.table} {_have(twice)} two different "
@@ -1008,6 +1009,10 @@ def next_action(cfg, res: Result) -> str:
         return _error_action(errors[0])
     checks = [c for c in res.checks if not c.id.startswith("scope:")]
     narrowed = len(checks) < len(res.checks)
+    only_sql = cfg.shapes and not cfg.ontology.hierarchy and len(shapes.only_in_sql(cfg)) == len(cfg.shapes)
+    if only_sql and not checks and not narrowed:
+        return ("nothing was compared: every [[shapes]] entry has an sql_violation, which has no SHACL form, and there is no "
+                "[ontology]. report does not ask for reason then: run `sxc.py cube`")
     if not checks:
         return ("nothing was compared (see not_proven): add [[shapes]] with a SHACL form or an [ontology] section, or "
                 "raise the verify limits, then rerun reason" + (" without --only" if narrowed else ""))

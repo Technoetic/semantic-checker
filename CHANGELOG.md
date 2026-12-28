@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.67.0] - 2026-12-28
+## [0.67.0] - 2026-12-29
 
 An outside review of v0.66.0 planted mistakes in configurations, data and databases and looked for runs that still
 ended in PASS. This release closes what it found. It has no new stage and no new runtime dependency; PostgreSQL 17 and
@@ -15,21 +15,40 @@ the [release notes](docs/releases/v0.67.0.md).
 - **A run that compared nothing is not a pass.** `build` does not pass over a source table without rows (`source:rows`;
   `allow_empty = true` accepts one), `verify` does not pass when a measure had no value in any gold comparison
   (`gold_values`), and a check that a run left out is an error (`expected_check_missing`). An empty
-  `verify.mutation_operators` is refused; operators that are left out are named.
+  `verify.mutation_operators` is refused; operators that are left out are named. When no row of an edge table has
+  both a parent and a child, a `NOT PROVEN` line of `build` says that the hierarchy is empty and unchecked.
 - **`build` changes only what it made.** Its tables and views carry a mark with the digest of their definition. A
   relation of the same name without it stops the stage with exit 2 before the first change, and the console prints the
   `DROP` statement for it. `build --clean` takes back what `build` made, so that columns of the source tables can be
-  changed; `--clean=views` keeps the closure tables. The number of lines without a quantity is reported.
+  changed; `--clean=views` keeps the closure tables. The number of lines without a quantity is reported. The comment
+  of a data rule view names its rule, so a renamed one stays, and one line names the rule views that `build` dropped
+  because their rule is gone.
+- **`cube` replaces only the model files that it wrote.** Another or an edited `.yml` or `.yaml` file in
+  `cube/model/` of the output folder stops it with exit 2 before it changes a model file. A `build/fk_review.sql`
+  that somebody has worked on stays.
 - **More mistakes are found before anything is compared.** `build` checks that the key column of a node table holds one
-  row per node (`node_key:<entity>`) and that the columns of the measures exist. Rows that break a rule with
-  `severity = "warning"` are printed as `WARN` lines, also in `report`.
+  row per node (`node_key:<entity>`), that the columns of the measures exist, and that PostgreSQL has the aggregate
+  and the join of every measure for the types of its columns: a sum over text or an integer `by` with a text key ends
+  with exit 2 instead of HTTP 400 in `verify`. The table and the key of every entity are checked before the entries
+  that use them. A hierarchy with one column as parent and child is refused, and so is a name that is too long for the
+  names made from it. Rows that break a rule with `severity = "warning"` are printed as `WARN` lines, also in
+  `report`.
 - **A failed comparison names the entry to look at first.** The next step names the measure, hierarchy or shape of
-  `crosscheck.toml`, its filters and the period of the gold query, instead of the gold query alone. A stage that stops
-  names the option, the table of `crosscheck.toml`, the file or the variable, and lists the keys that are allowed.
+  `crosscheck.toml`, its filters and the period of the gold query, instead of the gold query alone. The key of a node
+  entity comes first when nothing that Cube looks up by it is found. For a measure over a `real` or `double precision`
+  column it names the column and its type, because the last digits can differ on correct data; there is no tolerance.
+  A stage that stops names the option, the table of `crosscheck.toml`, the file or the variable, and the wrong key
+  before the list of the keys that are allowed.
+- **Correct data that failed before.** `v3:total` compares the total of a `min` or `max` over a date or timestamp
+  column as a time; it failed whenever the time was not midnight. A materialized view can be the table of an entity;
+  `cube` stopped with "not found or not readable" although `doctor` and `build` had passed. `report` requires
+  `reason` only when there is an `[ontology]` or a shape with a SHACL form; a configuration whose only shapes are
+  `sql_violation` rules could not pass. `report-audit` has no finding for a `doctor` or `demo` result from before a
+  change of `crosscheck.toml`, because `report` takes these results as current.
 - **`doctor` follows more ways from the check role to a write:** `SET ROLE`, `ADMIN OPTION`, partitions, inheritance,
-  the tables under a configured view, `SECURITY DEFINER` functions, ownership of the database, `CREATEROLE`, and the
-  tables that only gold SQL reads (`privileges:no_write_gold:<gold>`). One line says what it does not follow, among it
-  other views over a source table.
+  the tables under a configured view, `MAINTAIN` on a materialized view, `SECURITY DEFINER` functions, ownership of the
+  database, `CREATEROLE`, and the tables that only gold SQL reads (`privileges:no_write_gold:<gold>`). One line says
+  what it does not follow, for example other views over a source table and foreign keys with `CASCADE` or `SET NULL`.
 - **Reasoner.** A folder name with a space, a percent sign, brackets or letters outside ASCII no longer keeps HermiT
   from reading the ontology: `reason` counts only a run in which HermiT shows that it read the file
   (`ontology_not_read`), and SQL counts the same contradictions beside it (`sql_disagrees`). Letters outside ASCII in
@@ -42,8 +61,8 @@ the [release notes](docs/releases/v0.67.0.md).
   line separators are kept.
 - **Comments in SQL files.** A `/* */` comment with a colon, an apostrophe or a quotation mark in a gold query no longer
   ends in an error about a parameter: the driver read parameters and strings inside such comments, also in v0.66.0.
-- **Optional stages.** `cube-replay` ends with exit 3 when its database or Cube is missing. A `guardrail` receipt
-  passes only for the run that its commitment describes. `error-report` says where its input is wrong, and
+- **Optional stages.** `cube-replay` ends with exit 3 when its database or Cube is missing, and names a Cube that
+  answers too late (`cube_timeout`). A `guardrail` receipt passes only for the run that its commitment describes. `error-report` says where its input is wrong, and
   `examples/error-report/` holds a working one. `--universe` is refused where it had no effect. Every stage prints the
   path of the `result.json` it wrote.
 - **Supply chain.** The npm lock files go from 33 known advisories (25 high) to 7, which `tools/npm-advisories.json`

@@ -144,9 +144,11 @@ plugin's `requirements/` files). The roles come from
 
 1. **Edit `crosscheck.toml`, never the generated output.** `build.sql`, `shapes.ttl`,
    `fk_review.sql`, `rules.sql`, the Cube YAML, `model.json`, the closure tables and the `v_shape_*`,
-   `v_rule_*` and `v_rules_subjects` views are rewritten on every run. When a check fails, fix the
-   configuration entry named in `config_ref` (for data rules, the rule in the `[data_rules]` rule file), the
-   gold SQL, or the source data.
+   `v_rule_*` and `v_rules_subjects` views are rewritten on every run. An added or edited `.yml` or `.yaml`
+   file in `cube/model/` stops `cube` (exit 2, `other_files`): move it out of that folder, and never delete
+   it without asking the user. A `build/fk_review.sql` that a person has worked on is kept. When a check
+   fails, fix the configuration entry named in `config_ref` (for data rules, the rule in the `[data_rules]`
+   rule file), the gold SQL, or the source data.
 2. **A pass means only what the checks prove.** Show the NOT PROVEN lines with every verdict: empty
    strata, equivalent mutants, shapes compared only in SQL, vacuous defined classes, SHACL and closure
    comparisons of empty sets and pair tests that compared no key (`empty: true`), sampled or chunked

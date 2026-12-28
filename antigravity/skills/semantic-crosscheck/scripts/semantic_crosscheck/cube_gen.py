@@ -21,13 +21,15 @@ The model is a plain dict ({"cubes": [...]}) so mutation tests can patch it; wri
 per cube (block style, JSON-quoted scalars) and the dict as model.json next to the model directory.
 """
 
+import hashlib
 import json
 from pathlib import Path
 
 from . import db, ident, naming
 
 STRING_TYPES = {"text", "character varying", "character", "uuid", "name", "citext"}
-NUMBER_TYPES = {"smallint", "integer", "bigint", "numeric", "real", "double precision"}
+FLOAT_TYPES = {"real", "double precision"}   # binary: the last digits depend on who reads them and on the order of addition
+NUMBER_TYPES = {"smallint", "integer", "bigint", "numeric", *FLOAT_TYPES}
 DATE_TYPES = {"date", "timestamp without time zone"}
 TIMESTAMPTZ = "timestamp with time zone"
 
@@ -59,12 +61,27 @@ def time_sql(expr: str, data_type: str) -> str:
     return expr if data_type == TIMESTAMPTZ else f"({expr}::timestamp AT TIME ZONE 'UTC')"
 
 
+# information_schema.columns leaves out materialized views. The types are named here as it names those of a table (a
+# domain by its base type), and a column counts only when the role may read it.
+_MATERIALIZED_COLUMNS = """SELECT a.attname::text, CASE WHEN t.typelem <> 0 AND t.typlen = -1 THEN 'ARRAY'
+         WHEN n.nspname = 'pg_catalog' THEN pg_catalog.format_type(t.oid, NULL) ELSE 'USER-DEFINED' END
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+JOIN pg_catalog.pg_type d ON d.oid = a.atttypid
+JOIN pg_catalog.pg_type t ON t.oid = CASE WHEN d.typtype = 'd' THEN d.typbasetype ELSE d.oid END
+JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+WHERE s.nspname = :s AND c.relname = :t AND c.relkind = 'm'
+  AND pg_catalog.has_column_privilege(c.oid, a.attnum, 'SELECT')
+ORDER BY a.attnum"""
+
+
 def columns(conn, table: str) -> list[tuple[str, str]]:
-    """[(column, data_type)] in ordinal order."""
+    """[(column, data_type)] in ordinal order, for a table, a view or a materialized view."""
     schema, name = ident.split(table)
     rows = conn.run("""SELECT column_name, data_type FROM information_schema.columns
                        WHERE table_schema = :s AND table_name = :t ORDER BY ordinal_position""", s=schema, t=name)
-    return [(r[0], r[1]) for r in rows]
+    return [(r[0], r[1]) for r in rows or conn.run(_MATERIALIZED_COLUMNS, s=schema, t=name)]
 
 
 def where_clauses(m, alias: str = "t") -> list[str]:
@@ -127,6 +144,13 @@ def value_kind(m, cols: dict) -> str:
     return cube_type(cols.get(m.column, "")) or "string"
 
 
+def value_meta(m, cols: dict) -> dict:
+    """What verify reads about a measure value: its comparison kind and, only for a value that comes from a real or double
+    precision column, that type (for the next step after a difference)."""
+    source = {"sxc_type": cols[m.column]} if m.agg != "count" and cols.get(m.column) in FLOAT_TYPES else {}
+    return {"sxc_kind": value_kind(m, cols), **source}
+
+
 def measure_cube(cfg, m, cols: dict) -> dict:
     ent = cfg.entity(m.entity, f"measures.{m.name}")
     table = ident.qualified(ent.table)
@@ -145,7 +169,7 @@ def measure_cube(cfg, m, cols: dict) -> dict:
                     {"name": naming.MEASURE_KEY, "sql": f"{{CUBE}}.{naming.MEASURE_KEY}", "type": key_type},
                     {"name": naming.MEASURE_TS, "sql": f"{{CUBE}}.{naming.MEASURE_TS}", "type": "time"}],
                 "measures": [{"name": naming.MEASURE_VALUE, "sql": "{CUBE}.v", "type": m.agg,
-                              "meta": {"sxc_kind": value_kind(m, cols)}}],
+                              "meta": value_meta(m, cols)}],
                 "joins": []}
     sql = f"SELECT {by} AS {naming.MEASURE_KEY}, {m.agg}({col}) AS {naming.MEASURE_VALUE} FROM {table} t WHERE {where_sql(m)} GROUP BY {by}"
     reagg = {"sum": "sum", "count": "sum", "min": "min", "max": "max"}[m.agg]
@@ -153,7 +177,7 @@ def measure_cube(cfg, m, cols: dict) -> dict:
             "dimensions": [{"name": naming.MEASURE_KEY, "sql": f"{{CUBE}}.{naming.MEASURE_KEY}", "type": key_type,
                             "primary_key": True, "public": True}],
             "measures": [{"name": naming.MEASURE_VALUE, "sql": f"{{CUBE}}.{naming.MEASURE_VALUE}", "type": reagg,
-                          "meta": {"sxc_kind": value_kind(m, cols)}}],
+                          "meta": value_meta(m, cols)}],
             "joins": []}
 
 
@@ -272,18 +296,55 @@ def to_yaml(obj, indent: int = 0) -> str:
     return "\n".join(lines)
 
 
+def _file_text(cube: dict) -> str:
+    return to_yaml({"cubes": [cube]}) + "\n"
+
+
+def _comparable(text: str) -> str:
+    """The text with a line end for each character of _LINE_BREAKS: v0.66 broke the line there."""
+    for escape in _LINE_BREAKS.values():
+        text = text.replace(escape, "\n")
+    return text
+
+
+def other_files(model_dir: Path, recorded: dict | None = None) -> list[str]:
+    """The .yml and .yaml files below model_dir that no earlier run wrote, or that were changed since, as paths relative
+    to it. What a run wrote is known from ../model.json and from recorded (file name -> sha256). The start of such a text
+    counts as well, because a run can be interrupted while it writes."""
+    model_dir, recorded, texts, others = Path(model_dir), recorded or {}, {}, []
+    try:
+        for cube in json.loads((model_dir.parent / "model.json").read_text(encoding="utf-8"))["cubes"]:
+            texts[f"{cube['name']}.yml"] = _comparable(_file_text(cube))
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        pass                                     # no model.json, or not one of this tool
+    for path in sorted(model_dir.rglob("*")):
+        if path.suffix.lower() not in (".yml", ".yaml"):
+            continue
+        name, own = path.relative_to(model_dir).as_posix(), False
+        try:
+            if path.is_file() and not path.is_symlink():
+                own = (hashlib.sha256(path.read_bytes()).hexdigest() == recorded.get(name)
+                       or name in texts and texts[name].startswith(_comparable(path.read_text(encoding="utf-8"))))
+        except (OSError, ValueError):            # unreadable, or no UTF-8
+            pass
+        if not own:
+            others.append(name)
+    return others
+
+
 def write_model(model: dict, model_dir: Path) -> list[Path]:
-    """Replace the YAML files in model_dir with one file per cube; also write ../model.json."""
+    """Replace the YAML files in model_dir with one file per cube; also write ../model.json, first, so that other_files
+    knows the new files even when the run is interrupted. A folder that is not the tool's alone needs other_files before."""
     model_dir = Path(model_dir)
     model_dir.mkdir(parents=True, exist_ok=True)
     for old in model_dir.glob("*.yml"):
         old.unlink()
+    (model_dir.parent / "model.json").write_text(json.dumps(model, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
     written = []
     for c in model["cubes"]:
         f = model_dir / f"{c['name']}.yml"
-        f.write_text(to_yaml({"cubes": [c]}) + "\n", encoding="utf-8", newline="\n")
+        f.write_text(_file_text(c), encoding="utf-8", newline="\n")
         written.append(f)
-    (model_dir.parent / "model.json").write_text(json.dumps(model, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
     return written
 
 

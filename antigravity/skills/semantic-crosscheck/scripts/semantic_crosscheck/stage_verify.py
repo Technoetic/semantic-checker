@@ -252,7 +252,7 @@ def run(cfg, args, out: Path) -> Result:
                   gold_sha256=str(inputs.get("gold_sha256", "")))
         st = challenge_contract.verify_statement_check(cfg, spec, v.res.to_dict())
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
-    v.res.next_safe_action = _next_action(v.res, cfg, v.tried)
+    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model))
     return v.res
 
 
@@ -1230,7 +1230,21 @@ class _Verify:
 
 
 # ---- next action -------------------------------------------------------------------------------------
-def _error_action(c: Check, cfg=None) -> str:
+def _refused_measure(cfg, res: Result, gold) -> tuple | None:
+    """(measure, V3 check) of a measure of this gold query when Cube answered HTTP 400 to a V3 check of it as well, which
+    reads no gold entry: one with a refused check of its own comes first, then the one with the most refused pairs."""
+    cubes = {member.split(".", 1)[0] for member in _members(gold)}
+    refused = [c for c in res.checks if c.id.startswith("v3:") and c.status == "error" and c.detail.get("http_status") == 400]
+    found = []
+    for m in cfg.measures.values():
+        mine = [c for c in refused if f"measures.{m.name}" in c.config_ref.split(", ")]
+        own = [c for c in mine if c.config_ref == f"measures.{m.name}"]
+        if mine and naming.cube_measure(m.name) in cubes:
+            found.append((len(own), len(mine), m, (own or mine)[0]))
+    return max(found, key=lambda f: f[:2])[2:] if found else None
+
+
+def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
     d, ref = c.detail, c.config_ref or "named by the check"
     reason = d.get("reason")
     if reason == "expected_check_missing":
@@ -1269,9 +1283,19 @@ def _error_action(c: Check, cfg=None) -> str:
         apart = next_step.unjoined(cfg, _members(gold)) if gold is not None else None
         if apart is not None:
             measure, setting, other = apart
+            if setting == "date_column":
+                return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has a date_column, and such a "
+                        f"measure is never joined to {other}. Use a measure without date_column in this query ({ref}), then "
+                        "rerun build, cube and verify")
             return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has no {setting} that joins it "
                     f"to {other}. Add {setting} to {measure} or take its member out of {ref}, then rerun build, cube and "
                     "verify")
+        refused = _refused_measure(cfg, res, gold) if gold is not None and res is not None and d["http_status"] == 400 else None
+        if refused:
+            m, check = refused
+            return (f"measures.{m.name}: Cube rejected the query of {c.id} (HTTP 400) and also {check.id}, a check of this "
+                    f"measure without gold SQL. Check its column ({m.column}), agg ({m.agg}), by ({m.by}) and filters first, "
+                    f"then the members, filters and parameters of {ref}, then rerun build, cube and verify")
         return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
                 f"parameters of {ref}, then rerun verify")
     why = d.get("sqlstate") or d.get("error") or reason or "error"
@@ -1386,14 +1410,20 @@ def _model_action(c: Check) -> str:
             "source data did not change during the run, rerun build and cube, then rerun verify")
 
 
-def _fail_action(res: Result, c: Check, cfg, tried: dict | None) -> str:
+def _fail_action(res: Result, c: Check, cfg, tried: dict | None, floats: dict) -> str:
     """The step after a failed check that has no text of its own in _next_action."""
     if c.id.startswith(("v1:", "v2:")):
-        named = next_step.after_differences(cfg, res, tried) if cfg is not None else ""
+        named = next_step.after_differences(cfg, res, tried, floats) if cfg is not None else ""
         return named or (f"{c.id}: the gold SQL and Cube disagree. Compare {c.config_ref or 'the gold query'} and the "
                          "entries its map names with the gold SQL, correct the wrong side, then rerun build, cube and verify")
     if c.id.startswith("v3:"):
-        return _model_action(c)
+        named = next_step.after_differences(cfg, res, tried, floats) if cfg is not None else ""
+        if named:
+            return named
+        note = floats.get(c.id.split(":")[2]) if c.id.startswith(("v3:total:", "v3:additive:")) else None
+        if note and c.detail.get("orphan_rows"):   # rows without a parent and last digits: either can be the reason
+            return f"{note}; also {_model_action(c)}"
+        return next_step.float_step(note) if note else _model_action(c)
     if c.id == "gold_lineage:deployed_relations":
         return (f"{c.id}: {c.detail.get('mismatched')} deployed relation(s) differ from the file named in "
                 "verify.gold_lineage.ddl. Update that file or the database, then rerun verify")
@@ -1404,7 +1434,7 @@ def _fail_action(res: Result, c: Check, cfg, tried: dict | None) -> str:
             "the check, rerun build and cube, then rerun verify")
 
 
-def _next_action(res: Result, cfg=None, tried: dict | None = None) -> str:
+def _next_action(res: Result, cfg=None, tried: dict | None = None, floats: dict | None = None) -> str:
     st = res.status
     if st == "pass":
         return "run `sxc.py report` to summarise every stage"
@@ -1416,7 +1446,7 @@ def _next_action(res: Result, cfg=None, tried: dict | None = None) -> str:
                     "rerun verify without them before reporting a result")
         return "nothing was verified: add gold queries or measures to crosscheck.toml, run build and cube, then verify"
     if st == "error":
-        return _error_action(first, cfg)
+        return _error_action(first, cfg, res)
     if first.id.startswith("gold_evidence:"):
         return _element_action(res, first)
     if st == "fail" and first.id.startswith("v4:") and first.detail.get("reason") in ("generated_only", "unattributed"):
@@ -1436,5 +1466,5 @@ def _next_action(res: Result, cfg=None, tried: dict | None = None) -> str:
         return (f"{first.id}: raw-edge expectations disagree with the generated closure in {first.config_ref}; "
                 "inspect the source edges and generated closure, rerun build and cube, then rerun verify")
     if st == "fail":
-        return _fail_action(res, first, cfg, tried)
+        return _fail_action(res, first, cfg, tried, floats or {})
     return _not_run_action(first)

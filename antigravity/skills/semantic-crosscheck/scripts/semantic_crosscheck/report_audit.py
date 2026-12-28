@@ -37,7 +37,7 @@ import stat
 from datetime import datetime
 from pathlib import Path
 
-from . import config, console, cube_run, evidence as kinds, metric_evidence, origin, provenance, runtime_provenance
+from . import config, console, cube_run, evidence as kinds, metric_evidence, origin, provenance, runtime_provenance, shapes
 from .result import Result, inputs_fingerprint
 from .result_contract import ResultContractError, decode_result, invalid_result, validate_result
 
@@ -208,7 +208,7 @@ def _when(text):
 
 
 def _required(cfg) -> list[str]:
-    reason = cfg is None or bool(cfg.ontology.hierarchy) or bool(cfg.shapes)
+    reason = cfg is None or bool(cfg.ontology.hierarchy) or len(shapes.only_in_sql(cfg)) < len(cfg.shapes)
     need_doc = cfg is not None and getattr(cfg.verify, "doctor_observation", "disclose") == "require"
     required = [s for s in PIPELINE if s in ALWAYS_REQUIRED or (s == "reason" and reason) or (s == "doctor" and need_doc)]
     if cfg is not None and cfg.semantic_preflight is not None:
@@ -239,7 +239,7 @@ def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_
             continue
         if current_inputs:
             recorded = results[stage].get("inputs") or {}
-            expected_keys = INPUTS.get(stage, ())
+            expected_keys = DOCTOR_INPUTS if stage == "doctor" and stage in required else INPUTS.get(stage, ())
             changed = [k for k in expected_keys if recorded.get(k) != current_inputs.get(k)]
             if changed:
                 stale[stage] = {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"}
@@ -534,6 +534,8 @@ def _derive(cfg, out: Path, view: dict) -> dict:
     not_proven.extend(origin.notes(results, found, stale, say_not_contacted=repeated))
     if getattr(cfg, "data_rules", None) is not None:
         not_proven.append(DATA_RULES_NOTE)
+    if "reason" not in results and "reason" not in required:
+        not_proven.extend(shapes.only_in_sql_notes(cfg))
     for stage in _order(required):
         if stage not in results:
             if stage == "doctor":
@@ -561,9 +563,12 @@ def _derive(cfg, out: Path, view: dict) -> dict:
         derived["warnings"] = warnings
     if "verify" in results:
         derived["evidence"] = {**_evidence(results, counted, required, stale), **kinds.from_configuration(cfg)}
-        if cfg is not None and cfg.measures:
-            derived["metric_evidence"] = metric_evidence.summarize(
-                cfg, results.get("verify"), derived["evidence"], "verify" in stale)
+        left_out = derived["evidence"]["mutation"].get("operators_not_selected")
+        if left_out:
+            not_proven.append(kinds.operators_note(left_out))
+    if cfg is not None and cfg.measures:
+        derived["metric_evidence"] = metric_evidence.summarize(
+            cfg, results.get("verify"), derived.get("evidence"), "verify" in stale)
     derived["active_assumptions"] = _active_assumptions(derived, results, cfg)
     if isinstance(view.get("assumption_policy"), dict):
         raw_permitted = view["assumption_policy"].get("permitted")
@@ -914,6 +919,8 @@ def audit(cfg, out: Path) -> Result:
                 add(t3, "link_target", f"{stage}/{cid}")
     fp = derived["fingerprint"]
     for stage, r in results.items():
+        if stage not in INPUTS and stage not in dsum["required"]:
+            continue   # report takes an older doctor or demo result as current, so it is no finding here either
         rec = r.get("inputs") if isinstance(r.get("inputs"), dict) else {}
         if rec.get("config_sha256") and rec["config_sha256"] != fp.get("config_sha256"):
             add(t3, "source_text", f"{stage}.config")

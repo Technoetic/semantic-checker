@@ -23,9 +23,9 @@
 
 Tests are derived once from the unmutated model and replayed against mutants, so they state what the
 configuration means rather than what a possibly mutated model does. Values are compared with canon (exact); the
-keys of a pair test in the form of their Cube member type (compare.member_kinds), so text keys such as '1.10' and
-'1.1' stay two keys. A count over no rows is 0 in SQL but NULL as a sum of per-key counts, so a NULL count total
-counts as 0 and is reported as `null_as_zero`.
+total of a measure and the keys of a pair test in the form of their Cube member type (compare.member_kinds), so a max
+over timestamps is compared as a time and text keys such as '1.10' and '1.1' stay two keys. A count over no rows is 0
+in SQL but NULL as a sum of per-key counts, so a NULL count total counts as 0 and is reported as `null_as_zero`.
 
 A pair test groups by every key of its node entity or closure end. Cube joins the per-cube results of such a query
 with a nested loop, so its cost grows with the square of the keys, and the client's row limit caps the answer.
@@ -60,14 +60,16 @@ and held in memory for the baseline run. Above the budget the test keeps the sam
 keys; only tests above the key budget keep the sample. Details hold counts, flags and durations, never totals or keys.
 A pair test that passes without comparing a key (compared_no_key; with the modes as they are, an unfiltered test whose
 together answer held no key, while its alone answers may hold keys) gets empty = true in its detail and a not_proven
-line from verify; its status stays.
+line from verify; its status stays. An unfiltered test whose alone answers all hold keys, none of which the together
+answer has, says no_key_joined = true: no row of these measures finds the node table.
 
 The additive tests are bounded by the configuration: one per additive measure and cube with the class column that
 Cube can join it to (in a generated model: the node cube of each measure with a node, and the ancestor and
 descendant copies for `qty` and `pairs`), with as many groups as the column has values. The NULL group's SQL side
 (null_group_sql) is read once per test, like a pair test's key sample, and reused by every replay; its detail holds
 whether the two NULL groups are equal and the row counts of the SQL NULL group and of the source rows with no
-dimension row (null_group_rows, orphan_rows; under a backward path the orphans are counted but are no NULL group).
+dimension row (null_group_rows, orphan_rows; under a backward path the orphans are counted but are no NULL group), and
+no_value_joined when no value of the measure found a dimension row at all.
 """
 
 import math
@@ -92,7 +94,7 @@ def tests(cfg, model: dict) -> list[dict]:
     """Every V3 test of the model: dicts with id, kind, members (every member queried) and kind-specific keys."""
     cubes = {c["name"]: c for c in model.get("cubes", [])}
     kinds = compare.member_kinds(model)
-    out = _totals(cfg, cubes)
+    out = _totals(cfg, cubes, kinds)
     out += _additive(cfg, cubes)
     out += _closure_pairs(cfg, cubes, kinds)
     out += _node_pairs(cfg, cubes, kinds)
@@ -103,14 +105,14 @@ def _joins(cube: dict | None) -> dict:
     return {j["name"]: j for j in (cube or {}).get("joins", [])}
 
 
-def _totals(cfg, cubes: dict) -> list[dict]:
+def _totals(cfg, cubes: dict, kinds: dict) -> list[dict]:
     out = []
     for m in cfg.measures.values():
         mc = naming.cube_measure(m.name)
         if mc in cubes:
             member = _m(mc, naming.MEASURE_VALUE)
             out.append({"id": f"total:{member}", "kind": "total", "members": [member], "measure": m.name,
-                        "config_ref": f"measures.{m.name}"})
+                        "kinds": {member: kinds.get(member)}, "config_ref": f"measures.{m.name}"})
     for h in cfg.hierarchies.values():
         cc = naming.cube_closure(h.name)
         if cc in cubes:
@@ -777,7 +779,7 @@ def _run_total(conn, client, cfg, test: dict) -> tuple[str, dict]:
             cube_v, detail["null_as_zero"] = 0, True
     else:
         sql_v = _sql_value(conn, cfg, closure_total_sql(cfg, test["hierarchy"], test["column"]))
-    equal = canon.same(cube_v, sql_v)
+    equal = canon.same(cube_v, sql_v, test.get("kinds", {}).get(member))
     return ("pass" if equal else "fail"), {"equal": equal, **detail}
 
 
@@ -842,6 +844,9 @@ def _run_additive(conn, client, cfg, test: dict) -> tuple[str, dict]:
     null_equal = canon.same(cube_null, sql_null)
     detail = {"equal": equal, "groups": len(groups), "null_class_groups": sum(1 for g in groups if g.get(dim) is None),
               "null_group_equal": null_equal, "null_group_rows": null_rows, "orphan_rows": orphans}
+    if orphans and (null_rows == orphans and all(g.get(dim) is None for g in groups) if test["root"] == "measure"
+                    else all(g.get(measure) is None for g in groups)):
+        detail["no_value_joined"] = True   # every source row is an orphan: the key is a likelier mistake than the rows
     return ("pass" if equal and null_equal else "fail"), detail
 
 
@@ -926,6 +931,8 @@ def _compare(client, test: dict, restrict, asked: list | None = None, witness: "
         out["answered_keys"] = len(answered)
         if witness is not None:
             witness.observe(asked, together, alones)
+    elif all(alones.values()) and all(alone_only[m] == len(alones[m]) for m in measures):
+        out["no_key_joined"] = True
     return out
 
 
