@@ -7,7 +7,8 @@ test_v0670_protect_pg. The same rules without a database are in test_v0670_messa
 import unittest
 
 import test_v0670_protect_pg as protect
-from semantic_crosscheck.result import EXIT_FAIL, EXIT_PASS
+from semantic_crosscheck import config, db, node_keys
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS, StageError
 
 DatabaseCase = protect.CleanTest.__bases__[0]     # that module removes the name of its base class, which has no tests
 
@@ -34,6 +35,128 @@ class TypeNameTest(DatabaseCase):
         for _run in range(2):
             code, console, _result = self.build()
             self.assertEqual(code, EXIT_PASS, console)
+
+
+class MeasureTypeTest(DatabaseCase):
+    """The aggregate and the join of a measure are asked of PostgreSQL itself, so a type only has to work."""
+
+    database = "measure_types"
+    COLUMNS = ("item text, item_varchar varchar(40), item_char char(40), item_domain sxc_demo.item_no, small smallint, no integer, "
+               "big bigint, share numeric(12, 3), amount sxc_demo.amount, note text, day date, at timestamptz, doc json, "
+               "grade sxc_demo.grade, colour sxc_demo.colour")
+    GOOD = [("count", "note", "item"), ("count", "doc", "item"), ("count", "grade", "item"),
+            *((agg, column, "item") for agg in ("min", "max") for column in ("day", "at", "note", "item_varchar", "share", "grade")),
+            *(("sum", column, "item") for column in ("small", "no", "big", "share", "amount")),
+            *(("sum", "no", by) for by in ("item_varchar", "item_char", "item_domain"))]
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        self = cls("test_every_type_that_works_passes")
+        self.admin(f'SET ROLE "{cls.fx.owner}"', "SET search_path = sxc_demo",
+                   "CREATE DOMAIN item_no AS text", "CREATE DOMAIN amount AS numeric(12, 2)",
+                   "CREATE TYPE grade AS ENUM ('a', 'b')", "CREATE TYPE colour AS ENUM ('red', 'blue')",
+                   f"CREATE TABLE typed ({cls.COLUMNS}, PRIMARY KEY (item, no))",
+                   "INSERT INTO typed SELECT part_id, part_id, part_id, part_id, 1, 1, 1, 1.5, 2, 'n', '2026-01-01', now(), '{}', "
+                   "'a', 'red' FROM part",
+                   f"CREATE TABLE typed_parts ({cls.COLUMNS}) PARTITION BY LIST (small)",
+                   "CREATE TABLE typed_parts_1 PARTITION OF typed_parts FOR VALUES IN (1)",
+                   "INSERT INTO typed_parts SELECT * FROM typed",
+                   "CREATE VIEW typed_view AS SELECT * FROM typed",
+                   "CREATE TABLE numbered (id integer PRIMARY KEY)", "INSERT INTO numbered VALUES (1)",
+                   "CREATE TABLE graded (grade grade PRIMARY KEY)", "INSERT INTO graded VALUES ('a'), ('b')",
+                   "CREATE VIEW part_numbered AS SELECT row_number() OVER ()::int AS row_no, p.* FROM part p",
+                   f'GRANT SELECT ON ALL TABLES IN SCHEMA sxc_demo TO "{cls.fx.check}"')
+
+    def measures(self, *rows, relation: str = "typed", more: str = "") -> tuple:
+        """A change of the demo configuration: an entity over the relation and a measure per (agg, column, by[, settings])."""
+        said = [f'[entities.typed]\ntable = "sxc_demo.{relation}"\nkey = ["item", "no"]\n\n{more}']
+        for i, (agg, column, by, *settings) in enumerate(rows):
+            said.append(f'[measures.typed_{i}]\nentity = "typed"\ncolumn = "{column}"\nagg = "{agg}"\nby = "{by}"\n'
+                        + "".join(f"{line}\n" for line in settings))
+        return "[measures.firm_open]\n", "\n".join(said) + "\n[measures.firm_open]\n"
+
+    def asked(self, *changes) -> str:
+        """The message that check_types stops with on the server, or "" when every aggregate and join exists."""
+        conn = db.connect("SXC_PG_DSN")
+        try:
+            node_keys.check_types(conn, config.load(self.config_file(*changes)))
+        except StageError as e:
+            self.assertEqual(e.exit_code, EXIT_CONFIG)
+            return str(e)
+        finally:
+            conn.close()
+        return ""
+
+    def test_every_type_that_works_passes(self):
+        for relation in ("typed", "typed_parts", "typed_view"):
+            with self.subTest(relation):
+                self.assertEqual(self.asked(self.measures(*self.GOOD, relation=relation)), "")
+        code, console, _result = self.build(cfg=self.config_file(self.measures(*self.GOOD)))
+        self.assertEqual(code, EXIT_PASS, console)
+
+    def test_keys_of_other_types_and_measures_without_a_join_pass(self):
+        nodes = ('[entities.numbered]\ntable = "sxc_demo.numbered"\nkey = ["id"]\n\n'
+                 '[entities.graded]\ntable = "sxc_demo.graded"\nkey = ["grade"]\n\n')
+        rows = [("sum", "share", "small", 'node = "numbered"'), ("sum", "share", "no", 'node = "numbered"'),
+                ("sum", "share", "big", 'node = "numbered"'), ("sum", "share", "grade", 'node = "graded"'),
+                ("sum", "share", "no", 'date_column = "day"'), ("sum", "share", "day", 'node = "typed"')]
+        self.assertEqual(self.asked(self.measures(*rows, more=nodes)), "")
+
+    def test_a_foreign_table_is_only_planned(self):
+        if not self.admin("SELECT 1 FROM pg_available_extensions WHERE name = 'file_fdw'"):
+            self.skipTest("the server has no file_fdw")
+        place = self.scalar("SELECT current_setting('data_directory')").replace("'", "''") + "/no such file"
+        self.admin("CREATE EXTENSION file_fdw", "CREATE SERVER files FOREIGN DATA WRAPPER file_fdw",
+                   f"CREATE FOREIGN TABLE sxc_demo.far (item text) SERVER files OPTIONS (filename '{place}')",
+                   f'GRANT SELECT ON sxc_demo.far TO "{self.fx.check}"')
+        far = ('[entities.far]\ntable = "sxc_demo.far"\nkey = ["item"]\n\n[measures.far]\nentity = "far"\nagg = "{}"\n'
+               'column = "item"\nby = "item"\n\n[measures.firm_open]\n')
+        self.assertEqual(self.asked(("[measures.firm_open]\n", far.format("count"))), "")
+        self.assertIn("[measures.far.column]", self.asked(("[measures.firm_open]\n", far.format("sum"))))
+
+    def test_an_aggregate_that_does_not_exist_is_named(self):
+        for agg, column, kind in (("sum", "note", "text"), ("sum", "item_varchar", "character varying(40)"), ("sum", "day", "date"),
+                                  ("sum", "item_domain", "sxc_demo.item_no"), ("min", "doc", "json"), ("sum", "grade", "sxc_demo.grade")):
+            with self.subTest(agg=agg, column=column):
+                self.assertIn(f"crosscheck.toml [measures.typed_1.column]: PostgreSQL has no {agg} for {column}, whose type is "
+                              f"{kind}. ", self.asked(self.measures(("count", column, "item"), (agg, column, "item"))))
+
+    def test_a_by_that_cannot_be_compared_with_the_key_is_named(self):
+        for by, kind in (("no", "integer"), ("day", "date"), ("grade", "sxc_demo.grade")):
+            with self.subTest(by):
+                self.assertIn(f"crosscheck.toml [measures.typed_0.by]: PostgreSQL cannot compare {by} ({kind}) with part_id (text), "
+                              "the key of entities.part. ", self.asked(self.measures(("sum", "share", by))))
+        graded = '[entities.graded]\ntable = "sxc_demo.graded"\nkey = ["grade"]\n\n'
+        self.assertIn("PostgreSQL cannot compare colour (sxc_demo.colour) with grade (sxc_demo.grade), the key of entities.graded. ",
+                      self.asked(self.measures(("sum", "share", "colour", 'node = "graded"'), more=graded)))
+
+    def test_the_build_stops_before_it_makes_anything(self):
+        part = '[entities.part]\ntable = "sxc_demo.part"\nkey = ["part_id"]\n'
+        for change, wanted in (
+                (self.measures(("sum", "note", "item")), "[measures.typed_0.column]: PostgreSQL has no sum for note, whose type"),
+                ((part, part.replace("sxc_demo.part", "sxc_demo.part_numbered").replace("part_id", "row_no")),
+                 "[entities.part.key]: PostgreSQL cannot compare row_no (integer) with by of any measure joined to this entity, "
+                 "such as part_id (text) in measures.firm_open. ")):
+            with self.subTest(wanted):
+                self.setUp()
+                code, console, result = self.build(cfg=self.config_file(change))
+                self.assertEqual(code, EXIT_CONFIG, console)
+                self.assertEqual(([c["id"] for c in result["checks"]], self.relations()), (["stage"], []))
+                self.assertIn("crosscheck.toml " + wanted, result["checks"][0]["detail"]["message"])
+                self.assertIn(f"correct [{wanted[1:].split(']')[0]}] in crosscheck.toml, then rerun build", console)
+
+    def test_a_view_over_a_function_that_is_gone_is_not_a_mistake_of_the_measure(self):
+        """The function in the view is planned with the query, so its error has the SQLSTATE of a missing aggregate."""
+        self.admin(f'SET ROLE "{self.fx.owner}"', "SET search_path = sxc_demo",
+                   "CREATE FUNCTION later(integer) RETURNS integer LANGUAGE plpgsql AS 'BEGIN RETURN $1; END'",
+                   "CREATE FUNCTION outer_one(integer) RETURNS integer LANGUAGE sql STABLE AS 'SELECT sxc_demo.later($1)'",
+                   "CREATE VIEW typed_broken AS SELECT item, sxc_demo.outer_one(no) AS no FROM typed",
+                   "DROP FUNCTION later(integer)", f'GRANT SELECT ON typed_broken TO "{self.fx.check}"')
+        with self.assertRaises(Exception) as caught:
+            self.as_check('EXPLAIN SELECT sum(t."no") FROM sxc_demo.typed_broken t')
+        self.assertEqual(caught.exception.args[0]["C"], "42883")
+        self.assertEqual(self.asked(self.measures(("sum", "no", "item"), relation="typed_broken")), "")
 
 
 del DatabaseCase

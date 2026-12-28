@@ -350,6 +350,8 @@ class World:
             return [[True, True]]
         if sql.startswith("SELECT EXISTS (SELECT 1 FROM "):
             return [[True]]                                               # build's source:rows: every relation has rows
+        if sql.startswith("EXPLAIN SELECT "):
+            return []                                                     # build asks whether an aggregate or a join exists
         if sql in {node_keys.statement(self.cfg.entities[name]) for name in node_keys.node_entities(self.cfg)}:
             return [[0, 0]]                                               # build's node_key: every key has one row
         if self.spec is not None and sql == dsql.orphan_statement(self.cfg).text:

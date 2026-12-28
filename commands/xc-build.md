@@ -41,7 +41,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   code 2 before the database is touched. Then every table and column the shapes, hierarchies and entities name
   must exist (exit 2) and be readable by the check role (exit 3). Since v0.67.0 this includes every column that a
   `[measures.<name>]` entry names (`column`, `by`, `date_column`, `filter`, `filter_normalized`); the message names
-  the setting, for example `[measures.on_hand.by]`. Every entity's table must hold a row (`source:rows`).
+  the setting, for example `[measures.on_hand.by]`. PostgreSQL must also have the aggregate of every measure for the
+  type of its column, and a comparison of `by` with the key of the node that Cube joins it to (exit 2): build asks
+  with `EXPLAIN`, which plans a query and runs nothing. Every entity's table must hold a row (`source:rows`).
 - The stage connects with the check role and writes only to `source.output_schema` and to temporary
   tables: one `v_shape_<id>` view per shape, one `<h>_closure` table per hierarchy (applied with
   `MERGE`) and `<h>_cycles` with example cycle paths when cycles exist. It reads the source tables inside
@@ -153,7 +155,8 @@ views: they are rewritten on every run.
   `not_owner`: another role made it. Then repeat the command with the same option; the next step names it.
 - Exit code 2: unknown entity, column or identifier in the configuration, a table or column named by an entity, a
   shape, a hierarchy or a measure that does not exist in the database (a wrong table or key is named at its
-  `[entities.<name>]`, whichever entries use it), or a table or view in the output schema
+  `[entities.<name>]`, whichever entries use it), a measure whose aggregate or join does not exist for the types of
+  its columns (a sum over text, an integer `by` and a text key), or a table or view in the output schema
   that has a name build uses but not its mark (`unmarked_objects`); with `[data_rules]` and `views = true` also an
   invalid rule file or a rule
   whose constants do not suit its column types. Exit code 3: no connection, PostgreSQL older than 17, a

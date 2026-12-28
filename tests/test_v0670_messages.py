@@ -4,6 +4,7 @@ No database is needed. What only PostgreSQL can show is in test_v0670_messages_p
 """
 
 import contextlib
+import copy
 import io
 import re
 import tempfile
@@ -13,7 +14,7 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, console, naming
+from semantic_crosscheck import config, console, cube_gen, naming, node_keys
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
 
 DEMO = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
@@ -116,6 +117,113 @@ class SameColumnTest(unittest.TestCase):
         self.assertNotEqual(text, DEMO)
         h = config.loads(text.encode("utf-8"), pgfixture.DEMO_CONFIG).hierarchies["has_component"]
         self.assertEqual((h.parent, h.child), ("child_id", "parent_id"))
+
+
+class TypeConn:
+    """pg8000 stand-in that refuses the EXPLAIN statements which hold a text, with the SQLSTATE given for it."""
+
+    def __init__(self, refused: dict, types: dict):
+        self.refused, self.types, self.asked = refused, types, []
+
+    def run(self, sql: str, **params):
+        if "format_type" in sql:
+            return [[self.types.get(params["c"], "text")]]
+        if sql.startswith("EXPLAIN "):
+            self.asked.append(sql.removeprefix("EXPLAIN "))
+            code = next((code for text, code in self.refused.items() if text in sql), "")
+            if code:
+                raise Exception({"S": "ERROR", "C": code, "M": "a message that no result repeats"})
+        elif not sql.startswith(("BEGIN", "SET LOCAL", "ROLLBACK", "SAVEPOINT", "RELEASE")):
+            raise AssertionError(sql)
+        return []
+
+
+class MeasureTypeTest(unittest.TestCase):
+    """build asks PostgreSQL whether the aggregate and the join of every measure exist for the types of their columns.
+    Before, build and cube passed, and verify named the correct gold query after HTTP 400."""
+
+    def setUp(self):
+        self.cfg = config.load(pgfixture.DEMO_CONFIG)
+
+    def stop(self, refused: dict, **types) -> str:
+        """The message build stops with, or "" when it goes on."""
+        self.conn = TypeConn(refused, types)
+        try:
+            node_keys.check_types(self.conn, self.cfg)
+        except StageError as e:
+            self.assertEqual(e.exit_code, EXIT_CONFIG)
+            self.assertLessEqual(len(re.findall(r"\.(?: |$)", str(e))), 2, str(e))
+            self.assertNotIn("no result repeats", str(e))
+            return str(e)
+        return ""
+
+    def test_nothing_is_asked_twice_and_nothing_stops_when_postgresql_has_everything(self):
+        self.assertEqual(self.stop({}), "")
+        self.assertEqual(sorted(self.conn.asked), sorted([
+            'SELECT sum(t."qty_open") FROM "sxc_demo"."sales_order" t', 'SELECT sum(t."qty_open") FROM "sxc_demo"."sales_order" t',
+            'SELECT sum(t."qty") FROM "sxc_demo"."stock" t', 'SELECT sum(t."qty") FROM "sxc_demo"."stock" t',
+            'SELECT 1 FROM "sxc_demo"."part" n, "sxc_demo"."sales_order" t WHERE n."part_id" = t."part_id"',
+            'SELECT 1 FROM "sxc_demo"."part" n, "sxc_demo"."stock" t WHERE n."part_id" = t."part_id"',
+            'SELECT 1 FROM "sxc_demo"."part" n, "sxc_demo"."stock" t WHERE n."part_id" = t."part_id"']),
+            "one aggregate per measure, and one join per measure without date_column")
+
+    def test_the_question_uses_the_expression_of_the_cube_model(self):
+        types = {c: "text" for c in ("part_id", "location_id", "qty", "qty_open", "status", "due_date", "order_id")}
+        self.stop({})
+        for m in self.cfg.measures.values():
+            value = f'{m.agg}(t."{m.column}")'
+            self.assertTrue(any(value in sql for sql in self.conn.asked), m.name)
+            if not m.date_column:
+                self.assertIn(value, cube_gen.measure_cube(self.cfg, m, types)["sql"])
+
+    def test_an_aggregate_that_postgresql_does_not_have_is_named_with_its_type(self):
+        self.cfg.measures["consigned"].column = "location_id"
+        self.assertEqual(self.stop({'sum(t."location_id")': "42883"}, location_id="character varying(20)"),
+                         "crosscheck.toml [measures.consigned.column]: PostgreSQL has no sum for location_id, whose type is "
+                         "character varying(20). Name the column that holds the values, or choose another agg")
+
+    def test_a_by_of_another_type_than_the_key_is_named_with_both_types(self):
+        self.cfg.measures["on_hand"].by = "location_no"
+        self.assertEqual(self.stop({'= t."location_no"': "42883"}, location_no="integer"),
+                         "crosscheck.toml [measures.on_hand.by]: PostgreSQL cannot compare location_no (integer) with part_id "
+                         "(text), the key of entities.part. Name the column of sxc_demo.stock that holds this key, or correct "
+                         "the key")
+
+    def test_a_key_that_no_measure_can_be_compared_with_is_named_itself(self):
+        self.cfg.entities["part"].key = ["row_no"]
+        self.assertEqual(self.stop({'n."row_no" = t.': "42883"}, row_no="bigint"),
+                         "crosscheck.toml [entities.part.key]: PostgreSQL cannot compare row_no (bigint) with by of any measure "
+                         "joined to this entity, such as part_id (text) in measures.firm_open. Name the column of sxc_demo.part "
+                         "that holds the values of these columns")
+
+    def test_two_measures_with_one_column_are_one_witness(self):
+        self.cfg.measures = {name: self.cfg.measures[name] for name in ("on_hand", "consigned")}
+        text = self.stop({'= t."part_id"': "42883"}, part_id="integer")
+        self.assertTrue(text.startswith("crosscheck.toml [measures.on_hand.by]: "), text)
+
+    def test_only_a_missing_function_or_operator_counts(self):
+        """A timeout, a lacking privilege or a missing file is reported by the checks that read the rows."""
+        for code in ("57014", "42501", "58P01", "42P22", "XX000"):
+            with self.subTest(code):
+                self.assertEqual(self.stop({"SELECT": code}), "")
+
+    def test_a_relation_that_cannot_be_planned_says_nothing_about_the_types(self):
+        """A view over a function that is gone gives the same SQLSTATE for every query."""
+        self.assertEqual(self.stop({'"sxc_demo"."stock"': "42883"}), "")
+        self.assertEqual(self.stop({'"sxc_demo"."part"': "42883"}), "")
+
+    def test_a_key_without_an_equality_operator_stays_with_its_own_check(self):
+        """node_key:<entity> reports it as an error of the key."""
+        self.assertEqual(self.stop({'n."part_id" = ': "42883", 'WHERE a."part_id" = b."part_id"': "42883"}), "")
+
+    def test_a_measure_that_cube_does_not_join_is_not_asked_for_a_join(self):
+        dated, pair = copy.deepcopy(self.cfg), copy.deepcopy(self.cfg)
+        dated.measures = {"firm_open_dated": dated.measures["firm_open_dated"]}
+        pair.entities["part"].key = ["part_id", "name"]
+        for cfg in (dated, pair):
+            self.cfg = cfg
+            self.assertEqual(self.stop({" = ": "42883"}), "")
+            self.assertFalse([sql for sql in self.conn.asked if " = " in sql])
 
 
 if __name__ == "__main__":
