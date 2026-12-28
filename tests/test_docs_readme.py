@@ -27,10 +27,11 @@ from pathlib import Path
 
 import pgfixture
 import test_docs_quickstart as quickstart
+from test_docs_cli import stage_parsers
 
-from semantic_crosscheck import (VERSION, closure_oracle, config, cube_client, cube_run, db, demo, doctor, provenance,
+from semantic_crosscheck import (VERSION, closure_oracle, config, cube_client, cube_run, db, demo, doctor, provenance, report,
                                  runtime_provenance, stage_check_model)
-from semantic_crosscheck.result import EXIT_FAIL, EXIT_PASS
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS
 
 ROOT = pgfixture.ROOT
 README = ROOT / "README.md"
@@ -330,6 +331,21 @@ class QuickStartProseTest(unittest.TestCase):
         self.assertEqual({stage: int(n) for stage, n in re.findall(r"(\w+)의 (\d+)줄", rest.group(2))},
                          {stage: n for stage, n in other.items() if n}, "every stage with other lines, and its number")
 
+    def test_the_start_with_own_data_names_the_stages_that_report_asks_for(self):
+        """A configuration without [[shapes]] and [ontology], as the page proposes it, needs every named stage and no reason."""
+        section = section_behind(quickstart.quick_start(), "own-data")[1]
+        order = re.findall(r"`(\w+)`", re.search(r"\*\*차례로 실행합니다\.\*\* (.+?)입니다\.", section).group(1))
+        path = ROOT / "demo" / "crosscheck.toml"
+        tables = re.split(r"(?m)^(?=\[)", read(path))
+        small = "".join(table for table in tables if not table.startswith(("[[shapes]]", "[ontology]", "[[ontology.")))
+        join = re.search(r'`(closure_join = "\w+")`', section).group(1)
+        self.assertEqual(small.count('closure_join = "ancestor"'), 1)
+        cfg = config.loads(small.replace('closure_join = "ancestor"', join).encode("utf-8"), path)
+        self.assertEqual(order, ["doctor", *report.required_stages(cfg), "report"])
+        self.assertIn("reason", report.required_stages(config.load(path)))
+        parts = next(a for a in stage_parsers()["verify"]._actions if "--only" in a.option_strings).default
+        self.assertIn(f"`verify --only {','.join(parts[:-1])}`가 빠릅니다. 오래 걸리는 {parts[-1].upper()}를", section)
+
     def test_prose_gives_the_exit_codes_of_the_runs(self):
         prose, promised = quickstart.quick_start(), quickstart.promised_exit_codes()
         for fact in (f"모든 명령의 기대 종료 코드는 **{EXIT_PASS}**입니다", f"이 순서에서 `cube`는 {promised['cube']}으로 끝납니다",
@@ -456,8 +472,9 @@ class ReleaseArchiveTest(unittest.TestCase):
 
     def test_links_commands_and_folders_name_this_version(self):
         """Everything that a user copies: download links, tags of clone and marketplace, cache folders, the badge."""
+        # A link to one section of a release note is about that release and keeps its version.
         places = re.compile(r"(?:/releases/(?:download|tag)/v|/tree/v|releases/v|--ref v|--branch v|Release-v|verify(?:-asset)? v|"
-                            r"/semantic-crosscheck/|semantic-crosscheck-)(\d+\.\d+\.\d+)")
+                            r"/semantic-crosscheck/|semantic-crosscheck-)(\d+\.\d+\.\d+)(?!\d|\.md#)")
         found = {}
         for path in (README, *PAGES):
             text = read(path)
@@ -471,6 +488,20 @@ class ReleaseArchiveTest(unittest.TestCase):
         for asset in ("verification.json", "SHA256SUMS", f"semantic-crosscheck-{VERSION}.zip"):
             with self.subTest(asset=asset):
                 self.assertIn(f"/releases/download/v{VERSION}/{asset})", read(EVIDENCE))
+
+    def test_the_update_section_asks_for_what_the_release_note_asks_for(self):
+        section = read(INSTALL).split("\n## 새 버전으로 바꾸기\n", 1)[1].split("\n<a id=", 1)[0]
+        after = section.split("**바꾼 다음.**", 1)[1]
+        link, = re.findall(r"\]\((releases/v[\d.]+\.md)#([\w-]+)\)", after)
+        note = read(ROOT / "docs" / link[0])
+        heading, = (title for title in re.findall(r"^## (.+)$", note, re.M) if title.lower().replace(" ", "-") == link[1])
+        steps = note.split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
+        for word in ("`cube-install`", "`build`", "`DROP`", "psql", "v0.66.0"):
+            with self.subTest(word=word):
+                self.assertIn(word, after)
+                self.assertIn(word, steps)
+        self.assertIn(f"`build`가 종료 코드 {EXIT_CONFIG}로 한 번 멈추고", after)
+        self.assertIn(f"exit code {EXIT_CONFIG}", steps)
 
     def test_the_contributing_guide_names_the_pages_with_the_version(self):
         """Whoever changes the version finds them there: commands with the tag, links to it and the badge."""

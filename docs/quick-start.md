@@ -166,8 +166,23 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 
 `demo`는 같은 구조의 테이블에 데이터를 다시 넣으며, 테이블을 삭제하지 않습니다. 독립 Python 계산의 기준 수치와, 그 수치에 맞춰 볼 검사 이름은 `demo/.sxc/demo/expected.json`에 있습니다.
 
+<a id="own-data"></a>
+## 내 데이터로 시작하기
+
+데모가 끝까지 실행되면 내 테이블로 바꿉니다. 내 데이터에는 `demo`를 실행하지 않습니다.
+
+1. **검사 역할을 만듭니다.** 같은 [역할 템플릿](setup-roles.sql)을 씁니다. `loader_role`에는 테이블을 소유한 역할을, `source_schema`에는 테이블이 있는 스키마를 넣습니다. 이 역할과 스키마는 그대로 둡니다. 검사 역할과 출력 스키마를 새로 만들고, 검사 역할에 읽기 권한을 줍니다. 자세한 것은 파일 안의 `Existing data` 설명에 있습니다. `SXC_PG_DSN`은 이 데이터베이스와 검사 역할로 바꿉니다.
+2. **설정을 작게 시작합니다.** [데모 설정](../demo/crosscheck.toml)을 본떠 테이블 세 개(품목, 부모·자식 관계, 지표의 원본), 계층 하나, 지표 하나만 적습니다. `[source]`의 `schemas`와 `output_schema`는 템플릿에 넣은 스키마 이름과 같아야 합니다. 지표에는 `closure_join = "descendant"`를 적습니다. 그러면 계층을 펼친 질의에서 하위 부품의 지표를 읽을 수 있습니다.
+3. **gold SQL을 하나 씁니다.** [q01_explosion.sql](../demo/gold/q01_explosion.sql)처럼 계층을 아래로 펼치고, 하위 부품마다 지표도 함께 읽습니다. 설정의 `[[gold]]` 항목에서도 `measures`와 `map`에 그 지표를 더합니다. 지표가 없는 부품을 SQL이 0으로 돌려주면 `zero_if_null`에 그 열을 적습니다. Cube는 그런 부품에 NULL을 돌려주기 때문입니다.
+4. **차례로 실행합니다.** `doctor`, `build`, `cube`, `verify`, `report`입니다. `reason`은 `[[shapes]]`나 `[ontology]`를 적은 뒤에 `build` 다음에 넣습니다. 그 전에는 비교할 것이 없어 종료 코드 1로 끝납니다.
+
+고치는 동안에는 `verify --only v1,v2,v3`가 빠릅니다. 오래 걸리는 V4를 건너뛰기 때문입니다. 건너뛴 부분이 있으면 결과가 `NOT_RUN`입니다. 그래서 마지막에는 옵션 없이 다시 실행합니다.
+
+V4가 실패하면 일부러 망가뜨린 모델을 어떤 검사도 알아채지 못했다는 뜻입니다. gold SQL이 계층을 읽지 않거나 위로만 읽을 때가 그렇습니다. `next:` 줄이 설정의 어느 항목인지 알려 줍니다. 그 부분을 읽는 gold SQL을 더합니다. 통과한 다음에 테이블과 지표를 하나씩 늘립니다.
+
+항목의 뜻은 [설정 레퍼런스](../skills/semantic-crosscheck/references/config.md)에, 자주 하는 실수는 [자주 틀리는 곳](../skills/semantic-crosscheck/references/pitfalls.md)에 있습니다.
+
 ## 다음에 할 일
 
-- 내 데이터로 바꾸기: [설정 레퍼런스](../skills/semantic-crosscheck/references/config.md)
 - 이미 있는 Cube 모델 검사하기: [check-model](check-model.md)
 - 데모 DB와 역할 지우기: [제거](install.md#uninstall)

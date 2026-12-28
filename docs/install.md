@@ -136,7 +136,9 @@ codex plugin list
 
 **Antigravity CLI.** 갱신 절차는 [Antigravity CLI 사용 안내](antigravity.md)에 있습니다.
 
-버전을 바꾸면 검증 엔진이 달라집니다. `build`부터 다시 실행합니다.
+**바꾼 다음.** 버전을 바꾸면 검증 엔진이 달라집니다. `cube-install`을 다시 실행한 뒤 `build`부터 다시 실행합니다.
+
+v0.66.0 이하에서 올리면 첫 `build`가 종료 코드 2로 한 번 멈추고, 지울 옛 객체의 `DROP` 문장을 보여 줍니다. 그 문장을 psql에서 검사 역할로 실행한 다음 `build`를 다시 실행합니다([v0.67.0 릴리스 노트](releases/v0.67.0.md#before-you-update)).
 
 <a id="environment-variables"></a>
 ## 환경 변수

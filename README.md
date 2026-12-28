@@ -145,7 +145,7 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 
 <sub>괄호 안의 숫자는 `NOT PROVEN` 줄의 수입니다.</sub>
 
-기대 출력, 걸리는 시간, 오류를 넣은 데이터로 하는 실행은 [빠른 시작](docs/quick-start.md)에 있습니다.
+기대 출력, 걸리는 시간, 오류를 넣은 데이터로 하는 실행, 내 데이터로 바꾸는 방법은 [빠른 시작](docs/quick-start.md)에 있습니다.
 
 <a id="overview"></a>
 <a id="why-cross-layer-verification"></a>
@@ -266,7 +266,7 @@ Cube는 Windows x64, macOS arm64, Linux x64·arm64에서 실행됩니다. 패키
 | 새 버전으로 바꾸기, 제거하기 | [새 버전으로 바꾸기](docs/install.md#update) · [제거](docs/install.md#uninstall) |
 | 가상 데이터로 끝까지 실행해 보기 | [빠른 시작](docs/quick-start.md) |
 | 이미 있는 Cube 모델 검사하기 | [check-model](docs/check-model.md) |
-| 내 데이터로 `crosscheck.toml` 쓰기 | [설정 레퍼런스](skills/semantic-crosscheck/references/config.md) · [자주 틀리는 곳](skills/semantic-crosscheck/references/pitfalls.md) |
+| 내 데이터로 `crosscheck.toml` 쓰기 | [내 데이터로 시작하기](docs/quick-start.md#own-data) · [설정 레퍼런스](skills/semantic-crosscheck/references/config.md) · [자주 틀리는 곳](skills/semantic-crosscheck/references/pitfalls.md) |
 | 용어와 계층, V1–V5를 자세히 알기 | [무엇을 왜 비교하나](docs/concepts.md) |
 | 결과 읽기 | [결과 읽기](docs/reference/results.md) · [실패한 실행](docs/reference/results.md#reading-a-failure) · [검사 ID 목록](docs/reference/check-ids.md) |
 | 통과가 증명하지 못하는 것 알기 | [검증 한계](docs/limits.md) |
