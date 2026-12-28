@@ -22,11 +22,6 @@ def node_entities(cfg) -> list[str]:
     return list(dict.fromkeys(nodes))
 
 
-def key_columns(cfg) -> list[tuple[str, str, list[str]]]:
-    """(config_ref, table, columns) of the key of every node entity, for stage_build.check_tables."""
-    return [(f"entities.{name}.key", cfg.entities[name].table, cfg.entities[name].key) for name in node_entities(cfg)]
-
-
 def measure_columns(cfg) -> list[tuple[str, str, list[str]]]:
     """(config_ref, table, columns) of every setting of [measures] that names columns, for stage_build.check_tables."""
     needed = []

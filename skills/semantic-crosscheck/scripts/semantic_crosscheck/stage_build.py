@@ -3,8 +3,8 @@
 Order of work:
   1. Everything derived from the configuration alone (every view's SQL, shapes.ttl, fk_review.sql) first, so a
      bad entry fails with exit 2 before the database is touched.
-  2. Every source table and column the shapes, hierarchies, entities and measures name must exist (a typo is exit 2)
-     and be readable by the check role (exit 3), checked in the catalogs before anything is built.
+  2. Every source table and column the entities, shapes, hierarchies and measures name must exist (a typo is exit 2)
+     and be readable by the check role (exit 3), checked in the catalogs in this order before anything is built.
   3. Every name this run is going to use in the output schema is looked up at once: a table or view without the mark
      that build leaves on its own objects (marks.py) stops the stage with exit 2, before anything is changed, and the
      message lists the statement that removes each of them. Every transaction below asks again under its lock.
@@ -77,25 +77,18 @@ def selected_hierarchies(cfg, name: str) -> list:
 
 
 def source_columns(cfg, hierarchies) -> list[tuple[str, str, list[str]]]:
-    """(config_ref, table, columns) for every source table the shapes and the given hierarchies read, then for every
-    entity with its key (source:rows asks each of them for a row)."""
-    needed = []
-    for shape in cfg.shapes:
-        target = cfg.entities[shape.target]
-        ref = shapes.config_ref(cfg, shape)
-        needed.append((ref, target.table, target.key + ([shape.path] if shape.path else [])))
-        if shape.class_:
-            needed.append((ref, cfg.entities[shape.class_].table, cfg.entities[shape.class_].key[:1]))
-    for h in hierarchies:
-        needed.append((f"hierarchies.{h.name}", cfg.entities[h.edge].table, [h.parent, h.child, h.quantity]))
-    return needed + [(f"entities.{e.name}", e.table, e.key) for e in cfg.entities.values()]
+    """(config_ref, table, columns) for every source table that build reads: first every entity with its key, so that a
+    wrong one is named there and not at a correct entry that reads it, then the paths of the shapes and the columns of
+    the given hierarchies."""
+    needed = [(f"entities.{e.name}", e.table, e.key) for e in cfg.entities.values()]
+    needed += [(shapes.config_ref(cfg, s), cfg.entities[s.target].table, [s.path]) for s in cfg.shapes if s.path]
+    return needed + [(f"hierarchies.{h.name}", cfg.entities[h.edge].table, [h.parent, h.child, h.quantity]) for h in hierarchies]
 
 
 def check_sources(conn, cfg, hierarchies) -> None:
     """A missing table or column is a configuration error (exit 2); a table the check role cannot read is an
-    environment error (exit 3). Columns used only inside a trusted sql_violation predicate are not checked. The keys of
-    the node tables come first, so that a wrong key is named there and not at a shape that reads it."""
-    check_tables(conn, node_keys.key_columns(cfg) + source_columns(cfg, hierarchies) + node_keys.measure_columns(cfg))
+    environment error (exit 3). Columns used only inside a trusted sql_violation predicate are not checked."""
+    check_tables(conn, source_columns(cfg, hierarchies) + node_keys.measure_columns(cfg))
 
 
 def check_tables(conn, needed, origin: str = "crosscheck.toml") -> None:
