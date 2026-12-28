@@ -13,10 +13,10 @@ from fractions import Fraction
 from unittest import mock
 
 import pgfixture
+import test_closure_oracle
 from semantic_crosscheck import (closure_limits, closure_oracle, config, contracts, owl, spanner_cg, stage_reason,
                                  stage_verify)
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
-from test_closure_oracle import ReportModePropertyTest
 
 DEMO = pgfixture.DEMO_CONFIG.read_bytes()
 FIELDS = {key: [field for field, name in closure_oracle.KEYS.items() if name == key] for key in config.CLOSURE_LIMITS}
@@ -63,11 +63,12 @@ class RecalculationTest(unittest.TestCase):
 
     def graphs(self, seeds):
         """(lines, max_depth, rows of the right closure) of random graphs that keep to their depth."""
+        reference = test_closure_oracle.ReportModePropertyTest
         for seed in seeds:
-            lines, max_depth = ReportModePropertyTest.graph(random.Random(seed))
-            closure, _dropped = ReportModePropertyTest.emulate(lines, max_depth)
+            lines, max_depth = reference.graph(random.Random(seed))
+            closure, _dropped = reference.emulate(lines, max_depth)
             if closure:
-                yield seed, lines, max_depth, [(*pair, *metrics[:3], ReportModePropertyTest.decimal(metrics[3]))
+                yield seed, lines, max_depth, [(*pair, *metrics[:3], reference.decimal(metrics[3]))
                                                for pair, metrics in closure.items()]
 
     def both(self, lines, rows, max_depth, **limits):

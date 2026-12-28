@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pgfixture
 import sxc
+import test_closure_oracle
 from semantic_crosscheck import closure, closure_limits, closure_oracle, config, db, stage_verify
 from semantic_crosscheck.config import Entity, Hierarchy
-from test_closure_oracle import ReportModePropertyTest
 
 DEMO = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
 
@@ -117,7 +117,7 @@ class LimitsPgTest(unittest.TestCase):
         seen = {"exact": 0, "enough": 0}
         for seed in range(3000, 3030):
             rng = random.Random(seed)
-            lines, _depth = ReportModePropertyTest.graph(rng)
+            lines, _depth = test_closure_oracle.ReportModePropertyTest.graph(rng)
             if seed % 3 == 0:                      # few of the small random graphs have no cycle, so every third gets none
                 lines = [(p, c, q) for p, c, q in lines if p is not None and c is not None and p < c]
             with db.write_tx(admin):

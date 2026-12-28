@@ -23,10 +23,10 @@ from unittest import mock
 
 import pgfixture
 import sxc
+import test_closure_oracle
 from semantic_crosscheck import closure, closure_oracle, config, data_rules_eval, db, origin, ossie, stage_build
 from semantic_crosscheck.config import Entity, Hierarchy
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
-from test_closure_oracle import ReportModePropertyTest
 from test_docs_quickstart import _prerequisites
 
 DEMO = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
@@ -145,7 +145,7 @@ class WaysPgTest(unittest.TestCase):
     def test_no_quantity_is_the_same_as_a_quantity_of_1(self):
         seen = {"rows": 0, "cycles": 0, "several": 0}
         for seed in range(5000, 5040):
-            lines, _depth = ReportModePropertyTest.graph(random.Random(seed))
+            lines, _depth = test_closure_oracle.ReportModePropertyTest.graph(random.Random(seed))
             self.fill([(p, c, 1) for p, c, _q in lines])
             with self.subTest(seed=seed):
                 ones, detail = self.built("qty", on_cycle="report")
