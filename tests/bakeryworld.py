@@ -214,6 +214,15 @@ FROM bake.product p LEFT JOIN bake.order_line o ON o.product_id = p.product_id G
 SELECT up.part_id AS product_id, sum(coalesce(o.revenue, 0) - coalesce(o.cost, 0) - coalesce(w.loss, 0)) AS profit
 FROM up JOIN bake.product p ON p.product_id = up.whole_id
 """ + _PER_PRODUCT.split("\n", 1)[1] + "GROUP BY up.part_id\n",
+    "recipe": """WITH RECURSIVE line AS (
+  SELECT parent_id, child_id, sum(qty) AS qty FROM bake.recipe_line GROUP BY parent_id, child_id
+), step (whole_id, part_id, depth, qty) AS (
+  SELECT parent_id, child_id, 1, qty FROM line
+  UNION ALL
+  SELECT s.whole_id, l.child_id, s.depth + 1, s.qty * l.qty FROM step s JOIN line l ON l.parent_id = s.part_id)
+SELECT whole_id, part_id, min(depth) AS min_depth, max(depth) AS max_depth, count(*) AS path_count, sum(qty) AS qty
+FROM step GROUP BY whole_id, part_id
+""",
     "month_sales": _by_period("sum(o.amount)"),
     "week_sales": _by_period("sum(o.amount)", "week"),
     "month_profit": _by_period("coalesce(sum(o.amount), 0) - coalesce(sum(o.cost), 0)"),
@@ -267,6 +276,8 @@ _RUNNING = _keyed("running_sales", "m_sales_by_day.key", {"amount": "sales_by_da
                   param_sets=[{"until": "2025-12-31"}, {"until": "2026-01-31"}, {"until": "2026-04-30"}])
 _RUNNING["cube_query"]["filters"] = [{"member": "m_sales_by_day.ts", "operator": "beforeOrOnDate", "values": [":until"]}]
 _COUNTS = ["paid_lines", "mid_price_lines"]
+_RECIPE = {"whole_id": "ancestor", "part_id": "descendant", "min_depth": "min_depth", "max_depth": "max_depth",
+           "path_count": "path_count", "qty": "qty"}
 
 GOLD = {
     "margin": _keyed("margin", "product.product_id", {"revenue": "revenue", "cost": "cost", "loss": "loss", "profit": "profit",
@@ -282,6 +293,9 @@ GOLD = {
     "times": _keyed("times", "product.product_id", {"last_order": "last_order", "first_waste": "first_waste"}),
     "weights": _keyed("weights", "m_weight.key", {"weight": "weight"}),
     "used": _keyed("used", "made_from_closure.descendant", {"profit": "profit"}, zero_if_null=["profit"]),
+    "recipe": {"sql": "recipe", "key": ["whole_id", "part_id"], "map": {c: f"made_from_closure.{m}" for c, m in _RECIPE.items()},
+               "cube_query": {"dimensions": [f"made_from_closure.{m}" for m in _RECIPE.values() if m != "qty"],
+                              "measures": ["made_from_closure.qty"]}},
     "month_sales": _dated("month_sales", "sales_by_day"),
     "week_sales": _dated("week_sales", "sales_by_day", "week"),
     "month_profit": _dated("month_profit", "profit_by_day", zero_if_null=["shown"]),

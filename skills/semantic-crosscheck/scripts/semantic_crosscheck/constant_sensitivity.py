@@ -32,7 +32,7 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
-from . import mutation_fixtures
+from . import mutation_fixtures, naming
 from .result import EXIT_CONFIG, Result, StageError
 
 ALTERED_KINDS = mutation_fixtures.ALTERED_CONSTANT_KINDS
@@ -92,10 +92,11 @@ def extract_constants(cfg) -> list[dict]:
                     out.append({"kind": "date_window_shift", "value": day.isoformat(),
                                 "mutated": (day + datetime.timedelta(days=1)).isoformat(), **place})
         factors = {f"terms.{part}": abs(factor) for part, factor in m.terms.items()}
-        for setting, v in {**factors, **({"scale": Decimal(m.scale)} if m.agg == "ratio" else {})}.items():
+        readers = [g.id for g in cfg.gold if naming.member(naming.cube_measure(name), naming.MEASURE_VALUE) in g.map.values()]
+        for setting, v in {**factors, **({"scale": m.scale} if m.agg == "ratio" else {})}.items():
             if v != 1:
                 out.append({"kind": "ratio_scale", "config_ref": f"measures.{name}.{setting}", "target": f"{name}.{setting}",
-                            "value": f"{v:f}", "mutated": f"{v * 2:f}", "column_ref": ""})
+                            "value": f"{v:f}", "mutated": f"{v * 2:f}", "column_ref": "", "gold": readers})
     for g in cfg.gold:
         for case in g.expect:
             for pname, value in sorted(case.params.items()):
@@ -185,7 +186,8 @@ def sensitivity_plan(cfg, cases: int) -> dict:
     entries = []
     for constant in constants:
         stub = mutation_fixtures.generate_altered(constant["kind"], 7, 0)
-        classifications = {gid: classify_sql(text, constant) for gid, text in sorted(gold_texts.items())}
+        classifications = {gid: classify_sql(text, constant) for gid, text in sorted(gold_texts.items())
+                           if gid in constant.get("gold", gold_texts)}    # no column names the scale of a ratio
         entries.append({
             "kind": constant["kind"],
             "config_ref": constant["config_ref"],

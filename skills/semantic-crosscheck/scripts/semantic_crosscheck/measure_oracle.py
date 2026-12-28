@@ -767,6 +767,9 @@ def run(cfg, args, out: Path) -> Result:
         res.add('measure_oracle', 'pass' if equal else 'fail', **detail)
     except NotRun as exc:
         res.add('measure_oracle', 'not_run', exc.place, reason=exc.reason)
+        if exc.reason == 'unsupported_measure_kind':
+            res.next_safe_action = (f'A specification adds up or counts the rows of one table by days in UTC. Compare {exc.place} '
+                                    'with a gold query in verify instead.')
     except _Invalid as exc:
         res.add('measure_oracle', 'error', reason=exc.reason)
     except StageError as exc:

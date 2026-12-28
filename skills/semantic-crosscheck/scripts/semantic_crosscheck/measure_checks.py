@@ -26,7 +26,7 @@ FLOAT_NOTE = ("a sum over real or double precision depends on the order of the r
 UTC_NOTE = ("days are days in UTC here, because the column is a timestamp with time zone. For local days set timezone next to "
             "date_column, such as timezone = \"Asia/Seoul\", or filter on a date column that a view adds")
 SPELLING_NOTE = ("filters over text: no row of this data holds a filter value in another spelling (capital letters, blanks around "
-                 "it), so nothing shows whether such rows should count. Ask, and use filter_normalized if they should")
+                 "it), so nothing shows whether such rows are meant too. Ask, and use filter_normalized if they are")
 
 
 def run(cfg, res) -> None:

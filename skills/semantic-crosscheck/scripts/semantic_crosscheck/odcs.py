@@ -422,6 +422,9 @@ def run(cfg, args, out) -> Result:
         res.next_safe_action = "review missing or changed declaration IDs before replacing the contract"
     elif not covered:
         res.next_safe_action = "review partial and unsupported declarations against the original configuration"
+    elif len(_over_tables(cfg)) < len(cfg.measures):
+        res.next_safe_action = ("a data contract describes columns: write the measures named above, which are made of other "
+                                "measures, into its description by hand")
     elif status == "not_run":
         res.next_safe_action = (
             f"install datacontract-cli=={PINNED_CLI_VERSION} and set {DATACONTRACT_ENV} "

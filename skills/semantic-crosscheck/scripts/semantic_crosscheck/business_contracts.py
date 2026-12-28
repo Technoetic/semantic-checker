@@ -170,6 +170,10 @@ def _contract_reason(cfg, metric):
         return 'unsupported_measure_kind'
     if context['grain'] not in grains:
         return 'grain_mismatch'
+    if measure.agg == 'ratio' and context['denominator'] == 'not_applicable':
+        return 'denominator_mismatch'
+    if measure.zone and context['timezone'] == 'not_applicable':
+        return 'timezone_mismatch'
     return 'declarations_match'
 
 

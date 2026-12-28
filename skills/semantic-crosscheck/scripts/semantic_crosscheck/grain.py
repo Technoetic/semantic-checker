@@ -129,7 +129,7 @@ def _filters(value):
             if not isinstance(values, list) or not values or len(values) > 256:
                 raise ValueError('filter values')
             for item in values:
-                if type(item) not in (str, int):
+                if type(item) not in (str, int, bool):
                     raise ValueError('filter scalar')
                 if kind == 'normalized' and (not isinstance(item, str) or item != item.strip().upper()):
                     raise ValueError('normalized filter')
