@@ -242,11 +242,28 @@ gold SQL and `crosscheck.toml` avoid them too.
   member type. In a `string` column `'1.10'` and `'1.1'` are different values (and different keys), so a
   gold query that formats a number differently from the source fails. Cast in the gold SQL rather than
   relying on a numeric reading. `number` columns compare exact decimals (`2.50` equals `2.5`); there is
-  no tolerance.
+  no tolerance, except in a column for which the gold query names `decimals`.
 - **Times are compared in UTC, to the millisecond.** Cube answers `YYYY-MM-DDTHH:MM:SS.mmm`, so finer digits of a
   gold value are cut off before the comparison and two timestamps within one millisecond count as equal. A date
   equals its midnight, an aware timestamp is converted to UTC, and Cube's output is read as UTC (which is how the
   generated time members render).
+- **The ratio of the sums is not the average of the ratios.** Two products with a margin of 50 % of 10 and 10 % of 1,000
+  have 10.4 % together, not 30 %. A `ratio` or `avg` measure gives the first number for every class and for the total, so a
+  gold query by class divides the sums (`sum(profit) / sum(revenue)`) and never averages values that are quotients
+  already. A distinct count cannot be added up either: a customer of two products is one customer.
+- **An average leaves NULL out, a sum divided by `count(*)` does not.** `avg(price)` divides by the rows that have a
+  price. When a missing price means 0, say so in a view; when a row without a price should not count, write
+  `count(price)` in the gold SQL.
+- **A day depends on the time zone.** A `timestamp with time zone` is a moment. 2026-02-01 00:30 in Seoul is still
+  31 January in UTC, so nine hours of orders move to another day, and at the end of a month to another month. Set
+  `timezone` next to `date_column` and write the same zone into the gold SQL:
+  `(ordered_at AT TIME ZONE 'Asia/Seoul')::date`. `ordered_at::date` alone uses the time zone of the session, which can
+  differ between two connections. A `date` column has no time zone and needs none.
+- **Rounding hides differences and makes some.** PostgreSQL gives `1::numeric / 3` as many decimals as the inputs
+  suggest, so two right ways to write a quotient end in other digits. Round the column in the gold SQL and name the
+  same number under `decimals`; do not round the parts before they are added or divided. Fewer decimals hide more:
+  with `decimals = { margin_pct = 0 }` a margin of 12.4 agrees with 12. A sum over `real` or `double precision` depends on
+  the order of the rows; cast the column to `numeric` in a view instead of allowing decimals.
 
 ## Data rules
 

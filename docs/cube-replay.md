@@ -32,7 +32,8 @@ the stage with exit code 3 (environment missing) before anything is created; the
 message names the variable, never its value. A Cube process that does not start
 is a `not_run` check (exit code 1), so that the result keeps the cleanup check.
 
-All nine built-in operators have fixed distinguishing templates:
+The nine operators of every `verify` run have fixed distinguishing templates. The operators for the kinds and settings of
+0.68.0 have none, and naming one is a usage error (exit 2):
 
 | Operator | Fixture and observed query |
 | --- | --- |

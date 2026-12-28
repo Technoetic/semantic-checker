@@ -293,21 +293,23 @@ and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 | Module | Contract |
 |---|---|
 | `ident` | `check`, `quote`, `qualified('schema.table')`, `split`, `CUBE_SPECIAL` (backslash and braces, which no text in a generated Cube model may have; `config` refuses filter values with them) |
-| `canon` | `canon(v, kind=None)`: strict canonical form; `kind` is one of `KINDS = ('string', 'number', 'time', 'boolean')`, `None` compares untyped; `same(a, b, kind=None)`; `key(v)`: text exactly, other values untyped (RDF IRIs and key sets) |
-| `config` | `load(path) -> Config` (dataclasses; see the module); `cfg.hierarchy(name='')`, `cfg.entity(name, ref)`, `cfg.cube_dsn_env()` |
+| `canon` | `canon(v, kind=None)`: strict canonical form; `kind` is one of `KINDS = ('string', 'number', 'time', 'boolean')`, `None` compares untyped; `same(a, b, kind=None, decimals=None)`; `within(a, b, decimals)` (two canonical values, equal or two numbers at most `half_unit(decimals)` apart); `key(v)`: text exactly, other values untyped (RDF IRIs and key sets) |
+| `config` | `load(path) -> Config` (dataclasses; see the module); `cfg.hierarchy(name='')`, `cfg.entity(name, ref)`, `cfg.cube_dsn_env()`; of a `Measure`: `dated`, `parts` (the `Part(role, factor, measure)` of a `combine` or `ratio`), `sources` (the measures over a table behind it) |
 | `db` | `connect(env_name, require_pg17=True)` (doctor passes `False`), `parse_dsn`, `redact`, `rows(conn, sql, **params) -> list[dict]`, `scalar`, `read_only(conn, ms, isolation=None)` (`None` or `"repeatable read"`), `write_tx(conn, ms)`, `server_version_num` |
 | `procutil` | `which(name)`: absolute path of a program on `PATH`, never the current directory |
 | `naming` | every generated name: closure/cycles tables, shape views, cube and member names, RDF IRIs, OWL property names |
 | `marks` | the comment that build puts on every table and view it creates: `planned(cfg, kind, name, *definition)`, `check(conn, cfg, objects)` (raises `ForeignObjects`, exit 2, for objects without it), `in_schema(conn, cfg)`, `kind_of(cfg, obj)`, `dependencies(conn, cfg)` |
 | `write_access` | what doctor's `no_write` checks follow: `role_attributes(conn, version)`, `to_tables(conn, version, {key: OIDs}) -> {key: Access}`, `gold_tables(conn, cfg) -> (OIDs per gold query, SQLSTATE per query that cannot be prepared)`, `findings(attributes, access)`, `hint(place, found)` |
 | `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock; the temporary tables are always written as `pg_temp.<name>` |
-| `cube_gen` | `generate(cfg, conn) -> (model, notes)`, `members(model)`, `to_yaml`, `write_model(model, dir)`, `load_model(out)`, `where_sql(measure)`, `measure_cube(cfg, m, cols)`, `columns(conn, table)` |
+| `cube_gen` | `generate(cfg, conn) -> (model, notes)`, `members(model)`, `to_yaml`, `write_model(model, dir)`, `load_model(out)`, `where_sql(measure)`, `measure_cube(cfg, m, cols)`, `composed_cube(cfg, m, types)` (`combine` and `ratio`), `node_relationship(m)`, `columns(conn, table)` |
+| `measure_checks` | `run(cfg, res)`: what `cube` adds about the column types and the source rows behind the measures (`cube:filter_spelling:*`, and the not_proven lines `FLOAT_NOTE`, `UTC_NOTE`, `SPELLING_NOTE`), `spelling_sql(cfg, m, types)` |
+| `periods` | one reading of periods and clocks for `verify`, `expect` and `check-model`: `GRANULARITIES`, `split(member) -> (cube.member, granularity)`, `members(map)`, `zone(name)`, `local(value, tz)`, `server_clock(conn, values, tz)`, `period_start(value, granularity, tz, clock=None)` |
 | `cube_run` | `cube_home()` (absolute), `install_state(home) -> 'ok'\|'missing'\|'incomplete'\|'stale'`, `installed(home)`, `adapter_hashes()`, `serve(cfg, run_dir, log_path) -> CubeClient` (context manager; `client.runtime` is `runtime_facts` of the started child), `runtime_facts(version, env=None) -> {'cube_version', 'sql_planner'}`, `sql_planner(env) -> 'tesseract'\|'legacy'\|'unknown'`, `PLANNER_ENV`, `ADAPTER_DIR`, `MIN_NODE` |
 | `cube_client` | `CubeClient.load(query) -> list[dict]` (polls "Continue wait", explicit limit 50,000, never `renewQuery`, no proxies; accepts only Cube's load envelope, a JSON object whose `data` is a list of row objects, and raises `CubeResponseError`, a `CubeError`, for any other HTTP 2xx answer without an `error` member instead of returning no rows), `meta()` |
-| `compare` | `run_binding(conn, client, cfg, gold, params, cache=None, types=None)`, `cube_rows(client, gold, params)` (a row without every mapped member raises `MissingMember`, a `CubeResponseError`), `compare_rows(gold, g_rows, c_rows, types=None)`, `member_kinds(model)`, `gold_kinds(gold, kinds)`, `error_detail(e)` (`cube`: `timeout`, `row_limit`, `invalid_response`, `query_error`) |
+| `compare` | `run_binding(conn, client, cfg, gold, params, cache=None, types=None)`, `cube_rows(client, gold, params)` (a row without every mapped member raises `MissingMember`, a `CubeResponseError`), `compare_rows(gold, g_rows, c_rows, types=None)`, `read_times(cfg, gold, rows, conn=None)` (periods and local times of gold or expected rows in the form that Cube gives them), `decimals_lines(gold)`, `member_kinds(model)`, `gold_kinds(gold, kinds)`, `error_detail(e)` (`cube`: `timeout`, `row_limit`, `invalid_response`, `query_error`) |
 | `sweep` | `bindings(conn, cfg, gold)`, `strata_names(gold)`, `md5_order(column)` |
-| `shape_q` | `tests(cfg, model)`, `run_test(..., budget=None, witness=None)` (the baseline V3 run passes `verify.pair_key_budget` and, with `verify.existence_witness`, a `PairWitness` of each pair test), `pair_keys(conn, cfg, test, budget=None, witness=None)`, `PairWitness(conn, cfg, test)` (`result(pair_status)`), `witness_id(test)`, `witness_note()`, `sampled(test)`, `d95_keys(sampled, total)`, `sample_note(detail)`, `chunk_note(detail)`, `compared_no_key(detail)`, `empty_note()`, `PAIR_KEY_CAP = 2000` (defined in `config`), `join_path(cubes, measure_cube, dim_cube)`, `additive_path(steps)`, `null_group_sql(cfg, test)`, `not_applicable(cfg, model)` |
-| `mutate` | `OPERATORS`, `CLOSURE_OPERATORS`, `OUTCOMES`, `selected(cfg)`, `run_mutants(cfg, out, conn, model, suite, closure=None, sampled_items=())`, `verdict(status, item)`, `closure_status(cfg, out)` |
+| `shape_q` | `tests(cfg, model)`, `run_test(..., budget=None, witness=None)` (the baseline V3 run passes `verify.pair_key_budget` and, with `verify.existence_witness`, a `PairWitness` of each pair test), `pair_keys(conn, cfg, test, budget=None, witness=None)`, `PairWitness(conn, cfg, test)` (`result(pair_status)`), `witness_id(test)`, `witness_note()`, `sampled(test)`, `d95_keys(sampled, total)`, `sample_note(detail)`, `chunk_note(detail)`, `compared_no_key(detail)`, `empty_note()`, `PAIR_KEY_CAP = 2000` (defined in `config`), `join_path(cubes, measure_cube, dim_cube)`, `additive_path(steps)`, `null_group_sql(cfg, test)`, `measure_total_sql(cfg, m, types=None)`, `same_quotient(a, b)`, `QUOTIENT_LIMIT`, `not_applicable(cfg, model)` |
+| `mutate` | `OPERATORS`, `KIND_OPERATORS`, `CLOSURE_OPERATORS`, `OUTCOMES`, `selected(cfg)`, `left_out(cfg)`, `column_note(cfg)`, `run_mutants(cfg, out, conn, model, suite, closure=None, sampled_items=())`, `verdict(status, item)`, `closure_status(cfg, out)` |
 | `demo` | `build(dirty, seed, scale) -> {"parts","edges","orders","stock","malformed","expected"}`, `load(conn, data)`, `reference(expected, variant, seed, scale)`, `TABLES`, `TableMismatch` |
 | `cube_replay` | `run(None, args, out) -> Result('cube_replay')`: actual model generation, named mutation, original/gold agreement and mutant/gold disagreement on owned synthetic schemas; hash-bound replay and scoped cleanup |
 | `tlp` | `run(None, args, out) -> Result('tlp')`: strict versioned trusted spec, bounded synthetic fixtures, materialized predicate partitions, exact multiset/aggregate comparisons and hash-bound replay |
@@ -363,6 +365,16 @@ Cube (see `cube_gen.py` for the exact model):
 - `<entity>` cubes; `<h>_closure` with `qty` (sum) and `pairs` (count); `<h>_ancestor` / `<h>_descendant`
   copies of the node cube; `m_<measure>` with `key` and `value` (pre-aggregated per key) or, with a
   `date_column`, a row-level cube with `key`, `ts` and `value`.
+- Since 0.68.0 the cube of an `avg` or `ratio` measure has the same rows and two more members, `numerator` and
+  `denominator`, whose sums add up over keys and days; `value` is their quotient, so every group shows the average of its
+  rows or the ratio of its sums. The cube of a `combine` holds the rows of its terms, each times its factor. That of an
+  undated `count_distinct` holds one row per different (key, value) pair and joins `one_to_many` to the node cube, so a
+  value counts once in every group.
+- A `ts` with a `timezone` is the clock of that zone, cut to milliseconds, because Cube ends the last day of a
+  `dateRange` at 23:59:59.999.
+- `cube/model.json` keeps the column types behind the cubes of those kinds (`types`), so that V4 can generate a changed
+  cube without a catalog. A configuration without a kind or setting of 0.68.0 has no `types` and the same model as in
+  0.67.0.
 
 RDF/SHACL: `naming.rdf_*` helpers define the IRIs of entity classes, rows (reversible key encoding of
 `canon.key` values, so two text keys never share an IRI), predicates (`<iri><entity>.<column>`), node shapes and
@@ -374,7 +386,7 @@ since 0.11.0, `<iri>shape/<id>/pair` for the reason-time property-pair shape of 
 | Stage | Check ID | Meaning | Non-pass behavior |
 |---|---|---|---|
 | semantic-preflight | `input_validation` | Explicit captured inputs could not be parsed/validated safely | sanitized `error`; no business text or paths |
-| semantic-preflight | `contract_<index>` | Authored metric binding/grain/aggregation agrees with existing Config declarations | `fail` on declared binding disagreement; not SQL meaning proof |
+| semantic-preflight | `contract_<index>` | Authored metric binding/grain/aggregation agrees with existing Config declarations | `fail` on declared binding disagreement; `not_run` (`unsupported_measure_kind`) for a `combine` or `ratio` whose parts have different `by` columns, because a contract names one grain; not SQL meaning proof |
 | semantic-preflight | `selection_<index>` | Structured metric/context/period declarations match the reviewed caller contract | missing/ambiguous/candidate is `not_run`; complete conflict is `fail` |
 | claims | `claims:status`, `claims:revisions`, `claims:withdrawn_ref` | since v0.62.0 (only when status or edition fields are configured): status enum `active|withdrawn|superseded` with required gap/retraction fields, contiguous editions with `supersedes` links and preserved previous sources, namespace mismatch disclosure; references to withdrawn or superseded claims are reported | `fail` on `previous_edition_missing`, missing `gap_reason` or invalid `supersedes`; `needs_confirmation` on namespace mismatch; prose and URLs are hashed only |
 | pairs | `pair:source_binding`, `pair:artifact_digest`, `pair:legacy` | since v0.62.0, opt-in `[pairs] bind = true`: paired artifact `source.json` `source_id` match, artifact byte digest, legacy artifacts disclosed | `fail` on source mismatch or changed artifact bytes; `not_run` (`source_id_absent`, `pairs_not_enabled`) with `not_proven` for legacy artifacts |
@@ -400,7 +412,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | Stage | Check id | Passes when | Other outcomes |
 |---|---|---|---|
 | any | `stage` | never passes | `error`: the stage stopped before its own checks (`message` for exit 2 or 3, `reason=interrupted`, or `exception` and `sqlstate`) |
-| measure-oracle | `measure_oracle` | A separately authored bounded SUM/COUNT matches an explicit Cube query globally, by one group/period, or for global related-row eligibility | `fail` on a value mismatch; `not_run` for unsupported types or exhausted bounds; sanitized `error` for invalid/stale inputs or execution failure. Optional diagnostic only: empty coverage and separate raw/Cube snapshots remain disclosed, and a pass adds no default report authority. |
+| measure-oracle | `measure_oracle` | A separately authored bounded SUM/COUNT matches an explicit Cube query globally, by one group/period, or for global related-row eligibility | `fail` on a value mismatch; `not_run` for unsupported types or exhausted bounds, and since 0.68.0 (`unsupported_measure_kind`) for an `avg`, `count_distinct`, `combine` or `ratio` measure and for a `time_window` over a measure with a `timezone`; sanitized `error` for invalid/stale inputs or execution failure. Optional diagnostic only: empty coverage and separate raw/Cube snapshots remain disclosed, and a pass adds no default report authority. |
 | any | `data_revision:stable` | build/reason/cube/verify configured start/end source and Cube revision hashes agree | `fail` on change; `error` when a probe cannot run; omitted and explicitly unbound without a probe |
 | report | `data_revision:current` | error check only | `error` when the configured current revision cannot be read; missing or changed stage evidence is also stale |
 | any | `runtime_evidence:stable` | opted-in build/reason/cube/verify actual full-pipeline evidence agrees at start/end | `fail` on change; `error` on a failed end probe; a failed start probe stops the stage |
@@ -497,7 +509,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | reason | `owl:consistency` | HermiT finds the ontology consistent; since 0.67.0 only when it also returned the inferences that show it read the file, and SQL counts no item of a `no_children` class with a child and none with two classes | `fail` (`sql_disagrees` when only one of HermiT and SQL finds a contradiction); `error` (SQLSTATE, `reasoner_error`, `ontology_not_read` or `expected_check_missing`); `not_run` (`resource_limit`) |
 | reason | `owl:explanation` | requested same-HermiT explanation completed all retained-deletion checks over generated axiom groups; original consistency failure remains; since 0.14.0, detail `uniqueness` is `unique` only when removing each retained group alone from the full set is consistent, `not_unique` when one removal stays inconsistent | `not_run` on caps, deadline, initial-consistent disagreement or reasoner/worker errors; no independent or global-minimum proof; `uniqueness` stays `not_proven` when its checks hit caps, deadline or errors, or a repeated `ontology.no_children` value or edge would generate one axiom twice |
 | grain | `grain:c` | composition prefix only; never emitted as a standalone check | Adding an ordinal and obligation produces the contract/evidence families below |
-| grain | `grain:c<case>:contract` | independently authored source/group/output/key/filter/null-policy operation agrees with the supported derived fragment | `fail` on a declared mismatch; malformed or unsupported requests are configuration errors |
+| grain | `grain:c<case>:contract` | independently authored source/group/output/key/filter/null-policy operation agrees with the supported derived fragment | `fail` on a declared mismatch; `not_run` (`unsupported_measure_kind`) for a measure of a kind or with a setting of 0.68.0 that a contract cannot state, and then no contract of the file is evaluated; malformed or otherwise unsupported requests are configuration errors |
 | grain | `grain:c<case>:evidence` | actual bounded visible source/node key and join obligations all completed and passed | `fail` on null/duplicate keys, orphan/fanout or disallowed exclusion; `not_run` on empty/unsupported/oversized scope |
 | grain | `grain:execution` | never passes | `error` on incomplete SQL, input binding or connection cleanup |
 | okf | `okf:profile` | since v0.15.0: selected metadata export or local preview completed within the closed profile | `error` for unsupported profiles, noncurrent inputs, unsafe output or exceeded bounds; runtime, correctness, authenticity and application remain unproven |
@@ -505,6 +517,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | morph-kgc | `morph_kgc:<case>` | since v0.56.0: fixed synthetic RML case materialized by external Morph-KGC 2.11.0 equals the independently authored N-Triples set | `fail` on triple-set difference (counts only); `error` on engine failure or malformed output; `not_run` (`morph_kgc_unavailable`, timeout) when no Morph-KGC Python is configured; synthetic wiring only, no production mapping claim |
 | pgvector-defaults | `pgvector:hnsw_iterative_scan`, `pgvector:ivfflat_probes`, `pgvector:distance_filter`, `pgvector:tail_recall`, `pgvector:boundary_invariants` | since 0.59.0 (extended in 0.60.0): pgvector 1.0.0 default-change detection from a captured pg_settings fixture (hnsw.iterative_scan off→strict_order, ivfflat.probes 1→-1), lexical WHERE-clause distance-filter scan of `--sql` files (operator forms, distance functions, non-materialized CTE aliases), and optional captured exact-vs-ANN tail-recall@k and vector boundary-invariant diagnostics (`--recall`); no database connection | `pass` with classification/statistics in the detail and `not_proven` warnings (a changed default or recall/boundary warning is a recorded fact); `fail` under `--fail-on-warning` or unconditionally on truncated recall results, duplicate result IDs, dimension mismatch, or non-finite vectors; `not_run` on a missing/unknown fixture value or all-vacuous recall queries |
 | odcs | `odcs:export`, `odcs:datacontract_lint`, `odcs:coverage`, `odcs:v320_delta` | since v0.56.0: ODCS v3.2.0 YAML export of entities/measures/shape bounds written with recorded SHA-256; external datacontract-cli 1.3.0 lint agrees the document is valid; since v0.65.0 the export carries a contract-level `context` block (instructions/constraints, no fabricated verifiedStatements) and `odcs:v320_delta` audits the v3.2.0 delta fields (semanticType enumeration, synonyms shape, vector dimensions/distanceMetric; verifiedStatements counted as claims, never evidence) | `fail` on lint rejection or delta findings; lint `not_run` (`datacontract_unavailable`) when the CLI is absent; metadata only, trusted SQL never exported |
+| odcs | `odcs:measure:<measure>` | since 0.68.0, one for each `combine` and `ratio` measure. The document describes a metric below the column that it is computed from, and these two have none, so it is written without them | never passes: `not_run` (`unsupported_measure_kind`) |
 | ossie | `ossie:export`, `ossie:coverage` | since v0.63.0: Apache Ossie (OSI 0.1.1) YAML export of datasets, relationships and metrics written atomically with recorded SHA-256 and independent readback plus explicit `loss_disclosure` | `fail` on readback `projection_mismatch`, or under `--require-full-coverage` when partial measures or omitted shapes/hierarchies/OWL/gold declarations exist; metadata only, filter values and trusted SQL never exported |
 | oracle-ledger | `oracle_ledger:schema`, `oracle_ledger:verdict`, `oracle_ledger:engine_failures` | since v0.64.0: strict v1 JSON oracle execution ledger audit (retry chains, quality-gate verdicts, derived final status; `engine_failure` kept distinct from findings/refusal); `doctor --maturity` reports the stage maturity registry (`stable`/`beta`/`experimental`) | `fail` on schema violation, findings/refused runs, or any engine failure (named separately); `not_run` when no run was accepted; a ledger entry proves recording, not oracle correctness |
 | shacl12-profile | `shacl12_profile:schema`, `shacl12_profile:imports`, `shacl12_profile:shapes`, `shacl12_profile:inference_provenance`, `shacl12_profile:node_expression_coverage` | since v0.65.0 (experimental): strict v1 JSON SHACL 1.2 Profiling/Inference Rules declaration audit (profile imports, defined/used shapes, `sh:sourceRule` provenance, node-expression coverage in the oracle-ledger status vocabulary) | `fail` on unknown/cyclic imports, used-not-defined or multiply-defined shapes, produced triples without a source rule, or engine failure; Working Draft discipline only, never a SHACL 1.2 conformance claim |
@@ -525,6 +538,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | reason | `scope:shacl`, `scope:owl` | never passes | `not_run` (`excluded_by_only`): the part `--only` left out |
 | cube | `cube:model` | the model was generated (a generator error is exit 2 instead) | none |
 | cube | `cube:gold_members:<gold>` | every member the gold entry names exists in the model and is public | `fail` (`missing`, `hidden`, `malformed` counts) |
+| cube | `cube:filter_spelling:<measure>:<column>` | since 0.68.0, one for each text column of `filter` or `filter_not` in which rows hold a value of the filter in another spelling (capital letters, blanks around it): `violations` is the number of rows that `upper(btrim(value))` would select, that the exact filter does not, and that pass every other clause of the measure. Always `pass` with `severity = "warning"`, a WARN line. Without such a row in any measure there is one not_proven line instead (section 7) | none |
 | cube | `cube:meta` | Cube's `/meta` lists exactly the public members of the model | `fail` (`missing`, `extra`); `error` (HTTP status, connection error, unexpected response). Every outcome records `cube_version` and `sql_planner` of the adapter that answered |
 | verify | `v1:<gold>` | the first binding matches exactly (both sides empty passes with `empty = true` and is listed in the `evidence` zero-row lists) | `fail`; `error` (gold or Cube side: error type, SQLSTATE, HTTP status, `cube` `timeout`/`row_limit`/`invalid_response`/`query_error`; `members_not_in_model`; `bindings_failed`); `not_run` (`closure_not_passed`, `no_binding`; with `verify.gold_observation = "require"` also `no_rows_compared`: a passing check of a gold query whose every comparison that ran had zero rows on both sides; an `error` or `fail` stays) |
 | verify | `v2:<gold>:<stratum>` | every binding of the stratum matches exactly; an empty stratum passes (`empty_stratum`) and is listed in `not_proven` | `fail`; `error` (binding errors counted by type under `errors` and by SQLSTATE under `sqlstates`, without `side`, HTTP status or `cube`; a gold query that could not be planned gives the plan problem as in `v1:<gold>`: `members_not_in_model`, or `bindings_failed` with its error type and any SQLSTATE); `not_run` (`closure_not_passed`) |
@@ -537,9 +551,9 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | verify | `v4:<operator>:<target>` | the mutant was killed: a replayed suite item failed against it (`killed_by`). The item can be a gold item or a V3 item; `detection` says which kind (`authored` only when a gold item a person wrote failed). With `verify.gold_observation = "require"` only an `authored` kill passes, or a kill `verify.accepted_gaps` lists | `fail` (it survived; in require mode also a kill whose `detection` is `generated_only` or `unattributed`, with that `reason` and `killed_by` kept); `error` (`suite_error`, `startup`, `cube`, `write`, `model_mismatch`, `witness`); `not_run` (`closure_not_passed`, `suite_incomplete`: a survivor of a suite with items left out, and in require mode also such a kill). Equivalent and not applicable mutants get no check, only a `not_proven` line |
 | verify | `v4:suite` | never passes | `not_run` (`no_passing_suite_item`): no suite item passes on the unmutated model |
 | verify | `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>` | never pass | `not_run` (`excluded_by_only`, `excluded_by_gold`): the part or gold query a narrowed run left out |
-| verify | `gold_values` | since 0.67.0, in both modes, one check on a full-scope run in which a gold query ran: every measure those gold queries compare had a value in at least one comparison, and at least one comparison had a row. A value is a Cube value that is not NULL, read before `zero_if_null` makes it 0, or a gold value other than NULL and 0; for a `count` measure 0 is no value, because nothing was counted. The detail counts `measures` and `gold_queries`; what `verify.accepted_gaps` lists is named in `accepted_empty` or `accepted_empty_gold` and in `not_proven` | `not_run`: `no_values_compared` names the measures (`empty`); `no_rows_compared` names the gold queries (`empty_gold`) when every comparison of the run had zero rows on both sides. Never `fail`: nothing was found wrong, nothing was compared. A measure that no gold query compares, or whose gold queries did not run, is not judged here (N4, or the check of that gold query, names it) |
+| verify | `gold_values` | since 0.67.0, in both modes, one check on a full-scope run in which a gold query ran: every measure those gold queries compare had a value in at least one comparison, and at least one comparison had a row. A value is a Cube value that is not NULL, read before `zero_if_null` makes it 0, or a gold value other than NULL and 0; for a `count`, `count_distinct` or `ratio` measure 0 is no value, because nothing was counted. The detail counts `measures` and `gold_queries`; what `verify.accepted_gaps` lists is named in `accepted_empty` or `accepted_empty_gold` and in `not_proven` | `not_run`: `no_values_compared` names the measures (`empty`); `no_rows_compared` names the gold queries (`empty_gold`) when every comparison of the run had zero rows on both sides. Never `fail`: nothing was found wrong, nothing was compared. A measure that no gold query compares, or whose gold queries did not run, is not judged here (N4, or the check of that gold query, names it) |
 | verify | `gold_lineage:deployed_relations` | optional PG17 check of declared base relation kinds and direct view-to-relation edges against one catalog snapshot | `fail` for a mismatch, `not_run` for incomplete coverage without a known mismatch; details contain counts only |
-| verify | `gold_evidence:<element>` | opt-in (`verify.gold_observation = "require"`), full-scope runs only, one per measure, hierarchy and `ontology.class_column` (`<element>` is `measures.<m>`, `hierarchies.<h>` or `ontology.class_column`): no facet of the element is a gap (each is compared with rows holding values by an authored gold query, detected by an authored V4 kill, or accepted by `verify.accepted_gaps`); the detail counts `facets`, `with_evidence`, `accepted`, `gaps` and names `operators_not_selected` | `fail` with the reason of the first gap that is not `gold_not_run` or `not_in_model` (`no_values`, `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`); `not_run` when every gap is `gold_not_run` or `not_in_model` (reason: the first of them), or the element has no facet in the model (`not_in_model`) |
+| verify | `gold_evidence:<element>` | opt-in (`verify.gold_observation = "require"`), full-scope runs only, one per measure, hierarchy and `ontology.class_column` (`<element>` is `measures.<m>`, `hierarchies.<h>` or `ontology.class_column`): no facet of the element is a gap (each is compared with rows holding values by an authored gold query, detected by an authored V4 kill, or accepted by `verify.accepted_gaps`); the detail counts `facets`, `with_evidence`, `accepted`, `gaps` and names `operators_not_selected` | `fail` with the reason of the first gap that does not make it `not_run` (`no_values`, `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`, `not_detected`); `not_run` when every gap is `gold_not_run`, `not_in_model` or `no_effect_on_data` (reason: the first of them), or the element has no facet in the model (`not_in_model`) |
 | report | `stage:<name>` | the stage (`doctor`, `demo`, `build`, `reason`, `cube`, `verify`) ran, is current and passed | its own status; `not_run` with `reason` `missing` (a required stage without a result) or `stale` (`after`, `why`; since 0.67.0 also `names`, when the database, the source data or a generated table, view or file is not the one the stage worked on) |
 | report | `assumptions:permitted` | opt-in (`--permitted-assumptions`): every active closed-enum trust assumption derived from structured stage receipts belongs to the caller's allowlist | `fail` (`disallowed`, `active`, `permitted`); omitted when `--permitted-assumptions` is not passed |
 | report | `epistemic:wiring` | opt-in (`--epistemic-audit`): no unknown unwired stage directory under `--out` and no check ID in a verdict-included stage missing from `evidence.RULES` | `fail` (`unwired_unknown`, `unclassified_check_ids`, `complete`); omitted when `--epistemic-audit` is not passed |
@@ -728,11 +742,37 @@ compared in the form of its Cube member type in `cube/model.json`:
 | `time` | `YYYY-MM-DDTHH:MM:SS.mmm` in UTC: a date equals its midnight, an aware timestamp is converted to UTC, Cube's `YYYY-MM-DDTHH:MM:SS.mmm` is parsed (naive values count as UTC); digits finer than a millisecond are cut off on both sides, because Cube does not return them |
 | `boolean` | booleans; the texts `true`/`false` and `t`/`f` become booleans |
 
+**Rounded columns** (since 0.68.0). `decimals` names the gold columns that the gold SQL rounds. Two numbers of such a
+column are the same when they differ by at most half a unit of that decimal, the limit included: with 2 decimals 12.345
+agrees with 12.34 and with 12.35. The column is required for a member of an `avg` or `ratio` measure, because PostgreSQL
+gives a quotient of two numerics as many decimals as its inputs suggest, so two right ways to write it end in other
+digits. A column with `decimals` counts a gold value for `value_rows` only when it differs from 0 by more than that half
+unit, and each such column of a gold query that ran gives one not_proven line, `gold:<g> <column>: compared to 2
+decimals`. Every other column stays exact.
+
+**Periods and clocks** (since 0.68.0). A time dimension with a `granularity` is mapped as `<cube>.<member>.<granularity>`.
+Cube answers with the timestamp at the start of the period; the gold value may be a date, a timestamp or a moment
+(timestamp with time zone) at its start, and `periods.period_start` gives them one form. A value inside the period names
+no period and equals none. A moment is read on the clock of the zone (the `timezone` of the measure, else that of the
+query, else UTC) and, when it starts no period there, on the clock of the server, because `date_trunc('month', <date>)`
+is midnight in the time zone of the session. A gold column that maps the `ts` of a measure with a `timezone` is read on
+the clock of that zone as well.
+
+**What `cube` says about the source** (since 0.68.0, `measure_checks`). None of it changes a status.
+
+- One query per measure with a text column in `filter` or `filter_not` counts the rows with another spelling of a filter
+  value (`cube:filter_spelling:<measure>:<column>`, section 6). When no measure has such a row, one not_proven line says
+  that nothing in this data shows whether other spellings count; no check of any stage could.
+- A `sum` over `real` or `double precision` depends on the order of the rows in its last digits, so two right queries can
+  disagree. One not_proven line names these measures.
+- A `date_column` or a day in `filter_range` over `timestamp with time zone` without a `timezone` gives days in UTC. One
+  not_proven line names these measures.
+
 Measures are numbers unless their type is `string`, `time` or `boolean`; members without a known type are
 compared untyped (decimals normalised, numeric-looking text folded, other text exact). A value the type cannot
 read keeps its untyped form and so differs from every value the type did read. Rows are matched on the canonical
 key and a duplicate key on either side fails. For matched rows every column must be canonically identical; the
-only declared equivalence is `zero_if_null` (a Cube NULL counts as 0 for those columns). Both sides empty is a
+only declared equivalences are `zero_if_null` (a Cube NULL counts as 0 for those columns) and `decimals`. Both sides empty is a
 pass with `empty = true`. A gold query whose Cube members belong to a hierarchy whose `closure:<h>` did not pass
 in `build` is `not_run`. Detail keys: `gold_rows`, `cube_rows`, `matched_rows`, `missing_in_cube`,
 `extra_in_cube`, `duplicate_keys_gold`, `duplicate_keys_cube`, `mismatched_columns`, `empty`,
@@ -939,11 +979,20 @@ unfiltered test can pass that way, when Cube's together answer holds no key (its
 `alone_only_keys`, which is no failure). The status, the V4 baseline and the replays stay as they are, in both
 `gold_observation` modes.
 
+**V3 totals.** `v3:total:<member>` compares the total that Cube gives with SQL that is written from the configuration. Both
+sides are compared by the type of the member, so since 0.68.0 a `min` or `max` over timestamps is compared as time; until
+then it was compared as text, and the two texts of one moment differ. The SQL of an `avg` is `avg(...)`, that of a
+`count_distinct` is `count(DISTINCT ...)`, and that of a `combine` or `ratio` has one subquery per part. The totals of an
+`avg` or a `ratio` agree when they differ by at most one part in 10^9 (`shape_q.QUOTIENT_LIMIT`), not only when every digit
+is the same: the number of decimals of a numeric division depends on the scale of its inputs, and the two sides divide
+different expressions. Every other total is exact.
+
 **V3 additivity over join paths.** Predefined joins inflate totals when a row matches several rows of the
 joined cube ("Aggregation Consistency Errors in Semantic Layers and How to Avoid Them", HILDA 2023,
 arXiv 2307.00417). An `additive` test exists for every sum/count measure (each configuration measure with `agg`
-`sum` or `count` and no `date_column`, and the closure cube's `qty` and `pairs`; `min`, `max` and any other
-aggregation are not additive) and every cube exposing `ontology.class_column` that Cube can join to the measure's
+`sum` or `count` and no `date_column`, and the closure cube's `qty` and `pairs`; since 0.68.0 also each undated `combine`,
+and the `numerator` and `denominator` of each undated `avg` and `ratio`; `min`, `max`, a distinct count and a quotient
+are not additive, and one not_proven line names the averages, ratios and distinct counts that Cube can group) and every cube exposing `ontology.class_column` that Cube can join to the measure's
 cube on its own. Cube joins the cubes of a query from one of them through declared joins, so the join path
 (`shape_q.join_path`, shortest, joins in declaration order) runs from the measure's cube to the dimension's cube
 with the relationships as declared, or from the dimension's cube to the measure's with each step inverted, and is
@@ -1049,8 +1098,9 @@ puts every selected mutant in exactly one bucket, the first that applies: `not_j
 `error`, or a coverage row without a check that is neither equivalent nor not applicable), `survived` (no killer,
 check `fail`), `accepted` (a `generated_only` or `unattributed` kill `verify.accepted_gaps` lists),
 `killed_authored`, `killed_generated_only`, `unattributed` (also a pass without a `killed_by` key); a mutant without a
-check is `equivalent` or `not_applicable` from its coverage row. It also records `operators_selected` (of the 9) and
-`operators_not_selected`, so a shorter `verify.mutation_operators` is visible in the split and in the not_proven line
+check is `equivalent` or `not_applicable` from its coverage row. It also records `operators_selected`,
+`operators_not_selected` and, when the configuration needs any, `operators_of_kinds` (the operators of 0.68.0 below
+that a measure has a target for; the others are the nine of every run), so a shorter `verify.mutation_operators` is visible in the split and in the not_proven line
 N7. Since 0.67.0 an empty list is exit 2: it left V4 out of every run, and such a run passed.
 
 **Require mode** (`verify.gold_observation = "require"`, opt-in; the default `"disclose"` changes no status apart from
@@ -1076,6 +1126,34 @@ narrowed runs, because the line is about the configuration), and report repeats 
 | `closure_path_count_one` | `<h>_closure.path_count` |
 | `closure_depth_shift` | `<h>_closure.min_depth` |
 | `closure_end_swap` | `<h>_descendant.*` |
+
+**The operators of the kinds and settings of 0.68.0.** They belong to a run as soon as a measure has a target for them, and
+`verify.mutation_operators` can name only those that one has. Their facets are the settings that a value depends on
+(section 8, "Gold accounting and facets"). `<m>.<part>` is a target with a name: a term of a `combine`, or `numerator` or
+`denominator` of a `ratio`.
+
+| Operator | Applies to | Target | Mutation | Facet (`facet`) |
+|---|---|---|---|---|
+| `measure_average_of_averages` | `avg`, `ratio` | `<m>` | the mean of the quotients of the keys (of the days of each key when dated) instead of the quotient of the sums | `m_<m>.value[<agg>]` |
+| `measure_average_counts_nulls` | `avg` | `<m>` | rows without a value count in the denominator | `m_<m>.value[<agg>]` |
+| `measure_distinct_to_count` | `count_distinct` | `<m>` | `count` instead of `count_distinct` | `m_<m>.value[<agg>]` |
+| `measure_parts_swap` | `ratio` | `<m>` | numerator and denominator exchanged | `m_<m>.value[<agg>]` |
+| `measure_scale_drop` | `ratio` with a `scale` other than 1 | `<m>` | the ratio without its scale | `m_<m>.value[scale]` |
+| `measure_part_filter_drop` | each part of a `combine` or `ratio` that has a filter | `<m>.<part>` | this part without all its filters | `m_<m>.value[<part>]` |
+| `measure_term_drop` | each term of a `combine` | `<m>.<part>` | the term left out | `m_<m>.value[<part>]` |
+| `measure_term_sign` | each term of a `combine` | `<m>.<part>` | the term with the opposite sign | `m_<m>.value[<part>]` |
+| `measure_filter_not_drop` | each column of `filter_not` | `<m>.<column>` | the column no longer filtered | `m_<m>.value[filter_not.<column>]` |
+| `measure_range_drop` | each column of `filter_range` | `<m>.<column>` | the column no longer filtered | `m_<m>.value[filter_range.<column>]` |
+| `measure_range_edge` | each bound of `filter_range` | `<m>.<column>.<bound>` | the bound includes its limit instead of excluding it, or the other way round | `m_<m>.value[filter_range.<column>]` |
+| `dated_days_in_utc` | measures with a `timezone`, or with parts that have one | `<m>` | days in UTC instead of days of the zone | `m_<m>.ts[timezone]` |
+
+Their witness is one query: it computes the measure from the rows of the original and of the mutated cube, per key, per
+day of a key when the rows are dated, and in total, and counts the values that differ. Sums and quotients differ from one
+part in 10^9 on, so that the order of floating point numbers and the digits of a division are no difference. The filters
+of an `avg` and a `count_distinct` use the same witness with `measure_filter_drop` and `measure_normalization_drop`,
+whose facets there are `m_<m>.value[filter]` and `m_<m>.value[filter_normalized]`; `measure_agg_to_max` also applies to
+`combine`. No operator reads another column, because which one could be meant is not known: a not_proven line names the
+`avg` and `count_distinct` measures, for which only a gold query shows a wrong column.
 
 `closure_join_swap` counts which measure row each end of a pair joins, not the two values: Cube aggregates a
 measure reached through the closure's `many_to_one` join over the distinct primary keys of the measure cube in each
@@ -1582,6 +1660,8 @@ joins.
 | Element | Facet | Compared by a gold query whose `map` holds | Mutated by |
 |---|---|---|---|
 | `measures.<m>` | `m_<m>.value` | it | `measure_filter_drop`, `measure_normalization_drop`, `measure_agg_to_max` |
+| `measures.<m>` with a kind or setting of 0.68.0 | `m_<m>.value[<setting>]`: the kind itself (`avg`, `count_distinct`, `ratio`), `scale`, each part (`numerator`, `denominator`, the name of a term), `filter_not.<column>`, `filter_range.<column>`; for `avg` and `count_distinct` also `filter` and `filter_normalized` | never by a right value alone (below) | the operators of 0.68.0 (section 7), `measure_filter_drop`, `measure_normalization_drop` |
+| `measures.<m>` with a `timezone`, its own or that of its parts | `m_<m>.ts[timezone]` | never by a right value alone (below) | `dated_days_in_utc` |
 | `measures.<m>` with `date_column` | `m_<m>.ts` | it | `dated_shift_one_day` |
 | `measures.<m>` with `closure_join` (one hierarchy) | `<h>_closure+m_<m>` | a member of `<h>_closure` and `m_<m>.value` | `closure_join_swap` |
 | `measures.<m>` with a node, no `date_column`, a single-column node key | `<node>+m_<m>` | a member of the node cube and `m_<m>.value` | none |
@@ -1589,6 +1669,12 @@ joins.
 | `hierarchies.<h>` | `<h>_closure.qty`, `<h>_closure.path_count`, `<h>_closure.min_depth` | it | `closure_qty_single_path`, `closure_path_count_one`, `closure_depth_shift` |
 | `hierarchies.<h>` | `<h>_closure.max_depth`, `<h>_closure.pairs` | it | none |
 | `hierarchies.<h>` | `<h>_ancestor.*`, `<h>_descendant.*` | any member of that cube | none; `closure_end_swap` for the descendant cube |
+
+A facet in brackets is a setting that the value depends on. That a gold query shows the right value today does not say that
+a wrong setting would be seen, so such a facet is never `compared`: it is `detected` when an authored gold query failed
+against one of its mutants. When authored gold queries compared values of the measure and none of them did, the gap is
+`no_effect_on_data` (every mutant of the setting is equivalent on this data) or else `not_detected`. These two gaps have
+no line N4, because every mutant already has a check or a not_proven line of its own, or line N7 names its operator.
 
 The status of a facet is the first that applies: `compared` (an authored gold query compares it, had a comparison
 with rows and counted `value_rows` above 0 for a member of the facet, for a join facet `m_<m>.value`; this means
@@ -1620,7 +1706,7 @@ gold query of the run: `id`, `kind`, `generated_text`, `compares`, `uses_only`, 
 `detected_by`; null on a narrowed run), `facets_reason` ("" or "narrowed"), `zero_row_checks`,
 `empty_stratum_zero_row_checks`, `gold_no_rows` (gold ids with at least one comparison and none with rows) and
 `mutation` (`operators_selected`, `operators_not_selected`, the eight buckets, `generated_only`: the ids of the
-`killed_generated_only` bucket). On a run without V4 the buckets are all 0; report does not show such a split as clean.
+`killed_generated_only` bucket, and `operators_of_kinds` when the configuration needs operators of 0.68.0). On a run without V4 the buckets are all 0; report does not show such a split as clean.
 Lists hold ids only; lists in lines are cut at 10 ids with `, and <n> more`.
 
 #### Codes
@@ -1629,7 +1715,7 @@ Lists hold ids only; lists in lines are cut at 10 ids with `, and <n> more`.
 |---|---|
 | V4 `detection` | `authored`, `generated_only`, `unattributed`, `none` |
 | facet `status` | `compared`, `detected`, `accepted`, `gap` |
-| facet `reason`, `gold_evidence` `reason` | `not_in_model`, `no_values`, `no_rows_compared`, `gold_not_run`, `generated_text`, `filter_only`, `lineage_unresolved`, `generated_dependency`, `no_gold_reads` |
+| facet `reason`, `gold_evidence` `reason` | `not_in_model`, `no_values`, `no_rows_compared`, `gold_not_run`, `generated_text`, `filter_only`, `lineage_unresolved`, `generated_dependency`, `no_gold_reads`, `not_detected`, `no_effect_on_data` |
 | mutant split buckets | `killed_authored`, `killed_generated_only`, `unattributed`, `accepted`, `survived`, `not_judged`, `equivalent`, `not_applicable` |
 | V4 `reason` (require mode) | `generated_only`, `unattributed`, `suite_incomplete` |
 | `v1:<gold>` `reason` (require mode) | `no_rows_compared` |
@@ -1669,6 +1755,15 @@ the operator (`{m}` is `measures.<m>`):
 | `measure_agg_to_max` | `a gold query that returns one row per key of {m} cannot see this change, because the measure cube holds one pre-aggregated row per key; add a gold query that aggregates {m} over more than one key` |
 | `measure_filter_drop`, `measure_normalization_drop` | `add a gold query, stratum or parameter set whose keys have source rows that the filter of {m} excludes` |
 | `dated_shift_one_day` | `add a parameter set whose date range starts or ends on a date with rows of {m}` |
+| `measure_average_of_averages` | `add a gold query that shows {m} for several keys in one row, for example per class, or for several days of a dated measure` |
+| `measure_average_counts_nulls` | `add a gold query, stratum or parameter set whose keys have source rows of {m} without a value` |
+| `measure_distinct_to_count` | `add a gold query in which a value of {m} occurs more than once, for example per class` |
+| `measure_part_filter_drop` | `add a gold query, stratum or parameter set whose keys have source rows that the filters of this part of {m} exclude` |
+| `measure_term_drop`, `measure_term_sign` | `add a gold query, stratum or parameter set whose keys have rows of this term of {m}` |
+| `measure_filter_not_drop` | `add a gold query, stratum or parameter set whose keys have source rows that filter_not of {m} excludes` |
+| `measure_range_drop` | `add a gold query, stratum or parameter set whose keys have source rows outside the range of {m}` |
+| `measure_range_edge` | `add a gold query, stratum or parameter set whose keys have a source row exactly at this limit of {m}` |
+| `dated_days_in_utc` | `add a gold query that shows {m} by day or month, or a parameter set whose date range starts or ends on a day with rows in the hours in which UTC has another date` |
 | any other | `add a gold query, stratum or parameter set that would detect it` |
 
 Next actions (`next_safe_action`) for the checks require mode adds or rewrites, and the texts both modes use:
@@ -1679,6 +1774,9 @@ Next actions (`next_safe_action`) for the checks require mode adds or rewrites, 
 | `v4:<operator>:<target>` `not_run` (`suite_incomplete`) after a kill | `{cid}: killed only by {killer}, while gold items were left out ({excluded}): make every gold query and closure run (full verify, passing builds), then rerun verify` |
 | `gold_evidence:<element>` `fail` | `{cid}: no authored evidence for {facets}; add a gold query that maps them and compares rows, or list them in verify.accepted_gaps, then rerun verify` |
 | `gold_evidence:<element>` `fail` (`no_values`) | `{cid}: no authored evidence for {facets}: compared rows held no value of them (NULL, 0 or empty); add a binding or parameter set whose rows hold values, then rerun verify` |
+| `gold_evidence:<element>` `fail` (`not_detected`) | `{cid}: every authored gold query still agreed when {facets} was changed: the not_proven lines of its v4 checks say which gold query would show it. Add one, or list it in verify.accepted_gaps, then rerun verify` |
+| `gold_evidence:<element>` `fail` (`not_detected`, while `verify.mutation_operators` leaves operators out) | `{cid}: no authored gold query is shown to see a change of {facets}, and verify.mutation_operators leaves out {ops}: name the operators that change it, or list it in verify.accepted_gaps, then rerun verify` |
+| `gold_evidence:<element>` `not_run` (`no_effect_on_data`) | `{cid}: no row of this data depends on {facets}, so no gold query can show a mistake in it: load rows for which it matters, or list it in verify.accepted_gaps, then rerun verify` |
 | `gold_evidence:<element>` `not_run` | `{cid}: the gold queries that compare {facets} did not run, or the model lacks their cube; fix their errors or gates (rerun build and cube for a missing closure cube), then rerun verify` |
 | `v1:<gold>` `not_run` (`no_rows_compared`) | `{cid}: every comparison of this gold query had zero rows on both sides; check its parameters, strata and the data, then rerun verify` |
 | `gold_values` `not_run` (`no_values_compared`, both modes; `{its}` and `{it}` read "their" and "them" for several measures) | `{refs} held no value in any gold comparison (NULL, nothing counted, or no row at all): check {its} filter and load rows it selects, add a parameter set that reaches some, or list {it} in verify.accepted_gaps; then rerun verify` |
@@ -1696,8 +1794,8 @@ operator on a target it applies to; anything else is exit 2 naming the entry's p
 `measures.<m>` or `m_<m>.value` is accepted by `gold_values` too, which then passes with the line G1. Both keys live in
 `crosscheck.toml`, so changing them changes the configuration hash and makes earlier results stale. In require mode,
 on full-scope runs, every measure, hierarchy and `ontology.class_column` (when set) gets one `gold_evidence:<element>`
-check after every other check (section 6): `pass` when no facet is a gap; `not_run` when every gap is `gold_not_run` or
-`not_in_model` (the reason is the first of them), and an element without any facet in the model is `not_run`
+check after every other check (section 6): `pass` when no facet is a gap; `not_run` when every gap is `gold_not_run`,
+`not_in_model` or `no_effect_on_data` (the reason is the first of them), and an element without any facet in the model is `not_run`
 `not_in_model` (a set class column always has a facet: with `*.<class_column>` alone its check is `not_run`
 `not_in_model` with `facets` 1 and `gaps` 1); otherwise `fail` with the reason of the first other gap in facet
 order. Its detail holds `reason` (not on a pass), `facets`, `with_evidence` (compared and detected), `accepted`,

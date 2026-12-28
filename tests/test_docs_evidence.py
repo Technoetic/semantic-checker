@@ -15,9 +15,11 @@ the texts stage_reason.py and shape_q.py write. No database is needed.
 import ast
 import itertools
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
+import bakeryworld
 import pgfixture
 import test_docs_catalogue as catalogue
 
@@ -165,6 +167,29 @@ class RegistryTest(unittest.TestCase):
                 generic = facet.replace(f"{h}_", "<h>_").replace(f"m_{target}", "m_<m>")
                 self.assertEqual(generic, documented[op])
 
+    def test_operators_of_the_kinds(self):
+        """The table of the operators of 0.68.0: each operator with its targets and facets, as the bakery has them."""
+        rows = {ticked(row[0])[0]: (ticked(row[2])[0], ticked(row[4])[0])
+                for row in rows_after("| Operator | Applies to | Target | Mutation | Facet (`facet`) |")}
+        self.assertEqual(sorted(rows), sorted(evidence.KIND_OPERATORS))
+        with tempfile.TemporaryDirectory() as folder:
+            cfg = config.load(bakeryworld.write(Path(folder), bakeryworld.text()))
+        seen = set()
+        for m in cfg.measures.values():
+            for op, target, facet in evidence.kind_targets(m):
+                part = target.partition(".")[2]
+                column = part.partition(".")[0]
+                shape = {"measure_range_edge": "<m>.<column>.<bound>", "measure_range_drop": "<m>.<column>",
+                         "measure_filter_not_drop": "<m>.<column>"}.get(op, "<m>.<part>" if part else "<m>")
+                named = "<column>" if "<column>" in shape else "<part>"
+                generic = facet.replace(f"m_{m.name}.", "m_<m>.").replace(f"[{m.agg}]", "[<agg>]")
+                generic = generic.replace(f"{column}]", f"{named}]") if part else generic
+                with self.subTest(operator=op, target=target):
+                    self.assertEqual((shape, generic), rows[op])
+                    self.assertEqual(facet, evidence.operator_facet(cfg, op, target))
+                seen.add(op)
+        self.assertEqual(sorted(seen), sorted(evidence.KIND_OPERATORS), "the bakery has a measure for every operator")
+
     def test_report_kinds_in_the_results_reference(self):
         part = read(RESULTS).split("## 근거의 종류 읽기", 1)[1].split("\n| 종류 | 두 쪽 | 예 |\n", 1)[1]
         rows = [line for line in part.split("\n\n", 1)[0].split("\n") if line.startswith("| `")]
@@ -182,8 +207,12 @@ class RegistryTest(unittest.TestCase):
 
 def operator_rows() -> list[list[str]]:
     """The operator -> facet table of the V4 section of docs/design.md (section 7)."""
-    text = read(DESIGN)
-    part = text.split("| Operator | Facet it changes (`facet`) |", 1)[1]
+    return rows_after("| Operator | Facet it changes (`facet`) |")
+
+
+def rows_after(header: str) -> list[list[str]]:
+    """The rows (cells) of the table of docs/design.md that starts with this header."""
+    part = read(DESIGN).split(header, 1)[1]
     rows = []
     for line in part.split("\n")[2:]:
         if not line.startswith("|"):
@@ -230,6 +259,7 @@ class LineTextTest(unittest.TestCase):
             with self.subTest(operator=op):
                 self.assertEqual(text.replace("{m}", "measures.x"), evidence.remedy(op, "x"))
         self.assertEqual(evidence.remedy("closure_end_swap", "h"), evidence.GENERIC_REMEDY)
+        self.assertEqual(sorted(documented), sorted(evidence._REMEDIES))
 
     def test_next_actions(self):
         part = evidence_section().split("Next actions (`next_safe_action`)", 1)[1]
@@ -237,7 +267,7 @@ class LineTextTest(unittest.TestCase):
         for line in part.split("\n"):
             if line.startswith("| `") or line.startswith("| v"):
                 rows.append([c.strip() for c in line.strip().strip("|").split(" | ")])
-        self.assertEqual(len(rows), 9)
+        self.assertEqual(len(rows), 12)
         for check, text in rows:
             with self.subTest(check=check):
                 self.assertIn(template(ticked(text)[-1]), self.templates)
