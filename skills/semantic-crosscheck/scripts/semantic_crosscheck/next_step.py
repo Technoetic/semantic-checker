@@ -473,7 +473,8 @@ def _differences(cause: _Cause, where: bool = True) -> str:
             "Cube has extra rows"] if lacks or more else []
     if columns:
         said.append(f"column {columns[0]} differs" if len(columns) == 1 else f"columns {_join(columns)} differ")
-    return " and ".join(said) + (f" in {_join([s.gold.id for s, _c in cause.differences])}" if where else "")
+    return ((" and ".join(said) or "a key came more than once")
+            + (f" in {_join([s.gold.id for s, _c in cause.differences])}" if where else ""))
 
 
 def _parts(parts: dict) -> str:

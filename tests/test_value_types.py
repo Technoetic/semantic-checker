@@ -143,6 +143,8 @@ class FloatMeasureTest(unittest.TestCase):
         for checks in (both, both[::-1]):
             self.assertEqual(self.step(*checks)[0], note + self.ALONE + "; also look at measures.firm_open (column firm_open "
                              "differs in q02_where_used)")
+        self.assertEqual(self.step(self.differs("q02_where_used", duplicate_keys_gold=2), both[0])[0],
+                         note + self.ALONE + "; also look at gold[1] q02_where_used (a key came more than once in q02_where_used)")
         said, before = self.step(("v3:additive:m_on_hand.value:part.part_class", "measures.on_hand", {"orphan_rows": 3}))
         self.assertEqual(said, f"{note}; also {before}")
 
