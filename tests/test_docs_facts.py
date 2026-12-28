@@ -29,7 +29,7 @@ import test_docs_catalogue as catalogue
 from test_docs_cli import load_text, stage_options, stage_parsers, with_value
 
 from semantic_crosscheck import (bom_exhaustive, canon, config, cube_client, cube_install, cube_run, db, doctor, evidence,
-                                 metamorphic, mutate, provenance, runtime_provenance, shacl_check, stage_check_model)
+                                 metamorphic, mutate, origin, provenance, runtime_provenance, shacl_check, stage_check_model)
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL
 
 ROOT = pgfixture.ROOT
@@ -78,6 +78,7 @@ class StageListsTest(unittest.TestCase):
             with self.subTest(document=path.name):
                 row = line_with(path, "| `SXC_DEBUG` |")
                 self.assertEqual(set(NAMES.findall(row.split("|")[2])), expected)
+                self.assertRegex(row, "`counterexample --constraint-audit`, [^`]*`(?:spec_source|expect)`[^`]*`(?:spec_source|expect)`")
 
     def test_stages_without_a_command_page_are_named(self):
         pages = {p.name for p in (ROOT / "commands").glob("xc-*.md")}
@@ -237,6 +238,56 @@ class PageFactsTest(unittest.TestCase):
         self.assertEqual(set(stages), {"verify", "reason"})
         first, *_, last = sorted(stages["verify"])
         self.assertIn(f"{first}부터 {last}까지는 `verify`가, {'·'.join(stages['reason'])}는 `reason`이 실행합니다", read(PAGES[0]))
+
+    def test_sentences_name_the_stage_that_does_it(self):
+        """With another name in it, such a sentence still names a stage that exists; only the code knows that it is wrong."""
+        def stage(start: str) -> str:
+            found, = {name for name, pattern in catalogue.catalogue() if pattern.startswith(start) and name != "any"}
+            return found
+
+        def module(text: str) -> str:
+            found, = (path.stem.removeprefix("stage_").replace("_", "-") for path in PACKAGE.glob("*.py") if text in read(path))
+            return found
+
+        front, quick, concepts = PAGES[0], ROOT / "docs" / "quick-start.md", ROOT / "docs" / "concepts.md"
+        loads, installs = module("db.connect(cfg.source.owner_dsn_env)"), module('[npm, "ci", "--ignore-scripts"')
+        judges, compares, rights = stage("stage:"), stage("shacl:pair:"), stage("privileges:")
+        binds = "·".join(f"`{name}`" for name in origin.DATA_STAGES)
+        for path, fact in (
+                (front, f"원본에 쓰는 명령은 가상 데이터를 넣는 `{loads}`뿐입니다"), (front, f"아래의 `{loads}` 명령까지 마친 뒤 `check-model --config"),
+                (front, f"`{installs}`을 한 번 실행하면 설치되고"), (quick, f"- loader 역할은 `{loads}`에서만 씁니다"),
+                (quick, f"- `{installs}`은 npm으로 고정된 패키지를"), (INSTALL, f"| `SXC_PG_OWNER_DSN` | `{loads}` |"),
+                (INSTALL, f"기록이 없거나 다르면 `{judges}`는 그 결과를 최신으로 인정하지 않습니다"),
+                (concepts, f"{binds}가 검사하는 모델은 이 설정에서 생성한 것입니다"),
+                (DATA_VERSIONS, f"{binds}는 시작과 끝에 원본 테이블을 읽어 해시를 남깁니다. `{judges}`는 한 번 더 읽어 견줍니다"),
+                (DATA_VERSIONS, f"그리고 `{judges}`가 실제 DB에서 버전을 조회하고"),
+                (LIMITS, f"`not_run`인 쌍 검사가 있으면 `{compares}`과 `{judges}`는 통과할 수 없습니다"),
+                (TROUBLE, f"- `{installs}`은 npm 프록시 설정을 사용합니다"), (TROUBLE, f"- `{loads}`에서는 loader의 `PGPASSWORD`를"),
+                (TROUBLE, f"`verify.owl_max_individuals`를 검토하고 `{compares}`을 다시 실행합니다"),
+                (SECURITY_MODEL, f"은 `{loads}`가 가상 데이터를 넣을 때만 씁니다"), (SECURITY_MODEL, f"| **DB 권한** | `{rights}`가 검사 역할의")):
+            with self.subTest(document=path.name, fact=fact):
+                self.assertIn(fact, read(path))
+        self.assertIn(f"Load the demo data with the stage `{loads}`", read(ROOT / "examples" / "check-model" / "README.md"))
+        layers = {"PostgreSQL": ("closure:",), "SHACL": ("shape:", "shacl:"), "OWL · HermiT": ("owl:", "v5:"),
+                  "Cube Core": ("cube:gold_members", "v1:")}
+        for layer, checks in layers.items():
+            with self.subTest(layer=layer):
+                shown = NAMES.findall(line_with(concepts, f"| **{layer}** |").rsplit("|", 2)[1])
+                self.assertEqual(shown, list(dict.fromkeys(stage(start) for start in checks)))
+
+    def test_the_stage_with_a_database_of_its_own(self):
+        own = [name for name, parser in stage_parsers().items() for option in parser._actions if option.default == "SXC_EXPECT_DSN"]
+        self.assertEqual(NAMES.findall(line_with(INSTALL, "| `SXC_EXPECT_DSN` |").split("|")[2]), own)
+        self.assertEqual(re.findall(r"`([a-z-]+)` 제외", line_with(INSTALL, "| `SXC_PG_DSN` |")), own)
+
+    def test_commands_that_are_not_called_like_their_stage(self):
+        runs = {path.stem: re.search(r'scripts/sxc\.py" (\S+)', read(path)).group(1) for path in (ROOT / "commands").glob("xc-*.md")}
+        others = {name: stage for name, stage in runs.items() if name != f"xc-{stage}" and not stage.startswith("<")}
+        text = read(INSTALL)
+        self.assertEqual(dict(re.findall(r"`/(xc-[a-z-]+)`[은는] `([a-z-]+)` 단계", text)), others)
+        self.assertIn(f"`/xc-<단계>`입니다. {'하나' if len(others) == 1 else NUMERALS[len(others)] + ' 가지'}만 다릅니다", text)
+        named = re.findall(r"`([a-z-]+)`은 `/semantic-crosscheck:(xc-[a-z-]+)`입니다", read(PAGES[0]))
+        self.assertEqual(named, [(others["xc-install"], "xc-install")])
 
     def test_the_platforms_of_the_cube_adapter(self):
         """README.md and the table of install.md name every platform with a pinned native module, and no other."""
