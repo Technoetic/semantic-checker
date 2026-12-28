@@ -40,8 +40,8 @@ class Shape:
         return self.finished + self.subassemblies + self.raw
 
 
-# The numbers in the comments are counted by tests/test_large_hierarchy.py.
-COMPANY = Shape(finished=1_600, subassemblies=5_500, raw=8_500, lines=105_000, second_sub_percent=6, repeated=2_000)
+# Their lines, items, pairs and longest path are counted, and stated, in tests/test_large_hierarchy.py (NUMBERS).
+COMPANY =Shape(finished=1_600, subassemblies=5_500, raw=8_500, lines=105_000, second_sub_percent=6, repeated=2_000)
 CI = Shape(finished=1_500, subassemblies=2_500, raw=8_050, lines=55_000, depth=3, second_sub_percent=15, repeated=500)
 
 
@@ -118,7 +118,8 @@ def load(conn, shape: Shape, schema: str) -> None:
              "qty numeric(18,6) NOT NULL, PRIMARY KEY (item_no, place))")
     conn.run(f"CREATE TABLE {schema}.sales_order (order_no integer PRIMARY KEY, item_no text NOT NULL "
              f"REFERENCES {schema}.item, status text NOT NULL, qty_open numeric(18,6) NOT NULL, due_date date NOT NULL)")
-    conn.run(f"CREATE VIEW {schema}.open_order AS SELECT order_no, item_no, status, qty_open FROM {schema}.sales_order "
+    conn.run(f"CREATE VIEW {schema}.open_order WITH (security_invoker = true) AS "
+             f"SELECT order_no, item_no, status, qty_open FROM {schema}.sales_order "
              f"UNION ALL SELECT NULL, item_no, 'FIRM', NULL FROM {schema}.item")
     all_items = items(shape)
     _copy(conn, f"COPY {schema}.item FROM STDIN", all_items)
