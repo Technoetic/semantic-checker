@@ -180,6 +180,28 @@ class FrontPageTest(unittest.TestCase):
                 self.assertEqual(files[0], files[1].replace(".svg", "-dark.svg"))
                 self.assertTrue(all((ROOT / file).is_file() for file in files))
 
+    # Links to pages that are written in English: the text cannot be the heading of the page.
+    ENGLISH = {"예제": "examples/check-model/README.md", "check-model": "docs/check-model.md",
+               "설정 레퍼런스": "skills/semantic-crosscheck/references/config.md",
+               "자주 틀리는 곳": "skills/semantic-crosscheck/references/pitfalls.md",
+               "선택 진단": "docs/reference/cli.md#optional-diagnostic-contracts",
+               "업무 정의 사전 점검": "docs/reference/cli.md#offline-business-definition-preflight",
+               "보안 정책": "SECURITY.md", "설계 문서": "docs/design.md"}
+
+    def test_a_link_is_named_like_the_heading_it_leads_to(self):
+        prose = re.sub(r"(?ms)^```.*?^```$", "", read(README))
+        links = [link for link in re.findall(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)", prose) if "://" not in link[1]]
+        self.assertGreater(len(links), 35)
+        for label, target in links:
+            name, _, anchor = target.partition("#")
+            with self.subTest(link=label, target=target):
+                if label == name or label in self.ENGLISH:
+                    self.assertEqual(target, self.ENGLISH.get(label, name))
+                    continue
+                page = read(ROOT / name)
+                heading = section_behind(page, anchor)[0] if anchor else page.split("\n", 1)[0]
+                self.assertIn(label, heading.replace("`", ""))
+
     def test_the_first_picture_counts_the_errors_that_the_demo_plants(self):
         planted, alt = demo.build(True)["expected"], self.picture("hero")[1]
         labels = {"없는 부품": "orphan_children", "순환": "cycle", "음수 재고": "negative_stock_rows", "원자재 하위 부품": "raw_with_child",
@@ -294,6 +316,34 @@ class QuickStartProseTest(unittest.TestCase):
         self.assertEqual({stage: int(n) for stage, n in re.findall(r"(\w+)의 (\d+)줄", rest.group(2))},
                          {stage: n for stage, n in other.items() if n}, "every stage with other lines, and its number")
 
+    def test_prose_explains_the_lines_of_the_block_above_it(self):
+        """The list of the EVIDENCE lines gives their numbers, and the table names only checks that stand in the block."""
+        expected, prose = quickstart.expected_output(), quickstart.quick_start()
+        lines = expected["report"]["evidence"]
+
+        def numbers(pattern: str) -> list[str]:
+            return list(next(found.groups() for found in map(re.compile(pattern).search, lines) if found))
+
+        by_hand, generated = numbers(r"  mutants .*: (\d+) killed with authored detection, (\d+) killed by generated checks only")
+        equal, = numbers(r"(\d+) equivalent")
+        compared, total, more = map(int, numbers(r"facets: (\d+) of (\d+) compared .*?, (\d+) more detected by an authored mutant kill"))
+        with_rows, = numbers(r"gold queries with authored expected rows: (\d+) of")
+        rules, = numbers(r"rules without independent evidence: (\d+)")
+        for fact in (f"`EVIDENCE` {len(lines)}줄",
+                     f"사람이 쓴 항목이 검출 {by_hand}, 생성 계층끼리의 검사만 검출 {generated}, 이 데이터에서 동등 {equal}",
+                     f"{total}개 중 {compared}개를 값이 있는 행으로 비교, {more}개는 사람이 쓴 항목의 변이 검출, "
+                     f"{total - compared - more}개는 근거 없음",
+                     f"데모는 {with_rows}개입니다", f"독립 근거가 없는 규칙 {rules}개의 이름"):
+            with self.subTest(fact=fact):
+                self.assertIn(fact, prose)
+        block = "\n".join(line for item in expected.values() for line in item["not_proven"])
+        table = prose.split("| 나머지 줄 | 뜻 |\n", 1)[1].split("\n\n", 1)[0]
+        named = set(re.findall(r"`([a-z0-9]+[:.][\w:.+]+)`", " ".join(line.split("|")[1] for line in table.split("\n"))))
+        self.assertGreater(len(named), 7)
+        for name in sorted(named):
+            with self.subTest(name=name):
+                self.assertIn(name, block)
+
 
 class FailureExampleTest(unittest.TestCase):
     def test_failing_run_is_the_compatibility_golden(self):
@@ -382,6 +432,47 @@ class ReleaseArchiveTest(unittest.TestCase):
                 f"-o semantic-crosscheck-{VERSION}.zip"
             ],
         )
+
+    def test_links_commands_and_folders_name_this_version(self):
+        """Everything that a user copies: download links, tags of clone and marketplace, cache folders, the badge."""
+        places = re.compile(r"(?:/releases/(?:download|tag)/v|/tree/v|releases/v|--ref v|--branch v|Release-v|verify(?:-asset)? v|"
+                            r"/semantic-crosscheck/|semantic-crosscheck-)(\d+\.\d+\.\d+)")
+        found = {}
+        for path in (README, *PAGES):
+            text = read(path)
+            recorded = {release for _day, release in RECORD.findall(text)}
+            for version in places.findall(text):
+                if version not in recorded:
+                    found.setdefault(path.name, []).append(version)
+        self.assertEqual(sorted(found), ["README.md", "evidence.md", "install.md"])
+        self.assertEqual({version for versions in found.values() for version in versions}, {VERSION})
+        self.assertGreaterEqual(len(found["evidence.md"]), 10)
+        for asset in ("verification.json", "SHA256SUMS", f"semantic-crosscheck-{VERSION}.zip"):
+            with self.subTest(asset=asset):
+                self.assertIn(f"/releases/download/v{VERSION}/{asset})", read(EVIDENCE))
+
+    def test_plugin_and_marketplace_names_are_those_of_the_manifests(self):
+        claude, codex = (json.loads(read(ROOT / folder / "marketplace.json")) for folder in (".claude-plugin", ".agents/plugins"))
+        found = 0
+        for path in (README, INSTALL):
+            text = read(path)
+            for tool, plugin, market in re.findall(r"(codex |claude |/)plugin \w+ ([\w-]+)@([\w-]+)", text):
+                data, found = codex if tool == "codex " else claude, found + 1
+                with self.subTest(document=path.name, tool=tool, plugin=plugin):
+                    self.assertEqual((market, plugin), (data["name"], data["plugins"][0]["name"]))
+            for tool, market in re.findall(r"(codex |claude |/)plugin marketplace (?:remove|update) ([\w-]+)", text):
+                with self.subTest(document=path.name, tool=tool, marketplace=market):
+                    self.assertEqual(market, (codex if tool == "codex " else claude)["name"])
+        self.assertGreater(found, 6)
+
+    def test_the_archive_is_built_as_the_page_says(self):
+        tool, text = read(ROOT / "tools" / "build_release_zip.py"), read(EVIDENCE)
+        system = re.search(r"info\.create_system = (\d+)", tool).group(1)
+        level, = set(re.findall(r"compresslevel=(\d)", tool))
+        self.assertIn(f"Unix 메타데이터(`create_system = {system}`), 압축 수준(deflate `-{level}`)", text)
+        sections = re.findall(r"(?ms)^## \[(\d+\.\d+\.\d+)\](.*?)(?=^## \[|\Z)", read(CHANGELOG))
+        first = next(version for version, body in sections if "Add `tools/build_release_zip.py`" in body)
+        self.assertIn(f"이 도구는 v{first}부터 씁니다", text)
 
     def test_archive_record_names_a_release_and_is_not_dated_before_it(self):
         """The record under the command says on which day the command's result was compared with a published asset,

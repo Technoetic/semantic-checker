@@ -67,7 +67,7 @@ git clone --branch v0.67.0 --depth 1 https://github.com/Technoetic/semantic-cros
 
 명령 없이 `sxc.py`로만 실행하는 단계는 `census`·`challenge`·`claims`·`constant-sensitivity`·`decisions`·`error-report`·`guardrail`·`impact`·`pairs`·`report-audit`·`signature`·`universes`입니다. 선택 진단의 옵션은 [단계·옵션·종료 코드 참조의 선택 진단 절](reference/cli.md#optional-diagnostic-contracts)에 있습니다.
 
-<<COMMANDS: v0.68.0의 명령 14개 목록, 나머지 단계를 실행하는 `/xc-dev`, 옛 명령을 쓰던 사람이 할 일>>
+<<COMMANDS: v0.68.0의 명령 14개 목록(위 목록과 '두 가지만 다릅니다' 문단을 바꿈), 나머지 단계를 실행하는 명령, 옛 명령을 쓰던 사람이 할 일>>
 
 <a id="codex"></a>
 ## Codex

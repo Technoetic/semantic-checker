@@ -12,18 +12,24 @@ import contextlib
 import dataclasses
 import datetime
 import io
+import json
+import os
 import re
+import ssl
+import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pgfixture
 import sxc
 import test_docs_catalogue as catalogue
 from test_docs_cli import load_text, stage_options, stage_parsers, with_value
 
-from semantic_crosscheck import (bom_exhaustive, canon, config, cube_client, cube_install, cube_run, db, evidence, metamorphic,
-                                 mutate, provenance, runtime_provenance, shacl_check, stage_check_model)
+from semantic_crosscheck import (bom_exhaustive, canon, config, cube_client, cube_install, cube_run, db, doctor, evidence,
+                                 metamorphic, mutate, provenance, runtime_provenance, shacl_check, stage_check_model)
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV
 
 ROOT = pgfixture.ROOT
@@ -35,11 +41,13 @@ LIMITS = ROOT / "docs" / "limits.md"
 PAGES = [ROOT / "README.md", INSTALL, DATA_VERSIONS, LIMITS,
          *(ROOT / "docs" / f"{name}.md" for name in ("quick-start", "concepts", "troubleshooting", "security-model", "evidence"))]
 TROUBLE = ROOT / "docs" / "troubleshooting.md"
+SECURITY_MODEL = ROOT / "docs" / "security-model.md"
 CONFIG_MD = SKILL_DIR / "references" / "config.md"
 PACKAGE = SKILL_DIR / "scripts" / "semantic_crosscheck"
 COMMON = {"--config", "--out", "--quiet", "--universe"}          # listed once for all stages
 COMMAND_OF = {"cube-install": "xc-install.md", "semantic-preflight": "xc-preflight.md"}
 NAMES = re.compile(r"`([a-z][a-z0-9-]*)`")
+NUMERALS = {2: "두", 3: "세", 4: "네", 5: "다섯", 6: "여섯"}          # in front of a noun
 
 
 def read(path) -> str:
@@ -146,7 +154,7 @@ class PageFactsTest(unittest.TestCase):
         cap, server = f"{config.PAIR_KEY_CAP:,}", stage_check_model.OLDEST_SERVER // 10000
         for fact in (f"`crosscheck.toml`의 지표는 {', '.join(f'`{agg}`' for agg in config.AGGS)}입니다",
                      f"키가 {cap}개를 넘으면 {cap}개를 골라",
-                     f"`verify.pair_key_budget`(기본 {verify['pair_key_budget']})",
+                     f"`verify.pair_key_budget`(기본 {verify['pair_key_budget']})", f"최대 {cap}키씩 나눠 비교합니다",
                      f"질의마다 {cube_client.DEFAULT_LIMIT:,}행",
                      f"두 열은 {'·'.join(f'`{name}`' for name in shacl_check.PAIR_TYPES)}이고",
                      f"| {verify['shacl_max_rows']:,}행. `verify.shacl_max_rows`로 바꿉니다. |",
@@ -167,11 +175,11 @@ class PageFactsTest(unittest.TestCase):
                  f"`qty_per`는 {' 또는 '.join(map(str, bom_exhaustive.QUANTITIES))}입니다")
         cases = f"{bom_exhaustive.cases_total():,}"
         default = {option: a.default for a in stage_parsers()["counterexample"]._actions for option in a.option_strings}
-        relations = {3: "세", 4: "네", 5: "다섯", 6: "여섯"}[len(metamorphic.RELATIONS)]
         for fact in (f"작은 BOM {len(bom_exhaustive.structures()):,}종을 두 가지 부품 이름 배치로 모두 실행합니다({cases}건)", scope,
                      f"생략하거나 {cases} 이상이어야", f"V4의 {len(mutate.OPERATORS)}개 연산자",
                      f"`--solver-timeout-ms {default['--solver-timeout-ms']}`", f"기본은 `{default['--shrink-strategy']}`입니다",
-                     f"바꾸는 방법은 {relations} 가지입니다"):
+                     f"바꾸는 방법은 {NUMERALS[len(metamorphic.RELATIONS)]} 가지입니다",
+                     f"정확한 수량과도 비교합니다(`{metamorphic.ORACLE_ID}`)"):
             with self.subTest(fact=fact):
                 self.assertIn(fact, text)
         self.assertEqual(len(bom_exhaustive.PLACEMENTS), 2)
@@ -238,6 +246,8 @@ class PageFactsTest(unittest.TestCase):
         postgres, java, node = (re.search(rf"{key}(\d+)", workflow).group(1)
                                 for key in ("image: postgres:", "java-version: '", "node-version: '"))
         self.assertIn(f"PostgreSQL {postgres}, Java {java}, Node.js {node}로", line_with(INSTALL, "- 통합 테스트와 데모는 "))
+        linked = {name for path in PAGES for name in re.findall(r"/actions/workflows/([\w.-]+)", read(path))}
+        self.assertEqual(linked, {"tests.yml"})
 
     def test_messages_and_exit_codes(self):
         """A user looks for the message on the screen; the exit code is the one that the stage returns."""
@@ -257,18 +267,71 @@ class PageFactsTest(unittest.TestCase):
             with self.subTest(fact=fact):
                 self.assertIn(fact, text)
 
+    def test_the_modes_that_check_a_server_certificate(self):
+        def meaning(mode):
+            context = db.ssl_context(mode, "system", "SXC_PG_DSN")
+            return "checked" if isinstance(context, ssl.SSLContext) else "encrypted" if context else "offered" if context is None else "off"
+
+        modes = {}
+        for mode in db.SSLMODES:
+            modes.setdefault(meaning(mode), []).append(f"`{mode}`")
+        text = read(TROUBLE)
+        for fact in (f"서버 인증서를 검증하는 것은 `sslmode={'와 '.join(modes['checked'])[1:]}뿐입니다",
+                     f"{'·'.join(modes['encrypted'])}는 인증서를 검증하지 않고 암호화만 합니다",
+                     f"{'와 '.join(modes['offered'])}는 Python 단계에서만 씁니다"):
+            with self.subTest(fact=fact):
+                self.assertIn(fact, text)
+
     def test_the_cube_adapter_listens_and_reads_as_the_pages_say(self):
         server = read(SKILL_DIR / "adapters" / "cube" / "server.js")
         address = re.search(r"app\.listen\([^\n]*, '([\d.]+)'", server).group(1)
-        security = ROOT / "docs" / "security-model.md"
         self.assertIn(f"이 컴퓨터(`{address}`)에서만 접속을 받습니다", read(PAGES[0]))
-        self.assertIn(f"`{address}`에서만 접속을 받고", read(security))
-        session = re.search(r"`PGOPTIONS=(-c \w+=\w+)`", read(security)).group(1)
+        self.assertIn(f"`{address}`에서만 접속을 받고", read(SECURITY_MODEL))
+        session = re.search(r"`PGOPTIONS=(-c \w+=\w+)`", read(SECURITY_MODEL)).group(1)
         self.assertIn(f" {session} ", read(PACKAGE / "cube_run.py"))
         self.assertIn('[npm, "ci", "--ignore-scripts"', read(PACKAGE / "cube_install.py"))
-        self.assertIn("`npm ci --ignore-scripts`", read(security))
+        self.assertIn("`npm ci --ignore-scripts`", read(SECURITY_MODEL))
         (planner, value), = cube_run.PLANNER_ENV.items()
         self.assertIn(f"(`{planner}={value}`)", read(INSTALL))
+
+    def test_the_stages_that_only_read_the_database(self):
+        """Both security pages name them: the stages of README.md whose modules open no transaction that writes."""
+        writers = {path.stem.removeprefix("stage_").replace("_", "-") for path in PACKAGE.glob("*.py") if "with db.write_tx(" in read(path)}
+        self.assertEqual(writers, {"demo", "build", "cube-replay"})
+        readers = set(re.findall(r"^python \S+/sxc\.py ([a-z-]+)", read(PAGES[0]), re.M)) - writers - {"cube-install"}
+        row = line_with(SECURITY_MODEL, "| **원본 읽기** |")
+        policy = re.search(r"says what it does not follow\. (.+?) read in `READ ONLY` transactions", read(ROOT / "SECURITY.md"))
+        for name, listed in (("security-model.md", row.split("은 시간 제한이 있는 `READ ONLY`", 1)[0]), ("SECURITY.md", policy.group(1))):
+            with self.subTest(document=name):
+                self.assertEqual(set(NAMES.findall(listed)), readers)
+        level, = set(re.findall(r'isolation="([a-z ]+)"', read(PACKAGE / "stage_data_rules.py")))
+        self.assertIn(f"`data-rules`는 하나의 `{level.upper()}` 스냅샷으로 읽고", row)
+
+    def test_the_default_places_that_a_user_deletes(self):
+        """The folder of the Cube adapter on every system, and the output schema."""
+        row = line_with(INSTALL, "| Cube 어댑터 |")
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder).resolve()
+
+            def default(system: str, **variables) -> str:
+                with mock.patch.dict(os.environ, variables), mock.patch.object(sys, "platform", system), \
+                        mock.patch.object(Path, "home", return_value=home):
+                    for name in {"SXC_CUBE_HOME", "LOCALAPPDATA", "XDG_CACHE_HOME"} - set(variables):
+                        os.environ.pop(name, None)
+                    return cube_run.cube_home().relative_to(home).as_posix()
+
+            windows = default("win32", LOCALAPPDATA=str(home)).replace("/", "\\")
+            for place in (f"%LOCALAPPDATA%\\{windows}", f"$XDG_CACHE_HOME/{default('linux', XDG_CACHE_HOME=str(home))}",
+                          f"~/{default('linux')}"):
+                with self.subTest(place=place):
+                    self.assertIn(f"`{place}`", row)
+        self.assertIn(f"`DROP SCHEMA {defaults(config.Source)['output_schema']} CASCADE`", read(INSTALL))
+
+    def test_the_gold_queries_that_need_the_closure(self):
+        """Without a closure in the database these fail; quick-start.md gives their number."""
+        gold = tomllib.loads(read(ROOT / "demo" / "crosscheck.toml"))["gold"]
+        number = sum("_closure." in json.dumps(query["cube_query"]) for query in gold)
+        self.assertIn(f"폐포를 쓰는 {NUMERALS[number]} gold 질의의", read(ROOT / "docs" / "quick-start.md"))
 
     def test_the_folders_of_the_contributing_guide_exist(self):
         tree = read(ROOT / "CONTRIBUTING.md").split("## Folders", 1)[1].split("```")[1]
@@ -292,7 +355,9 @@ class PageNamesTest(unittest.TestCase):
                  if path.suffix in kinds and path.name != "package-lock.json" and ".sxc" not in path.parts]
         cls.source = "\n".join(read(path) for path in (*files, ROOT / "docs" / "setup-roles.sql"))
         cls.files = {path.name for path in (*files, *(ROOT / "docs").rglob("*"), *ROOT.glob("*"))}
-        cls.spans = {path: re.findall(r"`([^`\n]+)`", re.sub(r"(?ms)^\s*```.*?^\s*```$", "", read(path))) for path in PAGES}
+        # without code blocks (test_packaging.py parses their commands) and without open places (<<COMMANDS: ...>>)
+        cls.spans = {path: re.findall(r"`([^`\n]+)`", re.sub(r"(?ms)^\s*```.*?^\s*```$|<<[A-Z]+: .*?>>", "", read(path)))
+                     for path in PAGES}
 
     def each(self, pattern: str):
         """(page, match) of a pattern in the code spans of every page"""
@@ -308,17 +373,63 @@ class PageNamesTest(unittest.TestCase):
                 with self.subTest(document=page, name=name):
                     self.assertTrue(re.search(rf"\b{name}\b", self.source), "no file of the plugin has this name in it")
         self.assertGreater(found, 60)
+        for path in PAGES:                  # a variable also where it is set, in a code block
+            for name in sorted(set(re.findall(r"\b(?:SXC_[A-Z_]+|PG[A-Z]{4,})\b", read(path))) - self.NOT_OURS):
+                with self.subTest(document=path.name, variable=name):
+                    self.assertTrue(re.search(rf"\b{name}\b", self.source))
+        for page, name in self.each(r"\b([a-z_]+_)<\w+>"):        # v_shape_<id>
+            with self.subTest(document=page, name=name):
+                self.assertRegex(self.source, rf"\b{name}")
+        for page, heading in self.each(r"^#+ .+$"):              # of a file that a stage writes
+            with self.subTest(document=page, heading=heading):
+                self.assertIn(f'"{heading}"', self.source)
 
     def test_options_exist(self):
-        options = {option for stage in stage_parsers() for option in stage_options(stage)}
+        """`--option` alone is an option of some stage; behind a stage (`build --clean`) it is one of that stage, and a value
+        behind it is one that the option takes."""
+        options = {stage: stage_options(stage) for stage in stage_parsers()}
         for page, option in self.each(r"^(--[a-z][a-z0-9-]*)"):
             with self.subTest(document=page, option=option):
-                self.assertIn(option, options)
+                self.assertIn(option, set().union(*options.values()))
+        found = 0
+        for page, command in self.each(r"^(?:.*sxc\.py )?((?:%s) .*--.*)$" % "|".join(sorted(options, key=len, reverse=True))):
+            found, stage = found + 1, command.split(" ", 1)[0]
+            with self.subTest(document=page, command=command):
+                self.assertLessEqual(set(re.findall(r"--[a-z][a-z0-9-]*", command)), options[stage])
+                choices = {option: action.choices for action in stage_parsers()[stage]._actions for option in action.option_strings}
+                choices["--require"] = doctor.COMPONENTS
+                for option, value in re.findall(r"(--[a-z][a-z0-9-]*)[= ]([\w,]+)", command):
+                    self.assertLessEqual(set(value.split(",")), set(choices[option] or value.split(",")))
+        self.assertGreater(found, 3)
+
+    def test_stages_and_slash_commands_exist(self):
+        """A stage is named as "`x` 단계"; a command with or without the name of the plugin in front."""
+        found = 0
+        for path in PAGES:
+            for name in sorted(set(re.findall(r"`([a-z][a-z-]*)`(?:\]\([^)]*\))? 단계", read(path)))):
+                found += 1
+                with self.subTest(document=path.name, stage=name):
+                    self.assertIn(name, sxc.STAGES)
+        self.assertGreater(found, 3)
+        for page, name in self.each(r"^/(?:semantic-crosscheck:)?(xc-[a-z0-9-]+)"):
+            with self.subTest(document=page, command=name):
+                self.assertTrue((ROOT / "commands" / f"{name}.md").is_file())
 
     def test_files_exist_or_are_written(self):
         for page, name in self.each(r"[\w.-]+\.(?:json|log|md|sql|toml|txt|csv|js|py|yml)\b"):
             with self.subTest(document=page, file=name):
                 self.assertTrue(name in self.files or name in self.source)
+
+    def test_paths_of_the_repository_exist(self):
+        """In commands and in the text; a path below .sxc is written by a run."""
+        found = 0
+        for path in PAGES:
+            for name in sorted(set(re.findall(r"(?<![\w./>-])(?:examples|demo|docs|requirements|skills|tools|tests)/[\w./-]+", read(path)))):
+                if "/.sxc" not in name:
+                    found += 1
+                    with self.subTest(document=path.name, path=name):
+                        self.assertTrue((ROOT / name.rstrip(".")).exists())
+        self.assertGreater(found, 30)
 
     def test_settings_with_a_value_are_accepted(self):
         tables, found = {"on_cycle": "hierarchies.h", "runtime_evidence": "source"}, 0
