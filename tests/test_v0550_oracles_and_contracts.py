@@ -1,5 +1,5 @@
-"""v0.55.0 tests: ValScope, EPSC, Radar, Logos, PG 18 catalog/snapshot watermarks,
-SHACL static preflight, ROBOT extract entailments, rudof oracle, and BioQ/AstroQ contracts.
+"""v0.55.0 tests: ValScope, EPSC, Radar, PG 18 catalog, SHACL static preflight,
+ROBOT extract entailments, rudof oracle, and BioQ/AstroQ contracts.
 
 All pure unit tests run with zero database or external tools. Real-tool tests
 (PostgreSQL 17 and ROBOT 1.9.11) register/guard cleanly so zero tests are skipped
@@ -28,10 +28,8 @@ from semantic_crosscheck import (
     doctor,
     epistemic_audit,
     plan_compare,
-    population_scope,
     robot,
     rudof_shacl,
-    runtime_provenance,
     shacl12_corpus,
     shacl_corpus,
     shacl_preflight,
@@ -125,7 +123,7 @@ class ValScopeOracleTest(unittest.TestCase):
         self.assertTrue(check["negative_control_rejected"])
         self.assertTrue(all(check["transforms"].values()))
 
-    def test_rewrites_and_invariance(self):
+    def test_rewrites(self):
         name, expr = valscope.rewrite_value_expression("x")
         self.assertEqual(name, "composed_value_semantics")
         self.assertIn("+ 0", expr)
@@ -146,14 +144,6 @@ class ValScopeOracleTest(unittest.TestCase):
             valscope.rewrite_aggregate_expression("avg", '"qty"')
         with self.assertRaises(ValueError):
             valscope.rewrite_aggregate_expression("sum", "*")
-
-        self.assertTrue(valscope.check_value_invariance(Decimal("10.00"), Decimal("10"))["equal"])
-        self.assertTrue(valscope.check_value_invariance(None, None)["equal"])
-        self.assertFalse(valscope.check_value_invariance(None, 0)["equal"])
-        self.assertFalse(valscope.check_value_invariance(1, 2)["equal"])
-        self.assertFalse(valscope.check_value_invariance(True, 1)["equal"])
-        self.assertFalse(valscope.check_value_invariance(1.0, 1)["equal"])
-        self.assertFalse(valscope.check_value_invariance(Decimal("NaN"), Decimal("NaN"))["equal"])
 
     def test_tlp_and_reduction_support_valscope(self):
         parsed = sxc.parser().parse_args(["tlp", "--spec", "x.json", "--oracle", "valscope"])
@@ -255,53 +245,6 @@ class EpscRadarPlanCompareTest(unittest.TestCase):
             )
 
 
-class LogosTieSensitiveScopeTest(unittest.TestCase):
-    def test_deterministic_tie_sensitive_and_unordered_limit(self):
-        det = population_scope.tie_sensitive_order_scope({
-            "has_order_by": True,
-            "has_limit": True,
-            "order_by_columns": ["created_at", "id"],
-            "unique_key_columns": ["id"],
-        })
-        self.assertEqual(det["status"], "deterministic")
-        self.assertIs(det["order_deterministic"], True)
-        self.assertIs(det["unique_tie_breaker_present"], True)
-        self.assertNotIn("created_at", json.dumps(det))
-
-        unord = population_scope.tie_sensitive_order_scope({"has_order_by": False, "has_limit": True, "limit": 10})
-        self.assertEqual(unord["status"], "unordered_limit")
-        self.assertIs(unord["order_deterministic"], False)
-        self.assertIn("limit_without_order_by", unord["caveats"])
-
-        tie = population_scope.tie_sensitive_order_scope({
-            "has_order_by": True,
-            "has_limit": True,
-            "order_by_columns": ["score"],
-            "unique_key_columns": [["tenant_id", "row_id"]],
-            "ties_observed": 3,
-        })
-        self.assertEqual(tie["status"], "tie_sensitive")
-        self.assertIs(tie["order_deterministic"], False)
-        self.assertIn("tie_breaker_missing", tie["caveats"])
-        self.assertIn("observed_ties_at_limit_boundary", tie["caveats"])
-        self.assertNotIn("tenant_id", json.dumps(tie))
-
-        und = population_scope.tie_sensitive_order_scope("bad")  # type: ignore[arg-type]
-        self.assertEqual(und["status"], "undetermined")
-
-        # Observed ties override unique_tie_breaker_present (e.g. nullable UNIQUE / post-JOIN fanout)
-        tie_with_key = population_scope.tie_sensitive_order_scope({
-            "has_order_by": True,
-            "has_limit": False,
-            "order_by_columns": ["id"],
-            "unique_key_columns": ["id"],
-            "ties_observed": 2,
-        })
-        self.assertEqual(tie_with_key["status"], "tie_sensitive")
-        self.assertIs(tie_with_key["order_deterministic"], False)
-        self.assertIn("observed_ties_in_order_by", tie_with_key["caveats"])
-
-
 class Pg18TemporalAndSnapshotDriftTest(unittest.TestCase):
     def test_doctor_temporal_constraints_version_gating_and_warnings(self):
         pg17_sql = doctor._privileges_sql(170000)
@@ -319,35 +262,6 @@ class Pg18TemporalAndSnapshotDriftTest(unittest.TestCase):
         })
         self.assertTrue(any("WITHOUT OVERLAPS" in w for w in warnings))
         self.assertTrue(any("child partition" in w and "conperiod" in w for w in warnings))
-
-    def test_snapshot_watermark_comparison_modes(self):
-        base = {
-            "schema_version": 1,
-            "snapshot_sha256": "a" * 64,
-            "schema_count": 1,
-            "table_count": 4,
-            "tuple_ins": 100,
-            "tuple_upd": 10,
-            "tuple_del": 5,
-        }
-        same = runtime_provenance.compare_snapshot_watermarks(base, dict(base))
-        self.assertEqual((same["status"], same["drifted"], same["snapshot_changed"]), ("stable", False, False))
-
-        adv = runtime_provenance.compare_snapshot_watermarks(base, {**base, "snapshot_sha256": "b" * 64})
-        self.assertEqual((adv["status"], adv["drifted"], adv["snapshot_changed"]), ("snapshot_advanced", False, True))
-
-        drifted = runtime_provenance.compare_snapshot_watermarks(base, {**base, "tuple_ins": 105})
-        self.assertEqual((drifted["status"], drifted["drifted"], drifted["delta_ins"]), ("drifted", True, 5))
-
-        reset = runtime_provenance.compare_snapshot_watermarks(base, {**base, "tuple_ins": 0})
-        self.assertEqual((reset["status"], reset["reason"]), ("undetermined", "pg_stat_reset_detected"))
-
-        bad = runtime_provenance.compare_snapshot_watermarks({}, base)
-        self.assertEqual((bad["status"], bad["drifted"]), ("undetermined", None))
-        bad_digest = runtime_provenance.compare_snapshot_watermarks({**base, "snapshot_sha256": "not-hex"}, base)
-        self.assertEqual((bad_digest["status"], bad_digest["reason"]), ("undetermined", "invalid_snapshot_digest"))
-        bad_neg = runtime_provenance.compare_snapshot_watermarks({**base, "tuple_ins": -1}, base)
-        self.assertEqual((bad_neg["status"], bad_neg["reason"]), ("undetermined", "invalid_counter_type"))
 
 
 class ShaclStaticPreflightTest(unittest.TestCase):
@@ -389,22 +303,7 @@ class ShaclStaticPreflightTest(unittest.TestCase):
         self.assertEqual(got["subsumed_count"], 1)
         self.assertEqual(got["duplicate_count"], 1)
 
-    def test_affected_shapes_for_update_and_cli_integration(self):
-        Shape = config.Shape
-        cfg = self._cfg_with_shapes([
-            Shape("s_qty", "edge", "qty", min_exclusive=Decimal("0")),
-            Shape("s_ref", "edge", "child_id", class_="part"),
-            Shape("s_pair", "edge", "", sql_violation="t.open_qty > t.total_qty"),
-            Shape("s_sql", "edge", "", sql_violation="t.flag = 'bad'"),
-        ])
-        imp_qty = shacl_preflight.affected_shapes_for_update(cfg, "edge", ["qty"])
-        self.assertEqual(imp_qty["affected_shape_ids"], ["s_qty", "s_sql"])
-        self.assertEqual(imp_qty["unaffected_shape_ids"], ["s_pair", "s_ref"])
-        self.assertEqual(imp_qty["conservative_sql_count"], 1)
-
-        imp_part = shacl_preflight.affected_shapes_for_update(cfg, "part", ["part_id"])
-        self.assertEqual(imp_part["affected_shape_ids"], ["s_ref"])
-
+    def test_cli_integration(self):
         with tempfile.TemporaryDirectory() as tmp:
             args = SimpleNamespace(
                 falsify=False, forbid_optimize=False, sql_anti_cheat=False,
@@ -572,52 +471,6 @@ class BioqAstroqContractsTest(unittest.TestCase):
         self.assertIn("snapshot_specific", md)
         self.assertIn("own_basis=2", md)
 
-    def test_validate_stratum_labels_refuses_unknown_without_echoing_labels(self):
-        ok = disagreement.validate_stratum_labels(["north", "south"], ["north", "south", "west"])
-        self.assertTrue(ok["valid"])
-        self.assertEqual(ok["status"], "valid")
-
-        bad = disagreement.validate_stratum_labels(["north", "SECRET_TYPO_STRATUM"], ["north", "south"])
-        self.assertFalse(bad["valid"])
-        self.assertEqual(bad["status"], "unknown_stratum_label")
-        self.assertEqual(bad["unknown_count"], 1)
-        self.assertIn("refuse_vacuous_zero_row_pass", bad["caveats"])
-        self.assertNotIn("SECRET_TYPO_STRATUM", json.dumps(bad))
-
-    def test_clustered_null_guard(self):
-        clean = disagreement.clustered_null_guard({
-            "null_model": "iid", "sample_count": 100, "cluster_count": 100, "autocorrelation_lag1": 0.05,
-        })
-        self.assertTrue(clean["confident"])
-        self.assertEqual(clean["status"], "iid_assumptions_unflagged")
-
-        clustered = disagreement.clustered_null_guard({
-            "null_model": "iid", "sample_count": 100, "cluster_count": 10, "autocorrelation_lag1": 0.65,
-        })
-        self.assertFalse(clustered["confident"])
-        self.assertEqual(clustered["status"], "null_model_misspecified")
-        self.assertGreater(clustered["design_effect_estimate"], 1.0)
-        self.assertIn("shared_cluster_dependence", clustered["caveats"])
-        self.assertIn("autocorrelation_exceeds_threshold", clustered["caveats"])
-
-        aware = disagreement.clustered_null_guard({
-            "null_model": "block_bootstrap", "sample_count": 100, "cluster_count": 10, "autocorrelation_lag1": 0.65,
-        })
-        self.assertTrue(aware["confident"])
-        self.assertEqual(aware["status"], "dependence_aware_null")
-
-        # Fail closed on invalid explicit non-None fields
-        for bad_spec in (
-            {"null_model": "iid", "sample_count": 100, "cluster_count": 0},
-            {"null_model": "iid", "sample_count": 100, "cluster_count": "bad"},
-            {"null_model": "iid", "sample_count": 100, "autocorrelation_lag1": float("nan")},
-            {"null_model": "iid", "sample_count": 100, "effective_sample_size": -5},
-            {"null_model": "iid", "sample_count": 100, "effective_sample_size": 200},
-        ):
-            got_bad = disagreement.clustered_null_guard(bad_spec)
-            self.assertFalse(got_bad["confident"], bad_spec)
-            self.assertEqual(got_bad["status"], "undetermined", bad_spec)
-
     def test_revisit_diff_and_self_audit_cli(self):
         before = {
             "stage": "verify",
@@ -683,7 +536,7 @@ class LivePgV0550Test(unittest.TestCase):
     def tearDownClass(cls):
         cls.pg.teardown()
 
-    def test_live_valscope_epsc_radar_and_snapshot_watermark(self):
+    def test_live_valscope_epsc_and_radar(self):
         conn = self.pg.check_conn()
         try:
             with tempfile.TemporaryDirectory() as tmp:
@@ -710,13 +563,6 @@ class LivePgV0550Test(unittest.TestCase):
                 rm_st, rm_det = plan_compare.evaluate_raw_metadata(conn, pc_spec, 5000, setup=False)
                 self.assertEqual(rm_st, "pass", rm_det)
                 self.assertTrue(rm_det["multiset_equal"])
-
-                wm1 = runtime_provenance.capture_snapshot_watermark(conn, ["sxc_demo"])
-                self.assertGreater(wm1["table_count"], 0)
-                wm2 = runtime_provenance.capture_snapshot_watermark(conn, ["sxc_demo"])
-                cmp_res = runtime_provenance.compare_snapshot_watermarks(wm1, wm2)
-                self.assertIn(cmp_res["status"], ("stable", "snapshot_advanced"))
-                self.assertIs(cmp_res["drifted"], False)
         finally:
             conn.close()
 

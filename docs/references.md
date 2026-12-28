@@ -142,14 +142,16 @@ v0.50.0에서 새로 참고한 다섯 건이다. 각 항목은 어떤 모듈·�
   코드는 복사하지 않았다.
 - **Logos** ([arXiv:2608.15709](https://arxiv.org/abs/2608.15709)): 동률
   민감 `ORDER BY`/`LIMIT` 비결정성 검출 원리를 참고해
-  `population_scope.tie_sensitive_order_scope`를 구현했다.
+  `population_scope.tie_sensitive_order_scope`를 구현했다. 호출하는 단계가
+  없어 0.68.0에서 제거했다.
 - **SHACL2FOL & SHACL Validation under Graph Updates**
   ([arXiv:2406.08018](https://arxiv.org/abs/2406.08018),
   [SHACL2FOL](https://github.com/paolo7/SHACL2FOL) Apache-2.0;
   [arXiv:2508.00137](https://arxiv.org/abs/2508.00137)): 정적 만족가능성·포함
   관계·그래프 갱신 영향 분석 원리를 참고해 외부 정리 증명기 없이
   `shacl_preflight.py`와 `self-audit --shacl-preflight`를 표준
-  라이브러리로 독자 구현했다.
+  라이브러리로 독자 구현했다. 갱신 영향 분석 함수는 호출하는 단계가 없어
+  0.68.0에서 제거했다.
 - **Evee** ([de-tu-dresden-inf-lat/evee](https://github.com/de-tu-dresden-inf-lat/evee),
   MIT) 및 SLME 보존성 원리: `robot.extract_and_verify`·`robot --verify-extract`
   (`robot:extract_entailments`)가 추출 모듈의 시드 시그니처 함의 보존을
@@ -164,6 +166,7 @@ v0.50.0에서 새로 참고한 다섯 건이다. 각 항목은 어떤 모듈·�
   [`CREATE TABLE` / `WITHOUT OVERLAPS`](https://www.postgresql.org/docs/18/sql-createtable.html)):
   `doctor.py`의 버전 분기 `pg_constraint.conperiod` 점검과
   `runtime_provenance.py`의 읽기 전용 스냅샷 워터마크 비교에 반영했다.
+  워터마크 비교는 호출하는 단계가 없어 0.68.0에서 제거했다.
 - **BioQ & AstroQ 오프라인 계약** ([BioQ Docs](https://bioq.bio/docs),
   [AstroQ Docs](https://astroq.ai3discovery.com/docs)): v0.45–v0.49의 기존
   계약과 중복되지 않는 5개 오프라인 계약 — 비대칭 판정 전이성
@@ -172,7 +175,8 @@ v0.50.0에서 새로 참고한 다섯 건이다. 각 항목은 어떤 모듈·�
   (`disagreement.validate_stratum_labels`), 군집·자기상관 귀무가설 가드
   (`disagreement.clustered_null_guard`), 세대별 재방문 diff
   (`disagreement.revisit_diff`, `self-audit --revisit-before/--revisit-after`) —
-  을 네트워크 호출 없이 표준 라이브러리로 구현했다.
+  을 네트워크 호출 없이 표준 라이브러리로 구현했다. 층 라벨 거부와 귀무가설
+  가드는 호출하는 단계가 없어 0.68.0에서 제거했다.
 
 ## v0.56.0 — Morph-KGC 물질화 오라클, ODCS export, Cube 핀 상향
 
@@ -284,9 +288,9 @@ v0.50.0에서 새로 참고한 다섯 건이다. 각 항목은 어떤 모듈·�
 - **SQLution (Haoran Ding et al., PVLDB 20(4) 2026-12, arXiv:2611.28516, Apache-2.0)** — [https://arxiv.org/abs/2611.28516](https://arxiv.org/abs/2611.28516), [haoran-ding/SQLution](https://github.com/haoran-ding/SQLution). 최상위 `ORDER BY` 3분류(`both_unordered`/`one_ordered`/`both_ordered`)와 집합 연산자(`UNION`/`INTERSECT`/`EXCEPT`)·외부 조인 레짐 분류(`sql_refutation.classify_sql_equivalence_case`) 원리만 흡수했다. 제외: 외부 SMT 인코더/코드 복사.
 - **LensAudit (arXiv:2612.04426, 2026-12-02, AstroQ 문헌 검색)** — [https://arxiv.org/abs/2612.04426](https://arxiv.org/abs/2612.04426). 잔차 0 통과라도 파라미터가 미결정(underdetermined)인 퇴화 사례를 별도 공시하는 `epistemic_audit.identifiability_audit` (`fit_pass_but_underdetermined`)을 `report --epistemic-audit`에 추가했다.
 - **Auditing AI Peer Reviewers (arXiv:2611.17052, 2026-11-12, AstroQ 문헌 검색)** — [https://arxiv.org/abs/2611.17052](https://arxiv.org/abs/2611.17052). 4개 오류 유형(`general`, `logic`, `numeric`, `provenance`) × 3개 심각도(`critical`, `major`, `minor`) 계층화 변조 검출 행렬과 청정 입력 오탐률(`clean_fpr`) 동시 측정(`self_audit.run_stratified_falsification_suite`, `self-audit --stratified-falsify`)을 구현했다.
-- **검출 하한·오픈셋 거부·컨포멀 기권 (arXiv:2609.00095, arXiv:2607.08044, arXiv:2607.07272, AstroQ 문헌 검색)** — `epistemic_audit.detectability_floor_check` (`below_detectability_floor`)와 `epistemic_audit.open_set_failure_classify` (`out_of_taxonomy` 오픈셋 버킷 + 컨포멀 신뢰도 기권; 기존 4축 `FAILURE_AXES` 유지)를 구현했다.
+- **검출 하한·오픈셋 거부·컨포멀 기권 (arXiv:2609.00095, arXiv:2607.08044, arXiv:2607.07272, AstroQ 문헌 검색)** — `epistemic_audit.detectability_floor_check` (`below_detectability_floor`)와 `epistemic_audit.open_set_failure_classify` (`out_of_taxonomy` 오픈셋 버킷 + 컨포멀 신뢰도 기권; 기존 4축 `FAILURE_AXES` 유지)를 구현했다. 두 함수는 호출하는 단계가 없어 0.68.0에서 제거했다.
 - **Apache Ossie (incubating) / Open Semantic Interchange (OSI v0.1.1, Apache-2.0)** — [apache/ossie](https://github.com/apache/ossie), [apache/ossie-converters](https://github.com/apache/ossie-converters). `ossie.py` (`sxc.py ossie --config FILE --export FILE [--require-full-coverage]`, `ossie:export`, `ossie:coverage`)로 `crosscheck.toml`을 결정적 OSI 0.1.1 YAML로 내보내고 독립 재독 및 명시적 `loss_disclosure`를 기록한다. 제외: 외부 변환기 바이너리 번들, BI 벤더 어댑터.
-- **W3C SHACL 1.2 2026-12 Working Drafts 및 eyeleng (MIT)** — [SHACL 1.2 Profiling WD 2026-12-15](https://www.w3.org/TR/shacl12-profiling/), [SPARQL 1.2 RL WD 2026-12-14](https://www.w3.org/TR/sparql12-rl/), [eyereasoner/eyeleng](https://github.com/eyereasoner/eyeleng). `shacl12_corpus.py`에 2026-12 초안 메타데이터·사례(`WD_2026_12_SPECS`, `DRAFT_2026_12_CASES`), 오프라인 층화 부정 검사(`check_srl_stratification`), 선택 외부 실행기 훅(`shacl-corpus --shacl12 --include-eyeleng`, `SXC_EYELENG`, 미설치 시 `not_run`)을 추가했다(기존 4개 초안 사례와 고정 스위트 해시는 불변).
+- **W3C SHACL 1.2 2026-12 Working Drafts 및 eyeleng (MIT)** — [SHACL 1.2 Profiling WD 2026-12-15](https://www.w3.org/TR/shacl12-profiling/), [SPARQL 1.2 RL WD 2026-12-14](https://www.w3.org/TR/sparql12-rl/), [eyereasoner/eyeleng](https://github.com/eyereasoner/eyeleng). `shacl12_corpus.py`에 2026-12 초안 메타데이터·사례(`WD_2026_12_SPECS`, `DRAFT_2026_12_CASES`), 오프라인 층화 부정 검사(`check_srl_stratification`), 선택 외부 실행기 훅(`shacl-corpus --shacl12 --include-eyeleng`, `SXC_EYELENG`, 미설치 시 `not_run`)을 추가했다(기존 4개 초안 사례와 고정 스위트 해시는 불변). 메타데이터·사례와 층화 부정 검사는 호출하는 단계가 없어 0.68.0에서 제거했다.
 - **SHACL Validation in the Presence of Ontologies (Oudshoorn, Ortiz & Šimkus, *Artificial Intelligence* Vol. 352, 2026-01, arXiv:2507.12286)** — [https://arxiv.org/abs/2507.12286](https://arxiv.org/abs/2507.12286). `shacl_preflight.analyze_ontology_shacl_hazards`로 OWL 개방세계(OWA) 공리와 SHACL 폐쇄세계(CWA) 검증 결합 시 발생하는 부정/정의클래스 타깃 드리프트/폐포 의존 위험을 오프라인 진단한다.
 - **Why(-Not)-Provenance for Datalog with Negation (KR 2026, doi:10.24963/kr.2026/19) 및 Linear Datalog to SQL (arXiv:2609.06301)** — `provenance_fixtures.why_not_missing_row`로 층화 부정·SQL 3VL(`null_predicate_unknown`)·필터·조인에 따른 누락 행 원인 증인을 값 유출 없이 산출한다.
 - **DDLCheck (Song et al., "Detecting Schema-Related Logic Bugs in Relational DBMSs via Equivalent Database Construction", PVLDB 18(7):2281–2294, 2025, doi:10.14778/3734839.3734861)** — [https://doi.org/10.14778/3734839.3734861](https://doi.org/10.14778/3734839.3734861). `ddl_equivalence.py` (`self-audit --ddl-equivalence FILE`, `self_audit:ddl_equivalence`)로 `CREATE` + `ALTER TABLE` 진화 시퀀스와 신규 `CREATE TABLE`의 논리/물리(`dropped_column_attnum_drift`) 스키마 등가성을 오프라인 비교한다.

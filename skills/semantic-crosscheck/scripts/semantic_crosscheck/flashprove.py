@@ -57,7 +57,6 @@ from .result_contract import ResultContractError, validate_result
 
 GUARDRAIL_COMMIT_FORMAT = "sxc-guardrail-commit/v1"
 GUARDRAIL_RECEIPT_FORMAT = "sxc-guardrail-receipt/v1"
-TOLERANCE_BASES = ("exact", "bounded_error", "threshold")
 ERROR_VERDICTS = ("within_self_drift", "exceeds_self_drift", "undetermined_no_baseline", "invalid_input")
 GUARDRAIL_STAGES = ("build", "reason", "cube", "verify")
 EXECUTED = ("pass", "fail")   # an error or a not_run check reached no verdict: its rule was not executed
@@ -66,7 +65,6 @@ COMMITTED_FIELDS = {"config_sha256": "configuration", "engine_sha256": "verifica
 STAGE_INPUTS = ("config_sha256", "engine_sha256", "gold_sha256")   # what every stage result records of these
 SAFEGUARD_NOTE = ("guardrail: this receipt proves that the committed safeguard rules were executed on the recorded "
                   "results; it does not prove their effectiveness or the legitimacy of the safeguard policy")
-CLOSE_VARIANT_TEMPLATE = ("approximate pass: a close variant within tolerance can also pass; equivalence is not proven")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SCOPE_NAME = re.compile(r"[A-Za-z0-9_]{1,63}")
 FILE_LIMIT = 4 * 1024 * 1024
@@ -301,25 +299,6 @@ def run_error_report(cfg, args, out) -> Result:
     if verdict == "exceeds_self_drift":
         res.not_proven.append("error_report: worst-case L-inf error exceeds the self-drift baseline")
     return res
-
-
-# ---- tolerance basis (close variant) --------------------------------------------------------------
-
-
-def tolerance_detail(basis: str, kind: str, value=None) -> dict:
-    """Structured tolerance detail for a passing check; exact passes carry no close-variant flag."""
-    if basis not in TOLERANCE_BASES:
-        raise ValueError("unknown tolerance basis")
-    if basis == "exact":
-        return {"tolerance_basis": "exact"}
-    return {"tolerance_basis": basis, "tolerance_kind": kind,
-            "tolerance_value": round(float(value), 6) if isinstance(value, (int, float)) and not isinstance(value, bool) else value,
-            "close_variant_possible": True}
-
-
-def close_variant_line(check_id: str, detail: dict) -> str:
-    return (f"{CLOSE_VARIANT_TEMPLATE} (check {check_id}, tolerance_basis={detail.get('tolerance_basis')}, "
-            f"tolerance={detail.get('tolerance_kind')}={detail.get('tolerance_value')})")
 
 
 # ---- guardrail receipts ---------------------------------------------------------------------------

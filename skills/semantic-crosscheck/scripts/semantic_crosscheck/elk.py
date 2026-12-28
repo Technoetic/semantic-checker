@@ -47,10 +47,6 @@ NOTHING = "http://www.w3.org/2002/07/owl#Nothing"
 _EL_KINDS = ("has_child", "contains_class", "class_with_child")
 
 
-class ElkUnavailable(Exception):
-    """No ELK executable is configured or it cannot be run."""
-
-
 def executable(env=None) -> list[str] | None:
     """The command prefix that runs ELK, or None when it is not configured.
 
@@ -251,17 +247,3 @@ def classify_text(ontology_text: str, exe=None, **kwargs) -> dict:
         path = Path(tmp) / "ontology.ofn"
         path.write_text(ontology_text, encoding="utf-8")
         return classify(path, exe, **kwargs)
-
-
-def crosscheck(elk_subsumptions, hermit_subsumptions) -> dict:
-    """Agreement between ELK's subsumptions and HermiT's.
-
-    {"agree": bool, "elk_only": [...], "hermit_only": [...]}. The two sets
-    are compared as plain (sub, super) IRI pairs; an empty pair of sets
-    agrees. A disagreement is a report item, never a verdict change: the
-    caller decides what it means for the run.
-    """
-    elk, hermit = set(elk_subsumptions), set(hermit_subsumptions)
-    return {"agree": elk == hermit,
-            "elk_only": sorted(elk - hermit),
-            "hermit_only": sorted(hermit - elk)}

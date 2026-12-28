@@ -56,11 +56,6 @@ ASSUMPTION_CODES = (
     "view_security_definer", "zero_row_authored_checks",
 )
 _ASSUMPTION_SET = frozenset(ASSUMPTION_CODES)
-FINDING_ENUMS = (
-    "drop_edge", "add_edge", "edge_flag", "ext_drop", "ext_add", "ext_project", "rename",
-    "flag_mismatch", "kind_relabel", "source_text", "link_target", "range", "drop_stage",
-    "used_off", "used_on", "root", "cone", "dominator", "count_mismatch",
-)
 CHECKS = (
     ("meta_audit:T1_names", ("flag_mismatch", "rename", "kind_relabel")),
     ("meta_audit:T2_dependencies", ("drop_edge", "add_edge", "edge_flag", "ext_drop", "ext_add", "ext_project")),
@@ -691,28 +686,6 @@ def _ref_kind(ref: str, cfg) -> tuple[str, str]:
             return "range", ref
         return "other", ref
     return "other", ref
-
-
-def _existing_ref(ref: str, cfg) -> bool:
-    if not isinstance(ref, str) or not ref.strip():
-        return False
-    checks = (
-        (r"^gold\[\d+\]\s+\S+", lambda: True),
-        (r"^shapes\[\d+\]\s+\S+", lambda: True),
-        (r"^measures\.[a-z_][a-z0-9_]*$", lambda m=None: True),
-    )
-    if any(re.match(p, ref) for p, _ in checks):
-        m = re.match(r"^(measures|hierarchies|entities|verify)\.([a-z_][a-z0-9_]*)", ref)
-        if m and m.group(1) == "measures":
-            return m.group(2) in cfg.measures
-        if m and m.group(1) == "hierarchies":
-            return m.group(2) in cfg.hierarchies
-        if m and m.group(1) == "entities":
-            return m.group(2) in cfg.entities
-        if m and m.group(1) == "verify":
-            return True
-        return True
-    return False
 
 
 def _failing_diff(derived_stages: dict, view_stages: dict) -> dict:

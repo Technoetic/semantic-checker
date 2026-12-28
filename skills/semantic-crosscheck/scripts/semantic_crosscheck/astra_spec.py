@@ -1065,31 +1065,6 @@ def resolve_overrides(decisions: dict, selection: dict) -> dict:
     return merged
 
 
-def _entry_hashes(cfg) -> dict:
-    """Closed configuration path -> canonical value digest for affected entries."""
-    out = {}
-
-    def put(path, value):
-        out[path] = _sha(value)
-
-    for name in sorted(cfg.measures):
-        m = cfg.measures[name]
-        put(f"measures.{name}.agg", m.agg)
-        put(f"measures.{name}.closure_join", m.closure_join)
-        put(f"measures.{name}.filter", {"filter": m.filter, "filter_normalized": m.filter_normalized})
-        put(f"measures.{name}.date_column", m.date_column)
-    for name in sorted(cfg.hierarchies):
-        h = cfg.hierarchies[name]
-        put(f"hierarchies.{name}.on_cycle", h.on_cycle)
-        put(f"hierarchies.{name}.max_depth", h.max_depth)
-    for sh in cfg.shapes:
-        put(f"shapes.{sh.id}.severity", sh.severity)
-        put(f"shapes.{sh.id}.bounds", [str(sh.min_exclusive), str(sh.min_inclusive), str(sh.max_inclusive)])
-    for key in sorted(OVERRIDE_FIELDS["verify"]):
-        put(f"verify.{key}", getattr(cfg.verify, key))
-    return out
-
-
 def universes_digest(cfg) -> str:
     """Normalized digest of every configured universe (used in the specification lock only when present)."""
     payload = {}
