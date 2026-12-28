@@ -430,12 +430,12 @@ so that the pair tests compared every item and not a sample:
 
 | Stage | Time | Largest processes |
 |---|---|---|
-| `doctor` | 17 s | Python 0.1 GB |
-| `build` | 32 s | Python 0.1 GB; PostgreSQL does the work |
-| `reason` | 71 s | Java 0.9 GB, Python 0.7 GB |
-| `cube` | 18 s | Node.js 0.9 GB |
-| `verify` | 322 s | Node.js 0.9 GB, Python 0.2 GB |
-| `report` | 8 s | Python 0.1 GB |
+| `doctor` | 17 s | 0.1 GB (Python) |
+| `build` | 32 s | 0.1 GB (Python); PostgreSQL does the work |
+| `reason` | 71 s | 0.9 GB (Java), 0.7 GB (Python) |
+| `cube` | 18 s | 0.9 GB (Node.js) |
+| `verify` | 322 s | 0.9 GB (Node.js), 0.2 GB (Python) |
+| `report` | 8 s | 0.1 GB (Python) |
 
 Half of `verify` is V4, which starts Cube once for each of eight changed models (the next section shortens that), and most
 of the rest are Cube queries over all pairs. With more than 2,000 items every measure needs a row for every item, see

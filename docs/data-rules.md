@@ -302,8 +302,8 @@ Inside the one READ ONLY REPEATABLE READ snapshot, before any rule runs:
 - node keys, and the keys of an entity a rule reports by `"key"`, must be non-NULL and unique
   (`data_rules:key:<entity>`; dependent rules `key_null`, `key_not_unique`);
 - numeric columns a rule reads must hold no NaN or infinity (`non_finite_values`);
-- `same_signature` needs non-NULL edge quantities (`null_values`; no gate without a `quantity` key), `stored_metric` bounded heights
-  (`cycle_or_depth_limit`), `text_quantity` texts within `max_text_length` (`value_too_long`).
+- `same_signature` needs non-NULL edge quantities (`null_values`; no gate without a `quantity` key), `stored_metric`
+  bounded heights (`cycle_or_depth_limit`), `text_quantity` texts within `max_text_length` (`value_too_long`).
 
 Each compiled rule runs under its own savepoint and may return at most `max_rule_rows` rows (above that: that rule
 `resource_limit`); an SQL error in one rule leaves the others running. The export reads the needed columns, and its

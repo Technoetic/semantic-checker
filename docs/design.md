@@ -2021,10 +2021,9 @@ the verdict the same under either reading.
 - **Runtime bounds and child environment allowlist:** `cube_run.child_env` passes only an explicit allowlist of OS and
   locale variables (`INHERITED_ENV_ALLOWLIST`) plus the Cube runtime variables, `db.connect` sets a bounded 30-second
   socket timeout (`CONNECT_TIMEOUT_S`; since v0.67.0 `read_only` and `write_tx` add their statement timeout to it,
-  because it ended every statement after 30 seconds), `owl.hermit` bounds the HermiT Java subprocess (60 seconds; since 0.68.0 `verify.hermit_timeout_s`,
-  600 by default), and
-  closure-table queries in `closure_oracle`, `sweep` and `shape_q` quote `naming.closure_table(...)` with
-  `ident.qualified(...)`.
+  because it ended every statement after 30 seconds), `owl.hermit` bounds the HermiT Java subprocess (60 seconds;
+  since 0.68.0 `verify.hermit_timeout_s`, 600 by default), and closure-table queries in `closure_oracle`, `sweep` and
+  `shape_q` quote `naming.closure_table(...)` with `ident.qualified(...)`.
 - **Opt-in `doctor` gate and `expect` empty-case disclosure:** `[verify] doctor_observation = "disclose" | "require"`
   (default `"disclose"`) and `sxc.py report --require-doctor` let callers require a current passing `doctor` result in
   `report` without changing default report verdicts; passing `expect` cases with zero expected, gold and Cube rows set
