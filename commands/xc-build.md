@@ -141,6 +141,9 @@ views: they are rewritten on every run.
   `null_quantity_edges` the parent/child pairs without any quantity, and `null_endpoint_lines` the lines without
   a parent or a child, which are no part of the closure at all. Fill in the quantities at their source, or say in
   the report that the user accepts the gap.
+- A NOT PROVEN line `hierarchies.<h>: no row of ... has both ... and ...`: the edge table has rows, but none of them is
+  an edge, so the closure is empty and every check of it passes without comparing anything. Check the `parent` and
+  `child` settings, or ask the user whether a hierarchy without a level is meant.
 - `rule_view:<id>` is `error`: the view could not be created (the detail has the SQLSTATE); it is dropped
   and the other rule views are still built. Fix the rule in the rule file, then rerun build. `rule_view:<id>`
   is `not_run` (`column_type`, `collation`): the rule reads a column of an unsupported type or a

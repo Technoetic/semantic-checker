@@ -242,6 +242,14 @@ class EmptyTablePgTest(unittest.TestCase):
             admin.run("TRUNCATE sxc_demo.stock")
             admin.run("CREATE VIEW sxc_demo.no_stock AS SELECT * FROM sxc_demo.stock")
             admin.run(f'GRANT SELECT ON sxc_demo.no_stock TO "{cls.fx.check}"')
+            for view, parent, child, where in (
+                    ("no_parent", "NULL::text", "child_id", "true"), ("no_child", "parent_id", "NULL::text", "true"),
+                    ("no_line", "parent_id", "child_id", "false"),
+                    ("one_line", "CASE WHEN n = 1 THEN parent_id END", "child_id", "true")):
+                admin.run(f"CREATE VIEW sxc_demo.{view} AS SELECT {parent} AS parent_id, {child} AS child_id, line_no, qty_per "
+                          f"FROM (SELECT *, row_number() OVER (ORDER BY parent_id, child_id, line_no) AS n "
+                          f"FROM sxc_demo.bom_line) b WHERE {where}")
+                admin.run(f'GRANT SELECT ON sxc_demo.{view} TO "{cls.fx.check}"')
         finally:
             admin.close()
         tmp = tempfile.TemporaryDirectory(prefix="sxc_t_empty_")
@@ -254,8 +262,9 @@ class EmptyTablePgTest(unittest.TestCase):
     def setUp(self):
         os.environ["SXC_PG_DSN"] = pgfixture.dsn_for(self.fx.check, self.fx.name)
 
-    def build(self, table_line: str = 'table = "sxc_demo.stock"\n'):
+    def build(self, table_line: str = 'table = "sxc_demo.stock"\n', edges: str = 'table = "sxc_demo.bom_line"\n'):
         text = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8").replace('table = "sxc_demo.stock"\n', table_line)
+        text = text.replace('table = "sxc_demo.bom_line"\n', edges)
         path = self.tmp / "crosscheck.toml"
         path.write_text(text, encoding="utf-8", newline="\n")
         out = Path(tempfile.mkdtemp(dir=self.tmp))
@@ -286,6 +295,30 @@ class EmptyTablePgTest(unittest.TestCase):
         code, _console, checks = self.build('table = "sxc_demo.part"\n'.replace("sxc_demo.part", "sxc_demo.no_stock")
                                             + "allow_empty = true\n")
         self.assertEqual((code, checks["source:rows"]["status"]), (EXIT_PASS, "pass"))
+
+    def test_rows_without_a_complete_edge_leave_a_line(self):
+        for view in ("no_parent", "no_child"):
+            with self.subTest(view):
+                closure, source, lines = self.hierarchy(f'table = "sxc_demo.{view}"\n')
+                self.assertEqual((closure["status"], closure["detail"]["edges"], source), ("pass", 0, "pass"))
+                self.assertEqual(lines, [f"  NOT PROVEN  hierarchies.has_component: no row of sxc_demo.{view} has both "
+                                         "parent_id and child_id, so the hierarchy is empty and nothing about it is checked"])
+
+    def test_one_complete_edge_or_no_row_at_all_leaves_no_such_line(self):
+        for view, extra, edges, source in (("one_line", "", 1, "pass"), ("no_line", "", 0, "not_run"),
+                                           ("no_line", "allow_empty = true\n", 0, "pass")):
+            with self.subTest(view, extra=extra):
+                closure, rows, lines = self.hierarchy(f'table = "sxc_demo.{view}"\n{extra}')
+                self.assertEqual((closure["status"], closure["detail"]["edges"], rows), ("pass", edges, source))
+                self.assertEqual(lines, ["  NOT PROVEN  source:rows: entities.bom_line, entities.stock have no rows, which "
+                                         "allow_empty = true accepts; nothing about their data is proven"] if extra else [])
+
+    def hierarchy(self, edges: str) -> tuple:
+        """The closure check, the status of source:rows and the NOT PROVEN lines about the edge table or the hierarchy."""
+        _code, console, checks = self.build('table = "sxc_demo.stock"\nallow_empty = true\n', edges)
+        return checks["closure:has_component"], checks["source:rows"]["status"], [
+            line for line in console.splitlines()
+            if "NOT PROVEN" in line and ("hierarchies.has_component" in line or "entities.bom_line" in line)]
 
 
 class DigestTest(unittest.TestCase):
