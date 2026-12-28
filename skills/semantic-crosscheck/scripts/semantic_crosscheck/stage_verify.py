@@ -1230,7 +1230,21 @@ class _Verify:
 
 
 # ---- next action -------------------------------------------------------------------------------------
-def _error_action(c: Check, cfg=None) -> str:
+def _refused_measure(cfg, res: Result, gold) -> tuple | None:
+    """(measure, V3 check) of a measure of this gold query when Cube answered HTTP 400 to a V3 check of it as well, which
+    reads no gold entry: one with a refused check of its own comes first, then the one with the most refused pairs."""
+    cubes = {member.split(".", 1)[0] for member in _members(gold)}
+    refused = [c for c in res.checks if c.id.startswith("v3:") and c.status == "error" and c.detail.get("http_status") == 400]
+    found = []
+    for m in cfg.measures.values():
+        mine = [c for c in refused if f"measures.{m.name}" in c.config_ref.split(", ")]
+        own = [c for c in mine if c.config_ref == f"measures.{m.name}"]
+        if mine and naming.cube_measure(m.name) in cubes:
+            found.append((len(own), len(mine), m, (own or mine)[0]))
+    return max(found, key=lambda f: f[:2])[2:] if found else None
+
+
+def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
     d, ref = c.detail, c.config_ref or "named by the check"
     reason = d.get("reason")
     if reason == "expected_check_missing":
@@ -1276,6 +1290,12 @@ def _error_action(c: Check, cfg=None) -> str:
             return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has no {setting} that joins it "
                     f"to {other}. Add {setting} to {measure} or take its member out of {ref}, then rerun build, cube and "
                     "verify")
+        refused = _refused_measure(cfg, res, gold) if gold is not None and res is not None and d["http_status"] == 400 else None
+        if refused:
+            m, check = refused
+            return (f"measures.{m.name}: Cube rejected the query of {c.id} (HTTP 400) and also {check.id}, a check of this "
+                    f"measure without gold SQL. Check its column ({m.column}), agg ({m.agg}), by ({m.by}) and filters first, "
+                    f"then the members, filters and parameters of {ref}, then rerun build, cube and verify")
         return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
                 f"parameters of {ref}, then rerun verify")
     why = d.get("sqlstate") or d.get("error") or reason or "error"
@@ -1420,7 +1440,7 @@ def _next_action(res: Result, cfg=None, tried: dict | None = None) -> str:
                     "rerun verify without them before reporting a result")
         return "nothing was verified: add gold queries or measures to crosscheck.toml, run build and cube, then verify"
     if st == "error":
-        return _error_action(first, cfg)
+        return _error_action(first, cfg, res)
     if first.id.startswith("gold_evidence:"):
         return _element_action(res, first)
     if st == "fail" and first.id.startswith("v4:") and first.detail.get("reason") in ("generated_only", "unattributed"):

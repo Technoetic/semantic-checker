@@ -33,6 +33,7 @@ CLOSURE = "has_component_closure"
 WRONG_AGG = ("measures.on_hand: column on_hand differs in q03_stock; either measures.on_hand or the gold SQL is wrong. Compare "
              "its entity (entities.stock), column (qty), agg (max), by (part_id) and filter_normalized (location_id) with the "
              "gold SQL of q03_stock first, correct the wrong side, then rerun build, cube and verify")
+REFUSED = ("error", {"error": "CubeError", "http_status": 400})
 A, B, C, D, E, F, G = (f"SECRET-{x}" for x in "ABCDEFG")
 EDGES = [(A, B, 2), (A, C, 3), (B, D, 4), (C, D, 5), (D, E, 6), (F, C, 1)]
 CLASSES = {A: "product", F: "product", B: "assembly", C: "assembly", D: "component", E: "raw", G: "raw"}
@@ -505,6 +506,43 @@ class NextStepTest(VerifyRun):
                          "Cube rejected the query of v1:q03_stock (HTTP 400): measures.firm_open_dated has a date_column, and "
                          "such a measure is never joined to entities.part. Use a measure without date_column in this query "
                          "(gold[2] q03_stock), then rerun build, cube and verify")
+
+    def v3(self, answers: dict):
+        """The (status, detail) of the V3 tests whose id holds a text; the others pass without a count."""
+        self._run_test = lambda conn, client, cfg, model, test, budget=None, witness=None: next(
+            (answer for text, answer in answers.items() if text in test["id"]), ("pass", {}))
+
+    def test_a_measure_that_cube_refuses_without_gold_sql_comes_before_the_gold_entry(self):
+        """After a wrong column or by the step named the correct gold query, although V3 checks of the measure were refused too."""
+        self.refusing("q03_stock")
+        self.v3({"additive:m_on_hand.value": REFUSED, "pair:m_firm_open.value+m_on_hand.value": REFUSED,
+                 "pair:m_on_hand.value+m_consigned.value": REFUSED})
+        self.assertEqual(self.step(status="error"),
+                         "measures.on_hand: Cube rejected the query of v1:q03_stock (HTTP 400) and also "
+                         "v3:additive:m_on_hand.value:part.part_class, a check of this measure without gold SQL. Check its column "
+                         "(qty), agg (sum), by (part_id) and filters first, then the members, filters and parameters of gold[2] "
+                         "q03_stock, then rerun build, cube and verify")
+
+    def test_a_measure_without_an_additive_check_is_known_by_its_pairs(self):
+        """min and max do not add up, so only the pairs with the other measures can show that Cube refuses one of them."""
+        self.refusing("q03_stock")
+        self.v3({"pair:m_firm_open.value+m_consigned.value": REFUSED, "pair:m_on_hand.value+m_consigned.value": REFUSED})
+        text = self.step(status="error")
+        self.assertTrue(text.startswith("measures.consigned: Cube rejected the query of v1:q03_stock (HTTP 400) and also v3:pair:m_"),
+                        text)
+
+    def test_a_refused_gold_query_whose_measures_cube_answers_is_named_itself(self):
+        """A filter that Cube refuses, and V3 checks that say nothing about the measures of this query."""
+        self.refusing("q03_stock")
+        for answers in ({}, {"m_firm_open.value:": REFUSED, "total:m_firm_open": REFUSED},
+                        {"m_on_hand.value": ("error", {"error": "CubeError", "cube": "timeout"})},
+                        {"m_on_hand.value": ("error", {"error": "CubeError", "http_status": 500})},
+                        {"m_on_hand.value": ("fail", {"orphan_rows": 3})}):
+            with self.subTest(answers):
+                self.v3(answers)
+                self.assertEqual(self.step(status="error"),
+                                 "Cube rejected the query of v1:q03_stock (HTTP 400): check the members, filters and parameters of "
+                                 "gold[2] q03_stock, then rerun verify")
 
     # -- what must stay as it was
     def test_a_passing_run_tries_nothing(self):
