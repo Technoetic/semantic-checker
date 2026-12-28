@@ -425,7 +425,8 @@ For a larger hierarchy raise the keys that the `WARN` line of `doctor` or `build
 the memory with the lines and the pairs. The other way is a view with fewer lines, for example of one plant.
 
 The whole pipeline on the first of these hierarchies took 7 min 48 s, with two measures, three gold queries, all nine
-mutation operators and an ontology of three classes. No limit had to be raised for it:
+mutation operators and an ontology of three classes. No limit had to be raised for it; only `pair_key_budget` was 20000,
+so that the pair tests compared every item and not a sample:
 
 | Stage | Time | Largest processes |
 |---|---|---|
@@ -440,7 +441,8 @@ Half of `verify` is V4, which starts Cube once for each of eight changed models 
 of the rest are Cube queries over all pairs. With more than 2,000 items every measure needs a row for every item, see
 [Items without a row in a measure](#items-without-a-row-in-a-measure).
 
-In `reason` the reasoner HermiT grows fastest. Alone, on hierarchies of the same kind:
+In `reason` the reasoner HermiT grows fastest. Alone, on hierarchies of the same kind and with less other work on the PC (12
+to 41 % CPU load):
 
 | Nodes | Edges | Pairs | Time | Memory (Java) | Memory (Python) |
 |---|---|---|---|---|---|
@@ -448,10 +450,11 @@ In `reason` the reasoner HermiT grows fastest. Alone, on hierarchies of the same
 | 31,200 | 206,000 | 1,793,001 | 94 s | 1.2 GB | 0.9 GB |
 | 48,500 | 326,000 | 2,813,645 | 188 s | 1.6 GB | 1.4 GB |
 
-The last one is just below the default of `owl_max_individuals`; nothing larger was measured. Where HermiT does not finish
-within `hermit_timeout_s`, raise that key, or take `[ontology]` out of the configuration. Then nothing checks the class
-rules and the defined classes, and OWL no longer compares the closure; `verify` still calculates it again. The rows for
-SHACL (here 120,600: the lines and the items) are limited by `shacl_max_rows`.
+The last one is just below the default of `owl_max_individuals`; nothing larger was measured. The time varies: the first one
+took 30 s and 52 s in two other runs. Where HermiT does not finish within `hermit_timeout_s`, raise that key, or take
+`[ontology]` out of the configuration. Then nothing checks the class rules and the defined classes, and OWL no longer
+compares the closure; `verify` still calculates it again. The rows for SHACL (120,600 in the pipeline above: the lines and
+the items) are limited by `shacl_max_rows`.
 
 ### Frequent checks with a shorter operator list
 
