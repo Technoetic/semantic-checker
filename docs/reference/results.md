@@ -168,3 +168,4 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 - `mismatched_columns`는 값이 다른 열과 그 행 수입니다. 여기서는 450행이 모두 짝이 맞았고 88행에서 `on_hand` 값만 다릅니다.
 - 대괄호의 `gold[2] q03_stock`은 차이를 알아낸 질의입니다. 틀린 곳은 `next:`가 말하는 항목(`measures.on_hand`)이거나 gold SQL입니다. 어느 쪽인지는 비교만으로 알 수 없으므로, 괄호 안의 설정을 gold SQL과 하나씩 견준 뒤 틀린 쪽을 고칩니다.
 - `next:`가 `gold[2] q03_stock:`처럼 질의로 시작하면 그 질의의 `map`·`cube_query`·`zero_if_null`부터 봅니다. 다른 비교가 나머지 항목을 확인했거나, 그중 하나를 바꾸어 다시 견주니 행이 맞았다는 뜻입니다.
+- `next:`가 열을 `real`이나 `double precision`이라고 하면 데이터가 옳아도 다를 수 있습니다. 이런 값은 마지막 자릿수가 Cube와 PostgreSQL에서 다르게 나오기도 하고, 합은 더하는 순서에 따라 달라집니다. 그 열을 `numeric`으로 바꾼 뷰를 만들어 엔터티의 `table`로 쓰고 `build`부터 다시 실행합니다.
