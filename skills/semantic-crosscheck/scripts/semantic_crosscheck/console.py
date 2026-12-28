@@ -49,8 +49,9 @@ def _names(found) -> list[str]:
     return []
 
 
-def brief(detail, limit: int) -> str:
-    """A check detail as one line: the named columns and members, then the single values cut to `limit` characters."""
+def brief(detail, limit: int | None) -> str:
+    """A check detail as one line: the named columns and members, then the single values cut to `limit` characters (None:
+    whole)."""
     if not isinstance(detail, dict):
         return ""
     names = [f"{key}: {listed(_names(detail[key]))};" for key in NAMED if _names(detail.get(key))]
@@ -58,8 +59,11 @@ def brief(detail, limit: int) -> str:
     return " ".join([*names, values]).strip().removesuffix(";")
 
 
-def check_line(label: str, check, limit: int) -> str:
-    """One check on the console: a label, its id, its entry of the configuration and its detail in brief."""
+def check_line(label: str, check, limit: int | None) -> str:
+    """One check on the console: a label, its id, its entry of the configuration and its detail in brief. The message of a
+    stopped stage is one sentence about one entry, so it stays whole."""
+    if check.id == "stage" and "message" in (check.detail or {}):
+        limit = None
     return (f"  {label:7} {check.id}" + (f"  [{check.config_ref}]" if check.config_ref else "")
             + (f"  {brief(check.detail, limit)}" if check.detail else ""))
 

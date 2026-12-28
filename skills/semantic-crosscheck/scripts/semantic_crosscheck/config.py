@@ -94,8 +94,8 @@ def _known_keys(table: dict, allowed: tuple[str, ...], ref: str, required: tuple
     unknown = sorted(set(table) - set(allowed))
     if unknown:
         plain = [key for key in unknown if _PLAIN_KEY.fullmatch(key)]
-        _err(ref, f"unknown configuration key (allowed: {', '.join(allowed)})"
-                  + (f"; remove or rename {', '.join(plain)}" if plain else ""))
+        _err(ref, " ".join(["unknown configuration key" + "s" * (len(plain) > 1), *([", ".join(plain)] if plain else [])])
+                  + f" (allowed: {', '.join(allowed)})")
     missing = [key for key in required if key not in table]
     if missing:
         _err(ref, f"missing required key(s): {', '.join(missing)}")

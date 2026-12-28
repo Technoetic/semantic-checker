@@ -292,10 +292,12 @@ class RefusalTest(unittest.TestCase):
         for place, (path, key, allowed, _required) in self.KEYS.items():
             with self.subTest(place=place):
                 text = self.refused({f"{path}.{key}": 1})
-                self.assertTrue(text.startswith(f"crosscheck.toml [{place}]: unknown configuration key (allowed: "), text)
+                self.assertTrue(text.startswith(f"crosscheck.toml [{place}]: unknown configuration key {key} (allowed: "), text)
                 self.assertIn(allowed, text)
                 self.assertNotIn("name, edge", text, "the name of a [table.<name>] entry is not a key")
-                self.assertTrue(text.endswith(f"; remove or rename {key}"), text)
+                self.assertTrue(text.endswith(")"), text)
+        text = self.refused({"verify.sweep": 1, "verify.sead": 7, "verify.SECRET": 1})
+        self.assertIn("[verify]: unknown configuration keys sead, sweep (allowed: ", text)
 
     def test_a_missing_key_is_named(self):
         for place, (path, _key, _allowed, required) in self.KEYS.items():
@@ -311,6 +313,7 @@ class RefusalTest(unittest.TestCase):
         for key in (SECRET, "SECRET", "secret9"):
             with self.subTest(key=key):
                 text = self.refused({"verify": {key: 1}})
+                self.assertIn("[verify]: unknown configuration key (allowed: ", text)
                 self.assertTrue(text.endswith(")"), text)
                 self.assertNotIn("secret9", text)
 
