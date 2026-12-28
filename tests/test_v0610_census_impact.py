@@ -131,7 +131,8 @@ class ImpactV0610Test(unittest.TestCase):
             rep = spanner_cg.impact_report(old, new)
             self.assertIn("cube", rep["must_rerun_stages"])
             self.assertIn("verify", rep["must_rerun_stages"])
-            self.assertIn("build", rep["reusable_stages"])
+            self.assertIn("build", rep["must_rerun_stages"])      # since v0.67.0 build asks PostgreSQL for the aggregate
+            self.assertEqual(rep["reusable_stages"], [])
             self.assertIn("measures.on_hand.agg", [e["path"] for e in rep["changed_entries"]])
             self.assertIn("v4:measure_agg_to_max:on_hand", rep["concrete_check_ids"])
             self.assertIn("v3:total:m_on_hand.value", rep["concrete_check_ids"])
