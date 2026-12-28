@@ -125,6 +125,7 @@ views: they are rewritten on every run.
 - `closure:<h>` is `error`: the closure could not be computed; the `next:` line explains the SQLSTATE
   (`42501`: a missing privilege such as `TEMPORARY` on the database; `57014`: the statement timeout;
   `2BP01`: a view of yours reads a generated object that has to be replaced, so drop that view first;
+  `42710`: a type, such as an enum or a domain, in the output schema has the name of the table, so drop or rename it;
   `23505`, `40001`, `40P01`, `42P06` or `42P07`: another run wrote the same output schema, rerun build).
 - `closure_apply:<h>` fails: the table differs from the recomputation, typically because something
   else writes to it. Rerun `build`; never edit the closure table by hand.

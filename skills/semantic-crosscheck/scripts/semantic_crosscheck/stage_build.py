@@ -58,7 +58,7 @@ CLEANED = "cleaned"
 SOURCE_ROWS = "source:rows"
 EMPTY_SOURCE = "empty_source"
 CONCURRENT_SQLSTATES = ("23505", "40001", "40P01", "42P06", "42P07")   # unique, serialization, deadlock, duplicates
-DEPENDENT_OBJECTS, NOT_OWNER = "2BP01", "42501"
+DEPENDENT_OBJECTS, NOT_OWNER, TYPE_EXISTS = "2BP01", "42501", "42710"
 # exact-name catalog lookup: to_regclass() raises instead of answering when the role lacks USAGE on the schema
 SOURCE_SQL = """SELECT c.oid IS NOT NULL AS found, has_schema_privilege(n.oid, 'USAGE') AS usage,
        c.oid IS NOT NULL AND has_table_privilege(c.oid, 'SELECT') AS readable,
@@ -462,6 +462,11 @@ def error_hint(cfg, c) -> str:
     if code == DEPENDENT_OBJECTS:
         return (f"another view or table in the database reads the object that build makes for [{c.config_ref}], so it "
                 "cannot be replaced: drop that dependent object (build never uses CASCADE)")
+    if code == TYPE_EXISTS:                       # every table and view brings a row type of its own name
+        name = c.id.partition(":")[2]
+        made = [c.detail["view"]] if "view" in c.detail else [naming.closure_table(cfg, name), naming.cycles_table(cfg, name)]
+        return (f"a type named {' or '.join(ident.split(m)[1] for m in made)} exists in output schema "
+                f"{cfg.source.output_schema}, and no table or view can have the name of a type: drop or rename that type")
     if code == "42501":
         needs = ("TEMPORARY on the database for the closure's temporary tables, " if c.id.startswith("closure:") else "")
         return (f"the check role lacks a privilege the build needs ({needs}SELECT on the source tables or CREATE on the "

@@ -347,7 +347,8 @@ together, so a renamed copy belongs to whoever renamed it.
 - Before its first change build looks up every name it is going to use. A relation without the mark stops the run
   (exit 2, `unmarked_objects`): all of them are listed, each with the exact `DROP` statement, and none is changed.
   Each write transaction asks again under the build lock. Objects of v0.66 or earlier have no mark (data rule views
-  excepted), so their statements have to be run once.
+  excepted), so their statements have to be run once. An enum or domain with one of these names is not looked up: it
+  makes the check of that object an error with SQLSTATE 42710, and the next step names the type.
 - A marked object of another definition is replaced (`other_definition_replaced`, one NOTE line for all of them). A
   closure table is kept and brought up to date by MERGE; it is created again only when a column of the edge table has
   another type (`table_recreated`). NOTE lines count the rows that were deleted.
