@@ -335,7 +335,8 @@ class CubeHttpTest(unittest.TestCase):
                 result = cube_replay.run(None, arguments(), tmp)
                 self.assertEqual(result.status, 'error')
                 runtime = next(c for c in result.checks if c.id == 'cube_replay:runtime')
-                self.assertEqual(runtime.detail, {'reason': 'runtime_execution_failed', 'synthetic_only': True})
+                reason = 'cube_timeout' if 'idle' in scenario else 'runtime_execution_failed'
+                self.assertEqual(runtime.detail, {'reason': reason, 'synthetic_only': True})
                 self.assertFalse(any(c.id == 'cube_replay:comparison' for c in result.checks))
                 self.assertFalse((Path(tmp) / 'cube_replay/fixture.json').exists())
                 report = json.dumps(result.to_dict())
