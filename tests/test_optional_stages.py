@@ -88,7 +88,8 @@ class DemoCase(unittest.TestCase):
         cfg = self.cfg
         checks = {"build": [f"closure:{h}" for h in cfg.hierarchies] + [f"shape:{s.id}" for s in cfg.shapes],
                   "reason": list(stage_reason.expected_checks(cfg, stage_reason.PARTS)),
-                  "cube": ["cube:model"], "verify": [f"v1:{g.id}" for g in cfg.gold]}
+                  "cube": ["cube:model"],
+                  "verify": [f"v1:{g.id}" for g in cfg.gold] + [f"v3:closure_oracle:{h}" for h in cfg.hierarchies]}
         for stage in STAGES:
             res = Result(stage, inputs=inputs_fingerprint(cfg))
             for check_id in checks[stage]:

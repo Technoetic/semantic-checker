@@ -342,6 +342,8 @@ def run_signature(cfg, args, out) -> Result:
         res.add("signature:mismatch", "not_run", "challenge", reason="catalog_gold_missing")
         res.not_proven.append(f"signature: {len(absent)} gold query id(s) are absent from the catalog snapshot")
         return res
+    res.not_proven.append("signature: the catalog snapshot was taken as it is and not compared with the database. Only names, "
+                          "types, keys and similar declarations were compared, no values.")
     totals = {k: 0 for k in DIFF_KINDS}
     mismatch_ids = []
     rows = {}

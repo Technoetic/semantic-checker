@@ -127,7 +127,9 @@ exit 3, so one run lists everything to fix.
 - `res.not_proven` lists what the run could not prove (an empty stratum, an equivalent mutant, a shape compared
   only in SQL, a vacuous defined class, a SHACL or closure comparison of two empty sets, a pair test that compared
   no key, a sampled or chunked pair test, a join path additivity does not apply to, a component that is not
-  installed). It does not change the status; `report` shows every line. A passing check that compared empty sets
+  installed). It does not change the status; `report` shows every line. Since v0.68.0 every run of an optional stage
+  that reaches a verdict has a line that says what a pass of this stage does not show, except a `guardrail` receipt
+  that fails: it proves nothing (`tests/test_optional_passes.py`). A passing check that compared empty sets
   on both sides says so with `empty = true` in its detail: `v1:<gold>` (whose detail holds `empty` whenever the
   comparison ran) and, since 0.25.0, `shacl:<id>`, `shacl:pair:<id>`, `v5:closure:<h>`, `v5:defined:<name>` and
   `v3:pair:<member>+<member>` (which hold the key only when it is true). On a pair test the flag means that no key

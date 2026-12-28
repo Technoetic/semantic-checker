@@ -199,4 +199,8 @@ def run(cfg, args, _out) -> Result:
         previous_lock_sha256=moved["previous_lock_sha256"],
         new_lock_sha256=moved["new_lock_sha256"],
     )
+    res.not_proven.append(
+        "contracts: only the path of this gold file changed in the lock. Whether everything else still matches the lock was "
+        "not looked at; --check does that."
+    )
     return res

@@ -249,6 +249,8 @@ def run_pairs(cfg, args, out) -> Result:
         res.not_proven.append("pairs: [pairs] bind = true is not configured; no paired artifact source_id was checked")
         res.inputs = {"pairs": {"bind": False}}
         return res
+    res.not_proven.append("pairs: a pass says that the stages ran with the same configuration, gold SQL and plugin version and "
+                          "that their files did not change since. It does not say that their results are right.")
     info = check_pairs(cfg, out)
     res.inputs = {"pairs": {"bind": True}}
     if info["mismatched"] or info["invalid"]:

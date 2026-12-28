@@ -47,6 +47,8 @@ def run(cfg, args, out) -> Result:
         for test in tests:
             res.add(test["id"], "error", f"entities.{test['entity']}", sqlstate=code)
         return res
+    res.not_proven.append("rdfunit: a pass says only that each table has at least the minimum number of rows, not that the rows "
+                          "are complete or right.")
     try:
         results = rdfunit.run_tests(conn, cfg, tests)
     finally:

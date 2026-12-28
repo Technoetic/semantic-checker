@@ -248,6 +248,8 @@ def run_decisions(cfg, args, out) -> Result:
         res.add("decisions:options", "not_run", "", reason="no_decisions")
         res.not_proven.append("decisions: no [decisions] table is configured; nothing was checked")
         return res
+    res.not_proven.append("decisions: a pass says only that each chosen option exists and is not excluded. Whether the entry "
+                          "really does what the option says was not compared.")
     selections = _decision_selections(cfg)
     option_count = sum(len(d.options) for d in decisions.values())
     excluded_count = sum(1 for d in decisions.values() for o in d.options.values() if o.excluded)
@@ -862,6 +864,8 @@ def run_claims(cfg, args, out) -> Result:
         res.add("claims:shape", "not_run", "", reason="no_claims")
         res.not_proven.append("claims: no [[prior_insights]] or [[findings]] are configured; nothing was checked")
         return res
+    res.not_proven.append("claims: a pass says only that each quote stands in its local file and that no pinned file changed. "
+                          "No link was opened, and whether a claim follows from its evidence was not looked at.")
     res.add("claims:shape", "pass", "prior_insights",
             claim_count=len(claims), evidence_count=sum(len(c.evidence) for c in claims),
             quoted_count=sum(1 for c in claims for e in c.evidence if e.quote is not None))
@@ -1189,6 +1193,8 @@ def run_universes(cfg, args, out) -> Result:
         res.add("universes:derivation", "not_run", "", reason="no_universes")
         res.not_proven.append("universes: no [universes] table is configured; nothing was checked")
         return res
+    res.not_proven.append("universes: only the recorded choices of each universe were compared with the configuration. Whether "
+                          "its checks passed, and whether anything else changed since, was not looked at.")
     infos = {uid: universe_info(cfg, uid) for uid in sorted(universes)}
     res.add("universes:derivation", "pass", "universes", universe_count=len(infos),
             baseline_count=sum(1 for i in infos.values() if not i["derived_from"]),
