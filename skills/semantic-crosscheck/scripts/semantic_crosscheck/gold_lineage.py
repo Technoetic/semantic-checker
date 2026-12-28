@@ -1,7 +1,7 @@
 """Bounded, offline relation lineage for explicitly supplied PostgreSQL view definitions."""
 import json
 
-from . import semantic_preflight, sql_structure
+from . import db, semantic_preflight, sql_structure
 
 CLEAR = "no_observed_dependency"
 UNKNOWN = "unresolved"
@@ -77,7 +77,7 @@ class Lineage:
         try:
             from pg8000.native import to_statement
             # Use the same named-parameter conversion as the database driver.
-            stmts = _statements(self.parse, to_statement(sql)[0])
+            stmts = _statements(self.parse, to_statement(db.without_comments(sql))[0])
             if len(stmts) != 1 or "SelectStmt" not in stmts[0]:
                 return UNKNOWN
             return self._query(stmts[0], {}, (), [0], 0)

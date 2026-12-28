@@ -13,16 +13,22 @@ entry instead of the gold query that happened to notice, narrowed down by what t
   shared      the entry that explains the most differences comes first, and every entry is named once. When two gold
               queries differ in the same member, its entry is named although a third query confirms it: that is likelier
               than two wrong gold queries, and the third may ask for rows where the mistake does not show
+  key         when nothing that Cube looks up by the key of a node entity is found (V3 additive and pair checks) or
+              agrees (gold queries), the key comes before the entries that look it up. Two of them have to show it, two
+              measures or a measure and a hierarchy, and one that finds a row speaks for the key
   tried       trials() repeats the first differing comparison of up to MAX_TRIED gold queries with one thing changed in
               memory: columns moved into or out of zero_if_null, the members of two columns exchanged in map, one column
               reading another member (the value of another measure, another depth or count of the closure), the two ends
               of the closure exchanged. The change that removes the difference says what to look at
+  binary      a measure over a real or double precision column comes first when no trial explains its difference: both sides
+              can be right and still differ in the last digits (float_notes)
 
 A comparison cannot tell which side is wrong, so every sentence keeps the gold SQL as the other candidate. Nothing here
 changes a status. The text holds names from the configuration and counts, never a row value.
 """
 
 import json
+import re
 from dataclasses import dataclass, field, replace
 from itertools import combinations
 
@@ -39,6 +45,21 @@ WALKED = ("min_depth", "max_depth", "path_count")
 WALK = (*WALKED, "pairs")   # closure members that depend on the edges alone
 ONCE = "tried on one comparison"
 RERUN = "then rerun build, cube and verify"
+
+
+def float_notes(cfg, model: dict) -> dict[str, str]:
+    """{Cube member: what to do} for the measures whose value comes from a real or double precision column (cube_gen
+    records that type as meta.sxc_type). There is no tolerance: numeric gives both sides the same digits."""
+    types = {f"{c.get('name')}.{x.get('name')}": (x.get("meta") or {}).get("sxc_type")
+             for c in model.get("cubes", []) for x in c.get("measures", [])}
+    members = {f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}": m for m in cfg.measures.values()}
+    return {member: f"measures.{m.name}: column {m.column} is {types[member]}, whose last digits differ between Cube and "
+                    "PostgreSQL and with the order of addition; cast it to numeric in a view and use that view as the entity"
+            for member, m in members.items() if types.get(member)}
+
+
+def float_step(note: str) -> str:
+    return f"{note}, {RERUN}. A difference that stays after that has another cause"
 
 
 # ---- one change tried in memory ----------------------------------------------------------------------
@@ -176,6 +197,7 @@ class _Seen:
     missing: int = 0                              # keys only the gold SQL returned
     extra: int = 0                                # keys only Cube returned
     repeated: int = 0                             # keys that came more than once on a side
+    whole: dict = field(default_factory=dict)     # gold column with values -> whether every one of them differs
 
     @property
     def rows_agree(self) -> bool:
@@ -211,6 +233,8 @@ def _seen(cfg, res) -> list[_Seen]:
             s.missing += d.get("missing_in_cube", 0)
             s.extra += d.get("extra_in_cube", 0)
             s.repeated += d.get("duplicate_keys_gold", 0) + d.get("duplicate_keys_cube", 0)
+        s.whole = {column: sum(d.get("mismatched_columns", {}).get(column, 0) for d in v1 + v2) >= e["value_rows"][member]
+                   for column, member in g.map.items() if e.get("value_rows", {}).get(member)}
         found.append(s)
     return found
 
@@ -231,8 +255,9 @@ def _definition(m) -> tuple:
 
 
 class _Search:
-    def __init__(self, cfg, res, tried: dict):
-        self.cfg, self.tried, self.seen = cfg, tried, _seen(cfg, res)
+    def __init__(self, cfg, res, tried: dict, floats: dict):
+        self.cfg, self.tried, self.floats = cfg, tried, floats
+        self.seen, self.checks = _seen(cfg, res), res.checks
         self.owners = {naming.cube_entity(e): ("entities", e) for e in cfg.entities}
         self.owners.update({naming.cube_measure(m): ("measures", m) for m in cfg.measures})
         self.dropped = {}   # hierarchy -> edges inside cycles that on_cycle = "report" left out
@@ -317,6 +342,46 @@ class _Search:
         e = self.cfg.entities[name]
         return {} if self.readable(share, name, member) else {"table": e.table, "key": ", ".join(e.key)}
 
+    # -- a node entity whose key nothing finds
+    def seeker(self, node: str, cube: str, beside: set) -> tuple:
+        """What looks for the key of a node entity when a query reads this cube beside others: (measure, table, by) of a
+        measure that is joined to it, (hierarchy, edge, parent) for a closure end, () for every other cube."""
+        table, name = self.owners.get(cube, ("", ""))
+        if table == "measures":
+            m = self.cfg.measures[name]
+            return (name, m.entity, m.by) if m.node == node and not m.date_column and naming.cube_entity(node) in beside else ()
+        return next(((h.name, h.edge, h.parent) for h in self.cfg.hierarchies.values() if h.node == node
+                     and cube in (naming.cube_ancestor(h.name), naming.cube_descendant(h.name))), ())
+
+    def wrong_key(self, node: str) -> bool:
+        """Whether two seekers of this key find no row and none finds one. A V3 check says it without gold SQL. Gold queries
+        alone have to be two and to look by two columns, because one gold SQL, or the table of the measures, can be wrong
+        in every value."""
+        own, lost, golds, v3 = {naming.cube_entity(node)}, set(), set(), False
+        for c in self.checks:
+            d, cubes = c.detail, [m.split(".", 1)[0] for m in re.split("[:+]", c.id)[2:]]
+            if c.id.startswith("v3:additive:") and "orphan_rows" in d:
+                seeker = self.seeker(node, cubes[0], own & {cubes[1]}) or self.seeker(node, cubes[1], own)
+                if seeker and not d.get("no_value_joined"):
+                    return False
+                if seeker:
+                    lost.add(seeker)
+                    v3 = True
+            elif c.id.startswith("v3:pair:") and "alone_only_keys" in d and all(self.seeker(node, cube, own) for cube in cubes):
+                if d["answered_keys"] if "answered_keys" in d else not d.get("no_key_joined"):
+                    return False
+                lost.update(self.seeker(node, cube, own) for cube in cubes if "no_key_joined" in d)
+                v3 = True
+        for s in self.seen if len(self.cfg.entities[node].key) == 1 else ():
+            for column, differs in s.whole.items() if s.authored else ():
+                seeker = self.seeker(node, s.gold.map[column].split(".", 1)[0], {m.split(".", 1)[0] for m in s.members})
+                if seeker and not differs:
+                    return False
+                if seeker:
+                    lost.add(seeker)
+                    golds.add(s.gold.id)
+        return len(lost) > 1 and (v3 or len(golds) > 1 and len({seeker[1:] for seeker in lost}) > 1)
+
     # -- candidates for one difference, the likeliest first
     def _owned(self, s: _Seen, share: float, member: str, rows: bool) -> list[tuple[str, dict]]:
         cube = member.split(".", 1)[0]
@@ -375,16 +440,25 @@ class _Search:
 
     def causes(self) -> list[_Cause]:
         """The fewest entries that explain every difference (greedy: the entry that explains the most comes first)."""
-        found: dict[tuple, _Cause] = {}
+        keys = {node: _Cause(f"entities.{node}.key", {}, "key") for node in self.cfg.entities if self.wrong_key(node)}
+        found: dict[tuple, _Cause] = {(cause.entry, "key"): cause for cause in keys.values()}
         left: list[tuple] = []
         for s in self.seen:
-            tried = self.tried_causes(s)
+            tried, cubes = self.tried_causes(s), {m.split(".", 1)[0] for m in s.members}
             if s.repeated:
                 found[s.ref, "repeated"] = _Cause(s.ref, {"key": ", ".join(s.gold.key)}, "repeated", [(s, "")])
             for column in [*([""] if s.missing or s.extra else []), *s.columns]:
-                if column in tried:
+                read = {s.gold.map[column].split(".", 1)[0]} if column in s.gold.map else cubes
+                key = next((cause for node, cause in keys.items() if any(self.seeker(node, cube, cubes) for cube in read)), None)
+                if key is not None:
+                    key.differences.append((s, column))
+                elif column in tried:
                     cause = found.setdefault((tried[column].entry, tried[column].why), tried[column])
                     cause.differences.append((s, column))
+                elif s.gold.map.get(column) in self.floats:
+                    note = self.floats[s.gold.map[column]]
+                    cause = _Cause(note.split(":")[0], {"note": note}, "binary")
+                    found.setdefault((cause.entry, cause.why), cause).differences.append((s, column))
                 else:
                     left.append((s, column, self.candidates(s, column, s.share(column))))
         for cause in found.values():   # an entry a trial points at explains whatever else it can
@@ -398,7 +472,7 @@ class _Search:
         unexplained = [d for same in rest.values() for d in self.explain(found, same, 2)]
         for s, column in self.attach(found, unexplained):
             found.setdefault((s.ref, "confirmed"), _Cause(s.ref, {}, "confirmed")).differences.append((s, column))
-        order = {"repeated": 0, "": 2, "confirmed": 3}   # what a trial found comes in between
+        order = {"key": -2, "binary": -1, "repeated": 0, "": 2, "confirmed": 3}   # what a trial found comes in between
         return sorted(found.values(), key=lambda c: (order.get(c.why, 1), -len(c.differences)))
 
     def attach(self, found: dict, left: list) -> list:
@@ -452,7 +526,8 @@ def _differences(cause: _Cause, where: bool = True) -> str:
             "Cube has extra rows"] if lacks or more else []
     if columns:
         said.append(f"column {columns[0]} differs" if len(columns) == 1 else f"columns {_join(columns)} differ")
-    return " and ".join(said) + (f" in {_join([s.gold.id for s, _c in cause.differences])}" if where else "")
+    return ((" and ".join(said) or "a key came more than once")
+            + (f" in {_join([s.gold.id for s, _c in cause.differences])}" if where else ""))
 
 
 def _parts(parts: dict) -> str:
@@ -491,6 +566,23 @@ def _gold_sentence(cause: _Cause) -> str:
             f"its cube_query and map first, correct the wrong side, {RERUN}")
 
 
+def _key_sentence(cfg, cause: _Cause) -> str:
+    """The step when nothing finds the key of a node entity: it is compared with the columns that look for it."""
+    name, seekers = cause.entry.split(".")[1], {}
+    for m in cfg.measures.values():
+        if m.node == name and not m.date_column:
+            seekers.setdefault((m.entity, m.by), f"measures.{m.name}.by ({m.by})")
+    ends = [f"hierarchies.{h.name}.{end} ({getattr(h, end)})" for h in cfg.hierarchies.values() if h.node == name
+            for end in ("parent", "child")]
+    said, then = "no row that Cube looks up by this key is found", ""
+    if cause.differences:
+        said = f"{_differences(cause)}, and nothing that Cube looks up by this key agrees"
+        then = f", then with the gold SQL of {cause.differences[0][0].gold.id}"
+    e = cfg.entities[name]
+    return (f"{cause.entry}: {said}. Compare {e.key[0]} of {e.table} with {_join([*seekers.values(), *ends])} first{then}, correct "
+            f"the wrong side, {RERUN}")
+
+
 def _restrictions(cause: _Cause) -> str:
     """'the filters of gold[0]': what the gold query itself adds to the entry. Its filters and its period decide with the
     entry which rows Cube returns, and the period decides what is added up as well."""
@@ -503,6 +595,8 @@ def _restrictions(cause: _Cause) -> str:
 
 def _entry_sentence(cfg, cause: _Cause) -> str:
     entry, gold_id = cause.entry, cause.differences[0][0].gold.id
+    if cause.why == "binary":
+        return float_step(cause.parts["note"])
     table, name = entry.split(".", 1)
     said, compare_it, then = _differences(cause), "Compare", [_restrictions(cause)]
     if cause.why == "swapped":
@@ -521,29 +615,33 @@ def _entry_sentence(cfg, cause: _Cause) -> str:
 
 def unjoined(cfg, members: set) -> tuple[str, str, str] | None:
     """(measure entry, setting, other entry) when a query asks for a measure together with a cube it is not joined to,
-    which Cube answers with HTTP 400: closure_join joins a measure to a closure, node to an entity."""
+    which Cube answers with HTTP 400: closure_join joins a measure to a closure, node to an entity. A measure with
+    date_column is joined to neither, whatever they say; then date_column is the setting."""
     cubes = {m.split(".", 1)[0] for m in members}
     for m in cfg.measures.values():
         if naming.cube_measure(m.name) not in cubes:
             continue
         for h in cfg.hierarchies:
             if not m.closure_join and cubes & {naming.cube_closure(h), naming.cube_ancestor(h), naming.cube_descendant(h)}:
-                return f"measures.{m.name}", "closure_join", f"hierarchies.{h}"
+                return f"measures.{m.name}", "date_column" if m.date_column else "closure_join", f"hierarchies.{h}"
         for e in cfg.entities:
             if naming.cube_entity(e) in cubes and (m.node != e or m.date_column):
-                return f"measures.{m.name}", "node", f"entities.{e}"
+                return f"measures.{m.name}", "date_column" if m.date_column else "node", f"entities.{e}"
     return None
 
 
-def after_differences(cfg, res, tried: dict | None = None) -> str:
-    """The next step when V1 or V2 checks failed: at most two sentences, the entry to look at first; "" when no check of
-    the result holds a difference."""
-    causes = _Search(cfg, res, tried or {}).causes()
+def after_differences(cfg, res, tried: dict | None = None, floats: dict | None = None) -> str:
+    """The next step when V1, V2 or V3 checks failed: at most two sentences, the entry to look at first; "" when no check of
+    the result holds a difference and the V3 checks show no wrong key. `floats` comes from float_notes()."""
+    causes = _Search(cfg, res, tried or {}, floats or {}).causes()
     if not causes:
         return ""
     first = causes[0]
-    text = _gold_sentence(first) if first.entry.startswith("gold[") else _entry_sentence(cfg, first)
+    if first.why == "key":
+        text = _key_sentence(cfg, first)
+    else:
+        text = _gold_sentence(first) if first.entry.startswith("gold[") else _entry_sentence(cfg, first)
     if len(causes) > 1:
-        others = [f"{c.entry} ({_differences(c)})" for c in causes[1:]]
+        others = [f"{c.entry} ({_differences(c)})" if c.differences else c.entry for c in causes[1:]]
         text = f"{text}; also look at {_join(others)}"
     return text

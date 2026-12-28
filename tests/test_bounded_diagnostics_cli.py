@@ -22,7 +22,7 @@ class BoundedDiagnosticsCliTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='private-bounded-cli-')
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()              # on macOS the folder is reached through a link
         self.spec = self.root / 'private-spec.json'
         self.cfg = self.root / 'private-config.toml'
         self.cfg.write_text(CONFIG, encoding='utf-8')

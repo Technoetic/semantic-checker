@@ -141,6 +141,20 @@ class BuildCleanTest(_BuildCase):
             self.assertNotIn(b"\r\n", f.read_bytes(), f.name)
             self.assert_no_row_values(f.read_text(encoding="utf-8"))
 
+    def test_a_review_file_that_somebody_worked_on_stays(self):
+        """build replaces fk_review.sql only while it reads as a build wrote it."""
+        out, written = self.tmp / "review", shapes.fk_review_sql(self.cfg)
+        path, left = out / "build" / "fk_review.sql", "build/fk_review.sql was not written by build or was changed since"
+        for name, text, stays in (("no file", None, False), ("of another configuration", written.replace("sxc_fk_", "sxc_fk_old_"), False),
+                                  ("with a remark", written + "-- agreed\n", True), ("of the user", "-- written by me\n", True)):
+            with self.subTest(name):
+                if text is not None:
+                    path.write_text(text, encoding="utf-8")
+                code, console = cli("build", "--config", str(pgfixture.DEMO_CONFIG), "--out", str(out))
+                self.assertEqual((code, path.read_text(encoding="utf-8")), (EXIT_PASS, text if stays else written), console)
+                self.assertEqual(left in console, stays)
+                self.assertEqual("move it away and rerun build" in console, stays)
+
     def test_rebuild_changes_nothing(self):
         res = stage_build.run(self.cfg, args(), self.tmp / "rebuild")
         self.assertEqual(res.status, "pass")
@@ -195,7 +209,7 @@ class BuildCleanTest(_BuildCase):
         no_table.entities["stock"].table = "sxc_demo.no_such_table"
         edge = copy.deepcopy(self.cfg)
         edge.hierarchies["has_component"].quantity = "qty"
-        for cfg, ref, name in ((typo, "shapes[4] typo", "qty_perr"), (no_table, "shapes[2] stock_nonnegative", "no_such_table"),
+        for cfg, ref, name in ((typo, "shapes[4] typo", "qty_perr"), (no_table, "entities.stock", "no_such_table"),
                                (edge, "hierarchies.has_component", "column qty ")):
             with self.assertRaises(StageError) as e:
                 stage_build.run(cfg, args(), self.tmp / "typo")
@@ -214,7 +228,7 @@ class BuildCleanTest(_BuildCase):
             with self.assertRaises(StageError) as e:
                 stage_build.run(cfg, args(), self.tmp / "unreadable")
             self.assertEqual(e.exception.exit_code, EXIT_ENV)
-            self.assertIn(f"cannot read {table} (used by [shapes[2] stock_nonnegative])", str(e.exception))
+            self.assertIn(f"cannot read {table} (used by [entities.stock])", str(e.exception))
 
     def test_only_the_named_hierarchy_is_built(self):
         cfg = copy.deepcopy(self.cfg)

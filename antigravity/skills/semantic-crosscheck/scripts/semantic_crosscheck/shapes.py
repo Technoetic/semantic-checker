@@ -103,6 +103,18 @@ def pair_form(shape) -> tuple[str, str, str] | None:
     return (a, op, b) if a != b else None
 
 
+def only_in_sql(cfg) -> list[str]:
+    """The ids of the shapes that reason cannot compare, so that only build checks them: an sql_violation has no SHACL
+    form, except as a property pair when verify.shacl_pairs is set."""
+    return [s.id for s in cfg.shapes if no_shacl_reason(s) and not (cfg.verify.shacl_pairs and pair_form(s))]
+
+
+def only_in_sql_notes(cfg) -> list[str]:
+    """What reason says about these shapes, for a report without a reason result."""
+    return [f"shacl:{sid}: no SHACL form (sql_violation); checked only in SQL (shape:{sid} in build)"
+            for sid in only_in_sql(cfg)]
+
+
 def pair_constraint(shape) -> tuple[str, str, str] | None:
     """(path column, SHACL parameter, compared column) of a shape with a pair_form, from PAIR_OPS."""
     form = pair_form(shape)
@@ -215,7 +227,14 @@ def _create_view(conn, cfg, shape, mark) -> dict:
         log.append(f"DROP VIEW IF EXISTS {view}")
         attempt(conn, log[-1:])   # leave no stale or broken view behind; a failure here changes nothing reported
         return {"shape": shape.id, "violations": None, "sql": _script(log), "sqlstate": code}
-    return {"shape": shape.id, "violations": count, "sql": _script(log)}
+    found = {"shape": shape.id, "violations": count, "sql": _script(log)}
+    if count and shape.class_:   # does one row at least find its item, or none of them?
+        target, cls = cfg.entities[shape.target], cfg.entities[shape.class_]
+        _code, rows = attempt(conn, [f"SELECT EXISTS (SELECT 1 FROM {ident.qualified(target.table)} t JOIN "
+                                     f"{ident.qualified(cls.table)} c ON c.{ident.quote(cls.key[0])} = t.{ident.quote(shape.path)})"])
+        if rows and rows[0][0] is False:
+            found["no_key_found"] = True
+    return found
 
 
 def _script(statements: list[str]) -> str:
@@ -226,7 +245,8 @@ def create_views(conn, cfg) -> list[dict]:
     """Create or replace every shape view inside the caller's transaction, mark it and count its rows.
 
     Returns [{"shape": id, "violations": n, "sql": ddl}] in configuration order, with "replaced": True for a view that
-    had the mark of another definition. Each shape runs under a savepoint: a database error (a broken trusted
+    had the mark of another definition and "no_key_found": True for a class shape when no row of the target finds the key
+    of the class entity. Each shape runs under a savepoint: a database error (a broken trusted
     predicate, a type mismatch, a timeout) gives {"violations": None, "sqlstate": code}, the shape's view is dropped so
     no stale definition survives, and the other shapes still build. Raises marks.ForeignObjects, before the first
     change, when a relation of one of these names exists without build's mark.
@@ -242,15 +262,29 @@ def create_views(conn, cfg) -> list[dict]:
     return views
 
 
+_FK_REVIEW_HEAD = (
+    "-- semantic-crosscheck: foreign keys proposed by shapes with fk_ddl = \"review_only\" (generated from crosscheck.toml).",
+    "-- FOR REVIEW ONLY: the tool never executes this file; a person decides whether to apply it.",
+    "-- NOT VALID adds a constraint without checking existing rows. Fix the rows listed by the shape's view first,",
+    "-- then run the commented VALIDATE CONSTRAINT. The referenced key needs a primary key or unique constraint.",
+    "",
+)
+_FK_REVIEW = re.compile(re.escape("\n".join(_FK_REVIEW_HEAD)) + r"""(?:
+-- .*: violating rows in .*
+ALTER TABLE (.*) ADD CONSTRAINT (.*) FOREIGN KEY \(.*\)
+  REFERENCES .* \(.*\) NOT VALID;
+-- ALTER TABLE \1 VALIDATE CONSTRAINT \2;
+)*""")
+
+
+def is_fk_review(text: str) -> bool:
+    """Whether the text reads as fk_review_sql() writes it for some configuration: a person has added nothing to it."""
+    return _FK_REVIEW.fullmatch(text) is not None
+
+
 def fk_review_sql(cfg) -> str:
     """NOT VALID foreign keys for the shapes with fk_ddl = "review_only", for a person to review."""
-    lines = [
-        "-- semantic-crosscheck: foreign keys proposed by shapes with fk_ddl = \"review_only\" (generated from crosscheck.toml).",
-        "-- FOR REVIEW ONLY: the tool never executes this file; a person decides whether to apply it.",
-        "-- NOT VALID adds a constraint without checking existing rows. Fix the rows listed by the shape's view first,",
-        "-- then run the commented VALIDATE CONSTRAINT. The referenced key needs a primary key or unique constraint.",
-        "",
-    ]
+    lines = list(_FK_REVIEW_HEAD)
     for shape in cfg.shapes:
         if shape.fk_ddl != "review_only":
             continue

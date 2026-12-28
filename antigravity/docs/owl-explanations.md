@@ -7,8 +7,9 @@ An explicit request requires a configured ontology and an `--only` selection con
 
 Read the detail of `owl:consistency` first. Since 0.67.0 it counts in SQL the only two ways in which rows can
 contradict the generated ontology: `no_children_with_children` and `items_with_two_classes`. If nearly every item of a
-`no_children` class in the hierarchy has a child, `parent` and `child` of `hierarchies.<h>` are probably swapped, and no
-explanation of single axioms would say so. The explanation is meant for small data: the demo has 5,246 removable groups
+`no_children` class in the hierarchy has a child, `parent` and `child` of `hierarchies.<h>` are swapped or `no_children`
+names the wrong class, and no explanation of single axioms would say so. The explanation is meant for small data: the
+demo has 5,246 removable groups
 (2,000 parts, 3,232 edges and 14 groups from the configuration), which is above the highest limit.
 
 ```powershell

@@ -822,7 +822,8 @@ def _error_action(cfg, c) -> str:
                 "--rule")
     elif code == "42501":
         hint = ("the check role lacks a privilege data-rules needs (SELECT on the source tables, USAGE on the output "
-                "schema for the lookup views): run `sxc.py doctor --config` to see which")
+                "schema for the lookup views): run `sxc.py doctor --config crosscheck.toml` "
+                "to see which")
     elif code in COLLATION_MISMATCH:
         hint = ("a statement compares text columns of different collations (the node key with the edge endpoints, the "
                 "parent column with the child column, or a ref column with the column compared with it): give every "

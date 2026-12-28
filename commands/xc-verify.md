@@ -153,25 +153,30 @@ stages on a quiet copy of the database before you change the configuration or th
   (`mismatched_columns: on_hand=12`) and counts missing, extra and duplicate keys, never a value. The `next:` line
   names the entry of `crosscheck.toml` behind the differing columns or rows, and the settings of it to compare with the
   gold SQL first. It names the gold query itself when other comparisons of the run confirm the entries that query uses,
-  or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`).
+  or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`). It starts with
+  `entities.<node>.key` when nothing that Cube looks up by this key is found or agrees: compare the key with the columns
+  that the line lists before you touch a measure or the gold SQL.
   Either side can be the wrong one. Common causes: a measure `filter` or
   `filter_normalized` that differs from the gold SQL, a wrong `closure_join` end, a `map` entry
   pointing at the wrong member, NULL versus 0 without `zero_if_null`, or a text value whose spelling
   differs (`'1.10'` and `'1.1'` are different text).
 - `v3:total:<member>` fails: Cube's total differs from SQL computed from the configuration (filters,
   normalisation, rows whose grain column is NULL).
+- The `next:` line says that a column is `real` or `double precision`: the last digits of such values differ between Cube
+  and PostgreSQL and with the order of addition, so V1, V2, `v3:total` and `v3:additive` can fail on correct data. Cast
+  the column to `numeric` in a view and use that view as the entity.
 - `v3:additive:<member>:<member>` fails: the groups, NULL group included, do not add up to the total
   (`equal` false: a relationship declared many-to-one that is one-to-many in the data, such as a node key repeated
   since the last build, whose `node_key:<entity>` check counts such keys, or measure keys missing from the node table),
   or Cube's NULL group differs from the rows
   without a classified dimension row (`null_group_equal` false; `orphan_rows` counts the rows with no
-  dimension row at all).
+  dimension row at all, `no_value_joined` says that every value of the measure is on such a row).
 - `v3:pair:<member>+<member>` fails: measures queried together differ from the same measures queried
   alone, which is join fan-out (wrong grain or relationship). A chunked test (since 0.9.0)
   adds up its counts over every chunk and the NULL key group (`null_key_group` holds the latter's own);
   when it is `error`, `chunks_compared` says how many chunks finished, and when it is `not_run`
   (`keys_not_answered`), `answered_keys` is below `compared_keys`: Cube's together or alone answers left keys
-  out, and those keys were not compared.
+  out, and those keys were not compared. `no_key_joined`, also in a pass: no row of the two measures finds the node table.
 - `v3w:pair_witness:<member>+<member>` (since 0.11.0, with `verify.existence_witness`)
   fails: an alone answer left out a key the measure has rows for under `crosscheck.toml`'s filters in
   both reads (`absent_with_facts`; for the closure `qty`, a key the closure table still has), or a key
@@ -222,7 +227,8 @@ stages on a quiet copy of the database before you change the configuration or th
 - `error` on V1 to V3: the detail names the error type, SQLSTATE or HTTP status (a V2 stratum check counts
   the errors of its bindings by type under `errors` and by SQLSTATE under `sqlstates`, so for them its
   `next:` line names no Cube or SQLSTATE cause); for V1 and V3, and for a V2 check whose gold query could
-  not be planned, the `next:` line names the cause (`members_not_in_model`: fix `cube_query` and `map`; a
+  not be planned, the `next:` line names the cause (`members_not_in_model`: fix `cube_query` and `map`; HTTP 400
+  for a gold query: the measure first when Cube refused a V3 check of it as well, which reads no gold entry; a
   Cube timeout: raise `cube.query_timeout_s` or narrow the query; the row limit: narrow the query with
   filters or parameters; SQLSTATE `57014`: raise `source.statement_timeout_ms`; `cube=invalid_response`:
   Cube's answer was not a load result for the query (no `data` list of row objects, or a row without a

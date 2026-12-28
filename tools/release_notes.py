@@ -27,6 +27,8 @@ REPO = package.REPO_URL
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
 DEFINITION_RE = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)", re.M)
 HTML_RE = re.compile(r"<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*[\"']?([^\"'\s>]+)", re.I)
+SRCSET_RE = re.compile(r"<(?:img|source)\b[^>]*?\bsrcset\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\"'\s>]+))", re.I)
+CANDIDATE_RE = re.compile(r"(?:^|,)\s*([^\s,]+)")
 BARE_RE = re.compile(r"https?://[^\s<>\"'\[\]()]+[^\s<>\"'\[\]().,;:!?*_~]")
 
 
@@ -46,6 +48,9 @@ def destinations(text: str) -> list[tuple[int, int]]:
     found = set(package.link_destinations(text))
     for pattern in (DEFINITION_RE, HTML_RE):
         found.update(match.span(1) for match in pattern.finditer(prose))
+    for tag in SRCSET_RE.finditer(prose):
+        start = tag.start(tag.lastindex or 0)
+        found.update((start + match.start(1), start + match.end(1)) for match in CANDIDATE_RE.finditer(tag[tag.lastindex or 0]))
     return sorted(found)
 
 

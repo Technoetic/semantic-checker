@@ -265,7 +265,7 @@ def _read_sql(path):
         text = raw.decode('utf-8-sig')
         if not text.strip():
             raise ValueError('blank SQL file')
-        return text, hashlib.sha256(raw).hexdigest()
+        return db.without_comments(text), hashlib.sha256(raw).hexdigest()
     except (OSError, UnicodeError, ValueError, TypeError):
         raise StageError('counterexample: trusted SQL file missing, blank, too large or not UTF-8', EXIT_CONFIG) from None
 

@@ -130,7 +130,8 @@ gold SQL and `crosscheck.toml` avoid them too.
 - **Cube reads timestamps to the millisecond.** Time values are compared at millisecond resolution
   (truncated, as Cube's PostgreSQL type parser does); finer differences cannot be checked through Cube.
 - **min and max keep their column's kind.** A min or max over a text column is compared as text
-  (`'007'` is not `'7'`) and over a date or timestamp column as time; sums and counts as numbers.
+  (`'007'` is not `'7'`) and over a date or timestamp column as time; sums and counts as numbers. This
+  holds for the gold queries and, since v0.67.0, for the totals of V3.
 
 ## PostgreSQL 17
 
@@ -155,8 +156,10 @@ gold SQL and `crosscheck.toml` avoid them too.
   `verbose` reports each skipped row and can quote its input.
 - **A role can write without holding a write privilege.** A membership granted `WITH INHERIT FALSE` still allows
   `SET ROLE`, `ADMIN OPTION` lets the role grant itself the membership, a partition or the table under a view
-  has privileges of its own, and a `SECURITY DEFINER` function (executable by PUBLIC unless revoked) writes
-  with its owner's rights. `doctor` follows these ways since v0.67.0; `\drg` in psql lists the memberships.
+  has privileges of its own, `MAINTAIN` allows `REFRESH` of a materialized view, and a `SECURITY DEFINER` function
+  (executable by PUBLIC unless revoked) writes with its owner's rights. `doctor` follows these ways since v0.67.0;
+  `\drg` in psql lists the memberships. It does not look for foreign keys with `ON DELETE CASCADE` or `SET NULL`,
+  which pass a deletion in another table on to a source table.
 - **A view holds the columns it reads.** PostgreSQL refuses `ALTER COLUMN ... TYPE` and `DROP COLUMN` on a
   column that a view reads and `DROP TABLE` on its table, and CASCADE would drop the view. After a build this
   concerns every source column that a `v_shape_<id>` or `v_rule_<id>` view reads: run `sxc.py build
@@ -188,9 +191,10 @@ gold SQL and `crosscheck.toml` avoid them too.
   with code 0 and infers nothing, and owlready2 raises no error, so "no exception" is not "consistent". Encode the
   address and ask for an inference that only a reasoner that read the file can give, as `owl.hermit` does.
 - **Swapped parent and child look like contradictory rows.** With `parent` and `child` of a hierarchy exchanged,
-  every leaf item gets children, and `owl:consistency` fails as it does for one wrong row. Read the counts in its
-  detail before changing rows: when `no_children_with_children` is (nearly) as large as `no_children_in_hierarchy`,
-  the entry is wrong, not the data.
+  every leaf item gets children, and `owl:consistency` fails as it does for one wrong row. A wrong class in
+  `ontology.no_children` looks the same. Read the counts in its detail before changing rows: when
+  `no_children_with_children` is (nearly) as large as `no_children_in_hierarchy`, one of the two entries is wrong, not
+  the data.
 - **A class value no item has switches its rules off.** `ontology.classes` and `ontology.no_children` compare text
   with `ontology.class_column`. After a typing error or a renamed code the rule meets no item and nothing can fail.
   `reason` lists such a value, and the number of items without a configured class, as NOT PROVEN.
@@ -243,6 +247,11 @@ gold SQL and `crosscheck.toml` avoid them too.
   gold query that formats a number differently from the source fails. Cast in the gold SQL rather than
   relying on a numeric reading. `number` columns compare exact decimals (`2.50` equals `2.5`); there is
   no tolerance.
+- **Measures over `real` and `double precision` columns can fail on correct data.** Cube can return another last digit
+  than PostgreSQL (`120.33333333333331` for `120.33333333333333`), and a sum of such values depends on the order of
+  addition, so the sum of the groups can differ from the total. Since v0.67.0 the `next:` line of `verify` names the
+  column and its type first when V1, V2, `v3:total` or `v3:additive` fails for such a measure. Cast the column to
+  `numeric` in a view and use that view as the entity. A `count` is not affected.
 - **Times are compared in UTC, to the millisecond.** Cube answers `YYYY-MM-DDTHH:MM:SS.mmm`, so finer digits of a
   gold value are cut off before the comparison and two timestamps within one millisecond count as equal. A date
   equals its midnight, an aware timestamp is converted to UTC, and Cube's output is read as UTC (which is how the

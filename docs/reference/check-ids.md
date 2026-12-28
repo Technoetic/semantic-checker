@@ -11,13 +11,13 @@
 | 단계 | 검사 ID | 통과 조건 |
 |---|---|---|
 | doctor | `python`, `pg8000`, `dsn`, `connect`, `pg_version`, `privileges:temporary` | 필수 환경·PostgreSQL 버전·임시 테이블 권한 충족 |
-| doctor | `privileges:select:<entity>`, `privileges:no_write:<entity>`, `output_schema` | 원본 조회 가능, 원본 쓰기·소유·스키마 생성 불가, 출력 스키마 사용 가능. `no_write`는 0.67.0부터 `SET ROLE`이나 `ADMIN OPTION`으로 쓸 수 있는 역할, 파티션·상속 표, 뷰 아래의 표, `SECURITY DEFINER` 함수, 슈퍼유저·`CREATEROLE`·데이터베이스 소유자까지 확인 |
+| doctor | `privileges:select:<entity>`, `privileges:no_write:<entity>`, `output_schema` | 원본 조회 가능, 원본 쓰기·소유·스키마 생성 불가, 출력 스키마 사용 가능. `no_write`는 0.67.0부터 `SET ROLE`이나 `ADMIN OPTION`으로 쓸 수 있는 역할, 파티션·상속 표, 뷰 아래의 표, 구체화된 뷰의 `MAINTAIN`(`REFRESH`), `SECURITY DEFINER` 함수, 슈퍼유저·`CREATEROLE`·데이터베이스 소유자까지 확인 |
 | doctor | `privileges:no_write_gold:<gold>` | 0.67.0부터, 엔터티에 없는 표를 읽는 gold 질의에만 나옴: 그 표에도 같은 조건 |
 | doctor | `reason:*`, `cube:*` | 필요한 구성 요소 준비; 선택 요소 누락은 not_proven으로 보고 |
 | doctor | `maturity:*` | 0.64.0부터 `--maturity` 옵션: 단계 성숙도 레지스트리(stable/beta/experimental) 단계 목록 보고 |
 | demo | `demo:rows:<table>`, `demo:copy_on_error` | 적재 건수가 생성 기준과 일치, 잘못된 행만 COPY에서 제외 |
 | build | `source:rows` | 0.67.0부터: 모든 엔터티의 테이블(또는 뷰)에 행이 하나 이상 있음(`EXISTS`로 물으며 건수는 세지 않음). 비어 있으면 `not_run`(`empty_source`)이고 엔터티 이름을 보여 줌. `[entities.<name>]`에 `allow_empty = true`를 적으면 통과하고 NOT PROVEN 줄이 남음 |
-| build | `shape:<id>` | 위반 없음; warning 규칙은 건수를 보고하고 통과 |
+| build | `shape:<id>` | 위반 없음; warning 규칙은 건수를 보고하고 통과. `class` 규칙에서 짝을 찾은 행이 하나도 없으면 상세에 `no_key_found`가 남고, 다음 할 일이 `entities.<class>.key`도 말함 |
 | build | `closure:<h>`, `closure_apply:<h>` | 순환 정책·최대 깊이 충족, 적용한 폐포가 재계산과 일치 |
 | build | `node_key:<entity>` | 0.67.0부터: 계층이나 지표의 `node`로 쓰이는 엔터티마다, 키가 비어 있는 행(`null_keys`)과 두 행 이상이 함께 쓰는 키(`duplicate_keys`)가 없음. Cube는 이 키 하나에 행 하나라는 전제로 폐포와 지표를 조인하므로, 키가 겹치면 합계에 같은 행이 두 번 들어감 |
 | build | `build:clean` | 0.67.0부터, `--clean`일 때만 나오며 통과하지 않음: build의 표식이 있는 뷰·표를 지웠으면 `not_run`(`cleaned`), 하나라도 지우지 못해 모두 되돌렸으면 `error`(`dependent_objects`, `not_owner`, `database_error`) |
@@ -82,7 +82,7 @@
 | mapping-evidence | `mapping_evidence:schema`, `mapping_evidence:coverage:NNNN`, `mapping_evidence:agreement:NNNN`, `mapping_evidence:skos_direction` | 0.66.0부터(실험): 선언된 평가 대상과 출처별 일치를 분리하고 공유 근거·모호·미실행을 공시. 명시된 기준 불일치 또는 관측 불일치·SKOS 동일 방향 충돌은 fail; 미완료 또는 독립적으로 선언된 출처 대조 부족은 not_run |
 | check-model | `model:compile`, `model:members`, `model:key:<cube>`, `model:join:<from>.<to>` | 0.68.0부터: 모델 사본이 컴파일되고, 공개 멤버의 SQL을 PostgreSQL이 받아들이며, 기본 키가 유일하고 NULL이 없고, 선언한 조인 관계가 데이터에서 성립 |
 | check-model | `gold:<file>`, `model:values`, `model:coverage`, `model:unchanged` | 0.68.0부터: 모든 사례에서 정답 SQL과 Cube의 행이 일치하고, 비교한 지표마다 NULL·0이 아니고 `decimals` 허용 오차로도 0과 구분되는 정답 값이 있으며, 정답 파일을 하나 이상 비교했고, 실행 중 모델과 정답 파일이 바뀌지 않음. 비교하지 않은 것이 있으면 not_run |
-| guardrail | `guardrail:commit`, `guardrail:receipt` | 0.61.0부터: FlashProve Proof of Safeguards. 실행 전에 설정·gold SQL·플러그인 버전·규칙의 해시와 실행 범위를 적어 두고(`commit`), 실행 뒤에 결과가 그 실행의 것인지 확인(`receipt`). 0.67.0부터 실행된 검사가 없음(`no_check_executed`), 필수 단계 빠짐(`stage_not_executed`), 다른 설정·gold SQL·버전의 결과(`stage_inputs_differ`), 다른 실행 범위(`scope_differs`)는 모두 fail. 통과한 기록은 검사가 실행되었다는 것만 보이고, 검사가 통과했다는 것, 규칙의 효과, `commit`을 언제 적었는지는 증명하지 않음 |
+| guardrail | `guardrail:commit`, `guardrail:receipt` | 0.61.0부터: FlashProve Proof of Safeguards. 실행 전에 설정·gold SQL·플러그인 버전·규칙의 해시와 실행 범위를 적어 두고(`commit`), 실행 뒤에 결과가 그 실행의 것인지 확인(`receipt`). 0.67.0부터 실행된 검사가 없음(`no_check_executed`), 필수 단계 빠짐(`stage_not_executed`), 단계가 읽은 파일(설정·데이터 버전 질의, `verify`는 gold SQL, `build`는 뷰로 만든 데이터 규칙)이나 플러그인 버전이 `commit`과 다른 결과(`stage_inputs_differ`), 다른 실행 범위(`scope_differs`)는 모두 fail. 통과한 기록은 검사가 실행되었다는 것만 보이고, 검사가 통과했다는 것, 규칙의 효과, `commit`을 언제 적었는지는 증명하지 않음 |
 | constant-sensitivity | `constant_sensitivity:plan`, `constant_sensitivity:output` | 0.61.0부터: PFE altered-constant 변조 사례 계획(닫힌 5종)과 상수 다이제스트만 기록 |
 | constant-sensitivity | `alter:<kind>:<target>` | 0.61.0부터: `hardcoded_constant`(gold SQL이 대상 열 비교에 원래 상수를 하드코딩 → fail), `sensitive`(pass), `inert_expectation`(하드코딩 질의의 `[[gold.expect]]` 공시) |
 | reason | `reason:subset:jena:<group>` | 0.61.0부터, `reason --jena --subset-acceptance`: 빠른 엔진(pySHACL) 수락 집합 ⊆ 참조 오라클(Jena) 수락 집합. 참조만 수락하는 차이는 공시하며 실패가 아님 |

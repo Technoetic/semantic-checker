@@ -89,9 +89,9 @@ class NodeKeyWordsTest(unittest.TestCase):
             self.assertLessEqual(text.count(". "), 1, text)              # at most two sentences
 
     def test_a_changed_measure_column_makes_build_run_again(self):
-        """impact lists the stages a change concerns: build reads the measure columns now, but never the aggregate."""
+        """impact lists the stages a change concerns: build looks up the columns and asks for the aggregate over them."""
         for setting, value, build in (("by", "location_id", True), ("column", "part_id", True), ("node", "stock", True),
-                                      ("agg", "max", False)):
+                                      ("agg", "max", True), ("closure_join", "descendant", False)):
             with self.subTest(setting=setting):
                 new = copy.deepcopy(self.cfg)
                 setattr(new.measures["on_hand"], setting, value)

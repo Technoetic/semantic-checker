@@ -1253,6 +1253,9 @@ def main(argv=None) -> int:
             except StageError:
                 out = None
                 raise
+        if stage == "cube":              # the last result says which model files are the tool's own
+            from semantic_crosscheck import stage_cube
+            args._model_files = stage_cube.recorded_files(out)
         discard(out, result_name)
         if stage == "report":
             discard_report_files(out)
@@ -1309,7 +1312,7 @@ def main(argv=None) -> int:
                 raise StageError("--config: the configuration changed while the stage ran", EXIT_CONFIG)
         if stage not in {"cube-replay", "tlp", "shacl-corpus"} and not audit_mode and not diagnostic_mode:
             sources = res.inputs.get('spec_sources') if stage == 'expect' else None
-            rules_sha = res.inputs.get('data_rules_sha256') if stage == 'data-rules' else None
+            rules_sha = res.inputs.get('data_rules_sha256') if stage in ('build', 'data-rules') else None
             res.inputs = inputs
             if sources is not None:
                 res.inputs['spec_sources'] = sources

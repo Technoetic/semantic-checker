@@ -696,6 +696,8 @@ q = "m_q.value"
 
     @classmethod
     def drop_roles(cls):
+        if not cls.others:                                     # skipped: there is no database
+            return
         conn = pgfixture._admin()
         try:
             for role in cls.others:
@@ -788,7 +790,75 @@ q = "m_q.value"
         self.grant("GRANT MAINTAIN, REFERENCES ON src.plain TO {check}", undo=("REVOKE MAINTAIN, REFERENCES ON src.plain FROM {check}",))
         _code, failed, console, _result = self.doctor()
         self.assertEqual(failed, {})
-        self.assertIn("the privileges MAINTAIN and REFERENCES", console)
+        self.assertIn("the privileges MAINTAIN and REFERENCES, which change no rows of a table\n", console)
+
+    def test_a_foreign_key_that_passes_changes_on_is_named_as_not_checked(self):
+        self.as_owner("CREATE TABLE src.grp AS SELECT id FROM src.plain", "ALTER TABLE src.grp ADD PRIMARY KEY (id)",
+                      "ALTER TABLE src.plain ADD CONSTRAINT grp_fk FOREIGN KEY (id) REFERENCES src.grp ON DELETE CASCADE")
+        self.addCleanup(self.as_owner, "ALTER TABLE src.plain DROP CONSTRAINT grp_fk", "DROP TABLE src.grp")
+        self.grant("GRANT SELECT, DELETE ON src.grp TO {check}", undo=())
+        self.assertTrue(self.can_change("src.plain", "DELETE FROM src.grp WHERE id < 3"))
+        _code, failed, console, _result = self.doctor()
+        self.assertEqual(failed, {})
+        document = (pgfixture.ROOT / "commands" / "xc-doctor.md").read_text(encoding="utf-8")
+        for text in (console, " ".join(document.split())):
+            self.assertIn("foreign keys with CASCADE or SET NULL", text)
+
+    # ---- materialized views: MAINTAIN allows REFRESH -------------------------------------------------------
+    MV = CONFIG + '[entities.mv]\ntable = "src.mv"\nkey = ["id"]\n'
+
+    def materialized(self) -> None:
+        """src.mv over src.plain, which got one more row after the view was filled."""
+        self.as_owner("CREATE MATERIALIZED VIEW src.mv AS SELECT * FROM src.plain", "INSERT INTO src.plain VALUES (77, 77)",
+                      f'GRANT SELECT ON src.mv TO "{self.fx.check}", "{self.writer}"')
+        self.addCleanup(self.as_owner, "DROP MATERIALIZED VIEW src.mv", "DELETE FROM src.plain WHERE id = 77")
+
+    def test_a_materialized_view_that_the_check_role_only_reads(self):
+        self.materialized()
+        self.grant("GRANT MAINTAIN ON src.plain TO {check}", undo=("REVOKE MAINTAIN ON src.plain FROM {check}",))
+        self.assertFalse(self.can_change("src.mv", "REFRESH MATERIALIZED VIEW src.mv"))
+        self.assertEqual(self.doctor(entities=self.MV)[1], {})
+
+    def test_maintain_on_a_materialized_view(self):
+        self.materialized()
+        self.grant("GRANT MAINTAIN ON src.mv TO {check}", undo=("REVOKE MAINTAIN ON src.mv FROM {check}",))
+        self.assertTrue(self.can_change("src.mv", "REFRESH MATERIALIZED VIEW src.mv"))
+        _code, failed, _console, result = self.doctor(entities=self.MV)
+        self.assertEqual(failed, {"no_write:mv": {**self.FOUR, "held": "MAINTAIN"}})
+        self.assertIn("run REVOKE MAINTAIN ON src.mv FROM <check role>", result["next_safe_action"])
+        self.assertLessEqual(result["next_safe_action"].count(". "), 1)
+
+    def test_maintain_on_a_materialized_view_that_only_gold_sql_reads(self):
+        self.materialized()
+        self.grant("GRANT MAINTAIN ON src.mv TO {check}", undo=("REVOKE MAINTAIN ON src.mv FROM {check}",))
+        _code, failed, _console, result = self.doctor(gold={"g": "SELECT id, qty AS q FROM src.mv"})
+        self.assertEqual(failed, {"no_write_gold:g": {"tables": 1, "held": "MAINTAIN"}})
+        self.assertIn("REVOKE MAINTAIN ON", result["next_safe_action"])
+
+    def test_maintain_on_a_materialized_view_through_another_role(self):
+        self.materialized()
+        self.grant("GRANT MAINTAIN ON src.mv TO {writer}", "GRANT {writer} TO {check} WITH INHERIT FALSE, SET TRUE",
+                   undo=("REVOKE {writer} FROM {check}", "REVOKE MAINTAIN ON src.mv FROM {writer}"))
+        self.assertTrue(self.can_change("src.mv", "SET LOCAL ROLE {writer}", "REFRESH MATERIALIZED VIEW src.mv"))
+        self.assertEqual(self.doctor(entities=self.MV)[1], {"no_write:mv": {**self.FOUR, "by_set_role": "MAINTAIN"}})
+
+    def test_the_predefined_role_that_maintains_everything(self):
+        self.materialized()
+        self.grant("GRANT pg_maintain TO {check}", undo=("REVOKE pg_maintain FROM {check}",))
+        self.assertTrue(self.can_change("src.mv", "REFRESH MATERIALIZED VIEW src.mv"))
+        _code, failed, _console, result = self.doctor(entities=self.MV)
+        self.assertEqual(failed, {"no_write:mv": {**self.FOUR, "held": "MAINTAIN", "by_set_role": "MAINTAIN"}},
+                         "ordinary tables still pass")
+        self.assertIn("REVOKE pg_maintain FROM <check role>", result["next_safe_action"])
+
+    def test_maintain_on_a_materialized_view_under_a_view(self):
+        self.materialized()
+        self.as_owner("CREATE VIEW src.over_mv AS SELECT * FROM src.mv", f'GRANT SELECT ON src.over_mv TO "{self.fx.check}"')
+        self.addCleanup(self.as_owner, "DROP VIEW src.over_mv")
+        self.grant("GRANT MAINTAIN ON src.mv TO {check}", undo=("REVOKE MAINTAIN ON src.mv FROM {check}",))
+        self.assertTrue(self.can_change("src.over_mv", "REFRESH MATERIALIZED VIEW src.mv"))
+        self.assertEqual(self.doctor(entities=self.MV.replace('"src.mv"', '"src.over_mv"'))[1],
+                         {"no_write:mv": {**self.FOUR, "related_tables": 1}})
 
     # ---- other roles ----------------------------------------------------------------------------------
     def test_a_role_that_the_check_role_can_switch_to(self):
@@ -885,7 +955,15 @@ q = "m_q.value"
                           "CREATE FUNCTION src.fix() RETURNS void LANGUAGE sql SECURITY DEFINER AS "
                           "'/* first */ UPDATE src.plain SET qty = 0; /* second */'",
                           "CREATE FUNCTION src.fix() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS "
-                          "'BEGIN eXecute ''up'' || ''date src.plain SET qty = 0''; END'"):
+                          "'BEGIN eXecute ''up'' || ''date src.plain SET qty = 0''; END'",
+                          "CREATE FUNCTION src.fix() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS "
+                          "'BEGIN EXECUTE format(''delete from src.%I'', ''plain''); END'",
+                          "CREATE FUNCTION src.fix() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS "
+                          "'BEGIN DO $d$ BEGIN UPDATE src.plain SET qty = 0; END $d$; END'",
+                          "CREATE FUNCTION src.fix() RETURNS void LANGUAGE sql SECURITY DEFINER AS "
+                          "'SELECT ''last read''; UPDATE src.plain SET qty = 0'",
+                          "CREATE FUNCTION src.fix() RETURNS void LANGUAGE sql SECURITY DEFINER "
+                          "SET standard_conforming_strings = off AS $f$SELECT 'it\\''; UPDATE src.plain SET qty = 0; SELECT '\\''$f$"):
             with self.subTest(statement):
                 self.as_owner(statement)
                 try:
@@ -898,12 +976,18 @@ q = "m_q.value"
                "-- see /* here\nUPDATE t SET x = 1 -- and */ there", "SELECT '--'; UPDATE t SET x = 1",
                "SELECT '/*'; UPDATE t SET x = 1; SELECT '*/'", 'SELECT 1 AS "a--b"; UPDATE t SET x = 1',
                "-- don't\nSELECT '--'; UPDATE t SET x = 1", "SELECT 'it''s', '--'; UPDATE t SET x = 1",
-               "SELECT E'\\'', '--'; UPDATE t SET x = 1", "SELECT 1 AS \"it's\", '--'; UPDATE t SET x = 1")
+               "SELECT E'\\'', '--'; UPDATE t SET x = 1", "SELECT 1 AS \"it's\", '--'; UPDATE t SET x = 1",
+               "SELECT 'last update: '; DELETE FROM t", "SELECT $q$it's$q$; UPDATE t SET x = 'b'", "EXECUTE 'update t set x = 1'",
+               "EXECUTE format('delete from %I', 't')", "SELECT 'x'; DO 'BEGIN DELETE FROM t; END'")
     READING = ("/* don't update\n rows */ SELECT 1 -- or delete", "/* insert */ SELECT 1; /*** delete ***/",
-               "SELECT 'it''s' -- don't update\n, 1 /* or delete */", "SELECT last_update, updated FROM t", "SELECT 1\n-- delete")
+               "SELECT 'it''s' -- don't update\n, 1 /* or delete */", "SELECT last_update, updated FROM t", "SELECT 1\n-- delete",
+               "SELECT 'last update: ' || count(*) FROM t", "SELECT 'a -- b', 'insert /*', '*/ delete'",
+               "SELECT E'it\\'s an update'", "SELECT $q$don't delete$q$, $$ or insert $$", 'SELECT 1 AS "update", 2 AS "a""drop"',
+               "SELECT 'how to execute an update'", "SELECT date'2026-01-01', 'grant'")
 
-    def test_what_is_a_comment_in_the_text_of_a_function(self):
-        """A statement that writes counts wherever comments stand, and a word inside a comment does not."""
+    def test_what_is_a_statement_in_the_text_of_a_function(self):
+        """A statement that writes counts wherever comments and strings stand, and a word inside one of them does not:
+        such a function is undecided."""
         table = self.scalar("SELECT CAST('src.plain'::regclass::oid AS bigint)")
         self.addCleanup(self.as_owner, "DROP FUNCTION IF EXISTS src.fix()")
         owner, check = db.connect("SXC_PG_OWNER_DSN"), db.connect("SXC_PG_DSN")
@@ -917,6 +1001,23 @@ q = "m_q.value"
                               f"$body${text}$body$")
                     found = write_access.to_tables(check, db.server_version_num(check), {"plain": [table]})["plain"]
                     self.assertEqual((found.functions, found.undecided_functions), expected)
+
+    def test_a_definer_function_that_only_says_update(self):
+        self.grant('SET ROLE {owner}', "CREATE FUNCTION src.state() RETURNS text LANGUAGE sql SECURITY DEFINER AS "
+                   "$f$SELECT 'last update: ' || count(*) FROM src.plain$f$", undo=("DROP FUNCTION src.state()",))
+        self.assertFalse(self.can_change("src.plain", "SELECT src.state()"))
+        code, failed, console, result = self.doctor()
+        self.assertEqual((code, failed), (EXIT_PASS, {}), console)
+        self.assertIn("may use 1 SECURITY DEFINER function(s)", console)
+
+    def test_the_remedy_says_that_a_function_may_write(self):
+        """The function writes, but to a table that no entry of the configuration reads: doctor cannot tell."""
+        self.grant('SET ROLE {owner}', "CREATE TABLE hid.log (at timestamptz)",
+                   "CREATE FUNCTION src.note() RETURNS void LANGUAGE sql SECURITY DEFINER AS 'INSERT INTO hid.log VALUES (now())'",
+                   undo=("DROP FUNCTION src.note()", "DROP TABLE hid.log"))
+        _code, failed, _console, result = self.doctor()
+        self.assertEqual(failed["no_write:plain"], {**self.FOUR, "definer_functions": 1})
+        self.assertIn("1 SECURITY DEFINER function(s) that may write and whose owner may change", result["next_safe_action"])
 
     def test_definer_functions_that_cannot_be_judged_are_not_proven(self):
         self.grant('SET ROLE {owner}',
@@ -988,6 +1089,12 @@ q = "m_q.value"
     def test_a_role_that_runs_programs_on_the_server(self):
         self.grant("GRANT pg_execute_server_program TO {check}", undo=("REVOKE pg_execute_server_program FROM {check}",))
         self.assert_attribute("pg_execute_server_program")
+
+    def test_a_role_that_writes_files_on_the_server(self):
+        self.grant("GRANT pg_write_server_files TO {check}", undo=("REVOKE pg_write_server_files FROM {check}",))
+        self.assert_attribute("pg_write_server_files")
+        self.grant("REVOKE pg_write_server_files FROM {check}", undo=())
+        self.assertEqual(self.doctor()[1], {})
 
     # ---- tables that only gold SQL reads ---------------------------------------------------------------------
     def test_a_table_that_only_gold_sql_reads(self):

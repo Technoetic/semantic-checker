@@ -28,11 +28,11 @@ flowchart TD
 | `config_ref` | 점검·수정할 `crosscheck.toml` 위치 |
 | `WARN` | `severity = "warning"`인 규칙을 어긴 행이 있음(`violations=<건수>`). 검사는 통과이고 종료 코드도 그대로이며, 규칙을 검사한 단계와 `report`가 콘솔에, `report.md`가 `## Warnings`에 한 줄로 알림 |
 | `mismatched_columns` | gold 질의와 Cube의 값이 다른 열과 행 수. 콘솔과 `report.md`에 `on_hand=12, consigned=3`처럼 많은 순서로 다섯 개까지 표시 |
-| `next_safe_action` | 원인을 처리하고 다음에 수행할 행동. gold 비교가 실패하면 차이가 난 열의 값을 정하는 설정 항목(`measures.<m>`, `hierarchies.<h>`, `entities.<e>`)과 gold SQL에 먼저 견줄 설정 키를 말하고, 다른 gold 질의가 그 항목을 확인했으면 `gold[i]`를 말함. 어느 쪽이 틀렸는지는 비교만으로 알 수 없음([예](#gold-difference)) |
+| `next_safe_action` | 원인을 처리하고 다음에 수행할 행동. gold 비교가 실패하면 차이가 난 열의 값을 정하는 설정 항목(`measures.<m>`, `hierarchies.<h>`, `entities.<e>`)과 gold SQL에 먼저 견줄 설정 키를 말하고, 다른 gold 질의가 그 항목을 확인했으면 `gold[i]`를 말함. 노드 엔터티의 키로 찾은 값이 하나도 없거나 모두 다르면 `entities.<e>.key`를 맨 앞에 말함. 어느 쪽이 틀렸는지는 비교만으로 알 수 없음([예](#gold-difference)) |
 
 판정 우선순위는 **error → fail → not_run → 모두 pass**입니다. 자원 제한을 넘긴 SHACL·OWL도 `reason=resource_limit`과 명시적 `not_run`을 남깁니다. `--only`·`--gold`·`--hierarchy`·`--rule`로 좁힌 실행을 전체 검증의 완료 근거로 사용하지 않습니다.
 
-`report`는 `build`·`cube`·`verify`를 요구합니다. 설정에 `[ontology]` 또는 `[[shapes]]`가 있으면 `reason`도 필요합니다. 의존 단계보다 먼저 실행한 결과는 오래된 것으로 처리합니다: `build`는 `demo` 뒤, `reason`·`cube`는 `build` 뒤, `verify`는 `build`·`cube` 뒤에 실행합니다. 선택 단계인 `doctor`·`demo`도 실행 결과가 실패이면 보고서를 실패시킵니다.
+`report`는 `build`·`cube`·`verify`를 요구합니다. 설정에 `[ontology]`가 있거나 `reason`이 SHACL로 비교할 수 있는 `[[shapes]]` 항목이 있으면 `reason`도 필요합니다. `[ontology]` 없이 모든 항목이 SHACL로 나타낼 수 없는 `sql_violation`이면 비교할 것이 없으므로 요구하지 않고(0.67.0부터), 그 규칙은 SQL로만 검사했다고 `not_proven`에 적습니다. 의존 단계보다 먼저 실행한 결과는 오래된 것으로 처리합니다: `build`는 `demo` 뒤, `reason`·`cube`는 `build` 뒤, `verify`는 `build`·`cube` 뒤에 실행합니다. 선택 단계인 `doctor`·`demo`도 실행 결과가 실패이면 보고서를 실패시킵니다.
 
 > [!IMPORTANT]
 > 설정과 gold SQL의 fingerprint가 바뀌면 관련 결과는 `why=inputs_changed`로 오래된 상태가 됩니다. fingerprint는 파일의 모든 바이트로 계산하므로 주석이나 줄 끝 문자(CRLF·LF)만 바뀌어도 해당합니다. 파일을 이전 내용으로 되돌리면 다시 실행하지 않아도 그 결과가 유효합니다. 데이터 버전은 선택 설정 [`source.data_revision_sql_file`](../../skills/semantic-crosscheck/references/config.md#source)로 연결할 수 있지만, **PostgreSQL·Cube의 모든 세션이 하나의 MVCC snapshot을 공유하지는 않습니다.** 한 번의 검증 동안 입력 데이터를 안정적으로 유지해야 합니다.
@@ -46,7 +46,7 @@ flowchart TD
 |---|---|---|
 | `data_changed` | 단계가 읽은 원본 행이나 원본 뷰의 내용 | `build`부터 모든 단계를 다시 실행 |
 | `generated_tables_changed` | 폐포 테이블이나 생성한 뷰를 `build`가 아닌 다른 것이 바꾸거나 지움 | `build`부터 모든 단계를 다시 실행 |
-| `generated_files_changed` | `build/`나 `cube/model/`의 파일을 고치거나 지움, 또는 `cube/model/`에 파일을 더함 | 표시된 단계부터 다시 실행. 생성한 파일이 아니라 `crosscheck.toml`을 고침 |
+| `generated_files_changed` | `build/`나 `cube/model/`의 파일을 고치거나 지움, 또는 `cube/model/`에 파일을 더함 | 표시된 단계부터 다시 실행. `cube/model/`에서 고치거나 더한 `.yml`·`.yaml` 파일은 먼저 다른 곳으로 옮김(그대로 두면 `cube`가 멈춤). 생성한 파일이 아니라 `crosscheck.toml`을 고침 |
 | `database_changed` | 지금 변수가 가리키는 DB가 검사한 DB가 아니거나, 단계마다 다른 DB에서 실행함 | 변수를 바로잡고 `report`를 다시 실행하거나, 쓰려는 DB에서 모든 단계를 다시 실행 |
 | `database_unreachable` | DSN 변수는 있는데 DB에 연결할 수 없음 | 서버를 켜거나 변수를 바로잡고 `report`를 다시 실행 |
 | `data_unverified` | 시간 제한이나 권한 때문에 읽지 못해 견줄 수 없거나, 결과에 기록이 없음 | `source.statement_timeout_ms`를 늘리거나 조회 권한을 주거나 `source.data_fingerprint = "disclose"`로 두고, `build`부터 다시 실행 |
@@ -168,3 +168,4 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 - `mismatched_columns`는 값이 다른 열과 그 행 수입니다. 여기서는 450행이 모두 짝이 맞았고 88행에서 `on_hand` 값만 다릅니다.
 - 대괄호의 `gold[2] q03_stock`은 차이를 알아낸 질의입니다. 틀린 곳은 `next:`가 말하는 항목(`measures.on_hand`)이거나 gold SQL입니다. 어느 쪽인지는 비교만으로 알 수 없으므로, 괄호 안의 설정을 gold SQL과 하나씩 견준 뒤 틀린 쪽을 고칩니다.
 - `next:`가 `gold[2] q03_stock:`처럼 질의로 시작하면 그 질의의 `map`·`cube_query`·`zero_if_null`부터 봅니다. 다른 비교가 나머지 항목을 확인했거나, 그중 하나를 바꾸어 다시 견주니 행이 맞았다는 뜻입니다.
+- `next:`가 열을 `real`이나 `double precision`이라고 하면 데이터가 옳아도 다를 수 있습니다. 이런 값은 마지막 자릿수가 Cube와 PostgreSQL에서 다르게 나오기도 하고, 합은 더하는 순서에 따라 달라집니다. 그 열을 `numeric`으로 바꾼 뷰를 만들어 엔터티의 `table`로 쓰고 `build`부터 다시 실행합니다.

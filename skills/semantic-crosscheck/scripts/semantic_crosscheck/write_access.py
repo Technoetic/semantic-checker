@@ -6,9 +6,11 @@ doctor's own query looks at one table and at what the check role itself holds. T
     when ALTER ROLE ... SET role starts it as another one (SET ROLE NONE)
   - related tables: partitions and inheritance children, the parents above them (a write through the parent reaches the
     child), and the tables under a view
+  - MAINTAIN (PostgreSQL 17) on a materialized view, because REFRESH changes its rows; on a table it changes none
   - SECURITY DEFINER functions that such a role may call and whose owner may change one of these tables. A function
     counts when it can be called directly, is VOLATILE and its text has a statement that writes or that is put
-    together at run time, or when it is written in another language than SQL or PL/pgSQL. The others are undecided:
+    together at run time (a word inside a comment, a string or a quoted name is none), or when it is written in
+    another language than SQL or PL/pgSQL. The others are undecided:
     STABLE or IMMUTABLE, run only as a trigger, part of an extension, or without such a statement, because a
     function that they call may still write
   - what a role is: SUPERUSER, CREATEROLE, owner of the database, or a member of the two predefined roles that run
@@ -21,21 +23,20 @@ the name of a table, function or role: commands/xc-doctor.md has the statements 
 
 from dataclasses import dataclass
 
+from . import db, origin
+
 MIN_PG_MEMBERSHIP_OPTIONS = 160000        # pg_auth_members.inherit_option and set_option
+MIN_PG_MAINTAIN = 170000
 COLUMN_PRIVILEGES, TABLE_PRIVILEGES = ("INSERT", "UPDATE"), ("DELETE", "TRUNCATE", "TRIGGER")
+MAINTAIN = "MAINTAIN"                     # counts on a materialized view only
 OWNER, SCHEMA_OWNER, SCHEMA_CREATE = "owner", "schema_owner", "schema_create"
-WAYS = (*COLUMN_PRIVILEGES, *TABLE_PRIVILEGES, OWNER, SCHEMA_OWNER, SCHEMA_CREATE)       # order in results
+WAYS = (*COLUMN_PRIVILEGES, *TABLE_PRIVILEGES, MAINTAIN, OWNER, SCHEMA_OWNER, SCHEMA_CREATE)       # order in results
 ATTRIBUTES = ("SUPERUSER", "CREATEROLE", "database_owner", "pg_execute_server_program", "pg_write_server_files")
-UNCHECKED = ("privileges:no_write: not checked are other views, rules, triggers and foreign servers through which the "
-             "check role could write to a source table, what functions do inside, and the privileges MAINTAIN and "
-             "REFERENCES (they change no rows)")
+UNCHECKED = ("privileges:no_write: not checked are other views, rules, triggers, foreign keys with CASCADE or SET NULL and "
+             "foreign servers through which the check role could write to a source table, what functions do inside, and "
+             "the privileges MAINTAIN and REFERENCES, which change no rows of a table")
 _SYSTEM = "('pg_catalog', 'information_schema')"
-# Comments are left out of a function's text. String constants and quoted names stay (_KEPT), so that a '--' inside them
-# is no comment, and a comment ends at its first */: a .*? would run to the last one, because a pattern with a | on top is
-# greedy as a whole in PostgreSQL.
-_COMMENTS = r"""(\m[eE]'(?:[^'\\]|\\.)*'|'[^']*'|"[^"]*")|--[^\n]*|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/"""
-_KEPT = r"\1 "
-_WRITES = r"\m(insert|update|delete|merge|truncate|copy|execute|call|create|alter|drop|grant|revoke|refresh)\M"
+_WRITES = frozenset("insert update delete merge truncate copy execute do call create alter drop grant revoke refresh".split())
 MIN_PG_SQL_BODY = 140000                  # pg_get_function_sqlbody(): bodies written as BEGIN ATOMIC
 _SAVEPOINT = "sxc_gold_tables"
 
@@ -77,22 +78,51 @@ def attributes_sql(server_version_num: int) -> str:
     FROM actor a CROSS JOIN pg_catalog.pg_database d WHERE d.datname = current_database()"""
 
 
-def _may_change(role: str, table: str) -> str:
+def writes(body: str) -> bool:
+    """Whether the text of an SQL or PL/pgSQL function has a statement that writes or runs a text (EXECUTE, DO). Words in
+    comments, strings and quoted names are no statements. With standard_conforming_strings = off a string may end later
+    than it seems, so then the words in strings count as well."""
+    found = origin.tokens(body)
+    words = {text for kind, text in found if kind == "word"}
+    for kind, text in found:
+        if kind == "string" and text.startswith("'") and "\\'" in text:
+            words |= {inner for part, inner in origin.tokens(text.replace("'", " ")) if part == "word"}
+    return bool(words & _WRITES)
+
+
+def bodies_sql(server_version_num: int) -> str:
+    """The texts of the VOLATILE SECURITY DEFINER functions in SQL and PL/pgSQL, by OID."""
+    body = "pg_get_function_sqlbody(p.oid)" if server_version_num >= MIN_PG_SQL_BODY else "NULL"
+    return f"""SELECT CAST(p.oid AS bigint), coalesce(nullif(p.prosrc, ''), {body}, '')
+    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    JOIN pg_catalog.pg_language l ON l.oid = p.prolang
+    WHERE p.prosecdef AND p.provolatile = 'v' AND l.lanname IN ('sql', 'plpgsql') AND n.nspname NOT IN {_SYSTEM}"""
+
+
+def _maintains(role: str, table: str, server_version_num: int) -> str:
+    """SQL condition: the relation is a materialized view and the role may REFRESH it."""
+    if server_version_num < MIN_PG_MAINTAIN:
+        return "false"
+    return f"({table}.relkind = 'm' AND has_table_privilege({role}, {table}.oid, '{MAINTAIN}'))"
+
+
+def _may_change(role: str, table: str, server_version_num: int) -> str:
     """SQL condition: the role can change rows of the table, or drop it as its owner or as the owner of its schema."""
     return (f"(has_any_column_privilege({role}, {table}.oid, '{', '.join(COLUMN_PRIVILEGES)}') "
             f"OR has_table_privilege({role}, {table}.oid, '{', '.join(TABLE_PRIVILEGES)}') "
+            f"OR {_maintains(role, table, server_version_num)} "
             f"OR pg_has_role({role}, {table}.relowner, 'USAGE') OR pg_has_role({role}, {table}.nspowner, 'USAGE'))")
 
 
 def tables_sql(server_version_num: int) -> str:
-    """One row per key of :keys/:oids (a key may have several tables): the fields of Access in their order. The patterns
-    for the function texts are parameters as well, so no setting of the server changes how it reads their backslashes."""
+    """One row per key of :keys/:oids (a key may have several tables): the fields of Access in their order. :writing are
+    the OIDs of the functions in SQL and PL/pgSQL whose text writes."""
     ways = [f"('{p}', has_any_column_privilege(a.oid, t.oid, '{p}'))" for p in COLUMN_PRIVILEGES]
     ways += [f"('{p}', has_table_privilege(a.oid, t.oid, '{p}'))" for p in TABLE_PRIVILEGES]
-    ways += [f"('{OWNER}', pg_has_role(a.oid, t.relowner, 'USAGE'))",
+    ways += [f"('{MAINTAIN}', {_maintains('a.oid', 't', server_version_num)})",
+             f"('{OWNER}', pg_has_role(a.oid, t.relowner, 'USAGE'))",
              f"('{SCHEMA_OWNER}', pg_has_role(a.oid, t.nspowner, 'USAGE'))",
              f"('{SCHEMA_CREATE}', has_schema_privilege(a.oid, t.relnamespace, 'CREATE'))"]
-    body = "pg_get_function_sqlbody(p.oid)" if server_version_num >= MIN_PG_SQL_BODY else "NULL"
     return f"""WITH RECURSIVE {_roles_cte(server_version_num)}, asked(key, oid) AS (
       SELECT k.key, CAST(k.oid AS oid) FROM unnest(CAST(:keys AS text[]), CAST(:oids AS bigint[])) AS k(key, oid)
     ), below(key, oid) AS (
@@ -110,7 +140,7 @@ def tables_sql(server_version_num: int) -> str:
       UNION
       SELECT v.key, i.inhparent FROM above v JOIN pg_catalog.pg_inherits i ON i.inhrelid = v.oid
     ), tab AS MATERIALIZED (
-      SELECT v.key, c.oid, c.relowner, c.relnamespace, n.nspowner,
+      SELECT v.key, c.oid, c.relkind, c.relowner, c.relnamespace, n.nspowner,
              EXISTS (SELECT 1 FROM asked k WHERE k.key = v.key AND k.oid = v.oid) AS named
       FROM above v JOIN pg_catalog.pg_class c ON c.oid = v.oid AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname NOT IN {_SYSTEM}
@@ -124,9 +154,7 @@ def tables_sql(server_version_num: int) -> str:
              AND p.prorettype NOT IN ('pg_catalog.trigger'::regtype, 'pg_catalog.event_trigger'::regtype)
              AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 'pg_catalog.pg_proc'::regclass
                              AND e.objid = p.oid AND e.deptype = 'e')
-             AND (l.lanname NOT IN ('sql', 'plpgsql')
-                  OR regexp_replace(coalesce(nullif(p.prosrc, ''), {body}, ''), CAST(:comments AS text),
-                                    CAST(:kept AS text), 'g') ~* CAST(:writes AS text))
+             AND (l.lanname NOT IN ('sql', 'plpgsql') OR CAST(p.oid AS bigint) = ANY(CAST(:writing AS bigint[])))
                AS decided
       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
       JOIN pg_catalog.pg_language l ON l.oid = p.prolang
@@ -136,12 +164,12 @@ def tables_sql(server_version_num: int) -> str:
     ), called AS (
       SELECT w.key, f.decided FROM fn f JOIN (
         SELECT DISTINCT o.proowner, t.key FROM (SELECT DISTINCT proowner FROM fn) o JOIN tab t
-          ON {_may_change("o.proowner", "t")}) AS w ON w.proowner = f.proowner
+          ON {_may_change("o.proowner", "t", server_version_num)}) AS w ON w.proowner = f.proowner
     )
     SELECT t.key, count(*) FILTER (WHERE t.named),
            ARRAY(SELECT w.name FROM way w WHERE w.key = t.key AND w.itself),
            ARRAY(SELECT DISTINCT w.name FROM way w WHERE w.key = t.key AND NOT w.itself),
-           count(*) FILTER (WHERE NOT t.named AND EXISTS (SELECT 1 FROM actor a WHERE {_may_change("a.oid", "t")})),
+           count(*) FILTER (WHERE NOT t.named AND EXISTS (SELECT 1 FROM actor a WHERE {_may_change("a.oid", "t", server_version_num)})),
            (SELECT count(*) FROM called c WHERE c.key = t.key AND c.decided),
            (SELECT count(*) FROM called c WHERE c.key = t.key AND NOT c.decided),
            array_agg(CAST(t.oid AS bigint))
@@ -169,9 +197,10 @@ def to_tables(conn, server_version_num: int, tables: dict) -> dict[str, Access]:
     if not pairs:
         return {}
     found = {}
+    writing = [int(oid) for oid, body in conn.run(bodies_sql(server_version_num)) if writes(body)]
     for key, named, own, others, related, functions, undecided, oids in conn.run(
             tables_sql(server_version_num), keys=[key for key, _ in pairs], oids=[oid for _, oid in pairs],
-            comments=_COMMENTS, kept=_KEPT, writes=_WRITES):
+            writing=writing):
         found[key] = Access(int(named), tuple(w for w in WAYS if w in own), tuple(w for w in WAYS if w in others),
                             int(related), int(functions), int(undecided), frozenset(int(oid) for oid in oids))
     return found
@@ -184,7 +213,7 @@ def gold_tables(conn, cfg) -> tuple[dict, dict]:
     for gold in cfg.gold:
         conn.run(f"SAVEPOINT {_SAVEPOINT}")
         try:
-            statement = conn.prepare(gold.sql_path(cfg).read_text(encoding="utf-8-sig"))
+            statement = conn.prepare(db.without_comments(gold.sql_path(cfg).read_text(encoding="utf-8-sig")))
             try:
                 found[gold.id] = [int(row[0]) for row in conn.run(LOCKED_SQL, s=cfg.source.output_schema)]
             finally:
@@ -212,6 +241,12 @@ def findings(attributes: tuple, access: Access) -> dict:
     return out
 
 
+def refresh_hint(place: str, relation: str) -> str:
+    """What to do when MAINTAIN on a materialized view is all that the check role itself holds."""
+    return (f"the check role has MAINTAIN on {place}, so its REFRESH changes the rows: run REVOKE MAINTAIN ON {relation} FROM "
+            "<check role>, or REVOKE pg_maintain FROM <check role> when it has the right from there, then rerun doctor")
+
+
 def hint(place: str, found: dict) -> str:
     """What to do about the first of these findings, '' without one. `place` names the table or the gold query."""
     if found.get("role_attributes"):
@@ -227,7 +262,7 @@ def hint(place: str, found: dict) -> str:
                 "parent or child, or a table under the view. Revoke that (commands/xc-doctor.md has the query that lists "
                 "them), then rerun doctor")
     if found.get("definer_functions"):
-        return (f"the check role may call {found['definer_functions']} SECURITY DEFINER function(s) that contain a writing "
-                f"statement and whose owner may change {place}. Revoke EXECUTE on them from PUBLIC or the check role "
+        return (f"the check role may call {found['definer_functions']} SECURITY DEFINER function(s) that may write and whose "
+                f"owner may change {place}. Revoke EXECUTE on them from PUBLIC or the check role "
                 "(commands/xc-doctor.md has the query that lists them), then rerun doctor")
     return ""

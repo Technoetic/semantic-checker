@@ -305,20 +305,23 @@ def check_release_commands(repo_root: Path) -> dict[str, Any]:
     return {"ok": bool(tag) and not (missing or stale), "tag": tag, "missing_commands": missing, "other_tags": stale}
 
 
+_OTHER_SPELLING_RE = re.compile(r"""(?:^\s*\?\s*|[{,]\s*)["']?permissions["']?\s*(?::|$)""")
+
+
 def _workflow_rights(text: str) -> dict[str, dict[str, str] | None]:
     """Job -> token rights of one workflow file. A job without rights of its own has those of the file; None when
     neither sets any, or when the file writes them in a form this reader does not know."""
     blocks: dict[str, dict[str, str] | None] = {}
     jobs: list[str] = []
     where = section = ""
-    inside = -1
+    inside, keys = -1, 0
     for raw in text.splitlines():
         line = raw.split(" #", 1)[0].rstrip()
         if not line or line.lstrip().startswith("#"):
             continue
         indent = len(line) - len(line.lstrip())
         key, _, value = line.strip().partition(":")
-        value = value.strip()
+        key, value = key.strip().strip("\"'"), value.strip()
         if 0 <= inside < indent:
             block = blocks[where]
             if block is None or not re.fullmatch(r"[a-z-]+", key) or value not in ("read", "write", "none"):
@@ -331,10 +334,16 @@ def _workflow_rights(text: str) -> dict[str, dict[str, str] | None]:
             section = key
         elif section == "jobs" and indent == 2:
             jobs.append(key)
-        if key == "permissions" and (indent == 0 or (section == "jobs" and indent == 4)):
+            keys = 0
+        elif section == "jobs" and jobs and not keys:
+            keys = indent                               # where the keys of this job stand
+        if key == "permissions" and (indent == 0 or (section == "jobs" and jobs and indent == keys)):
             where = "" if indent == 0 else jobs[-1]
             blocks[where] = {} if value in ("", "{}") else None
             inside = indent if not value else -1
+        elif section != "jobs" or indent in (2, keys):  # not a step: there the word means something else
+            if _OTHER_SPELLING_RE.search(line):
+                blocks[jobs[-1] if jobs else ""] = None
     return {job: blocks[job] if job in blocks else blocks.get("") for job in jobs}
 
 

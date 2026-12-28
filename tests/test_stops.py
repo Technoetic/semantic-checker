@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,7 +65,7 @@ class StopCase(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.addCleanup(os.chdir, os.getcwd())
-        self.cwd = Path(folder.name)
+        self.cwd = Path(folder.name).resolve()                 # on macOS the folder is reached through a link
         self.out = self.cwd / "out"
         os.chdir(self.cwd)
         plain = {k: v for k, v in os.environ.items() if not k.startswith("SXC_")}
@@ -204,6 +205,20 @@ class NamedInputTest(StopCase):
                     if stage in sxc.DIAGNOSTIC_STAGES:
                         self.assertNotIn(CANARY, text)
         self.assertEqual(seen, self.REPORTED_ELSEWHERE, "an exception that no option needs")
+
+    def test_the_official_suite_says_whether_its_folder_or_its_package_is_missing(self):
+        suite = self.cwd / "data-shapes"
+        (suite / "shacl12-test-suite" / "tests").mkdir(parents=True)
+        (suite / "shacl12-test-suite" / "tests" / "manifest.ttl").write_text("", encoding="utf-8")
+        with patch.dict(sys.modules, {"pyoxigraph": None}):
+            code, text, step = self.stage("shacl-corpus", "--shacl12-suite", "gone")
+            self.assertEqual(code, 3, text)
+            self.assertIn("--shacl12-suite", step)
+            self.assertIn("there is no such file or directory", step)
+            code, text, step = self.stage("shacl-corpus", "--shacl12-suite", suite)
+            self.assertEqual(code, 3, text)
+            self.assertIn("requires pyoxigraph (requirements/reason.txt)", text)
+            self.assertNotIn("ModuleNotFoundError", text)
 
     def test_replay_files_are_named_too(self):
         operator = command("cube-replay")._option_string_actions["--mutation-operator"].choices[0]

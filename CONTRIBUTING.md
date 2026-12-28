@@ -29,8 +29,10 @@ that it still catches what it should.
 
 ## Rules for changes
 
-- Results and console output carry counts and ids only: never row values, secrets or local paths. The one path on the
-  console is that of the `result.json` that the stage has just written.
+- Results and console output carry counts and ids only: never row values, secrets or local paths. The console has two
+  exceptions: the `result.json` that the stage has just written, and commands and hints that name the interpreter, files
+  of the plugin or a Cube folder given with `--home`. A result file holds placeholders for the interpreter and the
+  plugin, and the Cube folder only as the user typed it.
 - Fail closed: a check that could not run is `not_run`, never `pass`; anything a run cannot prove goes to
   `not_proven`.
 - Every fix of a false pass comes with a test that fails without the fix.
@@ -50,14 +52,18 @@ that it still catches what it should.
   `python tools/check_npm_advisories.py`. It compares the advisories known for both lock files with the reviewed
   list `tools/npm-advisories.json`: write a reason for a new one and delete an entry that no longer applies. A
   changed Cube lock file makes an installed adapter outdated, so run `sxc.py cube-install` before the Cube tests.
+  When `npm update` changes nothing because a parent package pins the old version, add the new version to `overrides` in
+  the `package.json` of the adapter, run the command again and write the reason into `THIRD_PARTY.md`.
 - PostgreSQL image: the integration job names `postgres:17` with a digest, so a new minor version arrives only with
   a commit. Take the digest under the heading `postgres:17` of `repos/postgres/remote/17.md` in the GitHub repository
   docker-library/repo-info and write the version and the date of the list into the comment above it.
 - `antigravity/` holds a copy of these files, and a required check compares both sides. Run
   `python tools/build_antigravity_package.py build` after every change and commit the result with it.
 - Dependabot opens security pull requests only. `.github/dependabot.yml` names each folder together with its copy,
-  so that one pull request changes both. When a pull request changed one side only, repair it on its own branch:
-  `gh pr checkout <number>`, `python tools/build_antigravity_package.py build`, commit and push.
+  so that one pull request changes both. Three cases need a hand edit on the branch of the pull request
+  (`gh pr checkout <number>`, edit, `python tools/build_antigravity_package.py build`, commit and push): it changed one
+  side only (the build command alone repairs that); it updates a package that `tools/npm-advisories.json` names (delete
+  or correct the entry); it updates a direct Python package (change its row in `THIRD_PARTY.md`).
 
 The Dependabot part was tested in a local clone on 2026-12-27, not on GitHub. The same npm update in both folders
 passed the package comparison and the leak scan. An update of the root folder alone failed the comparison and passed

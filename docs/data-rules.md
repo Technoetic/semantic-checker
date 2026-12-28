@@ -331,18 +331,20 @@ SELECT * FROM sxc_out.v_rule_kit_without_bom ORDER BY ord;
 - build creates the rule views in one write transaction of its own, after the shape views and before the closures,
   under the output schema's advisory lock. It drops `v_rules_subjects`, creates or replaces each `v_rule_<id>` under a
   savepoint (`rule_view:<id>`; a view whose columns changed is dropped and created again), drops the marked rule views
-  the rule file no longer generates, and creates `v_rules_subjects` over the subject rules' views
-  (`rule_subjects:view`). Each view carries this fixed comment:
+  the rule file no longer generates (one NOTE line names them), and creates `v_rules_subjects` over the subject rules'
+  views (`rule_subjects:view`). Each view carries a comment that names its rule (`v_rules_subjects`: `subjects`):
 
   ```text
-  semantic-crosscheck data rule view: rows are cross-checked only by sxc.py data-rules
+  semantic-crosscheck data rule view: rule qty_over_limit, rows are cross-checked only by sxc.py data-rules
   ```
 
   The comment is how build knows its own views. Since 0.67.0 a table or view that has the name of a rule view of the
-  current rule file, or `v_rules_subjects`, without that exact comment stops build with exit code 2 before anything is
-  changed, and the message lists the `DROP` statement. Any other view whose name starts with `v_rule_` is dropped only
-  when it carries the comment, and never with CASCADE, so a user view with the same prefix and no marker survives.
-  Keep the output schema for generated objects.
+  current rule file, or `v_rules_subjects`, without the comment of this name stops build with exit code 2 before anything
+  is changed, and the message lists the `DROP` statement. Any other view whose name starts with `v_rule_` is dropped only
+  when it carries its comment, and never with CASCADE, so a user view with the same prefix and no comment survives, and
+  so does a rule view that somebody renamed. Before 0.67.0 all views had one comment without the name of the rule. Build
+  still takes them for its own, also a renamed one whose name starts with `v_rule_`, and gives the views it creates again
+  the new comment. Keep the output schema for generated objects.
 - build does not apply the data-dependent gates: `data-rules` decides whether a view's rows can be certified.
   `rule_lookup:<id>` is `not_run` while the rule is not agreed (`rule_not_agreed`), and when build has not run
   (`build_missing`), did not create the view (`view_not_built`), created it from another rule file or configuration
@@ -409,7 +411,7 @@ or the rule file, rerun build and data-rules).
   (42P21 from the height gate of a `stored_metric` rule): never a verdict. Cast them to one collation in database
   views (see [Typing](#atoms)).
 - **Views after opting out.** `views = false` stops build from creating rule views but does not drop the ones an
-  earlier build created; they stay live until dropped by hand.
+  earlier build created; they stay live until `sxc.py build --clean=views` drops them.
 - **Single-column node key.** The hierarchy node entity needs a one-column key.
 - **Report separation.** `report` never reads the data-rules result; run data-rules and read its result separately.
 - **No file of keys.** The keys a rule found are only in the database views, never written to a file.
