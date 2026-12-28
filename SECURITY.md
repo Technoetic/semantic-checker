@@ -82,8 +82,8 @@ DSN query parameter keys are matched case-insensitively, and duplicate `sslmode`
   or JSON parsing CPU. See [Cube HTTP bounds](docs/cube-http.md).
 - **The configuration and supplied SQL are trusted code.** Anyone who can edit `crosscheck.toml` or a
   gold, reference, candidate or metamorphic SQL file can run SQL as the check role. Review them like
-  code. Synthetic fixture CTEs do not sandbox qualified external references; run `counterexample` in
-  a dedicated test database.
+  code. `counterexample` refuses a query that names another table than its generated ones, but it does not
+  see what a called function reads; run it in a dedicated test database.
 - **Constraint audit evidence is bounded diagnostic evidence.** Manifest provenance categories are caller
   claims, not verified catalog facts. A relaxed witness outside the original constraints is `not_run`, never
   a pass or proof of a false constraint, SQL equivalence or a production defect. Audit replay hashes bind

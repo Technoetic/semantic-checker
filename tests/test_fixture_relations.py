@@ -317,6 +317,30 @@ class DemoGoldTest(unittest.TestCase):
                 self.assertEqual((code, check["status"]), (1, "fail"), check)
                 self.assertGreater(check["detail"]["minimized_rows"], 0)
 
+    def test_every_mode_names_the_same_limit(self):
+        """No mode says any longer that a query may name real tables: that is refused before it runs."""
+        audit = EXAMPLES.parent / "constraint-audit"
+        walk = self.dir / "walk.sql"
+        walk.write_text("WITH RECURSIVE w AS (SELECT parent_id, child_id, 1 AS depth, qty_per::numeric AS qty FROM bom_line UNION ALL "
+                        "SELECT w.parent_id, b.child_id, w.depth + 1, w.qty * b.qty_per FROM w JOIN bom_line b ON b.parent_id = w.child_id "
+                        "WHERE w.depth < 8) SELECT parent_id AS ancestor, child_id AS descendant, min(depth) AS min_depth, "
+                        "max(depth) AS max_depth, count(*) AS path_count, sum(qty) AS qty FROM w GROUP BY 1, 2", encoding="utf-8")
+        def pair(folder, stem=""):
+            return "--reference-sql", str(folder / f"{stem}reference.sql"), "--candidate-sql", str(folder / f"{stem}candidate.sql")
+        for argv in (pair(EXAMPLES, "nulls-"), (*pair(EXAMPLES, "nulls-"), "--shrink-strategy", "structured"),
+                     (*pair(EXAMPLES, "nulls-"), "--mutation-operator", "measure_agg_to_max"), ("--metamorphic-sql", str(walk)),
+                     (*pair(audit), "--witness-schema", str(audit / "schema.json"), "--constraints", str(audit / "constraints.json"),
+                      "--constraint-audit", str(audit / "manifest.json"))):
+            with self.subTest(argv=[a for a in argv if a.startswith("--")]):
+                out = self.dir / "modes"
+                shutil.rmtree(out, ignore_errors=True)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    sxc.main(["counterexample", *argv, "--max-examples", "1", "--out", str(out)])
+                doc = json.loads((out / "counterexample/result.json").read_text(encoding="utf-8"))
+                self.assertNotIn("stage", [check["id"] for check in doc["checks"]], "the stage stopped before the comparison")
+                self.assertIn(ce.NO_SANDBOX, doc["not_proven"])
+                self.assertFalse([line for line in doc["not_proven"] if "reference source relations" in line])
+
     def test_a_function_is_the_named_limit(self):
         """What a function reads cannot be told from the query; the result says so."""
         code, check = self.compare("SELECT 1::bigint AS n", "SELECT pg_total_relation_size('pg_class') * 0 + 1 AS n", "nulls")
