@@ -919,8 +919,8 @@ def audit(cfg, out: Path) -> Result:
                 add(t3, "link_target", f"{stage}/{cid}")
     fp = derived["fingerprint"]
     for stage, r in results.items():
-        if stage not in INPUTS and stage not in dsum["required"]:
-            continue   # report takes an older doctor or demo result as current, so it is no finding here either
+        if stage not in dsum["required"]:   # report does not count an older result of reason that it does not require, and
+            continue                        # takes an older doctor or demo result as current: no finding here either
         rec = r.get("inputs") if isinstance(r.get("inputs"), dict) else {}
         if rec.get("config_sha256") and rec["config_sha256"] != fp.get("config_sha256"):
             add(t3, "source_text", f"{stage}.config")
