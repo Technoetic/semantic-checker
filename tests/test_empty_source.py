@@ -15,16 +15,17 @@ import copy
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import types
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, evidence, ident, report, stage_build
+from semantic_crosscheck import config, evidence, ident, report, stage_build, sweep
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS, Result, StageError
 from test_report_evidence import ORDER, STAGE_CHECKS, recorded, write_stage
 
@@ -294,6 +295,17 @@ class AllowEmptySettingTest(unittest.TestCase):
                 self.assertIn(f"[{place}.allow_empty]", str(caught.exception))
                 self.assertIn("true or false", str(caught.exception))
                 self.assertNotIn("SECRET-ENTRY", str(caught.exception))
+
+    def test_the_reference_names_the_stratum_that_an_empty_hierarchy_still_has(self):
+        """It said that no stratum has a value then, so that the v1 of every gold query over strata is not_run; with `empty`,
+        which the demo uses, v1 compares no row and passes."""
+        item = "(SELECT 0 AS children, 0 AS parents, 0 AS inner_children, 1 AS in_node_table) AS f"      # an item without a line
+        with closing(sqlite3.connect(":memory:")) as lite:
+            left = [name for name, where in sweep.PREDICATES.items() if lite.execute(f"SELECT 1 FROM {item} WHERE {where}").fetchall()]
+        self.assertEqual(left, ["empty"])
+        text = (pgfixture.ROOT / "skills/semantic-crosscheck/references/config.md").read_text(encoding="utf-8")
+        (row,) = (line for line in text.splitlines() if line.startswith("| `allow_empty` |") and "empty hierarchy" in line)
+        self.assertEqual([name for name in config.STRATA if f"`{name}`" in row], left)
 
 
 @unittest.skipUnless(pgfixture.available(), "SXC_TEST_ADMIN_DSN is not set")
