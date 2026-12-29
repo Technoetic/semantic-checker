@@ -457,6 +457,25 @@ dates = { "stock.counted_on" = ["2026-01-01", "2026-03-31"] }
             with self.subTest(agg=agg):
                 self.assertEqual(len(hints((10, 20, 30), (39, 42, 42.5), agg)[1]), 1)
 
+    def test_a_missing_period_does_not_show_that_rows_moved(self):
+        def hints(measure, gold, cube):
+            body = (f"[gold.a]\nmap = {{ d = 'stock.counted_on.day', n = 'stock.{measure}' }}\n"
+                    "dates = { 'stock.counted_on' = ['2026-01-01', '2026-01-31'] }\n")
+            total, lines = self.tally(body, ([(f"2026-01-{day:02}", value) for day, value in gold.items()],
+                                             [(f"2026-01-{day:02}T00:00:00.000", value) for day, value in cube.items()]))
+            return total.failed, len([line for line in lines if "another period" in line]), len(compare.key_suspects(total))
+        days = dict.fromkeys(range(1, 31), 10)
+        lost = {day: value for day, value in days.items() if day != 5}
+        for measure in ("mean", "on_hand"):                                      # one day of an average, a small day of a sum
+            with self.subTest(measure=measure):
+                self.assertEqual(hints(measure, {**days, 5: 1}, lost), (1, 0, 1))
+                self.assertEqual(hints(measure, lost, {**days, 5: 1}), (1, 0, 1))
+        few = {day: 1 if day in (5, 6, 7) else 100 for day in days}
+        self.assertEqual(hints("on_hand", few, {day: n for day, n in few.items() if n > 1}), (1, 1, 1))      # three days
+        moved = {**lost, 31: 10}                                                 # a day over midnight: one row on each side
+        self.assertEqual(hints("on_hand", days, moved), (1, 1, 1))
+        self.assertEqual(hints("mean", days, moved), (1, 0, 1))
+
     BODY = """[gold.a]
 map = { m = "stock.counted_on.month", item_id = "stock.item_id", on_hand = "stock.on_hand" }
 filter = { "orders.item_id" = "x" }

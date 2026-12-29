@@ -603,14 +603,17 @@ def describe(tally: Tally, members: Members, place, joins: list[str], views: lis
     if others:
         lines.append(f"also used in this query: {', '.join(others)}")
     if tally.only_gold or tally.only_cube:
+        # A period that one side lacks shows that rows moved only by totals that add up, and one or two show nothing.
+        totals = [both for column, both in tally.totals.items() if members.by_name[entry.map[column].member]["agg"] in ADDITIVE]
+        told = (totals or not entry.measures) and (tally.only_gold and tally.only_cube or tally.only_gold + tally.only_cube >= 3)
         if not tally.rows and tally.gold_rows and tally.cube_rows and not (tally.repeated_gold or tally.repeated_cube):
             lines.append(f"looks like: the key holds another form of the value ({keys}: spaces, upper and lower case, "
                          "leading zeros, a date without its granularity such as .day, a moment in another time zone); no "
                          "key is in both results")
         elif tally.only_zero_rows():
             lines.append("looks like: only rows of zeros (set ignore_zero_rows = true when a missing row means 0)")
-        elif _by_period(entry) and not any(tally.differing.values()) and all(
-                _moved(*totals, bool(entry.dates)) for totals in tally.totals.values()):
+        elif told and _by_period(entry) and not any(tally.differing.values()) and all(
+                _moved(*both, bool(entry.dates)) for both in totals):
             tally.moved = True
             lines.append(f"looks like: {_other_period(entry)}")
     return lines

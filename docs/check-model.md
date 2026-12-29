@@ -132,7 +132,8 @@ next: gold:01_on_hand_by_item: compare the definition of stock.on_hand with 01_o
 ```
 
 `looks like` is a hint, not a finding. It appears only when it fits at least 90 % of the differing rows and at least
-three of them. The tool never says which side is wrong, because it cannot know.
+three of them; for rows that moved into another period, one row on each side is enough when the totals of sums or counts
+agree. The tool never says which side is wrong, because it cannot know.
 
 `joins in this query` names the joins between the cubes of the members in `map`, `filter`, `dates` and `segments`. A join
 that only the SQL of a cube's member brings, such as the measure filter `{customers.region} = 'EU'`, is not named, and
