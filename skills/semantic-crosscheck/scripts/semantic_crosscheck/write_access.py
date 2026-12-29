@@ -211,26 +211,30 @@ def to_tables(conn, server_version_num: int, tables: dict) -> dict[str, Access]:
 def gold_tables(conn, cfg) -> tuple[dict, dict]:
     """({gold id: OIDs of the tables and views outside the output schema that its SQL reads}, {gold id: SQLSTATE, ''
     for an error without one} for the queries that could not be prepared). The caller holds the transaction."""
-    return _tables_read(conn, cfg, {g.id: lambda g=g: g.sql_path(cfg).read_text(encoding="utf-8-sig") for g in cfg.gold})
+    return _tables_read(conn, cfg, {
+        g.id: lambda g=g: conn.prepare(db.without_comments(g.sql_path(cfg).read_text(encoding="utf-8-sig"))).name_bin
+        for g in cfg.gold})
 
 
 def shape_tables(conn, cfg) -> tuple[dict, dict]:
-    """The same by shape id, for the shapes with an sql_violation: the condition as build's view has it."""
+    """The same by shape id, for the shapes with an sql_violation: the condition as build's view has it. A predicate has no
+    parameters, and conn.prepare() would look for them: it takes the `:2` of an array slice `t.codes[1:2]` for one."""
     return _tables_read(conn, cfg, {
-        s.id: lambda s=s: f"SELECT 1 FROM {ident.qualified(cfg.entities[s.target].table)} t WHERE (\n{s.sql_violation}\n)"
+        s.id: lambda s=s: conn.prepare_statement(
+            f"SELECT 1 FROM {ident.qualified(cfg.entities[s.target].table)} t WHERE (\n{s.sql_violation}\n)", ())[0]
         for s in cfg.shapes if s.sql_violation})
 
 
-def _tables_read(conn, cfg, texts: dict) -> tuple[dict, dict]:
+def _tables_read(conn, cfg, prepares: dict) -> tuple[dict, dict]:
     found, failed = {}, {}
-    for key, text in texts.items():
+    for key, prepare in prepares.items():
         conn.run(f"SAVEPOINT {_SAVEPOINT}")
         try:
-            statement = conn.prepare(db.without_comments(text()))
+            statement = prepare()
             try:
                 found[key] = [int(row[0]) for row in conn.run(LOCKED_SQL, s=cfg.source.output_schema)]
             finally:
-                statement.close()
+                conn.close_prepared_statement(statement)
         except Exception as e:  # noqa: BLE001 - what cannot run is a finding of build or verify; here its tables are unknown
             state = e.args[0].get("C", "") if e.args and isinstance(e.args[0], dict) else ""
             failed[key] = str(state)

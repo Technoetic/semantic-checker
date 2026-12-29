@@ -1171,6 +1171,26 @@ q = "m_q.value"
         self.assertEqual((failed, [c["id"] for c in result["checks"] if "no_write_shape" in c["id"]]), ({}, []))
         self.assertEqual([line for line in result["not_proven"] if "could not prepare" in line], [])
 
+    def test_an_array_slice_in_an_sql_violation(self):
+        """build sends the predicate as it is. The driver takes the `:2` of a slice for a parameter, so doctor said of a
+        correct shape that PostgreSQL could not prepare it, and did not look at the tables that it reads."""
+        part = "(ARRAY[t.id, t.id])[1:2] = ARRAY[0, 0]"
+        predicates = {"own": f"{part} -- it's :x", "limits": f"{part} OR {self.LIMITS}"}
+        _code, failed, _console, result = self.doctor(gold={}, shapes=predicates)
+        self.assertEqual([line for line in result["not_proven"] if "could not prepare" in line], [])
+        self.assertEqual((failed, [c["id"] for c in result["checks"] if "no_write_shape" in c["id"]]),
+                         ({}, ["privileges:no_write_shape:limits"]))
+        self.grant("GRANT DELETE ON src.goldonly TO {check}", undo=("REVOKE DELETE ON src.goldonly FROM {check}",))
+        self.assertEqual(self.doctor(gold={}, shapes=predicates)[1], {"no_write_shape:limits": {"tables": 1, "held": "DELETE"}})
+
+    def test_an_sql_violation_never_runs_in_doctor(self):
+        """A text of two statements is refused, not run, and neither is a parameter taken for one."""
+        _code, _failed, _console, result = self.doctor(gold={}, shapes={
+            "two": "t.id < 0); SELECT pg_sleep(60); SELECT (true", "colon": "t.qty > :x"})
+        lines = [line for line in result["not_proven"] if "could not prepare" in line]
+        self.assertEqual(len(lines), 1, result["not_proven"])
+        self.assertIn("the sql_violation of the shapes two (SQLSTATE 42601), colon (SQLSTATE 42601), so doctor", lines[0])
+
     def test_an_sql_violation_that_cannot_be_prepared_is_named(self):
         self.grant("GRANT DELETE ON src.goldonly TO {check}", undo=("REVOKE DELETE ON src.goldonly FROM {check}",))
         _code, failed, _console, result = self.doctor(gold={}, shapes={
