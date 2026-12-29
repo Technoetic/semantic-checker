@@ -92,9 +92,14 @@ def _entry(name: str, path: Path, conn, matcher: _Matcher) -> tuple[list[str], b
         lines.append(f"filter = {_inline({member: f':{parameter}' for parameter, member in dimensions.items()})}")
     if not sql.own_parameters or len(sql.own_parameters) == len(dimensions) == 1:
         return [head, *lines, *comments], True
-    needed = ", ".join(f":{parameter}" for parameter in sql.own_parameters)
+    needs = f"cases for {', '.join(f':{parameter}' for parameter in sql.own_parameters)}"
     example = ", ".join(f'{parameter} = "..."' for parameter in sql.own_parameters)
-    return [head, f"skip = {_quoted(f'needs cases for {needed}; fill them in below and remove this line')}",
+    without = [f":{parameter}" for parameter in sql.own_parameters if parameter not in dimensions]
+    if without:                                          # Cube would be asked without them
+        needs += f", and a filter or dates entry that gives {', '.join(without)} to Cube"
+        days = [without[0], without[-1]] if len(without) > 1 else [f"{without[0]}-01-01", f"{without[0]}-12-31"]
+        lines.append(f'dates = {{ "cube.time_dimension" = {json.dumps(days)} }}   # what is no date goes into filter')
+    return [head, f"skip = {_quoted(f'needs {needs}; fill them in below and remove this line')}",
             *(f"# {line}" for line in lines), f"# cases = [{{ {example} }}]", *comments], False
 
 

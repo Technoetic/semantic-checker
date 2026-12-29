@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "skills" / "semantic-crosscheck" / "scripts"))
 import sxc  # noqa: E402
 from semantic_crosscheck import model_compare as compare  # noqa: E402
 from semantic_crosscheck import model_config as mc  # noqa: E402
-from semantic_crosscheck import model_facts, model_report, stage_check_model  # noqa: E402
+from semantic_crosscheck import model_draft, model_facts, model_report, stage_check_model  # noqa: E402
 from semantic_crosscheck.cube_client import CubeError  # noqa: E402
 from semantic_crosscheck.result import Result, StageError  # noqa: E402
 
@@ -579,6 +579,44 @@ class ForgottenParameter(unittest.TestCase):
         status, lines = self.check("cases = [{ year = 2026 }]\n", "SELECT :year", 1)
         self.assertEqual(status, "pass")
         self.assertNotIn(":year", "".join(lines))
+
+
+class Draft(unittest.TestCase):
+    """The lines of one gold file in the draft of --init."""
+
+    def entry(self, sql, *columns):
+        conn = mock.Mock()
+        conn.prepare_statement.return_value = ("s", [{"name": column} for column in columns], None)
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "a.sql"
+            path.write_text(sql, encoding="utf-8")
+            return model_draft._entry("a", path, conn, model_draft._Matcher(mc.Members(FACTS), lambda member: True))
+
+    def test_a_parameter_that_fits_no_dimension_needs_cases_and_a_place_in_the_query(self):
+        for sql, needs, days in (
+                ("SELECT :year", "cases for :year, and a filter or dates entry that gives :year to Cube", [":year-01-01", ":year-12-31"]),
+                ("SELECT :from_date, :to_date", "cases for :from_date, :to_date, and a filter or dates entry that gives :from_date, "
+                                                ":to_date to Cube", [":from_date", ":to_date"]),
+                ("SELECT :counted_on, :secret", "cases for :counted_on, :secret, and a filter or dates entry that gives :counted_on, "
+                                                ":secret to Cube", [":counted_on", ":secret"])):
+            with self.subTest(sql=sql):
+                lines, ready = self.entry(sql, "count")
+                self.assertFalse(ready)
+                self.assertEqual(load("\n".join(lines)).files["a"].skip, f"needs {needs}; fill them in below and remove this line")
+                # The proposal is TOML as soon as the comment signs go, and its made-up member is refused until it is replaced.
+                body = "\n".join([lines[0], *(line[2:] for line in lines[2:])])
+                self.assertEqual(load(body).files["a"].dates, {"cube.time_dimension": tuple(days)})
+                with self.assertRaisesRegex(StageError, "cube.time_dimension"):
+                    resolved(body)
+
+    def test_what_has_a_source_stays_as_it_was(self):
+        self.assertEqual(self.entry("SELECT 1", "count", "secret"),
+                         (["[gold.a]", 'map = { count = "orders.count" }', '# column "secret": no member with this name'], True))
+        self.assertEqual(self.entry("SELECT :item_id", "count"),
+                         (["[gold.a]", 'map = { count = "orders.count" }', 'filter = { "orders.item_id" = ":item_id" }'], True))
+        lines, ready = self.entry("SELECT :item_id, :year", "count")
+        self.assertFalse(ready)
+        self.assertIn("a filter or dates entry that gives :year to Cube", lines[1])
 
 
 class ChangedData(unittest.TestCase):

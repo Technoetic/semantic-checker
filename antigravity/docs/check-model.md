@@ -25,8 +25,9 @@ sxc.py check-model                                             # 3. compare; rea
 ```
 
 The draft of step 2 is made from names only. A file for which every parameter has a source gets an entry that runs; the
-others get `skip` with the reason and a proposal in comment lines. Read every line: an equal name is not an equal
-definition. This run ends as `NOT_RUN` (exit code 1).
+others get `skip` with the reason and a proposal in comment lines. A parameter such as `:year`, which is no name of a
+dimension, needs two things: its values in `cases`, and a `dates` or `filter` entry that gives it to Cube. Read every line:
+an equal name is not an equal definition. This run ends as `NOT_RUN` (exit code 1).
 
 ## cube-check.toml
 
