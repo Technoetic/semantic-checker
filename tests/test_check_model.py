@@ -677,7 +677,10 @@ class MissingRights(unittest.TestCase):
         for side in ("gold", "cube"):
             self.assertIn("GRANT USAGE ON SCHEMA", self.step("gold:a", "error", side=side, case=1, sqlstate="42501"))
         self.assertIn("run a.sql by itself", self.step("gold:a", "error", side="gold", case=1, sqlstate="42703"))
-        self.assertIn("correct first what model:members", self.step("model:key:stock", "error", sqlstate="42501"))
+        # PostgreSQL prepares a statement without the right to read, so model:members can pass before a key or a join fails.
+        for name in ("model:key:stock", "model:join:items.stock"):
+            self.assertTrue(self.step(name, "error", sqlstate="42501").endswith("GRANT USAGE ON SCHEMA and SELECT ON TABLE to it, then rerun"))
+            self.assertIn("correct first what model:members", self.step(name, "error", sqlstate="42703"))
 
     def test_a_time_dimension_that_fails_only_by_month_is_told_so(self):
         def refuse(sql, _):

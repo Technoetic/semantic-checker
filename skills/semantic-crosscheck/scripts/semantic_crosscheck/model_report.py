@@ -120,7 +120,7 @@ def next_step(check) -> str:
         return _compile_step(check.detail)
     if check.detail.get("sqlstate") == "57014" or (check.id.startswith("gold:") and check.detail.get("cube") == "timeout"):
         return "the query was stopped after statement_timeout_ms; raise it under [model]"
-    if (check.id == "model:members" or check.id.startswith("gold:")) and _grant_step(check):
+    if _grant_step(check):
         return _grant_step(check)
     if check.id.startswith("gold:"):
         step = _gold_step(check.id[5:], check.status, check.detail)

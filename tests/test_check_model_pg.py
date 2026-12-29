@@ -432,6 +432,14 @@ cube(`orders`, {""")
         self.assertNotIn("compare the SQL of these members", text)
         self.assertEqual(checks["model:coverage"], ("not_run", {"reason": "nothing_compared", "mapped_files": 2}))
         self.assertIn("next: model:coverage: correct first what the gold files above name", text)
+        # With the right on the schema and not on one table, model:members passes: nothing is executed there.
+        run(f'GRANT USAGE ON SCHEMA sxc_demo TO "{self.fixture.check}"')
+        run(f'REVOKE SELECT ON sxc_demo.stock FROM "{self.fixture.check}"')
+        self.addCleanup(run, f'GRANT SELECT ON sxc_demo.stock TO "{self.fixture.check}"')
+        code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
+        self.assertEqual((code, checks["model:members"][0], checks["model:key:stock"][0], checks["model:join:parts.stock"][0],
+                          checks["model:key:parts"][0]), (1, "pass", "error", "error", "pass"), text)
+        self.assertTrue(self.result["next_safe_action"].startswith("model:key:stock: the database role of this run may not read"), text)
 
     def test_the_draft_loads_and_is_no_pass(self):
         draft = self.root / "draft.toml"
