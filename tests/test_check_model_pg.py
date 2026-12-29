@@ -203,6 +203,25 @@ class CheckModel(unittest.TestCase):
         self.assertIn("joins in this query: parts.stock\n", text)
         self.assertEqual(checks[first][1]["joins_without_rows"], ["parts.stock"])
 
+    def map_a_measure_that_reads_another_cube(self, cube):
+        """Gold file 1 against a measure of parts whose filter brings the join to stock, asked through `cube`."""
+        self.change("model/parts.yml", "        type: count\n\n  - name: stock", "        type: count\n      - name: main_parts\n"
+                    "        sql: part_id\n        type: count_distinct\n        filters:\n"
+                    "          - sql: \"{stock.location} = 'MAIN'\"\n\n  - name: stock")
+        self.change("model/views.yml", "[part_id, part_class]", "[part_id, part_class, main_parts]")
+        self.change("cube-check.toml", 'part_id = "part_overview.part_id", on_hand = "part_overview.on_hand"',
+                    f'part_id = "{cube}.part_id", on_hand = "{cube}.main_parts"')
+        self.change("cube-check.toml", "part_overview.part_class", f"{cube}.part_class")
+
+    def test_a_join_that_only_the_sql_of_a_member_brings_is_not_named(self):
+        """The guide says so; without that sentence the missing line reads as "no join"."""
+        self.map_a_measure_that_reads_another_cube("parts")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        status, detail = checks["gold:01_on_hand_by_part"]
+        self.assertEqual((status, detail["joins"]), ("fail", []), text)
+        self.assertNotIn("joins in this query", text)
+        self.assertIn("that only the SQL of a cube's member brings", (pgfixture.ROOT / "docs" / "check-model.md").read_text(encoding="utf-8"))
+
     def test_without_a_mapping_there_is_no_pass(self):
         code, checks, _ = self.run_stage("--model", str(self.root / "model"), "--gold", str(self.root / "reports"),
                                          "--out", str(self.out))

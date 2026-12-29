@@ -130,8 +130,11 @@ next: gold:01_on_hand_by_item: compare the definition of stock.on_hand with 01_o
 `looks like` is a hint, not a finding. It appears only when it fits at least 90 % of the differing rows and at least
 three of them. The tool never says which side is wrong, because it cannot know.
 
-`joins in this query` names the joins that Cube uses. For members of a view these are the joins of its `join_path`. When
-this is not the shortest way between the cubes, the line names the file of the view as well.
+`joins in this query` names the joins between the cubes of the members in `map`, `filter`, `dates` and `segments`. A join
+that only the SQL of a cube's member brings, such as the measure filter `{customers.region} = 'EU'`, is not named, and
+without other joins the line is missing: read the SQL of the measure for it. For members of a view the line names every
+join that they need. When its `join_path` is not the shortest way between the cubes, the line names the file of the view
+as well.
 
 The output (`.sxc/check-model/summary.md` for people, `result.json` for programs) holds names and counts and no row
 values. The stage writes to the folder `check-model` in `--out` and nowhere else. It refuses such a folder when it did
