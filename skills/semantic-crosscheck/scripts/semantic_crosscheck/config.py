@@ -221,6 +221,7 @@ class Measure:
     closure_join: str = ""           # "" | "ancestor" | "descendant": join this measure to the closure cube
     node: str = ""                   # entity whose key `by` refers to (default: the node entity of the only hierarchy)
     decision: str = ""               # optional ASTRA decision selection "<decision>.<option>"
+    node_defaulted = False           # whether node was left out; no annotation, so no key of the table
 
 
 @dataclass
@@ -814,7 +815,7 @@ def _parse(text: str, p: Path) -> Config:
         if mm.closure_join and mm.date_column:
             _err(ref, "a dated (row-level) measure cannot be joined to the closure")
         if not mm.node and len(cfg.hierarchies) == 1:
-            mm.node = next(iter(cfg.hierarchies.values())).node
+            mm.node, mm.node_defaulted = next(iter(cfg.hierarchies.values())).node, True
         if mm.node:
             cfg.entity(mm.node, ref)
         if mm.closure_join and len(cfg.hierarchies) != 1:

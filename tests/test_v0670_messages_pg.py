@@ -124,13 +124,28 @@ class MeasureTypeTest(DatabaseCase):
                               f"{kind}. ", self.asked(self.measures(("count", column, "item"), (agg, column, "item"))))
 
     def test_a_by_that_cannot_be_compared_with_the_key_is_named(self):
-        for by, kind in (("no", "integer"), ("day", "date"), ("grade", "sxc_demo.grade")):
+        numbered = '[entities.numbered]\ntable = "sxc_demo.numbered"\nkey = ["id"]\n\n'
+        for by, kind, fits in (("no", "integer", " (its type fits entities.numbered)"), ("day", "date", ""), ("grade", "sxc_demo.grade", "")):
             with self.subTest(by):
                 self.assertIn(f"crosscheck.toml [measures.typed_0.by]: PostgreSQL cannot compare {by} ({kind}) with part_id (text), "
-                              "the key of entities.part. ", self.asked(self.measures(("sum", "share", by))))
+                              "the key of entities.part. ", self.asked(self.measures(("sum", "share", by, 'node = "part"'))))
+                self.assertIn(f"crosscheck.toml [measures.typed_0.node]: node is not set, so entities.part is used, and PostgreSQL cannot "
+                              f"compare {by} ({kind}) with its key part_id (text). Set node to the entity whose key {by} holds{fits}, or "
+                              "correct measures.typed_0.by", self.asked(self.measures(("sum", "share", by), more=numbered)))
         graded = '[entities.graded]\ntable = "sxc_demo.graded"\nkey = ["grade"]\n\n'
         self.assertIn("PostgreSQL cannot compare colour (sxc_demo.colour) with grade (sxc_demo.grade), the key of entities.graded. ",
                       self.asked(self.measures(("sum", "share", "colour", 'node = "graded"'), more=graded)))
+
+    def test_a_node_column_that_is_no_key_is_named_with_its_count(self):
+        """The key of the node was the mistake and the message named the correct `by`: node_key would have counted, but the
+        stage stopped before it. A column that is no key but has the right type is still left to node_key."""
+        place = '[entities.place]\ntable = "sxc_demo.typed"\nkey = ["small"]\n\n'
+        self.assertIn("crosscheck.toml [entities.place.key]: 1 value(s) of small are in more than one row of sxc_demo.typed, and "
+                      "PostgreSQL cannot compare small (smallint) with item (text), the by of measures.typed_0. Name the column that "
+                      "holds one value for each row of sxc_demo.typed",
+                      self.asked(self.measures(("sum", "share", "item", 'node = "place"'), more=place)))
+        code, console, result = self.build(cfg=self.config_file(self.measures(("sum", "share", "no", 'node = "place"'), more=place)))
+        self.assertEqual((code, protect.check_of(result, "node_key:place")["detail"]["duplicate_keys"]), (EXIT_FAIL, 1), console)
 
     def test_the_build_stops_before_it_makes_anything(self):
         part = '[entities.part]\ntable = "sxc_demo.part"\nkey = ["part_id"]\n'

@@ -7,6 +7,7 @@ import contextlib
 import copy
 import io
 import re
+import shutil
 import tempfile
 import unittest
 from dataclasses import fields
@@ -120,14 +121,20 @@ class SameColumnTest(unittest.TestCase):
 
 
 class TypeConn:
-    """pg8000 stand-in that refuses the EXPLAIN statements which hold a text, with the SQLSTATE given for it."""
+    """pg8000 stand-in that refuses the EXPLAIN statements which hold a text, with the SQLSTATE given for it. `counted` is
+    what the scan of the node table finds, (rows without a key, repeated keys), or the SQLSTATE it ends with."""
 
-    def __init__(self, refused: dict, types: dict):
-        self.refused, self.types, self.asked = refused, types, []
+    def __init__(self, refused: dict, types: dict, counted=(0, 0)):
+        self.refused, self.types, self.counted, self.asked = refused, types, counted, []
 
     def run(self, sql: str, **params):
         if "format_type" in sql:
             return [[self.types.get(params["c"], "text")]]
+        if sql.startswith("SELECT coalesce(sum(n) FILTER"):
+            self.asked.append("counted")
+            if isinstance(self.counted, str):
+                raise Exception({"S": "ERROR", "C": self.counted, "M": "a message that no result repeats"})
+            return [list(self.counted)]
         if sql.startswith("EXPLAIN "):
             self.asked.append(sql.removeprefix("EXPLAIN "))
             code = next((code for text, code in self.refused.items() if text in sql), "")
@@ -145,9 +152,21 @@ class MeasureTypeTest(unittest.TestCase):
     def setUp(self):
         self.cfg = config.load(pgfixture.DEMO_CONFIG)
 
-    def stop(self, refused: dict, **types) -> str:
+    def change(self, *changes) -> None:
+        """The demo configuration with changed lines, read as a stage reads it."""
+        text = DEMO
+        for old, new in changes:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        with tempfile.TemporaryDirectory(prefix="sxc_t_messages_") as d:
+            shutil.copytree(pgfixture.DEMO_CONFIG.parent / "gold", Path(d) / "gold")
+            path = Path(d) / "crosscheck.toml"
+            path.write_text(text, encoding="utf-8", newline="\n")
+            self.cfg = config.load(path)
+
+    def stop(self, refused: dict, counted=(0, 0), **types) -> str:
         """The message build stops with, or "" when it goes on."""
-        self.conn = TypeConn(refused, types)
+        self.conn = TypeConn(refused, types, counted)
         try:
             node_keys.check_types(self.conn, self.cfg)
         except StageError as e:
@@ -180,12 +199,66 @@ class MeasureTypeTest(unittest.TestCase):
                          "crosscheck.toml [measures.consigned.column]: PostgreSQL has no sum for location_id, whose type is "
                          "character varying(20). Name the column that holds the values, or choose another agg")
 
+    ON_HAND = '[measures.on_hand]\nentity = "stock"\ncolumn = "qty"\nagg = "sum"\nby = "part_id"\n'
+    FIRM = 'by = "part_id"\nfilter = { status = ["FIRM"] }\nclosure_join = "ancestor"\n'
+
     def test_a_by_of_another_type_than_the_key_is_named_with_both_types(self):
-        self.cfg.measures["on_hand"].by = "location_no"
+        """Both sides, because the types do not say which of them is wrong."""
+        self.change((self.ON_HAND, self.ON_HAND.replace("part_id", "location_no") + 'node = "part"\n'))
         self.assertEqual(self.stop({'= t."location_no"': "42883"}, location_no="integer"),
                          "crosscheck.toml [measures.on_hand.by]: PostgreSQL cannot compare location_no (integer) with part_id "
                          "(text), the key of entities.part. Name the column of sxc_demo.stock that holds this key, or correct "
-                         "the key")
+                         "entities.part.key")
+
+    def test_a_node_that_the_file_leaves_out_is_named_itself(self):
+        """The user never wrote entities.part here: `by` can be right, and the entity it belongs to is missing."""
+        start = ("crosscheck.toml [measures.on_hand.node]: node is not set, so entities.part is used, and PostgreSQL cannot compare "
+                 "{} (integer) with its key part_id (text). Set node to the entity whose key {} holds")
+        for by, refused, fits in (
+                ("order_id", 'n."part_id" = t."order_id"', " (its type fits entities.sales_order)"),
+                ("location_no", 'n."part_id" = t."location_no"', " (its type fits entities.sales_order)"),
+                ("location_no", '= t."location_no"', "")):
+            with self.subTest(by=by, fits=fits):
+                self.change((self.ON_HAND, self.ON_HAND.replace("part_id", by)))
+                self.assertEqual(self.stop({refused: "42883"}, **{by: "integer"}),
+                                 start.format(by, by) + fits + ", or correct measures.on_hand.by")
+
+    def test_an_entity_with_the_name_of_the_column_is_offered_alone(self):
+        more = "".join(f'[entities.{name}]\ntable = "sxc_demo.{name}"\nkey = ["{key}"]\n\n'
+                       for name, key in (("place", "place_id"), ("customer", "customer_id"), ("staff", "staff_id")))
+        for by, wanted in (("customer_id", " (its type fits entities.customer), "),
+                           ("made_by", " (its type fits entities.sales_order, entities.place, entities.customer and 1 more), ")):
+            with self.subTest(by):
+                self.change((self.ON_HAND, more + self.ON_HAND.replace("part_id", by)))
+                self.assertIn(wanted, self.stop({f'n."part_id" = t."{by}"': "42883"}, **{by: "integer"}))
+
+    def test_a_measure_joined_to_the_closure_keeps_by_when_node_is_left_out(self):
+        """closure_join needs a node of the hierarchy in `by`, so another entity is no way out."""
+        self.change((self.FIRM, self.FIRM.replace("part_id", "order_id")))
+        text = self.stop({'n."part_id" = t."order_id"': "42883"}, order_id="integer")
+        self.assertTrue(text.startswith("crosscheck.toml [measures.firm_open.by]: PostgreSQL cannot compare order_id (integer) with "
+                                        "part_id (text), the key of entities.part. "), text)
+        self.assertNotIn("node", text)
+
+    def test_a_column_that_is_no_key_is_named_with_its_counts(self):
+        """Repeated or empty keys are certain; the types alone leave open which side is wrong."""
+        self.change((self.ON_HAND, self.ON_HAND.replace("part_id", "location_no") + 'node = "part"\n'))
+        refused = {'= t."location_no"': "42883"}
+        for counted, said in (((0, 4), "4 value(s) of part_id are in more than one row of sxc_demo.part"),
+                              ((2, 0), "part_id is NULL in 2 row(s) of sxc_demo.part"),
+                              ((2, 4), "4 value(s) of part_id are in more than one row of sxc_demo.part and part_id is NULL in 2 "
+                                       "row(s) of sxc_demo.part")):
+            with self.subTest(counted=counted):
+                self.assertEqual(self.stop(refused, counted, location_no="integer"),
+                                 f"crosscheck.toml [entities.part.key]: {said}, and PostgreSQL cannot compare part_id (text) with "
+                                 "location_no (integer), the by of measures.on_hand. Name the column that holds one value for each "
+                                 "row of sxc_demo.part")
+        for counted in ((0, 0), "57014"):      # a key, or nothing known about it: the types decide
+            with self.subTest(counted=counted):
+                self.assertIn("[measures.on_hand.by]", self.stop(refused, counted, location_no="integer"))
+                self.assertEqual(self.conn.asked.count("counted"), 1)
+        self.setUp()                           # and nothing is counted while every join exists: node_key does that later
+        self.assertEqual((self.stop({}, (0, 4)), self.conn.asked.count("counted")), ("", 0))
 
     def test_a_key_that_no_measure_can_be_compared_with_is_named_itself(self):
         self.cfg.entities["part"].key = ["row_no"]
@@ -195,9 +268,23 @@ class MeasureTypeTest(unittest.TestCase):
                          "that holds the values of these columns")
 
     def test_two_measures_with_one_column_are_one_witness(self):
+        self.change((self.ON_HAND, self.ON_HAND + 'node = "part"\n'))
         self.cfg.measures = {name: self.cfg.measures[name] for name in ("on_hand", "consigned")}
         text = self.stop({'= t."part_id"': "42883"}, part_id="integer")
         self.assertTrue(text.startswith("crosscheck.toml [measures.on_hand.by]: "), text)
+
+    def test_the_parent_of_the_hierarchy_is_a_witness_for_the_key(self):
+        """A key that fits the hierarchy is not the mistake, however many measures do not fit it; one that fits neither is."""
+        self.change((self.ON_HAND, self.ON_HAND.replace("part_id", "order_id")))
+        self.cfg.measures = {name: self.cfg.measures[name] for name in ("on_hand", "consigned")}
+        self.cfg.measures["consigned"].by = "location_no"
+        text = self.stop({'n."part_id" = t."order_id"': "42883", 'n."part_id" = t."location_no"': "42883"})
+        self.assertTrue(text.startswith("crosscheck.toml [measures.on_hand.node]: "), text)
+        self.setUp()
+        self.cfg.measures = {"on_hand": self.cfg.measures["on_hand"]}
+        self.cfg.entities["part"].key = ["row_no"]
+        text = self.stop({'n."row_no" = t.': "42883"}, row_no="bigint")
+        self.assertTrue(text.startswith("crosscheck.toml [entities.part.key]: PostgreSQL cannot compare row_no (bigint) "), text)
 
     def test_only_a_missing_function_or_operator_counts(self):
         """A timeout, a lacking privilege or a missing file is reported by the checks that read the rows."""
