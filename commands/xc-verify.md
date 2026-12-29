@@ -237,7 +237,9 @@ stages on a quiet copy of the database before you change the configuration or th
   the errors of its bindings by type under `errors` and by SQLSTATE under `sqlstates`, so for them its
   `next:` line names no Cube or SQLSTATE cause); for V1 and V3, and for a V2 check whose gold query could
   not be planned, the `next:` line names the cause (`members_not_in_model`: fix `cube_query` and `map`; HTTP 400
-  for a gold query: the measure first when Cube refused a V3 check of it as well, which reads no gold entry; a
+  for a gold query: the measure first when Cube refused a V3 check of it as well, which reads no gold entry; HTTP 400
+  or 500 also when names are long, because Cube joins two of them and PostgreSQL cuts the result after 63 characters
+  ([conventions](../skills/semantic-crosscheck/references/config.md#conventions)); a
   Cube timeout: raise `cube.query_timeout_s` or narrow the query; the row limit: narrow the query with
   filters or parameters; SQLSTATE `57014`: raise `source.statement_timeout_ms`; `cube=invalid_response`:
   Cube's answer was not a load result for the query (no `data` list of row objects, or a row without a

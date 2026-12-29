@@ -796,7 +796,8 @@ When the comparisons of the run confirm every entry a query uses, the step names
 cannot tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.
 
 After HTTP 400 for a gold query, the step names a measure of it first when Cube refused a V3 check of that measure as
-well, because a V3 check reads no gold entry; otherwise it names the gold query.
+well, because a V3 check reads no gold entry; otherwise it names the gold query. After HTTP 400 and 500 it also mentions
+long names: Cube joins two of them, and PostgreSQL cuts the result after 63 characters.
 
 Since 0.23.0 `compare_rows` also counts `value_rows`: per mapped gold column, the matched rows whose gold value has a
 value (not NULL, a number other than 0, a non-empty string; every boolean counts, `False` included). It is a count

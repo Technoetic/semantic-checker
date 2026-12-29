@@ -1244,6 +1244,9 @@ def _refused_measure(cfg, res: Result, gold) -> tuple | None:
     return max(found, key=lambda f: f[:2])[2:] if found else None
 
 
+LONG_NAMES = "whether names in it are long (Cube joins two of them, and PostgreSQL cuts the result after 63 characters)"
+
+
 def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
     d, ref = c.detail, c.config_ref or "named by the check"
     reason = d.get("reason")
@@ -1295,9 +1298,10 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
             m, check = refused
             return (f"measures.{m.name}: Cube rejected the query of {c.id} (HTTP 400) and also {check.id}, a check of this "
                     f"measure without gold SQL. Check its column ({m.column}), agg ({m.agg}), by ({m.by}) and filters first, "
-                    f"then the members, filters and parameters of {ref}, then rerun build, cube and verify")
+                    f"then the members, filters and parameters of {ref}, and {LONG_NAMES}, then rerun build, cube and verify")
+        long_names = f", and {LONG_NAMES}" if d["http_status"] in (400, 500) else ""
         return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
-                f"parameters of {ref}, then rerun verify")
+                f"parameters of {ref}{long_names}, then rerun verify")
     why = d.get("sqlstate") or d.get("error") or reason or "error"
     return (f"{c.id} could not run ({why}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")

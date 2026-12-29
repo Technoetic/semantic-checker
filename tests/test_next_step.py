@@ -520,11 +520,11 @@ class NextStepTest(VerifyRun):
             self.cfg.measures["on_hand"].node = node
             self.assertEqual(next_step.unjoined(self.cfg, members), ("measures.on_hand", "node", "entities.part"))
 
-    def refusing(self, *gold_ids):
-        """Cube answers the queries of these gold queries with HTTP 400."""
+    def refusing(self, *gold_ids, status=400):
+        """Cube answers the queries of these gold queries with HTTP 400, or another status."""
         run = self._run_binding
         self._run_binding = lambda conn, client, cfg, g, params, cache=None, types=None: (
-            {"pass": False, "side": "cube", "error": "CubeError", "http_status": 400} if g.id in gold_ids
+            {"pass": False, "side": "cube", "error": "CubeError", "http_status": status} if g.id in gold_ids
             else run(conn, client, cfg, g, params, cache, types))
 
     def test_a_measure_with_a_date_column_is_joined_to_nothing(self):
@@ -647,7 +647,8 @@ class NextStepTest(VerifyRun):
                          "measures.on_hand: Cube rejected the query of v1:q03_stock (HTTP 400) and also "
                          "v3:additive:m_on_hand.value:part.part_class, a check of this measure without gold SQL. Check its column "
                          "(qty), agg (sum), by (part_id) and filters first, then the members, filters and parameters of gold[2] "
-                         "q03_stock, then rerun build, cube and verify")
+                         "q03_stock, and whether names in it are long (Cube joins two of them, and PostgreSQL cuts the result "
+                         "after 63 characters), then rerun build, cube and verify")
 
     def test_a_measure_without_an_additive_check_is_known_by_its_pairs(self):
         """min and max do not add up, so only the pairs with the other measures can show that Cube refuses one of them."""
@@ -668,7 +669,20 @@ class NextStepTest(VerifyRun):
                 self.v3(answers)
                 self.assertEqual(self.step(status="error"),
                                  "Cube rejected the query of v1:q03_stock (HTTP 400): check the members, filters and parameters of "
-                                 "gold[2] q03_stock, then rerun verify")
+                                 "gold[2] q03_stock, and whether names in it are long (Cube joins two of them, and PostgreSQL cuts "
+                                 "the result after 63 characters), then rerun verify")
+
+    def test_long_names_are_a_cause_only_of_the_statuses_they_lead_to(self):
+        """47 + 8 characters of a measure and its hierarchy: build and cube passed, and the step named a correct gold query."""
+        run = self._run_binding
+        for status, named in ((400, True), (500, True), (403, False), (502, False)):
+            with self.subTest(status):
+                self._run_binding = run
+                self.refusing("q03_stock", status=status)
+                text = self.step(status="error")
+                self.assertTrue(text.startswith(f"Cube rejected the query of v1:q03_stock (HTTP {status}): check the members, "
+                                                "filters and parameters of gold[2] q03_stock"), text)
+                self.assertEqual("names in it are long" in text, named, text)
 
     # -- what must stay as it was
     def test_a_passing_run_tries_nothing(self):
