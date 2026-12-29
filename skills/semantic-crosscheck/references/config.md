@@ -303,7 +303,7 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"` declared under `[decisions]`; selecting an excluded option is exit 2 naming ids only. |
-| `allow_empty` | boolean | `False` | Since 0.68.0. By default `build` is `not_run` (`source:rows`, reason `empty_source`, exit 1) while the edge table has rows but none with both a parent and a child, because every check of an empty hierarchy passes without comparing anything. `true` accepts such a list without levels; a not_proven line says that nothing about the hierarchy is checked. It changes nothing once a row has both. A gold query over `strata` of an empty hierarchy has no value to compare, so its `v1:<gold>` in `verify` stays `not_run`. An edge table without any row is accepted at its entity. Any other type is exit 2. |
+| `allow_empty` | boolean | `False` | Since 0.68.0. By default `build` is `not_run` (`source:rows`, reason `empty_source`, exit 1) while the edge table has rows but none with both a parent and a child, because every check of an empty hierarchy passes without comparing anything. `true` accepts such a list without levels; a not_proven line says that nothing about the hierarchy is checked. It changes nothing once a row has both. In an empty hierarchy only the stratum `empty` still has items. A gold query whose `strata` leave it out has nothing to compare: its `v1:<gold>` is `not_run` in `verify`. One with `empty` that asks about the hierarchy has no rows on either side: it passes (see `[[gold]]`), and `verify` is `not_run` when no other gold query compares a row. An edge table without any row is accepted at its entity. Any other type is exit 2. |
 
 ### A tree in one table
 
@@ -363,7 +363,7 @@ GROUP BY b.id, c.name
 ```
 
 A row without a parent is a root and no line: `build` counts these rows as `null_endpoint_lines`. While every row is a root,
-there is nothing to compare: `build` is `not_run` (see `allow_empty`), and so is `verify`, because `strata` finds no value.
+there is nothing to compare: `build` is `not_run` (see `allow_empty`), and so is `verify`, because these `strata` find no value.
 In a tree there is one way from a category to each one below it, so `qty` is 1 everywhere, and `verify` calls the two V4
 changes that need several ways equivalent on this data (not proven). A row whose parent does not exist is a violation of
 `parent_exists`.
