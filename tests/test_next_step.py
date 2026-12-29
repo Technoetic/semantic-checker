@@ -561,7 +561,9 @@ class NextStepTest(VerifyRun):
         for answers, named in (({"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.LOST}, True),
                                ({"additive:m_on_hand": self.LOST, "additive:m_consigned": self.LOST}, True),
                                ({"additive:m_on_hand": self.LOST}, False),
-                               ({"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.ALL_FOUND}, False)):
+                               ({"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.ALL_FOUND}, False),
+                               ({"additive:m_on_hand": self.LOST, "additive:m_consigned": self.LOST,
+                                 "additive:m_firm_open": self.ALL_FOUND}, False)):   # one that finds rows clears the key
             with self.subTest(list(answers)):
                 self.v3(answers)
                 text = self.verify(only=["v3"]).next_safe_action
