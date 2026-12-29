@@ -35,9 +35,10 @@ import sxc
 from semantic_crosscheck import config, cube_gen, cube_run, evidence, measure_checks, next_step, periods
 from semantic_crosscheck.result import Result
 from test_docs_kinds import examples
+from test_measure_kinds import LOOKUP_OPERATORS
 
 READY = pgfixture.available() and shutil.which("node") is not None and cube_run.installed(cube_run.cube_home())
-NEW_OPERATORS = list(evidence.KIND_OPERATORS)
+NEW_OPERATORS = [op for op in evidence.KIND_OPERATORS if op not in LOOKUP_OPERATORS]
 
 
 @unittest.skipUnless(READY, "needs SXC_TEST_ADMIN_DSN, node on PATH and an installed Cube adapter (SXC_CUBE_HOME)")
@@ -188,9 +189,9 @@ GROUP BY p.product_class
 
     def test_examples_and_the_mutants_of_every_operator(self):
         toml, view, files = examples()
-        self.assertEqual(sorted(files), ["kg", "margin", "sales_by_month", "sales_until"])
+        self.assertEqual(sorted(files), ["discount", "margin", "sales_by_month", "sales_until"])
         self.as_owner(view)
-        self.as_owner(f'GRANT SELECT ON bake.order_line_kg TO "{self.fx.check}"')
+        self.as_owner(f'GRANT SELECT ON bake.order_line_discount TO "{self.fx.check}"')
         lines = bakery.columns_of(bakery.GOLD["lines_class"], self.OTHERS)
         by_class = {"sql": "margin_by_class", "key": ["product_class"], "decimals": {"margin_pct": 2},
                     "map": {"product_class": "product.product_class", "margin_pct": "m_margin_pct.value"},
@@ -211,10 +212,10 @@ GROUP BY p.product_class
         self.assertEqual({i.split(":")[1] for i in authored}, set(NEW_OPERATORS))
         self.assertEqual(targets - authored, {f"v4:measure_filter_not_drop:{name}.entry_type" for name in ("revenue", "cost")})
 
-        self.as_owner(view.replace("CREATE VIEW", "CREATE OR REPLACE VIEW").replace("LEFT JOIN", "JOIN").rstrip() + " AND p.product_id <> 'P0002'")
-        result = self.stage("verify", "--only", "v1", "--gold", "kg", code=1)
-        self.assertEqual(self.with_status(result, "fail"), ["v1:kg"])
-        self.assertIn("measures.kg", result["next_safe_action"])
+        self.as_owner(view.replace("CREATE VIEW", "CREATE OR REPLACE VIEW").rstrip() + " WHERE l.product_id <> 'P0002'")
+        result = self.stage("verify", "--only", "v1", "--gold", "discount", code=1)
+        self.assertEqual(self.with_status(result, "fail"), ["v1:discount"])
+        self.assertIn("measures.discount", result["next_safe_action"])
 
 
 class ExpectedTest(BakeryTest):

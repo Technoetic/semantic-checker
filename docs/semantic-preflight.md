@@ -81,7 +81,7 @@ Every context field is a nonempty public identifier with the same grammar as
 | Context field | Comparison and limitation |
 |---|---|
 | `unit` | Authored unit identifier; no conversion or SQL unit inference |
-| `grain` | Must equal the configured measure's `by` column. A `combine` or `ratio` has that of its parts; when they differ, the contract is `not_run` (`unsupported_measure_kind`) |
+| `grain` | Must equal the configured measure's `by` column. A `combine` or `ratio` has that of its parts; when they differ, or when `by` is a column of a lookup, the contract is `not_run` (`unsupported_measure_kind`) |
 | `population` | Authored population identifier; filters are not derived from its text |
 | `aggregation` | Must equal the configured measure's `agg` |
 | `denominator` | Authored denominator identifier; ratio or denominator SQL is not proved. For a `ratio` measure `not_applicable` and the name of another measure than its `denominator` fail (`denominator_mismatch`); any other identifier is taken as it is |

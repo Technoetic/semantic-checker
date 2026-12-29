@@ -94,6 +94,33 @@ CASES = (
     ("entities.part", {"entities.part.table": "app.Part"}, "invalid identifier: 'Part' (use ^[a-z_][a-z0-9_]*$)"),
     ("entities.part", {"entities.part.table": "other.part"}, "table schema 'other' is not listed in source.schemas"),
     ("hierarchies.has", {"hierarchies.has.edge": "lines"}, "unknown entity 'lines'"),
+    # lookup of [entities.<name>], and the measures that read one
+    ("entities.stock.lookup", {"entities.stock.lookup": "part_id"}, 'must be a table, such as lookup = { customer = "customer_id" }'),
+    ("entities.stock.lookup.maker", {"entities.stock.lookup": {"maker": "part_id"}},
+     'no entity is called maker: write maker = { entity = "<the entity>", by = "<the column>" }'),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": 5}}, "must be the column that holds the key"),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": {"entity": "maker", "by": "part_id"}}},
+     "entity must be the name of an entry of [entities]"),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": {"entity": "part", "only_row": False}}}, "only_row can only be true"),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": {"entity": "part", "by": "part_id", "only_row": True}}},
+     "needs either by, the column that holds the key of entities.part, or only_row = true"),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": {"entity": "part", "by": 5}}}, "by must be a string or a list of strings"),
+    ("entities.stock.lookup.line", {"entities.stock.lookup": {"line": "part_id"}},
+     "by names 1 column(s), and the key of entities.line has 2 (parent_id, child_id): name one for each of them, in this order"),
+    ("entities.stock.lookup.up", {"entities.stock.lookup": {"up": {"entity": "part", "by": "top.kind"}, "top": {"entity": "part", "by": "up.kind"}}},
+     "up -> top -> up is a circle"),
+    ("measures.on_hand", {"measures.on_hand.column": "part.weight"},
+     'entities.stock has no lookup part. Add it to entities.stock, such as lookup = { part = "<the column that holds its key>" }'),
+    ("measures.on_hand", {"entities.stock.lookup": {"part": "part_id"}, "measures.on_hand.by": "part.maker.city"},
+     'a name has one lookup and one column. Add a lookup maker to entities.stock that goes on from part (by = "part.<column>")'),
+    ("measures.on_hand", {"entities.stock.lookup": {"part": "part_id"}, "measures.on_hand.filter": {"part": {"kind": ["raw"]}}},
+     'filter: a name with a dot needs quotes in TOML. Write filter = { "part.kind" = [...] }'),
+    ("entities.stock.lookup." + "p" * 40, {"entities.stock.lookup": {"p" * 40: {"entity": "part", "by": "part_id"}},
+                                           "measures.on_hand.column": "p" * 40 + "." + "c" * 22},
+     "which has 64 characters, and PostgreSQL ends a name after 63: give the lookup a shorter name"),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": "part_id"}, "measures.on_hand.column": "part.kind",
+                                    "measures.on_hand.by": "part__kind"},
+     "measures.on_hand reads part.kind as part__kind, and that is the name of part__kind too: give the lookup another name"),
     # [cube] and [verify]
     ("cube.version", {"cube.version": "1.0.0"}, "this release pins Cube"),
     ("verify.mutant_observation", {"verify.mutant_observation": "some"}, 'use "first" or "all"'),
@@ -160,6 +187,10 @@ CASES = (
     ("measures.on_hand", {"measures.on_hand.agg": "avg", "measures.on_hand.closure_join": "ancestor"},
      "an agg of avg does not add up"),
     ("measures.on_hand", {"measures.on_hand.scale": 100}, 'scale is only for agg = "ratio"'),
+    ("measures.on_hand", {"measures.on_hand.factor": 60}, 'factor must name a column with numbers, such as "unit.minutes". For a fixed number '
+                                                          'add a measure with agg = "combine" and one term, such as terms = { on_hand = 60 }'),
+    ("measures.on_hand", {"measures.on_hand.agg": "count", "measures.on_hand.divisor": "pack"},
+     'divisor is only for agg = "sum" or "avg", and this measure has agg = "count": remove divisor, or choose one of the two'),
     # measures made of other measures
     ("measures.net", {"measures.received": RECEIVED, "measures.net": {**NET, "by": "part_id"}},
      "a combine measure takes by from the measures that it names"),
@@ -247,6 +278,7 @@ CASES = (
 WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_id", "_name", "_known_keys", "_named_tables", "_table_array", "_decimal",
          "_relative_file", "_census", "_claims_sources", "_challenge", "_pairs", "_data_rules", "entity", "hierarchy", "_member",
          "_expect_cases", "_expect_rows", "_accepted_gaps", "_filter_values", "_bound", "_filter_range", "_factor", "_zone",
+         "_lookups", "_lookup", "_column", "_unquoted", "_shown_names",
          "_measure", "check_measures", "_parts", "_gold_periods", "_gold_decimals")
 
 

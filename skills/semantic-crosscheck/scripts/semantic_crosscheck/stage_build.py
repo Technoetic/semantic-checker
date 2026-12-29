@@ -14,8 +14,9 @@ Order of work:
      (source:rows): an empty one is not_run (reason empty_source), because no shape, closure or gold comparison over it
      compares anything; entities.<name>.allow_empty = true accepts it with a not_proven line. The same holds for a
      hierarchy when no row of its edge table has both ends (hierarchies.<name>.allow_empty). One key of a node table
-     must belong to one row (node_key:<entity>, see node_keys.py). The rest is built either way. A build with no shape,
-     hierarchy, rule view or measure asks neither, so it stays not_run.
+     must belong to one row (node_key:<entity>, see node_keys.py), and so must the key of a looked-up table; what the
+     lookups and factors find is counted there too (lookup:<entity>:<name>, factor:<measure>). The rest is built either
+     way. A build with no shape, hierarchy, rule view, measure or lookup asks neither, so it stays not_run.
   5. The output schema must exist and accept new objects from the check role. It is created when missing and
      the role may create it; otherwise the stage stops with exit 3 and the statement an administrator should run.
      A configuration without a shape, a hierarchy or rule views needs none (marks.made_by_build): build then writes
@@ -735,7 +736,7 @@ def run(cfg, args, out: Path) -> Result:
         marks.check(conn, cfg, planned_objects(cfg, hierarchies, rules, plan))    # exit 2 before anything is changed
         node_keys.check_types(conn, cfg)
         node_keys.check_filters(conn, cfg)
-        if makes or cfg.measures:            # one pass would make a build with nothing to build or to check a pass
+        if makes or cfg.measures or node_keys.has_checks(cfg):    # one pass would make a build without any of these a pass
             source_rows(conn, cfg, res)
             node_keys.add_checks(conn, cfg, res)
         if makes:

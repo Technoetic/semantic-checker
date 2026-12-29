@@ -46,7 +46,7 @@ from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError, load_result
 
 LIST_CAP = 20
 KEPT = 63          # characters that PostgreSQL keeps of a name
-_REF = re.compile(r"^(entities|measures|hierarchies)\.[a-z_][a-z0-9_]*$")
+_REF = re.compile(r"^(entities|measures|hierarchies)\.[a-z_][a-z0-9_]*(\.lookup\.[a-z_][a-z0-9_]*)?$")
 
 
 # ---- model members --------------------------------------------------------------------------------

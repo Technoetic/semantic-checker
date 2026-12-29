@@ -347,7 +347,8 @@ def config_entries(cfg) -> dict:
 
     for name in sorted(cfg.entities):
         e = cfg.entities[name]
-        put(f"entities.{name}", {"table": e.table, "key": list(e.key), **({"allow_empty": True} if e.allow_empty else {})})
+        put(f"entities.{name}", {"table": e.table, "key": list(e.key), **({"allow_empty": True} if e.allow_empty else {}),
+                                 **({"lookup": {f.name: config.declared(f) for f in e.lookup.values()}} if e.lookup else {})})
     for name in sorted(cfg.hierarchies):
         h = cfg.hierarchies[name]
         for f in ("edge", "node", "parent", "child", "quantity", "max_depth", "on_cycle", "decision"):
@@ -468,6 +469,9 @@ def impact_report(old_cfg, new_cfg, stages=None) -> dict:
             prefixes.add(node_keys.PREFIX)
             if head == "entities" and len(parts) > 1 and parts[1] in node_keys.node_entities(new_cfg):
                 concrete.add(node_keys.PREFIX + parts[1])
+            looked_up = [(e, found) for _ref, e, found in node_keys.lookups(new_cfg) if head == "entities" and parts[1] in (e.name, found.entity)]
+            concrete.update(f"{node_keys.LOOKUP}{e.name}:{found.name}" for e, found in looked_up)
+            prefixes.update({node_keys.LOOKUP, node_keys.FACTOR} if looked_up else ())
         elif head == "shapes":
             sid = parts[1] if len(parts) > 1 else ""
             prefixes.update({"shape:", "shacl:", "shacl:pair:"})
@@ -481,6 +485,9 @@ def impact_report(old_cfg, new_cfg, stages=None) -> dict:
             if setting == "node":
                 prefixes.add(node_keys.PREFIX)
             m = parts[1] if len(parts) > 1 else ""
+            if m in new_cfg.measures and (new_cfg.measures[m].factor or new_cfg.measures[m].divisor):
+                prefixes.add(node_keys.FACTOR)
+                concrete.add(node_keys.FACTOR + m)
             prefixes.update({"v3:", "v4:"})
             for name, found in new_cfg.measures.items():               # the measure, and those that are made of it
                 if m not in (name, found.numerator, found.denominator, *found.terms, *(t.name for t in found.sources)):

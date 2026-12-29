@@ -18,7 +18,7 @@ No status depends on this module. Results hold names of the configuration and co
 import datetime
 from dataclasses import replace
 
-from . import compare, cube_gen, db, ident
+from . import compare, cube_gen, db
 
 FLOATS = {"real", "double precision"}
 SPELLED = cube_gen.STRING_TYPES - {"uuid"}
@@ -39,7 +39,8 @@ def run(cfg, res) -> None:
     conn = db.connect(cfg.source.dsn_env)
     try:
         with db.read_only(conn, cfg.source.statement_timeout_ms):
-            types = {e: dict(cube_gen.columns(conn, cfg.entities[e].table)) for e in {m.entity for m in measures}}
+            read = {m.entity for m in measures} | {lookup.entity for m in measures for lookup in m.joined}
+            types = cube_gen.with_lookups(cfg, {e: dict(cube_gen.columns(conn, cfg.entities[e].table)) for e in read})
         res.not_proven += _type_lines(measures, types)
         res.not_proven += _spellings(cfg, conn, measures, types, res)
     finally:
@@ -50,7 +51,8 @@ def _type_lines(measures: list, types: dict) -> list[str]:
     def moment(m, column: str) -> bool:
         return types[m.entity].get(column) == cube_gen.TIMESTAMPTZ and not m.timezone
 
-    floats = [m for m in measures if m.agg in ("sum", "min", "max") and types[m.entity].get(m.column) in FLOATS]
+    floats = [m for m in measures if m.agg in ("sum", "min", "max") and not m.divisor and any(
+        types[m.entity].get(c) in FLOATS for c in (m.column, m.factor))]
     days = [m for m in measures if moment(m, m.date_column) or any(
         moment(m, column) and isinstance(value, datetime.date)
         for column, bounds in m.filter_range.items() for value in bounds.values())]
@@ -74,12 +76,11 @@ def spelling_sql(cfg, m, types: dict) -> tuple[list, str]:
     where = [cube_gen.where_sql(replace(m, filter={c: v for c, v in m.filter.items() if ("filter", c) not in texts}))]
     counts = []
     for key, column in texts:
-        name, values = f"t.{ident.quote(column)}", getattr(m, key)[column]
+        name, values = cube_gen.ref(column), getattr(m, key)[column]
         same = _any_spelling(name, values)
         counts.append(f"count(*) FILTER (WHERE {same} AND NOT {name} IN ({', '.join(cube_gen._lit(v) for v in values)}))")
         where += [same] if key == "filter" else []
-    return texts, (f"SELECT {', '.join(counts)} FROM {ident.qualified(cfg.entities[m.entity].table)} t "
-                   f"WHERE {' AND '.join(where)}")
+    return texts, f"SELECT {', '.join(counts)} FROM {cube_gen.source(cfg, m)} WHERE {' AND '.join(where)}"
 
 
 def _spellings(cfg, conn, measures: list, types: dict, res) -> list[str]:

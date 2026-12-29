@@ -380,7 +380,8 @@ class MeasureTypeTest(unittest.TestCase):
         """The row of `by` said "node when this entry leaves it out", also with closure_join, and that a key is named as soon as
         nothing fits it, also with one measure. Each part of the sentence stands beside the message it describes."""
         path = pgfixture.DEMO_CONFIG.parents[1] / "skills/semantic-crosscheck/references/config.md"
-        row = next(line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("| `by` |"))
+        section = path.read_text(encoding="utf-8").partition("\n## `[measures.<name>]`\n")[2]      # a lookup has a row `by`, too
+        row = next(line for line in section.splitlines() if line.startswith("| `by` |"))
         rule = row.partition(" The message names ")[2].removesuffix(" |")
         place = '[entities.place]\ntable = "sxc_demo.place"\nkey = ["place_code"]\n\n'
         other = self.ON_HAND.replace("part_id", "place_no")

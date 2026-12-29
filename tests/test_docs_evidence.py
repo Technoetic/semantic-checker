@@ -183,12 +183,14 @@ class RegistryTest(unittest.TestCase):
                 self.assertEqual(generic, documented[op])
 
     def test_operators_of_the_kinds(self):
-        """The table of the operators of 0.68.0: each operator with its targets and facets, as the bakery has them."""
+        """The table of the operators of 0.68.0: each operator with its targets and facets, as the bakery has them, with one more
+        measure that has a factor and a divisor."""
         rows = {ticked(row[0])[0]: (ticked(row[2])[0], ticked(row[4])[0])
                 for row in rows_after("| Operator | Applies to | Target | Mutation | Facet (`facet`) |")}
         self.assertEqual(sorted(rows), sorted(evidence.KIND_OPERATORS))
         with tempfile.TemporaryDirectory() as folder:
-            cfg = config.load(bakeryworld.write(Path(folder), bakeryworld.text()))
+            changed = {"changed": 'entity = "order_line"\nby = "product_id"\ncolumn = "pieces"\nagg = "sum"\nfactor = "unit_price"\ndivisor = "cost"\n'}
+            cfg = config.load(bakeryworld.write(Path(folder), bakeryworld.text({**bakeryworld.MEASURES, **changed})))
         seen = set()
         for m in cfg.measures.values():
             for op, target, facet in evidence.kind_targets(m):
@@ -203,7 +205,7 @@ class RegistryTest(unittest.TestCase):
                     self.assertEqual((shape, generic), rows[op])
                     self.assertEqual(facet, evidence.operator_facet(cfg, op, target))
                 seen.add(op)
-        self.assertEqual(sorted(seen), sorted(evidence.KIND_OPERATORS), "the bakery has a measure for every operator")
+        self.assertEqual(sorted(seen), sorted(evidence.KIND_OPERATORS), "there is a measure for every operator")
 
     def test_report_kinds_in_the_results_reference(self):
         part = read(RESULTS).split("## 근거의 종류 읽기", 1)[1].split("\n| 종류 | 두 쪽 | 예 |\n", 1)[1]

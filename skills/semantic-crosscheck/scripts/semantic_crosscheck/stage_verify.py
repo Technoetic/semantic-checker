@@ -1339,6 +1339,7 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
         return f"{c.id} reached Cube's row limit: narrow the query of {ref} (filters or parameters), then rerun verify"
     if d.get("sqlstate") == "57014":
         return f"{c.id} hit source.statement_timeout_ms: raise it in crosscheck.toml, then rerun verify"
+    measure = cfg.measures.get(ref.removeprefix("measures.")) if cfg is not None and c.id.startswith("v3:total:") else None
     if d.get("http_status"):
         gold = next((g for g in (cfg.gold if cfg is not None else ())
                      if c.id == f"v1:{g.id}" or c.id.startswith(f"v2:{g.id}:")), None)
@@ -1348,12 +1349,15 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
         refused = _refused_measure(cfg, res, gold) if gold is not None and res is not None and d["http_status"] == 400 else None
         if refused:
             m, check = refused
-            settings = next_step.settings(m) if m.parts else {"column": m.column, "agg": m.agg, "by": m.by}
+            settings = next_step.settings(m) if m.parts else {"column": m.column, "agg": m.agg, "by": m.by, **{
+                key: getattr(m, key) for key in ("factor", "divisor") if getattr(m, key)}}
             named = ", ".join(f"{key} ({value})" for key, value in settings.items()) + ("" if m.parts else " and filters")
             return (f"measures.{m.name}: Cube rejected the query of {c.id} (HTTP 400) and also {check.id}, a check of this "
                     f"measure without gold SQL. Check its {named} first, "
                     f"then the members, filters and parameters of {ref}, then rerun build, cube and verify")
-        return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
+        zero = [f"factor:{t.name}" for t in measure.sources if t.divisor] if measure is not None and d["http_status"] == 400 else []
+        first = f", as it does when a divisor is 0. Read {_cut(zero)} in the result of build first, then" if zero else ":"
+        return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}){first} check the members, filters and "
                 f"parameters of {ref}, then rerun verify")
     if named := compare.names_action(d, ref):
         return f"{named}, {next_step.RERUN}"
@@ -1361,6 +1365,11 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
     unread = _unread_quantity(c, res) if why == "ValueError" and cfg is not None and res is not None else None
     if unread is not None:
         return _oracle_action(unread, "", cfg)
+    if measure is not None and why == "21000":         # shape_q asks for a looked-up column with a subquery, which found two rows
+        checks = dict.fromkeys(f"lookup:{t.entity}:{found.name}" if found.only_row else f"node_key:{found.entity}"
+                               for t in measure.sources for found in t.joined)
+        return (f"{c.id} could not run ({why}), because a lookup found more than one row: rerun build and correct what "
+                f"{_cut(list(checks))} name{'s' if len(checks) == 1 else ''}, then rerun build, cube and verify")
     return (f"{c.id} could not run ({why}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
 

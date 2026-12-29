@@ -62,7 +62,7 @@ PROOF_PROMISE = re.compile(r"\b(?:prov(?:e|es|ed|ing)|guarantee\w*)\b|(?<!not )(
 # Keys the dataclasses give a default for but config.load requires anyway.
 REQUIRED_BY_VALIDATION = {("Source", "schemas"), ("Ontology", "hierarchy"), ("Gold", "map"), ("Measure", "agg")}
 # Fields filled from the table name or from other entries instead of a key.
-NOT_KEYS = {("Entity", "name"), ("Hierarchy", "name"), ("Measure", "name"), ("Measure", "parts")}
+NOT_KEYS = {("Entity", "name"), ("Hierarchy", "name"), ("Measure", "name"), ("Measure", "parts"), ("Measure", "lookups")}
 KEY_NAMES = {("Shape", "class_"): "class", ("Defined", "cls"): "class"}
 CONFIG_SECTIONS = {
     "[source]": config.Source,

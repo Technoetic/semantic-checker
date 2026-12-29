@@ -282,8 +282,13 @@ def _texts(cfg, gold: bool) -> list[_Text]:
 
 # ---- what the configuration names -------------------------------------------------------------------
 def configured_columns(cfg) -> dict[str, set]:
-    """{entity: columns} that the configuration itself names."""
+    """{entity: columns} that the configuration itself names. A column that is looked up counts where it stands: a factor that
+    changes in another table changes the values of the measure."""
     used = {name: set(entity.key) for name, entity in cfg.entities.items()}
+
+    def add(entity: str, columns):
+        for held, column in (cfg.held(entity, c) for c in columns):
+            used[held.name].add(column)
     cubes = {naming.cube_entity(name): name for name in cfg.entities}
     for h in cfg.hierarchies.values():
         used[h.edge] |= {h.parent, h.child, h.quantity} - {""}
@@ -294,7 +299,10 @@ def configured_columns(cfg) -> dict[str, set]:
         used[shape.target] |= {shape.path} - {""}
     for m in cfg.measures.values():
         for table_measure in m.sources:
-            used[table_measure.entity] |= set(table_measure.columns)
+            add(table_measure.entity, table_measure.columns)
+    for name, entity in cfg.entities.items():             # build counts what each lookup finds, also one that no measure reads
+        for lookup in entity.lookup.values():
+            add(name, lookup.by)
     members = [m for g in cfg.gold for m in [*periods.members(g.map).values(), *_strings(g.cube_query)]]
     members += [p.values_of for g in cfg.gold for p in g.params.values()]
     for cube, _, column in (m.partition(".") for m in members):

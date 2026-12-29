@@ -23,9 +23,13 @@ UTC date ranges select whole calendar days whatever the session time zone is. A 
 unless the measure names a timezone: then `ts` is the clock of that zone.
 Rows whose grain column is NULL are not part of a measure (they cannot join to a node).
 
+A measure can name a column of another table as <lookup>.<column> (entities.<name>.lookup). Then its rows come from a derived
+table that joins the row of that table by its key (source), under the name <lookup>__<column> (ref). With factor or divisor
+the value of a row is a product or a quotient in numeric (row_value).
+
 The model also keeps the column types that the cubes of the kinds avg, count_distinct, combine and ratio and of a measure
-with a timezone were built from (`types`, only when there is one), so that a mutation test can generate such a cube again
-without a catalog.
+with a timezone, a factor or a divisor were built from (`types`, only when there is one), so that a mutation test can
+generate such a cube again without a catalog.
 
 The model is a plain dict ({"cubes": [...]}) so mutation tests can patch it; write_model() emits one YAML file
 per cube (block style, JSON-quoted scalars) and the dict as model.json next to the model directory.
@@ -34,6 +38,7 @@ per cube (block style, JSON-quoted scalars) and the dict as model.json next to t
 import datetime
 import hashlib
 import json
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
@@ -110,19 +115,59 @@ def _bound_sql(bound: str, value: Decimal | datetime.date, zone: str) -> str:
     return f"{'>=' if bound.startswith('min') else '<'} '{day} 00:00:00 {zone or 'UTC'}'"
 
 
+# ---- the rows of a measure over a table ------------------------------------------------------------
+def ref(column: str, alias: str = "t") -> str:
+    """A column that a setting of a measure names, in the rows of source(): t."amount", or t."unit__minutes" for unit.minutes."""
+    return f"{alias}.{ident.quote(column.replace('.', '__'))}"
+
+
+def joins(cfg, entity, columns) -> tuple[str, Callable[[str], str]]:
+    """The table of an entity as t with a LEFT JOIN for every lookup that these columns need, and what finds a column in it. A
+    row whose lookup finds nothing stays, and the columns of the lookup are NULL for it."""
+    aliases, sql = {"": "t"}, f"{ident.qualified(entity.table)} t"
+
+    def at(column: str) -> str:
+        lookup, _, inner = column.rpartition(".")
+        return f"{aliases[lookup]}.{ident.quote(inner)}"
+    for n, lookup in enumerate(entity.joined(columns), 1):
+        found = cfg.entities[lookup.entity]
+        on = " AND ".join(f"l{n}.{ident.quote(key)} = {at(held)}" for key, held in zip(found.key, lookup.by))
+        sql += f" LEFT JOIN {ident.qualified(found.table)} l{n} ON {on or 'true'}"
+        aliases[lookup.name] = f"l{n}"
+    return sql, at
+
+
+def source(cfg, m) -> str:
+    """The rows of a measure over a table as a FROM item with the alias t: the table, or for a measure that reads a lookup a
+    derived table with the own columns that the measure and its key need and the looked-up ones, named as ref() names them."""
+    entity = cfg.entity(m.entity, f"measures.{m.name}")
+    if not m.joined:
+        return f"{ident.qualified(entity.table)} t"
+    sql, at = joins(cfg, entity, m.columns)
+    own = [at(column) for column in dict.fromkeys([*m.columns, *entity.key]) if "." not in column]
+    looked_up = [f"{at(column)} AS {ident.quote(column.replace('.', '__'))}" for column in m.columns if "." in column]
+    return f"(SELECT {', '.join([*own, *looked_up])} FROM {sql}) t"
+
+
+def with_lookups(cfg, types: dict) -> dict:
+    """types (entity -> column -> type) with the columns that the lookups of an entity add: <lookup>.<column> -> type."""
+    return {name: {**own, **{f"{lookup.name}.{column}": kind for lookup in cfg.entities[name].lookup.values()
+                             for column, kind in types.get(lookup.entity, {}).items()}} for name, own in types.items()}
+
+
 def where_clauses(m, alias: str = "t") -> list[str]:
     """The clauses of the WHERE clause of a measure over a table, in order: non-null grain, filter, filter_normalized,
     filter_not, filter_range. A filter value may itself contain ' AND ', so callers that need single clauses use this
     list, never a split of where_sql."""
-    parts = [f"{alias}.{ident.quote(m.by)} IS NOT NULL"]
+    parts = [f"{ref(m.by, alias)} IS NOT NULL"]
     for col, vals in m.filter.items():
-        parts.append(f"{alias}.{ident.quote(col)} IN ({', '.join(_lit(v) for v in vals)})")
+        parts.append(f"{ref(col, alias)} IN ({', '.join(_lit(v) for v in vals)})")
     for col, vals in m.filter_normalized.items():
-        parts.append(f"upper(btrim({alias}.{ident.quote(col)})) IN ({', '.join(_lit(v) for v in vals)})")
+        parts.append(f"upper(btrim({ref(col, alias)})) IN ({', '.join(_lit(v) for v in vals)})")
     for col, vals in m.filter_not.items():
-        parts.append(f"{alias}.{ident.quote(col)} NOT IN ({', '.join(_lit(v) for v in vals)})")
+        parts.append(f"{ref(col, alias)} NOT IN ({', '.join(_lit(v) for v in vals)})")
     for col, bounds in m.filter_range.items():
-        parts += [f"{alias}.{ident.quote(col)} {_bound_sql(bound, v, m.timezone)}" for bound, v in bounds.items()]
+        parts += [f"{ref(col, alias)} {_bound_sql(bound, v, m.timezone)}" for bound, v in bounds.items()]
     return parts
 
 
@@ -177,8 +222,10 @@ def value_kind(m, cols: dict) -> str:
 
 def value_meta(m, cols: dict) -> dict:
     """What verify reads about a measure value: its comparison kind and, only for a value that comes from a real or double
-    precision column, that type (for the next step after a difference)."""
-    source = {"sxc_type": cols[m.column]} if m.agg not in ("count", "count_distinct") and cols.get(m.column) in FLOAT_TYPES else {}
+    precision column, that type (for the next step after a difference), with the column when it is the factor. A value with a
+    divisor is compared to a number of decimals."""
+    read = [c for c in (m.column, m.factor) if cols.get(c) in FLOAT_TYPES] if m.agg not in ("count", "count_distinct") and not m.divisor else []
+    source = {"sxc_type": cols[read[0]], **({"sxc_column": read[0]} if read[0] != m.column else {})} if read else {}
     return {"sxc_kind": value_kind(m, cols), **source}
 
 
@@ -188,20 +235,30 @@ def exact(sql: str, data_type: str) -> str:
     return sql + {"numeric": "", "real": "::double precision::numeric"}.get(data_type, "::numeric")
 
 
+def row_value(m, cols: dict, divided: bool = False) -> str:
+    """The value of one row of a measure: its column, times its factor and divided by its divisor. Those are computed as numeric,
+    so that 90 / 60 is 1.5 and no product is too large for integer. divided: the value is a part of a quotient."""
+    value = ref(m.column)
+    if divided or m.factor or m.divisor:
+        value = exact(value, cols[m.column])
+    return value + "".join(f" {sign} {exact(ref(column), cols[column])}" for sign, column in (("*", m.factor), ("/", m.divisor)) if column)
+
+
 def widened(m, agg: str, cols: dict, factor: Decimal) -> str:
-    """The cast that a sum or count of a measure needs before a factor: 1000 times an integer can be more than an integer
-    holds. A factor of 1 or -1 needs none."""
-    return "::numeric" if factor not in (1, -1) and (agg == "count" or cols[m.column] in WHOLE_TYPES) else ""
+    """The cast that a sum or count of a measure needs before the factor of a term: 1000 times an integer can be more than an
+    integer holds. A factor of 1 or -1 needs none, and neither does a row value that is numeric already (row_value)."""
+    whole = agg == "count" or cols[m.column] in WHOLE_TYPES and not (m.factor or m.divisor)
+    return "::numeric" if factor not in (1, -1) and whole else ""
 
 
 def amount(m, agg: str, cols: dict, divided: bool, per_row: bool, factor: Decimal = Decimal(1)) -> str:
-    """What one row or one key of a measure adds to a sum, or to a count with agg = count, times a factor. divided: the sum
-    is a part of a quotient."""
-    col, cast = f"t.{ident.quote(m.column)}", widened(m, agg, cols, factor)
+    """What one row or one key of a measure adds to a sum, or to a count with agg = count, times the factor of a term.
+    divided: the sum is a part of a quotient."""
     if agg == "count":
+        col, cast = ref(m.column), widened(m, agg, cols, factor)
         value = f"CASE WHEN {col} IS NULL THEN 0 ELSE 1 END" if per_row else f"count({col})"
     else:
-        value, cast = (exact(col, cols[m.column]), "") if divided else (col, cast)
+        value, cast = row_value(m, cols, divided), "" if divided else widened(m, agg, cols, factor)
         value = value if per_row else f"sum({value})"
     return value if factor == 1 else f"-{value}" if factor == -1 else f"{value}{cast} * {factor:f}"
 
@@ -210,15 +267,15 @@ def _rows_sql(cfg, m, cols: dict, values: dict, label: str = "") -> str:
     """The rows of a measure over a table: one per key, or one per source row with its id and ts when it is dated.
     values: column -> SQL; label keeps the ids of the rows of several measures apart."""
     ent = cfg.entity(m.entity, f"measures.{m.name}")
-    by = f"t.{ident.quote(m.by)}"
+    by = ref(m.by)
     select, group = [f"{by} AS {naming.MEASURE_KEY}"], f" GROUP BY {by}"
     if m.date_column:
         row_id = ([_lit(label)] if label else []) + [f"t.{ident.quote(k)}" for k in ent.key]
-        ts = time_sql(f"t.{ident.quote(m.date_column)}", cols[m.date_column], m.timezone)
+        ts = time_sql(ref(m.date_column), cols[m.date_column], m.timezone)
         select = [f"json_build_array({', '.join(row_id)})::text AS {naming.PK}", *select, f"{ts} AS {naming.MEASURE_TS}"]
         group = ""
     select += [f"{sql} AS {name}" for name, sql in values.items()]
-    return f"SELECT {', '.join(select)} FROM {ident.qualified(ent.table)} t WHERE {where_sql(m)}{group}"
+    return f"SELECT {', '.join(select)} FROM {source(cfg, m)} WHERE {where_sql(m)}{group}"
 
 
 def _dimension(name: str, kind: str, sql: str = "", **more) -> dict:
@@ -249,17 +306,16 @@ def _quotient(scale: Decimal) -> list[dict]:
 
 
 def measure_cube(cfg, m, cols: dict) -> dict:
-    """The cube of a measure over one table. cols: the types of the columns of that table."""
+    """The cube of a measure over one table. cols: the types of the columns of that table and of its lookups (with_lookups)."""
     key_type = cube_type(cols[m.by]) or "string"
-    value, column = naming.MEASURE_VALUE, f"t.{ident.quote(m.column)}"
+    value, column = naming.MEASURE_VALUE, row_value(m, cols)
     if m.agg == "avg":
         parts = {part: amount(m, agg, cols, True, m.dated) for part, agg in zip(naming.MEASURE_PARTS, ("sum", "count"))}
         return _cube(m, _rows_sql(cfg, m, cols, parts), key_type, _quotient(Decimal(1)))
     if m.date_column:
         return _cube(m, _rows_sql(cfg, m, cols, {"v": column}), key_type, [_member(value, "v", m.agg, value_meta(m, cols))])
     if m.agg == "count_distinct":
-        table = ident.qualified(cfg.entity(m.entity, f"measures.{m.name}").table)
-        sql = f"SELECT DISTINCT t.{ident.quote(m.by)} AS {naming.MEASURE_KEY}, {column} AS v FROM {table} t WHERE {where_sql(m)}"
+        sql = f"SELECT DISTINCT {ref(m.by)} AS {naming.MEASURE_KEY}, {column} AS v FROM {source(cfg, m)} WHERE {where_sql(m)}"
         return _cube(m, sql, key_type, [_member(value, "v", m.agg)])
     reagg = {"sum": "sum", "count": "sum", "min": "min", "max": "max"}[m.agg]
     return _cube(m, _rows_sql(cfg, m, cols, {value: f"{m.agg}({column})"}), key_type,
@@ -294,23 +350,27 @@ def _type_name(conn, table: str, column: str, data_type: str) -> str:
     return rows[0][0] if rows else data_type
 
 
-def _check_types(conn, m, types: dict, table: str) -> None:
+def _check_types(cfg, conn, m, types: dict) -> None:
     """ValueError for a column that the table lacks, and for a setting that the type of its column cannot hold. What a
     v0.67.0 configuration can say is left to PostgreSQL as before."""
-    ref = f"measures.{m.name}"
+    place = f"measures.{m.name}"
     if m.parts:
         keys = {t.name: cube_type(types[t.entity][t.by]) for t in m.sources}
         if len(set(keys.values())) > 1:
-            raise ValueError(f"{ref}: the keys of its measures have different types ({', '.join(f'{n}: {k}' for n, k in keys.items())}): "
+            raise ValueError(f"{place}: the keys of its measures have different types ({', '.join(f'{n}: {k}' for n, k in keys.items())}): "
                              "cast one of the columns in a view")
         text = [t.name for t in m.sources if t.agg == "sum" and types[t.entity][t.column] not in NUMBER_TYPES]
         if text:
-            raise ValueError(f"{ref}: measures.{text[0]} sums a column that is not numeric, so it cannot be a part of another measure")
+            raise ValueError(f"{place}: measures.{text[0]} sums a column that is not numeric, so it cannot be a part of another measure")
         return
     cols = types[m.entity]
+    for lookup in m.joined:
+        for c in lookup.by:
+            if c not in cols:
+                raise ValueError(f"entities.{m.entity}.lookup.{lookup.name}: {_absent(cfg, m.entity, c)}")
     for c in m.columns:
         if c not in cols:
-            raise ValueError(f"{ref}: column {c!r} not found in {table}")
+            raise ValueError(f"{place}: {_absent(cfg, m.entity, c)}")
     needs = [(key, c, {"boolean"}, "a boolean column for true and false") for key in ("filter", "filter_not")
              for c, values in getattr(m, key).items() if isinstance(values[0], bool)]
     for c, bounds in m.filter_range.items():
@@ -319,6 +379,8 @@ def _check_types(conn, m, types: dict, table: str) -> None:
                       "a numeric column for a number" if number else "a date or timestamp column for a day"))
     if m.agg == "avg":
         needs.append(('agg = "avg"', m.column, NUMBER_TYPES, "a numeric column"))
+    for setting in (s for s in ("factor", "divisor") if getattr(m, s)):
+        needs += [(setting, getattr(m, setting), NUMBER_TYPES, "a numeric column"), (setting, m.column, NUMBER_TYPES, "a numeric column")]
     if m.agg == "count_distinct":
         needs.append(('agg = "count_distinct"', m.column, STRING_TYPES | NUMBER_TYPES | DATE_TYPES | {TIMESTAMPTZ, "boolean"},
                       "a column with text, numbers, dates, timestamps or booleans"))
@@ -327,11 +389,17 @@ def _check_types(conn, m, types: dict, table: str) -> None:
                                                                 "other date_column are those that the table holds: remove timezone)"))
     for setting, c, wanted, what in needs:
         if cols[c] not in wanted:
-            kind, way_out = _type_name(conn, table, c, cols[c]), ""
+            held, name = cfg.held(m.entity, c)
+            kind, way_out = _type_name(conn, held.table, name, cols[c]), ""
             if setting.endswith('"count_distinct"'):                       # citext takes Yes and YES for one value, text for two
-                text = f"text in one spelling, for example lower({c}::text)," if kind.endswith("citext") else "text"
+                text = f"text in one spelling, for example lower({name}::text)," if kind.endswith("citext") else "text"
                 way_out = f". Cast it to {text} in a view and name the view as the table of the entity"
-            raise ValueError(f"{ref}: {setting} needs {what}, and {c} has the type {kind}{way_out}")
+            raise ValueError(f"{place}: {setting} needs {what}, and {c} has the type {kind}{way_out}")
+
+
+def _absent(cfg, entity: str, column: str) -> str:
+    held, name = cfg.held(entity, column)
+    return f"column {name!r} not found in {held.table}"
 
 
 def _check_zones(cfg, conn) -> None:
@@ -386,10 +454,10 @@ def generate(cfg, conn) -> tuple[dict, list[str]]:
     for name, ent in cfg.entities.items():
         cubes[name] = entity_cube(naming.cube_entity(name), ent, cols[name], notes)
     measure_cubes = []
-    types, kept = {name: dict(c) for name, c in cols.items()}, {}
+    types, kept = with_lookups(cfg, {name: dict(c) for name, c in cols.items()}), {}
     _check_zones(cfg, conn)
     for m in sorted(cfg.measures.values(), key=lambda m: bool(m.parts)):       # the parts of a measure before the measure
-        _check_types(conn, m, types, "" if m.parts else cfg.entities[m.entity].table)
+        _check_types(cfg, conn, m, types)
     for m in cfg.measures.values():
         measure_cubes.append(composed_cube(cfg, m, types) if m.parts else measure_cube(cfg, m, types[m.entity]))
         if m.node and not m.dated:
@@ -398,8 +466,8 @@ def generate(cfg, conn) -> tuple[dict, list[str]]:
             if len(cfg.entities[m.node].key) == 1:
                 cubes[m.node]["joins"].append({"name": mc, "relationship": node_relationship(m),
                                                "sql": f"{{CUBE}}.{ident.quote(node_key)} = {{{mc}}}.{naming.MEASURE_KEY}"})
-        for t in m.sources if m.agg not in TABLE_KINDS or m.timezone else ():
-            kept.setdefault(t.entity, {}).update({c: types[t.entity][c] for c in (t.column, t.by, t.date_column) if c})
+        for t in m.sources if m.agg not in TABLE_KINDS or m.timezone or m.factor or m.divisor else ():
+            kept.setdefault(t.entity, {}).update({c: types[t.entity][c] for c in (t.column, t.by, t.date_column, t.factor, t.divisor) if c})
     hier = []
     for h in cfg.hierarchies.values():
         exists = db.scalar(conn, "SELECT to_regclass(:t) IS NOT NULL", t=naming.closure_table(cfg, h.name))

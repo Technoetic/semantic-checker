@@ -74,17 +74,21 @@ def extract_constants(cfg) -> list[dict]:
                             "column_ref": f"{shape.target}.{shape.path}"})
     for name in sorted(cfg.measures):
         m = cfg.measures[name]
+
+        def column_ref(column: str) -> str:
+            held, inner = cfg.held(m.entity, column)       # the table that a lookup finds, for a column that is looked up
+            return f"{held.name}.{inner}"
         for setting, filters in (("filter", m.filter), ("filter_not", m.filter_not)):
             for col, values in sorted(filters.items()):
                 for v in values:
                     if isinstance(v, int) and not isinstance(v, bool):
                         out.append({"kind": "filter_scale", "config_ref": f"measures.{name}.{setting}.{col}",
                                     "target": f"{name}.{setting}.{col}", "value": str(v), "mutated": str(v * 2),
-                                    "column_ref": f"{m.entity}.{col}"})
+                                    "column_ref": column_ref(col)})
         for col, bounds in sorted(m.filter_range.items()):
             for bound, v in sorted(bounds.items()):
                 place = {"config_ref": f"measures.{name}.filter_range.{col}.{bound}",
-                         "target": f"{name}.filter_range.{col}.{bound}", "column_ref": f"{m.entity}.{col}"}
+                         "target": f"{name}.filter_range.{col}.{bound}", "column_ref": column_ref(col)}
                 if isinstance(v, Decimal):
                     out.append({"kind": "filter_scale", "value": f"{v:f}", "mutated": f"{v * 2 or 1:f}", **place})
                 else:
