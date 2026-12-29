@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, report, stage_maturity
+from semantic_crosscheck import challenge_contract, config, report, stage_maturity
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS
 from test_docs_cli import COMMAND_DOC, COMMANDS, STAGE_PAGE, parses, read, stage_parsers
 from test_docs_facts import refuse_config
@@ -175,6 +175,18 @@ class HelpTest(unittest.TestCase):
             with self.subTest(stage=stage):
                 self.assertEqual(texts[stage], words[0].lower() + words[1:])
                 self.assertTrue(stage_parsers()[stage].description)
+
+    def test_the_list_of_challenge_is_said_to_come_from_the_configuration(self):
+        """Nobody writes it: `challenge build` derives the checks that have to be there from crosscheck.toml."""
+        cfg = config.load(pgfixture.DEMO_CONFIG)
+        required = challenge_contract.expected_statement(cfg)["required"]
+        self.assertLessEqual({f"v1:{gold.id}" for gold in cfg.gold}, set(required["verify"]))
+        words = next(words for rows in tables().values() for stage, _page, words in rows if stage == "challenge")
+        row = next(row for row in read(ROOT / "docs" / "reference" / "cli.md").split("\n") if row.startswith("| `challenge` |"))
+        for text, wanted, wrong in ((words, "configuration", "separately written"), (row, "설정에서", "따로 적은")):
+            with self.subTest(text=text[:60]):
+                self.assertIn(wanted, text)
+                self.assertNotIn(wrong, text)
 
 
 class PageTest(unittest.TestCase):

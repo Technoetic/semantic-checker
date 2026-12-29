@@ -40,7 +40,7 @@ Rules for all of them:
 | Stage | What it is for |
 |---|---|
 | [`census`](../docs/stages/census.md) | Sort repository files and find names shared with fixtures |
-| [`challenge`](../docs/challenge-contract.md) | Build or check a separately written statement of what must hold |
+| [`challenge`](../docs/challenge-contract.md) | List the checks a configuration requires and compare stored results with it |
 | [`claims`](../docs/stages/claims.md) | Check quoted evidence and artifact hashes behind written claims |
 | [`constant-sensitivity`](../docs/stages/constant-sensitivity.md) | Find gold SQL that repeats constants of the configuration |
 | [`decisions`](../docs/stages/decisions.md) | Check decisions, rejected options and the log of reasons |
