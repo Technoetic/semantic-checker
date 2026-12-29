@@ -138,7 +138,9 @@ class ContributorGuideTest(unittest.TestCase):
                       '"Pulled in by" of `THIRD_PARTY.md` too, and for `core.lock.txt` the names in')),
             (cases, ("a direct package, Python or npm: change its row in `THIRD_PARTY.md`", '"Known npm advisories"',
                      "`overrides` in the `package.json`", "`pglast`: change `PGLAST_VERSION`", "`shacl` or `purrdf`: count again",
-                     "an indirect Python package is new or gone", "A pull request for Cube")),
+                     "an indirect Python package is new or gone", "A pull request for Cube",
+                     "so correct that file first when it is the one with the old version",
+                     "that only the lock files name, add `--upgrade`")),
         ):
             for edit in edits:
                 with self.subTest(edit=edit):

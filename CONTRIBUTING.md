@@ -78,7 +78,9 @@ that it still catches what it should.
   (`gh pr checkout <number>`, edit, `python tools/build_antigravity_package.py build`, commit and push):
   - it changed one side only: the build command alone repairs that;
   - it left a lock file of `requirements/` behind (`python tools/lock_requirements.py check` names the difference): run
-    `python tools/lock_requirements.py update`;
+    `python tools/lock_requirements.py update`. It takes the versions from `requirements/<name>.txt`, so correct that
+    file first when it is the one with the old version. For a package that only the lock files name, add `--upgrade`,
+    which moves the other indirect packages to their newest versions too;
   - it updates a direct package, Python or npm: change its row in `THIRD_PARTY.md`;
   - an indirect Python package is new or gone: change the table "Pulled in by", as above;
   - it updates a package that `tools/npm-advisories.json` names: delete or correct the entry, and correct the number of
