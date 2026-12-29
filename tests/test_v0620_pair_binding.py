@@ -100,6 +100,25 @@ class PairBindingTest(unittest.TestCase):
             self.assertIn("000000000000", message)
             self.assertNotIn(str(tmp), message)
 
+    def test_a_pass_names_what_the_source_id_is_made_of(self):
+        """The version number is no part of it: two versions of the plugin with the same engine give one id."""
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = config.load(_project(tmp, "\n[pairs]\nbind = true\n"))
+            out = Path(tmp) / "out"
+            _artifacts(cfg, out)
+            note = next(line for line in pair_binding.run_pairs(cfg, SimpleNamespace(), out).not_proven if "a pass says" in line)
+            self.assertNotIn("version", note)
+            inputs = inputs_fingerprint(cfg)
+            for key, name in {**report._INPUT_NAMES, "config_sha256": "configuration"}.items():
+                other = {**inputs, key: "0" * 64}
+                with self.subTest(input=key):
+                    self.assertNotEqual(pair_binding.source_id_from_inputs(other), pair_binding.source_id_from_inputs(inputs))
+                    if key != "revision_query_sha256":           # optional, so the sentence does not name it
+                        self.assertIn(name, note)
+                    pair_binding.write_source(cfg, out, "cube", other)
+                    binding = pair_binding.run_pairs(cfg, SimpleNamespace(), out).checks[0]
+                    self.assertEqual((binding.id, binding.status), ("pair:source_binding", "fail"))
+
     def test_artifact_byte_change_fails_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = config.load(_project(tmp, "\n[pairs]\nbind = true\n"))
