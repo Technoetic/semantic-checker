@@ -288,6 +288,10 @@ The measures that a `combine` or `ratio` names have the same `node`, the same `t
 `date_column`. Filters belong to them, so a share of filtered rows is a `ratio` of two counts. `node` belongs to them as well:
 it names the entity whose key is in `by`, and it can be left out only when that is the node of the only hierarchy.
 
+With a `date_column`, each measure that is named needs a gold query of its own as well: `verify` moves its days
+(`dated_shift_one_day` and, with a `timezone`, `dated_days_in_utc`), and the gold query of the `combine` or `ratio` does not
+read them. Without a `date_column`, `verify` passes without such a query and names the measure in a NOT PROVEN line.
+
 ```toml
 [measures.revenue]
 entity = "order_line"
