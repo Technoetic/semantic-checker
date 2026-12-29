@@ -320,6 +320,83 @@ class RefusalTest(unittest.TestCase):
                 self.assertTrue(text.endswith(")"), text)
                 self.assertNotIn("secret9", text)
 
+    # -- types: the key is told with what it must hold. The value is not repeated, it can be anything
+    WRONG = {"a string": (5, True, ["SECRET"], {"SECRET": 1}), "a string of the form schema.table": (5, ["SECRET"], "part", "a.b.c"),
+             "a list of strings": (5, True, "SECRET", [5], [["SECRET"]]),
+             "a table of lists": (5, True, "SECRET", ["SECRET"]), "a table of strings": (5, True, "SECRET", ["SECRET"], {"raw": 5}),
+             "a string or a list of strings": (5, True, [5], [["SECRET"]], {"SECRET": 1}), "a list": (5, True),
+             "a number": (["SECRET"], {"SECRET": 1}),    # what CASES has for true and for a string stays
+             "a table": (5, True, "SECRET", ["SECRET"]), "a list of tables": (5, True, "SECRET", ["SECRET"], {"SECRET": 1})}
+    HOLDS = (   # the place, the path in BASE, and what each key there must hold
+        ("source", "source", {"output_schema": "a string"}),
+        ("entities.part", "entities.part", {"table": "a string of the form schema.table", "key": "a list of strings"}),
+        ("hierarchies.has", "hierarchies.has", dict.fromkeys(("edge", "node", "parent", "child"), "a string")),
+        ("shapes[0] known_child", "shapes.0", dict.fromkeys(("target", "path", "class"), "a string")),
+        ("shapes[0]", "shapes.0", {"id": "a string"}),
+        ("shapes[1] positive", "shapes.1", dict.fromkeys(("min_exclusive", "min_inclusive", "max_inclusive"), "a number")),
+        ("measures.on_hand", "measures.on_hand", {**dict.fromkeys(("entity", "column", "by", "date_column", "node"), "a string"),
+                                                  **dict.fromkeys(("filter", "filter_normalized"), "a table of lists")}),
+        ("ontology", "ontology", {"hierarchy": "a string", "class_column": "a string", "classes": "a table of strings",
+                                  "no_children": "a list of strings", "defined": "a list of tables"}),
+        ("ontology.defined[0]", "ontology.defined.0", {"name": "a string"}),
+        ("gold[0] stock", "gold.0", {"sql": "a string", "key": "a string or a list of strings", "cube_query": "a table",
+                                     "map": "a table of strings", "zero_if_null": "a list of strings", "params": "a table",
+                                     "param_sets": "a list of tables"}),
+        ("gold[0]", "gold.0", {"id": "a string"}),
+        ("gold[0] stock cube_query", "gold.0.cube_query", {"dimensions": "a list of strings", "measures": "a list of strings",
+                                                           "timeDimensions": "a list of tables"}),
+        ("gold[0] stock params.p", "gold.0.params.p", {"strata": "a list of strings", "values_of": "a string", "values": "a list"}),
+    )
+
+    def test_a_wrong_type_is_told_with_its_key_and_what_the_key_must_hold(self):
+        for place, path, keys in self.HOLDS:
+            for key, kind in keys.items():
+                for value in self.WRONG[kind]:
+                    with self.subTest(place=place, key=key, value=value):
+                        self.assertEqual(self.refused({f"{path}.{key}": value}), f"crosscheck.toml [{place}]: {key} must be {kind}")
+        for place, changes, text in (
+                ("source", {"source.schemas": ["app", 5]}, "schemas must be a list of strings"),
+                ("ontology.defined[0]", {"ontology.defined.0": {"name": "Pair", "kind": "contains_class", "class": ["SECRET"]}},
+                 "class must be a string"),
+                ("gold[0] stock params.p", {"gold.0.params.p": {"strata": ["top"], "hierarchy": ["SECRET"]}}, "hierarchy must be a string"),
+                ("universes.u", {"decisions": {"calc": {"options": {"one": {}}}}, "universes": {"u": {"decisions": {"calc": ["SECRET"]}}}},
+                 "decisions must be a table of strings"),
+                ("gold[0] stock cube_query.timeDimensions[0]", {"gold.0.cube_query.timeDimensions": [{"dimension": 5}]},
+                 "dimension must be a string")):
+            with self.subTest(place=place, text=text):
+                self.assertEqual(self.refused(changes), f"crosscheck.toml [{place}]: {text}")
+
+    def test_a_key_that_is_text_instead_of_a_list_is_told_at_its_entity(self):
+        """The name was read letter by letter, and the message sent the reader to the hierarchy or the shape."""
+        for changes in ({"entities.part.key": "part_id"}, {"entities.part.key": "Part-Id"},
+                        {"hierarchies": {}, "ontology": {}, "entities.part.key": "part_id"}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.refused(changes), "crosscheck.toml [entities.part]: key must be a list of strings")
+
+    def test_what_was_loaded_before_is_still_loaded(self):
+        for changes in ({"entities.stock.key": "place"}, {"entities.part.key": "k"}, {"entities.part.key": {"part_id": 1}},
+                        {"gold.0.key": ["part_id"]}, {"shapes.0.sql_violation": 5}, {"measures.on_hand.date_column": False},
+                        {"measures.on_hand.node": 0}, {"measures.on_hand.filter": {"place": ["MAIN", 5]}}, {"ontology": 0},
+                        {"ontology.class_column": []}, {"ontology.classes": [["raw", "Raw"], ["made", "Made"]]},
+                        {"ontology.no_children": ""}, {"ontology.defined": ""}, {"ontology.defined.0.class": 5},
+                        {"gold.0.params": 0}, {"gold.0.params": {"p": {"values": "abc"}}}, {"gold.0.param_sets": ""},
+                        {"gold.0.params": {"p": {"values": [1], "hierarchy": 5}}}, {"gold.0.cube_query.filters": "none"}):
+            with self.subTest(changes=changes):
+                self.load(changes)
+        self.assertEqual(self.load({"entities.stock.key": "place"}).entities["stock"].key, ["p", "l", "a", "c", "e"])
+
+    def test_a_right_type_with_a_wrong_text_keeps_its_message(self):
+        for changes, text in (
+                ({"measures.on_hand.column": "On Hand"}, "crosscheck.toml: invalid identifier: 'On Hand' (use ^[a-z_][a-z0-9_]*$)"),
+                ({"entities.part.key": ["Part"]}, "crosscheck.toml: invalid identifier: 'Part' (use ^[a-z_][a-z0-9_]*$)"),
+                ({"entities.Part": {"table": 5, "key": 5}}, "crosscheck.toml: invalid identifier: 'Part' (use ^[a-z_][a-z0-9_]*$)"),
+                ({"measures.on_hand.filter": {"place": "MAIN"}},
+                 "crosscheck.toml [measures.on_hand]: filter 'place' needs a non-empty list of values"),
+                ({"hierarchies.has.node": "line"}, "crosscheck.toml [hierarchies.has]: the node entity needs a single-column key"),
+                ({"gold.0.key": "on_order"}, "crosscheck.toml [gold[0] stock]: column 'on_order' is not in map")):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.refused(changes), text)
+
     # -- outside the file
     def test_refusals_of_a_loaded_configuration(self):
         cfg = self.load({})

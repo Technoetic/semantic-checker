@@ -17,7 +17,8 @@ Unknown option keys are rejected at the top level (only the tables below exist) 
 `[cube]`, `[verify]`, `[[gold]]`, `[gold.params.*]`, `[[gold.expect]]` and `[data_rules]`. The message names the wrong key
 and lists the keys that table allows (`unknown configuration key sweepk (allowed: ...)`); a key that is no plain
 lower-case name is not repeated, because it can be a pasted secret. A key that is required but absent is named
-(`missing required key(s): ...`). User-defined keys in mappings such as
+(`missing required key(s): ...`). A value of the wrong type is told with its table, its key and what the key must hold, without
+the value: `crosscheck.toml [measures.on_hand]: filter must be a table of lists`. User-defined keys in mappings such as
 `ontology.classes`, measure filters, `gold.map` and parameter bindings remain supported; they are not option
 names. The file is read as UTF-8, with or without a byte order mark.
 

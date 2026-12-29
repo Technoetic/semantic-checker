@@ -44,6 +44,7 @@ NULL_CELL = {"null": True}       # TOML has no NULL: an expected cell written { 
 _SCALARS = (str, int, float, datetime.date, datetime.time)   # bool is an int and datetime a date: both accepted
 _MEMBER = re.compile(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _IRI = re.compile(r"https?://(?:(?!\)\()[^\s\x00-\x1f\x7f<>\"{}|\\^`])+[#/]")     # owlready2 splits HermiT's answer at ")("
 _PLAIN_KEY = re.compile(r"[a-z_]{1,40}")   # an unknown key of this form is repeated in the message; a pasted secret is not
 
@@ -138,6 +139,74 @@ def _table_array(raw: dict, section: str) -> list:
     if not isinstance(found, list) or not all(isinstance(entry, dict) for entry in found):
         _err(section, f"write each entry as [[{section}]]")
     return found
+
+
+def _all(kind, v) -> bool:
+    return isinstance(v, list) and all(isinstance(entry, kind) for entry in v)
+
+
+_FITS = {   # what a key must hold, in the words of the message -> the test
+    "a string": lambda v: isinstance(v, str),
+    "a string of the form schema.table": lambda v: isinstance(v, str) and v.count(".") == 1,
+    "a number": lambda v: isinstance(v, (int, float, str)),   # true and a string have their own message (_decimal)
+    "a list": lambda v: isinstance(v, list),
+    "a list of strings": lambda v: _all(str, v),
+    "a list of tables": lambda v: _all(dict, v),
+    "a string or a list of strings": lambda v: isinstance(v, str) or _all(str, v),
+    "a table": lambda v: isinstance(v, dict),
+    "a table of strings": lambda v: isinstance(v, dict) and _all(str, [*v.values()]),
+    "a table of lists": lambda v: isinstance(v, dict),        # an entry that is no list has its own (_filter_values)
+}
+# The keys that are used without a check of their type, per table; * is a name or a position. A wrong type there ends in an
+# error of Python, in a message about another entry, or in one that repeats the value.
+_TYPES = {
+    "source": {"a list of strings": "schemas", "a string": "output_schema"},
+    "entities.*": {"a string of the form schema.table": "table", "a list of strings": "key"},
+    "hierarchies.*": {"a string": "edge node parent child"},
+    "shapes.*": {"a string": "id target path class", "a number": "min_exclusive min_inclusive max_inclusive"},
+    "measures.*": {"a string": "entity column by date_column node", "a table of lists": "filter filter_normalized"},
+    "ontology": {"a string": "hierarchy class_column", "a table of strings": "classes", "a list of strings": "no_children",
+                 "a list of tables": "defined"},
+    "ontology.defined.*": {"a string": "name class"},
+    "gold.*": {"a string": "id sql", "a string or a list of strings": "key", "a table": "cube_query params", "a table of strings": "map",
+               "a list of strings": "zero_if_null", "a list of tables": "param_sets"},
+    "gold.*.cube_query": {"a list of strings": "dimensions measures", "a list of tables": "timeDimensions"},
+    "gold.*.cube_query.timeDimensions.*": {"a string": "dimension"},
+    "gold.*.params.*": {"a list of strings": "strata", "a string": "values_of hierarchy", "a list": "values"},
+    "universes.*": {"a table of strings": "decisions"},
+}
+
+
+def _walk(node, path: tuple = ()):
+    """(path, value) for everything in a parsed document, at most eight levels deep."""
+    for key, value in node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ():
+        yield (*path, key), value
+        if len(path) < 7:
+            yield from _walk(value, (*path, key))
+
+
+def _place(raw: dict, path) -> str:
+    """A path of the document as the messages write it: measures.on_hand, gold[0] stock params.p."""
+    place = "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in path)[1:]
+    entry = raw[path[0]][path[1]] if len(path) > 1 and path[0] in ("shapes", "gold") else None
+    name = entry.get("id") if isinstance(entry, dict) else None
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        return place
+    head, _, rest = place.partition("]")
+    return f"{head}] {name} {rest.lstrip('.')}".rstrip()
+
+
+def _wrong_type(raw: dict) -> tuple[str, str] | None:
+    """The place of the first value of a wrong type and what its key must hold. An entry whose own name is refused is left out."""
+    for (*table, key), value in _walk(raw):
+        for pattern, wanted in _TYPES.items():
+            names = pattern.split(".")
+            if len(names) == len(table) and all(part == name or name == "*" and (isinstance(part, int) or _NAME.fullmatch(part))
+                                                for part, name in zip(table, names)):
+                for kind, keys in wanted.items():
+                    if key in keys.split() and not _FITS[kind](value):
+                        return _place(raw, table), f"{key} must be {kind}"
+    return None
 
 
 def _decimal(ref: str, v) -> Decimal:
@@ -631,6 +700,16 @@ def _parse(text: str, p: Path) -> Config:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise StageError(f"crosscheck.toml: {e}", EXIT_CONFIG) from e
+    try:
+        return _config(raw, p)
+    except (StageError, KeyError, TypeError, ValueError, AttributeError):
+        wrong = _wrong_type(raw)      # only now, so that all that could be loaded before still can
+        if wrong is None:
+            raise
+    _err(*wrong)                      # says more than what followed from the wrong type
+
+
+def _config(raw: dict, p: Path) -> Config:
     if raw.get("version") != 1:
         _err("version", "only version = 1 is supported")
     _top_level(raw)
