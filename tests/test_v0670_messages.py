@@ -165,11 +165,13 @@ class MeasureTypeTest(unittest.TestCase):
             self.cfg = config.load(path)
 
     def stop(self, refused: dict, counted=(0, 0), **types) -> str:
-        """The message build stops with, or "" when it goes on."""
-        self.conn = TypeConn(refused, types, counted)
+        """The message build stops with, or "" when it goes on. `step` is the next step that the message brings along; without
+        one the console says to correct the entry of the message."""
+        self.conn, self.step = TypeConn(refused, types, counted), ""
         try:
             node_keys.check_types(self.conn, self.cfg)
         except StageError as e:
+            self.step = getattr(e, "next_action", "")
             self.assertEqual(e.exit_code, EXIT_CONFIG)
             self.assertLessEqual(len(re.findall(r"\.(?: |$)", str(e))), 2, str(e))
             self.assertNotIn("no result repeats", str(e))
@@ -201,6 +203,8 @@ class MeasureTypeTest(unittest.TestCase):
 
     ON_HAND = '[measures.on_hand]\nentity = "stock"\ncolumn = "qty"\nagg = "sum"\nby = "part_id"\n'
     FIRM = 'by = "part_id"\nfilter = { status = ["FIRM"] }\nclosure_join = "ancestor"\n'
+    ORDERS = '[measures.orders]\nentity = "sales_order"\ncolumn = "order_id"\nagg = "count"\nby = "order_id"\n\n'
+    BOTH = "correct [{}] or [{}] in crosscheck.toml, then rerun build"
 
     def test_a_by_of_another_type_than_the_key_is_named_with_both_types(self):
         """Both sides, because the types do not say which of them is wrong."""
@@ -209,6 +213,19 @@ class MeasureTypeTest(unittest.TestCase):
                          "crosscheck.toml [measures.on_hand.by]: PostgreSQL cannot compare location_no (integer) with part_id "
                          "(text), the key of entities.part. Name the column of sxc_demo.stock that holds this key, or correct "
                          "entities.part.key")
+        self.assertEqual(self.step, "")   # parent_id and the other measures fit part_id, so the next step keeps to `by`
+
+    def test_the_next_step_names_the_key_as_well_when_nothing_fits_it(self):
+        """One measure and a unique column that is not the key: the next step named only `by`, which was right."""
+        place = '[entities.place]\ntable = "sxc_demo.place"\nkey = ["place_code"]\n\n'
+        self.change((self.ON_HAND, place + self.ON_HAND.replace("part_id", "place_no") + 'node = "place"\n'))
+        refused = {'= t."place_no"': "42883"}
+        start = "crosscheck.toml [measures.on_hand.by]: PostgreSQL cannot compare place_no (integer) with place_code (text), the key "
+        self.assertTrue(self.stop(refused, place_no="integer").startswith(start))
+        self.assertEqual(self.step, self.BOTH.format("measures.on_hand.by", "entities.place.key"))
+        self.cfg.measures["consigned"].node = "place"      # its part_id can be compared with place_code
+        self.assertTrue(self.stop(refused, place_no="integer").startswith(start))
+        self.assertEqual(self.step, "")
 
     def test_a_node_that_the_file_leaves_out_is_named_itself(self):
         """The user never wrote entities.part here: `by` can be right, and the entity it belongs to is missing."""
@@ -222,6 +239,26 @@ class MeasureTypeTest(unittest.TestCase):
                 self.change((self.ON_HAND, self.ON_HAND.replace("part_id", by)))
                 self.assertEqual(self.stop({refused: "42883"}, **{by: "integer"}),
                                  start.format(by, by) + fits + ", or correct measures.on_hand.by")
+                self.assertEqual(self.step, self.BOTH.format("measures.on_hand.node", "measures.on_hand.by"))
+
+    def test_the_key_of_the_own_rows_is_rather_a_wrong_by_than_a_missing_node(self):
+        """The step led to node alone and offered the measure's own entity. With it build and cube passed, and verify asked for
+        node again after HTTP 400."""
+        refused = {'n."part_id" = t."order_id"': "42883"}
+        self.change((self.ON_HAND, self.ORDERS + self.ON_HAND))
+        self.assertEqual(self.stop(refused, order_id="integer"),
+                         "crosscheck.toml [measures.orders.by]: node is not set, so entities.part is used, and PostgreSQL cannot compare "
+                         "order_id (integer) with its key part_id (text). Name the column of sxc_demo.sales_order that holds this key "
+                         "(order_id is the key of the measure's own rows), or set node to the entity whose key order_id holds")
+        self.assertEqual(self.step, self.BOTH.format("measures.orders.by", "measures.orders.node"))
+        head = '[entities.order_head]\ntable = "sxc_demo.order_head"\nkey = ["order_id"]\n\n'   # another entity has this key
+        self.change((self.ON_HAND, head + self.ORDERS + self.ON_HAND))
+        self.assertIn(" Set node to the entity whose key order_id holds (its type fits entities.order_head), or correct "
+                      "measures.orders.by", self.stop(refused, order_id="integer"))
+        self.assertEqual(self.step, self.BOTH.format("measures.orders.node", "measures.orders.by"))
+        self.change((self.ON_HAND, self.ORDERS.replace('by = "order_id"', 'by = "customer_no"') + self.ON_HAND))
+        self.assertIn(" Set node to the entity whose key customer_no holds, or correct measures.orders.by",
+                      self.stop({'n."part_id" = t."customer_no"': "42883"}, customer_no="integer"))
 
     def test_an_entity_with_the_name_of_the_column_is_offered_alone(self):
         more = "".join(f'[entities.{name}]\ntable = "sxc_demo.{name}"\nkey = ["{key}"]\n\n'
@@ -239,6 +276,7 @@ class MeasureTypeTest(unittest.TestCase):
         self.assertTrue(text.startswith("crosscheck.toml [measures.firm_open.by]: PostgreSQL cannot compare order_id (integer) with "
                                         "part_id (text), the key of entities.part. "), text)
         self.assertNotIn("node", text)
+        self.assertEqual(self.step, "")
 
     def test_a_column_that_is_no_key_is_named_with_its_counts(self):
         """Repeated or empty keys are certain; the types alone leave open which side is wrong."""
@@ -266,6 +304,7 @@ class MeasureTypeTest(unittest.TestCase):
                          "crosscheck.toml [entities.part.key]: PostgreSQL cannot compare row_no (bigint) with by of any measure "
                          "joined to this entity, such as part_id (text) in measures.firm_open. Name the column of sxc_demo.part "
                          "that holds the values of these columns")
+        self.assertEqual(self.step, "")
 
     def test_two_measures_with_one_column_are_one_witness(self):
         self.change((self.ON_HAND, self.ON_HAND + 'node = "part"\n'))
@@ -280,11 +319,14 @@ class MeasureTypeTest(unittest.TestCase):
         self.cfg.measures["consigned"].by = "location_no"
         text = self.stop({'n."part_id" = t."order_id"': "42883", 'n."part_id" = t."location_no"': "42883"})
         self.assertTrue(text.startswith("crosscheck.toml [measures.on_hand.node]: "), text)
-        self.setUp()
-        self.cfg.measures = {"on_hand": self.cfg.measures["on_hand"]}
-        self.cfg.entities["part"].key = ["row_no"]
-        text = self.stop({'n."row_no" = t.': "42883"}, row_no="bigint")
-        self.assertTrue(text.startswith("crosscheck.toml [entities.part.key]: PostgreSQL cannot compare row_no (bigint) "), text)
+        lines = '[measures.lines]\nentity = "bom_line"\ncolumn = "qty_per"\nagg = "sum"\nby = "parent_id"\n\n'
+        for only in ("on_hand", "lines"):      # lines: the parent column itself, which two entries name then
+            with self.subTest(only):
+                self.change((self.ON_HAND, lines + self.ON_HAND))
+                self.cfg.measures = {only: self.cfg.measures[only]}
+                self.cfg.entities["part"].key = ["row_no"]
+                text = self.stop({'n."row_no" = t.': "42883"}, row_no="bigint")
+                self.assertTrue(text.startswith("crosscheck.toml [entities.part.key]: PostgreSQL cannot compare row_no (bigint) "), text)
 
     def test_only_a_missing_function_or_operator_counts(self):
         """A timeout, a lacking privilege or a missing file is reported by the checks that read the rows."""

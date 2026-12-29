@@ -527,6 +527,21 @@ class NextStepTest(VerifyRun):
             {"pass": False, "side": "cube", "error": "CubeError", "http_status": status} if g.id in gold_ids
             else run(conn, client, cfg, g, params, cache, types))
 
+    def test_a_node_of_another_entity_is_not_called_missing(self):
+        """`by` was wrong and node was set to the entity it fits: the step said "Add node", which was there already."""
+        self.refusing("q03_stock")
+        start = "Cube rejected the query of v1:q03_stock (HTTP 400): "
+        end = " or take its member out of gold[2] q03_stock, then rerun build, cube and verify"
+        measure = self.cfg.measures["on_hand"]
+        measure.node, measure.by, measure.node_defaulted = "stock", "location_id", False
+        self.assertEqual(self.step(status="error"), start + "node of measures.on_hand is stock, so it is not joined to entities.part. "
+                                                            "Correct node and by (location_id) of measures.on_hand" + end)
+        for node, defaulted in (("", False), ("stock", True)):     # left out, with several hierarchies or with one
+            with self.subTest(node=node):
+                measure.node, measure.node_defaulted = node, defaulted
+                self.assertEqual(self.step(status="error"), start + "measures.on_hand has no node that joins it to entities.part. Add "
+                                                                    "node to measures.on_hand" + end)
+
     def test_a_measure_with_a_date_column_is_joined_to_nothing(self):
         """The step was 'Add node', which changes nothing for such a measure, so it came again after it was followed."""
         for node in ("part", None):
