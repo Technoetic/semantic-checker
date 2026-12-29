@@ -687,6 +687,15 @@ class GoldSettings(unittest.TestCase):
         self.assertEqual(self.refused(decimals={"last_order": 2}), "crosscheck.toml [gold[0] times]: decimals is for a number, and "
                                                                    "m_last_order.value (last_order) is a time: remove it")
 
+    def test_an_empty_granularity(self):
+        """Without the key a time dimension only limits the days. An empty text is not that: Cube refuses it (HTTP 400)."""
+        measure, gold = {"sales_by_day": bakery.MEASURES["sales_by_day"]}, bakery.GOLD["window_sales"]
+        self.assertNotIn("granularity", gold["cube_query"]["timeDimensions"][0])
+        load(measure, {"window_sales": gold})
+        cut = {**gold["cube_query"], "timeDimensions": [{**gold["cube_query"]["timeDimensions"][0], "granularity": ""}]}
+        with self.assertRaisesRegex(StageError, "granularity must be one of day, week, month, quarter, year"):
+            load(measure, {"window_sales": {**gold, "cube_query": cut}})
+
     def test_the_right_queries_are_accepted(self):
         cfg = load(bakery.MEASURES, bakery.GOLD)
         stage_cube.check_kinds(cfg, cube_gen.generate(cfg, Catalog())[0])
