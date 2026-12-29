@@ -133,7 +133,7 @@ You write one configuration file, `crosscheck.toml`, with tables, parent-child r
 
 Try it with the made-up bill of materials in the repository.
 
-**1. Prepare packages, a database that you can throw away, two roles and Cube.** `demo` loads the tables anew at every run. The roles need psql and a superuser; add `-h` and `-p` for your server.
+**1. Prepare packages, a database that you can throw away, two roles and Cube.** `demo` loads the tables anew at every run. The roles need psql. A superuser is the simplest way to create them; another role needs the rights that the first lines of [this file](docs/setup-roles.sql) name. Add `-h` and `-p` for your server.
 
 ```bash
 git clone https://github.com/Technoetic/semantic-crosscheck
