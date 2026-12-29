@@ -49,9 +49,9 @@ ENTRY = [(i, None if i % 60 == 0 else f"W{1 + i * 3 % 4}", "NOTE" if i % 10 == 0
 TABLES = {
     "country": ("country_code text, region text, vat numeric(5,2)", COUNTRY),
     "customer": ("customer_id integer, customer_type text, country_code text, joined_on date", CUSTOMER),
-    "shops": ("shop_id text, city text", SHOP),
+    "shops": ("shop_id text, section text", SHOP),
     "orders": ("order_id integer, bill_to_id integer, ship_to_id integer, shop_id text, ordered_on date", ORDERS),
-    "product": ("product_id text, parent_id text, product_class text, weight_g integer", PRODUCT),
+    "product": ("product_id text, parent_id text, section text, weight_g integer", PRODUCT),
     "part_of": ("parent_id text, child_id text, qty integer", PART_OF),
     "order_line": ("line_id integer, order_id integer, product_id text, pieces integer, amount numeric(10,2)", LINE),
     "work_center": ("work_center_no text, blocked boolean, section text", CENTER),
@@ -196,26 +196,26 @@ WHERE l.product_id IS NOT NULL AND o.ordered_on BETWEEN CAST(:date_from AS date)
 """
 SQL = {
     "orders": "SELECT s.shop_id" + _ORDERS + "GROUP BY s.shop_id\n",
-    "orders_city": "SELECT s.city" + _ORDERS + "GROUP BY s.city\n",
+    "orders_section": "SELECT s.section" + _ORDERS + "GROUP BY s.section\n",
     "shop_lines": """SELECT s.shop_id,
        (SELECT sum(l.pieces) FROM shop.order_line l WHERE l.order_id IN (SELECT o.order_id FROM shop.orders o WHERE o.shop_id = s.shop_id)) AS pieces,
        (SELECT sum(p.weight_g) FROM shop.orders o JOIN shop.order_line l USING (order_id) JOIN shop.product p USING (product_id)
         WHERE o.shop_id = s.shop_id) AS weight
 FROM shop.shops s
 """,
-    "city_lines": """SELECT s.city, sum(l.pieces) AS pieces, sum(p.weight_g) AS weight
+    "section_lines": """SELECT s.section, sum(l.pieces) AS pieces, sum(p.weight_g) AS weight
 FROM shop.shops s LEFT JOIN shop.orders o USING (shop_id) LEFT JOIN shop.order_line l USING (order_id) LEFT JOIN shop.product p USING (product_id)
-GROUP BY s.city
+GROUP BY s.section
 """,
     "products": """SELECT p.product_id, sum(l.pieces) * p.weight_g AS grams, sum(l.pieces) * p.weight_g / 1000.0 AS kg,
        (SELECT count(*) FROM shop.product c JOIN shop.product g ON g.parent_id = c.product_id WHERE c.parent_id = p.product_id) AS grandchildren
 FROM shop.product p LEFT JOIN shop.order_line l ON l.product_id = p.product_id GROUP BY p.product_id, p.weight_g
 """,
-    "classes": """SELECT p.product_class, sum(s.grams) AS grams, sum(s.grams) / 1000.0 AS kg, sum(s.grandchildren) AS grandchildren
+    "product_sections": """SELECT p.section, sum(s.grams) AS grams, sum(s.grams) / 1000.0 AS kg, sum(s.grandchildren) AS grandchildren
 FROM shop.product p JOIN (SELECT q.product_id,
        (SELECT sum(l.pieces) * q.weight_g FROM shop.order_line l WHERE l.product_id = q.product_id) AS grams,
        (SELECT count(*) FROM shop.product c JOIN shop.product g ON g.parent_id = c.product_id WHERE c.parent_id = q.product_id) AS grandchildren
-       FROM shop.product q) s ON s.product_id = p.product_id GROUP BY p.product_class
+       FROM shop.product q) s ON s.product_id = p.product_id GROUP BY p.section
 """,
     "contents": """WITH RECURSIVE part (whole_id, part_id) AS (
   SELECT parent_id, child_id FROM shop.part_of UNION SELECT part.whole_id, n.child_id FROM part JOIN shop.part_of n ON n.parent_id = part.part_id)
@@ -260,11 +260,11 @@ _HOURS_SHOWN = {"decimals": {name: places for name, places in _HOUR_COLUMNS.item
 _LINES_SHOWN = {"grams": "line_g", "kg": "line_kg", "grandchildren": "grandchildren"}
 GOLD = {
     "orders": _shown("orders", "shop.shop_id", _ORDER_COLUMNS, zero_if_null=ORDER_COUNTS, decimals={"avg_vat": 3}),
-    "orders_city": _shown("orders_city", "shop.city", _ORDER_COLUMNS, zero_if_null=ORDER_COUNTS, decimals={"avg_vat": 3}),
+    "orders_section": _shown("orders_section", "shop.section", _ORDER_COLUMNS, zero_if_null=ORDER_COUNTS, decimals={"avg_vat": 3}),
     "shop_lines": _shown("shop_lines", "shop.shop_id", {"pieces": "shop_pieces", "weight": "shop_weight"}),
-    "city_lines": _shown("city_lines", "shop.city", {"pieces": "shop_pieces", "weight": "shop_weight"}),
+    "section_lines": _shown("section_lines", "shop.section", {"pieces": "shop_pieces", "weight": "shop_weight"}),
     "products": _shown("products", "product.product_id", _LINES_SHOWN, zero_if_null=["grandchildren"]),
-    "classes": _shown("classes", "product.product_class", _LINES_SHOWN, zero_if_null=["grandchildren"]),
+    "product_sections": _shown("product_sections", "product.section", _LINES_SHOWN, zero_if_null=["grandchildren"]),
     "contents": _shown("contents", "parts_closure.ancestor", {"grams": "line_g"}),
     "capacity": _shown("capacity", "work_center.work_center_no", {name: name for name in _HOUR_COLUMNS}, **_HOURS_SHOWN),
     "capacity_section": _shown("capacity_section", "work_center.section", {name: name for name in _HOUR_COLUMNS}, **_HOURS_SHOWN),
@@ -353,11 +353,11 @@ def capacity_of(entries) -> tuple:
 def expected(name: str, params: dict | None = None) -> dict:
     """{key: the other columns} of a gold query, from the rows of this file."""
     first, last = (date.fromisoformat(params[side]) for side in ("date_from", "date_to")) if params else (None, None)
-    cities, sections = ({row[0]: row[column] for row in rows} for rows, column in ((SHOP, 1), (CENTER, 2)))
-    if name in ("orders", "orders_city", "shop_lines", "city_lines"):
-        groups = {s: {s} for s in cities} if name in ("orders", "shop_lines") else {c: {s for s in cities if cities[s] == c} for c in cities.values()}
+    of_shop, sections = ({row[0]: row[column] for row in rows} for rows, column in ((SHOP, 1), (CENTER, 2)))
+    if name in ("orders", "orders_section", "shop_lines", "section_lines"):
+        groups = {s: {s} for s in of_shop} if name in ("orders", "shop_lines") else {c: {s for s in of_shop if of_shop[s] == c} for c in of_shop.values()}
         return {(key,): (orders_of if name.startswith("orders") else lines_of)(shops) for key, shops in groups.items()}
-    if name in ("products", "classes"):
+    if name in ("products", "product_sections"):
         groups = {}
         for p in PRODUCT:
             groups.setdefault(p[0] if name == "products" else p[2], set()).add(p[0])

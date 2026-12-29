@@ -236,6 +236,8 @@ def _collect_entity_declarations(cfg: Any, out: dict[str, str]) -> None:
         declared = {"table": ent.table, "key": list(ent.key)}
         if ent.allow_empty:                 # only when set, so a lock written before the setting existed stays valid
             declared["allow_empty"] = True
+        if ent.lookup:
+            declared["lookup"] = {found.name: config.declared(found) for found in ent.lookup.values()}
         out[f"entity:{name}"] = _sha256_json(declared)
 
 

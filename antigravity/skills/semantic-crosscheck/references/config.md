@@ -204,8 +204,84 @@ One table per entity. `<name>` is an identifier and becomes the entity's Cube na
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `table` | string | required | `"schema.table"`: a table, a view or, since v0.67.0, a materialized view, which is checked with the rows of its last `REFRESH`. The schema must be listed in `source.schemas`.To leave out lines (validity dates, alternatives, deleted rows) or to build a key of one column, point the entity to a view: [examples/bom-views](../../../examples/bom-views/). |
-| `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. In the table of a node entity one key must belong to one row and never be NULL: `build` counts both (`node_key:<entity>`, since v0.67.0). |
+| `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. In the table of a node entity, and of one that a lookup finds, one key must belong to one row and never be NULL: `build` counts both (`node_key:<entity>`, since v0.67.0). |
+| `lookup` | table | `{}` | Since 0.68.0. The rows of other tables that a row of this one names by their key, for example `{ customer = "customer_id" }`. A measure of this entity can then read their columns, such as `customer.customer_type`: see [Looking up another table](#looking-up-another-table). |
 | `allow_empty` | boolean | `False` | Since 0.67.0. By default `build` is `not_run` (`source:rows`, reason `empty_source`, exit 1) while the table holds no row, because every check over an empty table passes without comparing anything. `true` accepts an empty table and leaves a not_proven line in its place; it changes nothing while the table has rows. The measures over an accepted table hold no value either, so `verify` names them in `gold_values` until they are listed in `verify.accepted_gaps`. Any other type is exit 2. |
+
+### Looking up another table
+
+Since 0.68.0 a measure can read a column of another table when the rows of its own table hold the key of the row there. The
+entity names the lookup once, and every measure of this entity can then use the name `<lookup>.<column>`:
+
+```toml
+[entities.order]
+table = "shop.orders"
+key = ["order_id"]
+lookup = { customer = "customer_id" }      # the row of entities.customer whose key this column holds
+
+[entities.customer]
+table = "shop.customer"
+key = ["customer_id"]
+
+[measures.new_customer_orders]
+entity = "order"
+column = "order_id"
+agg = "count"
+by = "product_id"
+filter = { "customer.customer_type" = ["new"] }
+```
+
+A name with a dot stands in quotes in a filter, because TOML would read the dot as a table in a table.
+
+The short form above finds the entity with the name of the lookup. The long form names the entity, so that two lookups can find
+rows of one table, and it takes a key of several columns, a table with one row and a lookup that goes on from another one:
+
+```toml
+[entities.capacity_entry]
+table = "erp.capacity_ledger_entry"
+key = ["entry_no"]
+
+[entities.capacity_entry.lookup]
+center = { entity = "work_center", by = "work_center_no" }
+unit = { entity = "time_factor", by = "cap_unit_code" }
+setup = { entity = "manufacturing_setup", only_row = true }        # a table with exactly one row
+target = { entity = "time_factor", by = "setup.show_capacity_in" }  # goes on from another lookup of this entity
+line = { entity = "routing_line", by = ["order_no", "line_no"] }    # in the order of key
+
+[measures.run_time]
+entity = "capacity_entry"
+column = "run_time"
+agg = "sum"
+by = "work_center_no"
+node = "work_center"
+factor = "unit.minutes"                    # each row: run_time * unit.minutes / target.minutes
+divisor = "target.minutes"
+filter = { "center.blocked" = [false] }
+```
+
+| Key of the long form | Type | Meaning |
+|---|---|---|
+| `entity` | string | The entity whose row is found: any entry of `[entities]`, also this one (the row of the parent). |
+| `by` | string or list of strings | The column that holds the key, or one for each column of `key` in its order: columns of the own table or `<lookup>.<column>` of another lookup of this entity, which may stand below. A circle is exit 2. |
+| `only_row` | boolean | `true` instead of `by`: the table holds exactly one row, and that row belongs to every row, as in a table of settings. |
+
+A row whose key is NULL or finds nothing stays in the measure, and every column of the lookup is NULL for it. `filter`,
+`filter_not` and `filter_range` leave NULL out, and a row with a NULL in `by` is no part of the measure, as for a column of the
+own table.
+
+`build` checks what can go wrong here, for a lookup that no measure uses, too:
+
+| Check | It fails or warns when |
+|---|---|
+| `node_key:<entity>` | the key of the looked-up table is repeated (its rows would count twice) or NULL |
+| `lookup:<entity>:<name>` | a `WARN` line: rows hold a key that the looked-up table does not have. With `only_row` it fails unless there is exactly one row |
+| `factor:<measure>` | a row of the measure has a value and no factor, or a divisor that is NULL or 0. Such a row would be missing in the sum, so add the factor to its table, or leave out with a filter the rows that have none on purpose |
+
+PostgreSQL sees `customer.customer_type` as `customer__customer_type`. This name may have 63 characters and may not be the name
+of a column of the own table that the measure reads; otherwise exit 2 names the lookup that needs another name. Only
+measures read lookups: hierarchies, shapes, rules and the ontology do not. The gold SQL joins the tables itself and never
+needs a lookup. `verify` asks for the total of such a measure with one subquery per row, so a looked-up table with many rows
+needs an index on its key.
 
 ## `[hierarchies.<name>]`
 
@@ -334,15 +410,19 @@ violate `class` or bound rules (SHACL treats a missing value as no value).
 
 Aggregated values per node key, exposed as the Cube cube `m_<name>` with the dimension `key` and the
 measure `value`. Since 0.68.0 a measure is either computed from one column of one table (`sum`, `count`, `min`, `max`, `avg`,
-`count_distinct`) or made of other measures (`combine`, `ratio`); see [What a measure can be](#what-a-measure-can-be).
+`count_distinct`) or made of other measures (`combine`, `ratio`); see [What a measure can be](#what-a-measure-can-be). Every key
+below that names a column, the four filters included, also takes a column that the entity
+[looks up in another table](#looking-up-another-table), such as `customer.customer_type`.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `entity` | string | `""` | Entity holding the rows to aggregate. Required, like `column` and `by`, unless `agg` is `"combine"` or `"ratio"`: those two take everything about tables from the measures they name and refuse the key. |
 | `column` | string | `""` | Column to aggregate. Use a `numeric` or integer column for amounts: the last digits of a `real` or `double precision` value differ between Cube and PostgreSQL and with the order of addition, and `verify` has no tolerance except in a column for which the gold query names `decimals`. Such a column is not refused, but its `sum`, `min` or `max` can fail V1, V2, `v3:total` and `v3:additive` on correct data. Cast it to `numeric` in a view, use that view as the `table` of the entity and read it in the gold SQL too. |
+| `factor` | string | `""` | Since 0.68.0, for `sum` and `avg`: a column with numbers, of the own table or of a lookup. The value of each row is multiplied by it. Products and quotients are computed as `numeric`, so 90 minutes divided by 60 are 1.5. For a fixed number use a `combine` with one term. |
+| `divisor` | string | `""` | Since 0.68.0, for `sum` and `avg`: a column like `factor`; the value of each row is divided by it. A gold column that shows such a measure needs `decimals`. |
 | `agg` | string | required | `"sum"`, `"count"`, `"min"`, `"max"` and, since 0.68.0, `"avg"`, `"count_distinct"`, `"combine"` or `"ratio"`. Since v0.67.0 `build` stops with exit 2 when PostgreSQL has no such aggregate for the type of `column`, for example a sum over text. |
 | `by` | string | `""` | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. Since v0.67.0 `build` stops with exit 2 when PostgreSQL cannot compare it with the key of `node`, for example an integer with a text key; types it can compare may differ. The message names `entities.<node>.key` when that column holds NULL or repeated values, or when it fits neither `parent` of its hierarchy nor `by` of any measure joined to it (without a hierarchy, two measures with different columns have to show it); `node` and `by` when this entry leaves `node` out and has no `closure_join`; and otherwise `by` and the key. |
-| `terms` | table of numbers | `{}` | Since 0.68.0, for `agg = "combine"`: at least two `sum` or `count` measures, each with a factor other than 0, for example `{ revenue = 1, cost = -1 }`. |
+| `terms` | table of numbers | `{}` | Since 0.68.0, for `agg = "combine"`: `sum` or `count` measures, each with a factor other than 0, for example `{ revenue = 1, cost = -1 }`. One measure is enough when its factor is not 1: `{ consumption = -1 }` turns the sign, and `{ grams = 0.001 }` gives another unit. |
 | `numerator` | string | `""` | Since 0.68.0, for `agg = "ratio"`: a `sum`, `count` or `combine` measure. |
 | `denominator` | string | `""` | Since 0.68.0, for `agg = "ratio"`: a `sum`, `count` or `combine` measure, another one than the numerator. |
 | `scale` | number | `1` | Since 0.68.0, for `agg = "ratio"`: the quotient is multiplied by it, for example `100` for percent. Above 0. |
@@ -504,50 +584,51 @@ GROUP BY o.product_id
 
 ### What still needs a view
 
-A measure reads single columns of one table. Everything else goes into a view that has one row for each row of the measured
-table; the entity then names the view as its `table`.
+A measure reads single columns: of its table and of the rows that a [lookup](#looking-up-another-table) finds by their key. One
+column can be multiplied by a second one (`factor`) and divided by a third (`divisor`). Everything else goes into a view that
+has one row for each row of the measured table; the entity then names the view as its `table`.
 
 | What you want to measure | What the view adds |
 |---|---|
-| a value from another table, such as a price from a price list | the column, joined by the key of the other table |
-| another unit whose factor is in another table, such as pieces in kilograms | the value times the joined factor |
-| an expression over several columns of a row, such as `pieces * unit_price` | the expression as a column |
+| any other expression over the columns of a row, such as `pieces * unit_price - amount` | the expression as a column |
 | a grain of several columns, such as shop and product | the columns joined into one text, in the view of the rows and in a view of the node table |
-| a filter that compares two columns or reads a column of another table | the comparison as a boolean column, or the joined column |
+| a filter that compares two columns | the comparison as a boolean column |
+| a row of another table that no key finds, such as the price that was valid on the day | the column, joined in the view |
 
-Write the gold SQL over the tables, not over the view: a join in the view that repeats rows or loses them then fails.
+Write the gold SQL over the tables, not over the view: a view that repeats rows or loses them then fails.
 
 ```sql
 -- once in the database, by the owner of the tables
-CREATE VIEW bake.order_line_kg AS
-SELECT l.line_id, l.product_id, l.pieces * p.kg_per_piece AS kg
+CREATE VIEW bake.order_line_discount AS
+SELECT l.line_id, l.product_id, l.pieces * l.unit_price - l.amount AS discount
 FROM bake.order_line l
-LEFT JOIN bake.product p ON p.product_id = l.product_id
 ```
 
 ```toml
-[entities.order_line_kg]
-table = "bake.order_line_kg"
+[entities.order_line_discount]
+table = "bake.order_line_discount"
 key = ["line_id"]
 
-[measures.kg]
-entity = "order_line_kg"
-column = "kg"
+[measures.discount]
+entity = "order_line_discount"
+column = "discount"
 agg = "sum"
 by = "product_id"
 
 [[gold]]
-id = "kg"
-sql = "gold/kg.sql"
+id = "discount"
+sql = "gold/discount.sql"
 key = "product_id"
-cube_query = { dimensions = ["product.product_id"], measures = ["m_kg.value"] }
-map = { product_id = "product.product_id", kg = "m_kg.value" }
+cube_query = { dimensions = ["product.product_id"], measures = ["m_discount.value"] }
+map = { product_id = "product.product_id", discount = "m_discount.value" }
 ```
 
 ```sql
--- gold/kg.sql
-SELECT p.product_id, p.kg_per_piece * (SELECT sum(l.pieces) FROM bake.order_line l WHERE l.product_id = p.product_id) AS kg
+-- gold/discount.sql
+SELECT p.product_id, sum(l.pieces * l.unit_price) - sum(l.amount) AS discount
 FROM bake.product p
+LEFT JOIN bake.order_line l ON l.product_id = p.product_id AND l.unit_price IS NOT NULL AND l.amount IS NOT NULL
+GROUP BY p.product_id
 ```
 
 Not available: medians and percentiles, a value compared with that of an earlier period, and distinct counts over a moving
@@ -637,6 +718,8 @@ They run by default as soon as a measure has the kind or the setting, and `mutat
 | `measure_filter_not_drop` | a column of `filter_not` is no longer filtered |
 | `measure_range_drop` | a column of `filter_range` is no longer filtered |
 | `measure_range_edge` | a bound of `filter_range` includes its limit instead of leaving it out, or the other way round |
+| `measure_factor_drop` | a `sum` or `avg` is computed without its `factor` |
+| `measure_divisor_drop` | a `sum` or `avg` is computed without its `divisor` |
 | `dated_days_in_utc` | the days of a measure with a `timezone` are days in UTC |
 
 ### How large a hierarchy may be
@@ -736,7 +819,7 @@ otherwise a shared mistake goes unnoticed.
 | `cube_query` | table | `{}` | The Cube query: `dimensions`, `measures`, `filters`, `timeDimensions` (a `dateRange` and, since 0.68.0, a `granularity`: `day`, `week`, `month`, `quarter` or `year`). Every string equal to `:<param>` is replaced by the binding, also inside lists. |
 | `map` | table of strings | required | Gold column to Cube member. Must cover exactly the `cube_query` dimensions and measures, and every time dimension with a `granularity`, written with it: `m_sales_by_day.ts.month`. Such a gold column is a date or a timestamp at the start of the period. Each column is compared in the form of its member's Cube type: `string` as exact text, `number` as an exact decimal, `time` as a UTC timestamp, `boolean` as a boolean. |
 | `zero_if_null` | list of strings | `[]` | Gold columns the gold SQL coalesces to 0; a Cube NULL counts as 0 there. The only declared equivalence. It does not turn a NULL into a value: a measure that is NULL in every answer makes `gold_values` `not_run` (below). |
-| `decimals` | table of integers | `{}` | Since 0.68.0. The number of decimals, 0 to 20, to which the gold SQL rounds a column, for example `{ margin_pct = 2 }`. Two values are then the same when they differ by at most half a unit of the last decimal (0.005 for 2). Required for every column that shows an `avg` or `ratio` measure, because the last digits of a division depend on how it is written; allowed for every other number that is not part of `key`. Each gives a not_proven line, `gold:margin margin_pct: compared to 2 decimals`. All other columns are compared exactly. |
+| `decimals` | table of integers | `{}` | Since 0.68.0. The number of decimals, 0 to 20, to which the gold SQL rounds a column, for example `{ margin_pct = 2 }`. Two values are then the same when they differ by at most half a unit of the last decimal (0.005 for 2). Required for every column that shows an `avg` or `ratio` measure, a measure with a `divisor` or a `combine` of one, because the last digits of a division depend on how it is written; allowed for every other number that is not part of `key`. Each gives a not_proven line, `gold:margin margin_pct: compared to 2 decimals`. All other columns are compared exactly. |
 | `params` | table | `{}` | At most one swept parameter, as `[gold.params.<name>]` with exactly one of `strata` (list of `top`, `mid`, `leaf`, `leaf_parent`, `deep`, `shared`, `empty`; optional `hierarchy`), `values_of` (`"entity.column"`: every distinct non-null value) or `values` (explicit list). |
 | `param_sets` | list of tables | `[]` | Explicit bindings for multi-parameter queries, for example `[{ date_from = "2026-01-01", date_to = "2026-03-31" }]`. Not together with `params`. |
 | `pair_domain` | table | none | Independent finite `values` per parameter, optional partial `exclude` assignments and optional `triples` of three named axes. V2 reports coverage and observed outcomes for the supplied `param_sets`. [Configuration and limits](../../../docs/parameter-pair-coverage.md) |

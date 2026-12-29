@@ -166,7 +166,7 @@ def _contract_reason(cfg, metric):
     if context['aggregation'] != measure.agg:
         return 'aggregation_mismatch'
     grains = {table.by for table in measure.sources}
-    if len(grains) > 1:                    # its parts name the key of the node each in its own way
+    if len(grains) > 1 or any('.' in by for by in grains):   # a contract names one column of the own table as the grain
         return 'unsupported_measure_kind'
     if context['grain'] not in grains:
         return 'grain_mismatch'

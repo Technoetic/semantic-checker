@@ -114,7 +114,11 @@ Exit code 0 with:
 - `closure_apply:<h>`: after the `MERGE`, the table equals the recomputation in both directions
   (inserted, updated and deleted counts are reported).
 - `node_key:<entity>` (since v0.67.0): in the table of every entity that is the `node` of a hierarchy or of a measure,
-  one key belongs to one row (`duplicate_keys` is 0) and no key is NULL (`null_keys` is 0).
+  one key belongs to one row (`duplicate_keys` is 0) and no key is NULL (`null_keys` is 0). Since v0.68.0 this also holds for
+  every entity that a `lookup` finds by its key.
+- `lookup:<entity>:<name>` (since v0.68.0): how many rows hold a key that the looked-up table does not have (`without_row`, a
+  `WARN` line). With `only_row = true` the table has exactly one row.
+- `factor:<measure>` (since v0.68.0): every row with a value has a factor, and a divisor that is not 0.
 - A `WARN` line that starts with `hierarchies.<h>: verify will end as NOT_RUN` (since v0.68.0) changes no status: the
   closure is built, but it has more lines, nodes, pairs or operations than `verify` re-calculates, or key columns of a type
   that Python does not compare as PostgreSQL does. Do what the line says before the next stage, because an edit of
@@ -165,6 +169,13 @@ views: they are rewritten on every run.
   wrong column, or the table keeps several rows per item (revisions, plants): name the column that identifies one row,
   or set `table` to a database view with one row per key. Ask the user which row counts. `error`: PostgreSQL could not
   compare the key (the detail has the SQLSTATE).
+- `lookup:<entity>:<name>` warns: the columns of the lookup are NULL for these rows, so a filter leaves them out. Ask the user
+  whether such rows are meant; when many rows find nothing, `by` names the wrong column. It fails (`not_one_row`) when
+  `only_row = true` and the table is empty or holds several rows. `not_run` (`lookup_not_unique`): correct the check of the
+  lookup in `lookup` first, because its key is repeated.
+- `factor:<measure>` fails: rows have a value and no factor (`no_factor`), or a divisor that is NULL or 0 (`no_divisor`), and
+  would be missing in the total. The `next:` line names the table in which the number is missing. Complete it, or leave the
+  rows that have none on purpose out with a filter in the measure. Do not write a view that puts 1 or 0 in their place.
 - A NOT PROVEN line `hierarchies.<h>: N line(s) of ... have no quantity`: the closure sums the quantities it
   knows and leaves these lines out. A path over a parent/child pair without any quantity adds nothing to `qty`
   (`path_count` counts it), and `qty` is NULL only where no path has all its quantities, so a number can be the

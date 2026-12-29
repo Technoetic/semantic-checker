@@ -13,8 +13,9 @@ Order of work:
      (source:rows): an empty one is not_run (reason empty_source), because no shape, closure or gold comparison over it
      compares anything; entities.<name>.allow_empty = true accepts it with a not_proven line. The same holds for a
      hierarchy when no row of its edge table has both ends (hierarchies.<name>.allow_empty). One key of a node table
-     must belong to one row (node_key:<entity>, see node_keys.py). The rest is built either way. A build with no shape,
-     hierarchy or rule view asks neither, so it stays not_run.
+     must belong to one row (node_key:<entity>, see node_keys.py), and so must the key of a looked-up table; what the
+     lookups and factors find is counted there too (lookup:<entity>:<name>, factor:<measure>). The rest is built either
+     way. A build with no shape, hierarchy, rule view, lookup or factor asks neither, so it stays not_run.
   5. The output schema must exist and accept new objects from the check role. It is created when missing and
      the role may create it; otherwise the stage stops with exit 3 and the statement an administrator should run.
   6. All shape views in one write transaction, each counted (shape:<id>). A warning shape passes and reports its
@@ -721,7 +722,8 @@ def run(cfg, args, out: Path) -> Result:
         plan = prepare_rule_views(conn, cfg, rules) if rules is not None else None
         marks.check(conn, cfg, planned_objects(cfg, hierarchies, rules, plan))    # exit 2 before anything is changed
         node_keys.check_types(conn, cfg)
-        if cfg.shapes or cfg.hierarchies or rules is not None:   # one pass would make a build with nothing to build a pass
+        # one pass would make a build with nothing to build a pass, so a file without any of these is not asked
+        if cfg.shapes or cfg.hierarchies or rules is not None or node_keys.has_checks(cfg):
             source_rows(conn, cfg, res)
             node_keys.add_checks(conn, cfg, res)
         executed += ensure_output_schema(conn, cfg)

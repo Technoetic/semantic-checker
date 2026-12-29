@@ -8,7 +8,8 @@ entry instead of the gold query that happened to notice, narrowed down by what t
               of the member without a difference and compared so many that it would have shown this one (UNSEEN). A
               measure is confirmed in parts: its definition (entity, column, agg, by, filters) also by another measure
               with the same definition, date_column only by a query that filters by date, closure_join only by a query
-              through the closure. A combine or ratio measure is followed by the measures that it is made of. The copy of
+              through the closure. A lookup is confirmed by another measure that reads it, one that only finds the date by a
+              query that uses the date. A combine or ratio measure is followed by the measures that it is made of. The copy of
               a node table at one end of the closure confirms nothing about the copy at the other end, which holds other
               nodes (a node without children is no ancestor)
   shared      the entry that explains the most differences comes first, and every entry is named once. When two gold
@@ -78,15 +79,18 @@ def float_notes(cfg, model: dict, res=None) -> dict[str, str]:
     """{Cube member: what to do} for the measures whose value comes from a real or double precision column (cube_gen
     records that type as meta.sxc_type), also through a term of a combine measure, and for the qty of a hierarchy whose quantity
     the closure oracle of `res` could not read exactly. There is no tolerance: numeric gives both sides the same digits. An
-    average or a ratio is calculated in numeric already."""
-    types = {f"{c.get('name')}.{x.get('name')}": (x.get("meta") or {}).get("sxc_type")
-             for c in model.get("cubes", []) for x in c.get("measures", [])}
+    average, a ratio or a value with a divisor is calculated in numeric already, and the gold SQL rounds it."""
+    meta = {f"{c.get('name')}.{x.get('name')}": x.get("meta") or {} for c in model.get("cubes", []) for x in c.get("measures", [])}
     members = {m.name: f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}" for m in cfg.measures.values()}
-    notes = {members[m.name]: f"measures.{t.name}: column {t.column} is {types[members[t.name]]}, whose last digits differ between "
-                              "Cube and PostgreSQL and with the order of addition; cast it to numeric in a view, use the view as "
-                              f"the table of entities.{t.entity} and read it in the gold SQL too"
-             for m in cfg.measures.values() if m.agg != "ratio"
-             for t in reversed(m.sources) if types.get(members[t.name])}       # the first of several terms stays
+
+    def note(t) -> str:
+        found = meta[members[t.name]]
+        column = found.get("sxc_column", t.column)
+        return (f"measures.{t.name}: column {column} is {found['sxc_type']}, whose last digits differ between Cube and PostgreSQL and "
+                "with the order of addition; cast it to numeric in a view, use the view as the table of entities."
+                f"{cfg.held(t.entity, column)[0].name} and read it in the gold SQL too")
+    notes = {members[m.name]: note(t) for m in cfg.measures.values() if m.agg != "ratio"
+             for t in reversed(m.sources) if meta.get(members[t.name], {}).get("sxc_type")}       # the first of several terms stays
     for h in cfg.hierarchies.values():
         if any(c.id == f"v3:closure_oracle:{h.name}" and c.detail.get("reason") == "unsupported_quantity"
                for c in (res.checks if res is not None else ())):
@@ -295,7 +299,7 @@ class _Cause:
 
 def _definition(m) -> tuple:
     return (m.entity, m.column, m.agg, m.by, m.filter, m.filter_normalized, m.filter_not, m.filter_range,
-            m.timezone if m.filter_range else "", m.terms, m.numerator, m.denominator, m.scale)
+            m.timezone if m.filter_range else "", m.terms, m.numerator, m.denominator, m.scale, m.factor, m.divisor, m.joined)
 
 
 def settings(m, node: str = "") -> dict:
@@ -306,8 +310,13 @@ def settings(m, node: str = "") -> dict:
         return {"agg": m.agg, "numerator": m.numerator, "denominator": m.denominator, "scale": f"{m.scale:f}"}
     filters = {key: ", ".join(getattr(m, key)) for key in ("filter", "filter_normalized", "filter_not", "filter_range")
                if getattr(m, key)}
-    return {"entity": f"entities.{m.entity}", "column": m.column, "agg": m.agg, "by": m.by, **({"node": node} if node else {}),
+    changed = {key: getattr(m, key) for key in ("factor", "divisor") if getattr(m, key)}
+    return {"entity": f"entities.{m.entity}", "column": m.column, **changed, "agg": m.agg, "by": m.by, **({"node": node} if node else {}),
             **(filters or {"filter": "none"})}
+
+
+def _found_by(lookup) -> str:
+    return f"the only row of entities.{lookup.entity}" if lookup.only_row else f"entities.{lookup.entity} by {', '.join(lookup.by)}"
 
 
 class _Search:
@@ -369,11 +378,17 @@ class _Search:
         m, value, node = self.cfg.measures[name], f"{naming.cube_measure(name)}.{naming.MEASURE_VALUE}", ""
         if m.node and not m.parts and any(seeker[0] in (name, asked) for seeker in self.lost[m.node][0]):
             node = f"entities.{m.node}, key {', '.join(self.cfg.entities[m.node].key)}"
-        parts = settings(m, node) if not self.defined(share, m) else {"node": node} if node else {}
+        parts, read = ({"node": node} if node else {}), []
+        if not self.defined(share, m):
+            parts, read = settings(m, node), [c for c in m.columns if c != m.date_column]
         dates = [f"{naming.cube_measure(n)}.{naming.MEASURE_TS}" for n in (name, asked) if n]
         if m.date_column and any(map(s.uses, dates)) and not self.confirmed(share, value, dates[0]):
             parts["date_column"] = m.date_column
             parts.update({"timezone": m.timezone} if m.timezone else {})
+            read.append(m.date_column)
+        if read and not m.parts:                  # the lookups behind these settings
+            parts.update({f"entities.{m.entity}.lookup.{found.name}": _found_by(found) for found in self.cfg.entities[m.entity].joined(read)
+                          if self.lookup(share, m.entity, found)})
         closures = [naming.cube_closure(h) for h in self.cfg.hierarchies if s.uses(naming.cube_closure(h))]
         if m.closure_join and any(not self.confirmed(share, value, c) for c in closures):
             parts["closure_join"] = m.closure_join
@@ -395,6 +410,16 @@ class _Search:
                 return {"quantity": quantity, **edge}
             parts["quantity"] = quantity
         return parts
+
+    def lookup(self, share: float, entity: str, found) -> dict:
+        """A lookup of an entity, unless a measure that reads it is confirmed."""
+        for m in self.cfg.measures.values():
+            cube = naming.cube_measure(m.name)
+            if m.entity == entity and (
+                    found in self.cfg.entities[entity].joined([c for c in m.columns if c != m.date_column]) and self.defined(share, m)
+                    or found in m.joined and self.confirmed(share, f"{cube}.{naming.MEASURE_VALUE}", f"{cube}.{naming.MEASURE_TS}")):
+                return {}
+        return {"entity": f"entities.{found.entity}", **({"only_row": "true"} if found.only_row else {"by": ", ".join(found.by)})}
 
     def entity(self, share: float, name: str, member: str = "") -> dict:
         e = self.cfg.entities[name]
@@ -455,9 +480,12 @@ class _Search:
             m = self.cfg.measures[name]
             inner = [n for n in (m.numerator, m.denominator) if n and self.cfg.measures[n].parts]
             made_of = dict.fromkeys([*inner, *(t.name for t in m.sources)] if m.parts else [])
+            joined = {f"entities.{t.entity}.lookup.{found.name}": (t.entity, found) for t in m.sources for found in t.joined}
+            read = dict.fromkeys([*(t.entity for t in m.sources), *(found.entity for _entity, found in joined.values())])
             return [(f"measures.{name}", self.measure(s, share, name)),
                     *((f"measures.{part}", self.measure(s, share, part, name)) for part in made_of),
-                    *((f"entities.{e}", self.entity(share, e)) for e in dict.fromkeys(t.entity for t in m.sources))]
+                    *((entry, self.lookup(share, *where)) for entry, where in joined.items()),
+                    *((f"entities.{e}", self.entity(share, e)) for e in read)]
         if table == "hierarchies":
             return [(f"hierarchies.{name}", self.hierarchy(s, share, name, "" if rows else member))]
         return [(f"entities.{name}", self.entity(share, name, member))] if table == "entities" else []
@@ -692,11 +720,14 @@ def _entry_sentence(cfg, cause: _Cause) -> str:
         return (f"{lone.ref}: Cube has extra rows, as when an inner JOIN or a condition in the gold SQL removes rows. Look for one "
                 f"first, then compare {places} with the gold SQL, correct the wrong side, {RERUN}")
     if table == "entities":
-        on_it = [f"measures.{m.name}" for m in cfg.measures.values() if name in {t.entity for t in m.sources}
+        def reads(t) -> bool:
+            return any(name in (t.entity, found.entity, f"{t.entity}.lookup.{found.name}") for found in t.joined) or name == t.entity
+        on_it = [f"measures.{m.name}" for m in cfg.measures.values() if any(map(reads, m.sources))
                  and any(s.uses(naming.cube_measure(m.name)) for s, _c in cause.differences)]
         then = [_join(on_it) if on_it else "", *then]
     after = "".join(f", then {place}" for place in then if place)
-    return (f"{entry}: {said}; either {entry} or the gold SQL is wrong. {compare_it} its {_parts(cause.parts)}"
+    either = ", ".join([entry, *(part for part in cause.parts if part.startswith("entities."))])
+    return (f"{entry}: {said}; either {either} or the gold SQL is wrong. {compare_it} its {_parts(cause.parts)}"
             f"{after + ',' if after else ''} with the gold SQL of {gold_id} first, correct the wrong side, {RERUN}")
 
 

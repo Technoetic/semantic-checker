@@ -261,12 +261,41 @@ class Source:
     data_fingerprint: str = "require"  # origin.py: does a pass need the source data the checks read? (DATA_FINGERPRINT)
 
 
+@dataclass(frozen=True)
+class Lookup:
+    """The row of another entity, or of the same one, that each row of an entity names by its key. Only measures read it."""
+    name: str
+    entity: str                    # the entity that is looked up
+    by: tuple = ()                 # what holds its key, in the order of the key: own columns or <lookup>.<column>
+    only_row: bool = False         # the looked-up table holds one row, which belongs to every row
+
+
 @dataclass
 class Entity:
     name: str
     table: str
     key: list
     allow_empty: bool = False      # true: build accepts a relation without a row (source:rows) and says so
+    lookup: dict = field(default_factory=dict)              # name -> Lookup
+
+    def joined(self, columns) -> list:
+        """The lookups that these columns need, in the order in which their rows can be found."""
+        return joined(self.lookup, columns)
+
+
+def joined(lookups: dict, columns) -> list[Lookup]:
+    """The lookups that these columns need, each once, and one that another goes on from before it."""
+    found: dict[str, Lookup] = {}
+
+    def add(column: str):
+        name, dot, _ = column.partition(".")
+        if dot and name not in found:
+            for held in lookups[name].by:
+                add(held)
+            found[name] = lookups[name]
+    for column in columns:
+        add(column)
+    return list(found.values())
 
 
 @dataclass
@@ -318,14 +347,23 @@ class Measure:
     numerator: str = ""              # ratio: a sum, count or combine measure
     denominator: str = ""
     scale: object = 1                # ratio: the quotient is multiplied by it (Decimal after validation)
+    factor: str = ""                 # sum, avg: a column; the value of each row is multiplied by it
+    divisor: str = ""                # sum, avg: a column; the value of each row is divided by it
     parts: list = field(default_factory=list, metadata={"derived": True})   # combine, ratio: the Parts (check_measures)
+    lookups: dict = field(default_factory=dict, metadata={"derived": True})  # those of its entity: name -> Lookup
     node_defaulted = False           # whether node was left out; no annotation, so no key of the table
 
     @property
     def columns(self) -> list:
-        """The columns of its table that a measure over a table reads, each once."""
-        named = [self.column, self.by, self.date_column, *self.filter, *self.filter_normalized, *self.filter_not, *self.filter_range]
+        """The columns that a measure over a table reads, each once: those of its table, and <lookup>.<column>."""
+        named = [self.column, self.by, self.date_column, *self.filter, *self.filter_normalized, *self.filter_not, *self.filter_range,
+                 self.factor, self.divisor]
         return list(dict.fromkeys(c for c in named if c))
+
+    @property
+    def joined(self) -> list[Lookup]:
+        """The lookups that a measure over a table reads, in the order in which their rows can be found."""
+        return joined(self.lookups, self.columns)
 
     @property
     def dated(self) -> bool:
@@ -347,13 +385,19 @@ class Measure:
                  "filter_range": {column: {bound: plain(v) for bound, v in bounds.items()}
                                   for column, bounds in self.filter_range.items()},
                  "terms": {name: plain(factor) for name, factor in self.terms.items()}, "numerator": self.numerator,
-                 "denominator": self.denominator, "scale": plain(self.scale) if self.agg == "ratio" else ""}
+                 "denominator": self.denominator, "scale": plain(self.scale) if self.agg == "ratio" else "",
+                 "factor": self.factor, "divisor": self.divisor, "lookup": {found.name: declared(found) for found in self.joined}}
         return {name: value for name, value in found.items() if value}
 
     @property
     def sources(self) -> list:
         """The measures over a table that this measure is made of: itself, or its parts, each once."""
         return list({part.measure.name: part.measure for part in self.parts}.values()) or [self]
+
+
+def declared(lookup: Lookup) -> dict:
+    """A lookup as plain values, for a digest or an export."""
+    return {"entity": lookup.entity, **({"only_row": True} if lookup.only_row else {"by": list(lookup.by)})}
 
 
 @dataclass(frozen=True)
@@ -584,6 +628,12 @@ class Config:
             _err(ref, f"unknown entity {name!r}")
         return self.entities[name]
 
+    def held(self, entity: str, column: str) -> tuple[Entity, str]:
+        """The entity whose table holds a column that a measure or a lookup of `entity` names, and its name there."""
+        lookup, dot, inner = column.partition(".")
+        own = self.entities[entity]
+        return (self.entities[own.lookup[lookup].entity], inner) if dot else (own, column)
+
     def base_dir(self) -> Path:
         return self.path.parent
 
@@ -601,11 +651,36 @@ class Config:
         return self.cube.dsn_env or self.source.dsn_env
 
 
-def _filter_values(ref: str, flt: dict, key: str):
+def _column(ref: str, name, entity: Entity) -> str:
+    """A column of the entity's own table, or <lookup>.<column> of one of its lookups."""
+    lookup, dot, inner = name.partition(".") if isinstance(name, str) else ("", "", "")
+    if not dot or not _NAME.fullmatch(lookup):
+        return _name(ref, name)
+    place = f"entities.{entity.name}"
+    if lookup not in entity.lookup:
+        _err(ref, f"{place} has no lookup {lookup}. Add it to {place}, such as lookup = {{ {lookup} = \"<the column that holds its key>\" }}, or "
+                  "name a column of the own table")
+    further, dot, last = inner.partition(".")
+    if dot and _NAME.fullmatch(further):
+        _err(ref, f"a name has one lookup and one column. Add a lookup {further} to {place} that goes on from {lookup} (by = "
+                  f"\"{lookup}.<column>\"), and name the column as {further}.<column>")
+    _name(ref, inner)
+    return name
+
+
+def _unquoted(ref: str, key: str, name: str, table, value: str):
+    """Refuses filter = { customer.type = [...] }: without quotes TOML reads the dot as a table in a table."""
+    inner = next(iter(table), None) if isinstance(table, dict) else None
+    if inner is not None and _NAME.fullmatch(name) and _NAME.fullmatch(inner):
+        _err(ref, f"{key}: a name with a dot needs quotes in TOML. Write {key} = {{ \"{name}.{inner}\" = {value} }}")
+
+
+def _filter_values(ref: str, flt: dict, key: str, entity: Entity):
     if not isinstance(flt, dict):
         _err(ref, f"{key} must be a table of columns, such as {key} = {{ status = [\"OPEN\"] }}")
     for col, vals in flt.items():
-        _name(f"{ref}.{key}", col)
+        _unquoted(ref, key, col, vals, "[...]")
+        _column(f"{ref}.{key}", col, entity)
         if not isinstance(vals, list) or not vals:
             _err(ref, f"{key} {col!r} needs a non-empty list of values")
         flags = sum(isinstance(v, bool) for v in vals)
@@ -635,13 +710,15 @@ def _bound(ref: str, v) -> Decimal | datetime.date:
     _err(ref, "a bound is a number, a number as text such as \"0.50\" or a day such as \"2026-01-31\"")
 
 
-def _filter_range(ref: str, ranges) -> dict:
+def _filter_range(ref: str, ranges, entity: Entity) -> dict:
     """filter_range with checked bounds. A day as max_inclusive or min_exclusive is the whole day (cube_gen._bound_sql)."""
     if not isinstance(ranges, dict):
         _err(ref, "filter_range must be a table of columns, such as filter_range = { amount = { min_exclusive = 0 } }")
     checked = {}
     for col, bounds in ranges.items():
-        _name(f"{ref}.filter_range", col)
+        if isinstance(bounds, dict) and all(isinstance(v, dict) for v in bounds.values()):
+            _unquoted(ref, "filter_range", col, bounds, "{ min_inclusive = ... }")
+        _column(f"{ref}.filter_range", col, entity)
         place = f"{ref}.filter_range.{col}"
         _known_keys(bounds, BOUNDS, place)
         found = {name: _bound(f"{place}.{name}", bounds[name]) for name in BOUNDS if name in bounds}
@@ -715,23 +792,33 @@ def _measure(cfg: Config, name: str, table: dict) -> Measure:
     if mm.decision:
         astra_spec.decision_ref(f"{ref}.decision", mm.decision, cfg.decisions)
     if agg == "combine":
-        if not isinstance(mm.terms, dict) or len(mm.terms) < 2:
-            _err(ref, "terms needs at least two measures, each with a factor, such as { revenue = 1, cost = -1 }")
-        mm.terms = {_name(f"{ref}.terms", part): _factor(f"{ref}.terms.{part}", factor) for part, factor in mm.terms.items()}
+        if isinstance(mm.terms, dict):
+            mm.terms = {_name(f"{ref}.terms", part): _factor(f"{ref}.terms.{part}", factor) for part, factor in mm.terms.items()}
+        if not isinstance(mm.terms, dict) or not mm.terms or [*mm.terms.values()] == [1]:
+            _err(ref, "terms needs at least two measures, each with a factor, such as { revenue = 1, cost = -1 }, or one measure with "
+                      "a factor other than 1, such as { consumption = -1 }")
     if agg == "ratio":
         mm.scale = _factor(f"{ref}.scale", mm.scale, above_zero=True)
     if composed:
         return mm
-    cfg.entity(mm.entity, ref)
+    entity = cfg.entity(mm.entity, ref)
+    mm.lookups = entity.lookup
     for c in [mm.column, mm.by] + ([mm.date_column] if mm.date_column else []):
-        _name(ref, c)
+        _column(ref, c, entity)
     for key in ("filter", "filter_normalized", "filter_not"):
-        _filter_values(ref, getattr(mm, key), key)
+        _filter_values(ref, getattr(mm, key), key, entity)
+    for key in ("factor", "divisor"):
+        if key in table and not isinstance(getattr(mm, key), str):
+            _err(ref, f"{key} must name a column with numbers, such as \"unit.minutes\". For a fixed number add a measure with agg = "
+                      f"\"combine\" and one term, such as terms = {{ {name} = 60 }}")
+        if key in table:
+            _column(f"{ref}.{key}", getattr(mm, key), entity)
     if set(mm.filter) & set(mm.filter_normalized):
         _err(ref, "a column cannot be in both filter and filter_normalized")
     if set(mm.filter_not) & (set(mm.filter) | set(mm.filter_normalized)):
         _err(ref, "a column in filter_not cannot be in filter or filter_normalized as well: list there only the values to keep")
-    mm.filter_range = _filter_range(ref, mm.filter_range)
+    mm.filter_range = _filter_range(ref, mm.filter_range, entity)
+    _shown_names(mm, entity)
     if mm.timezone != "":
         if not mm.date_column:
             _err(ref, "timezone says whose days date_column has: set date_column as well, or remove timezone")
@@ -743,6 +830,22 @@ def _measure(cfg: Config, name: str, table: dict) -> Measure:
     return mm
 
 
+def _shown_names(m: Measure, entity: Entity):
+    """In the rows of a measure (cube_gen.source) unit.minutes is called unit__minutes. PostgreSQL ends a name after 63
+    characters, and no other column that the measure reads may have the name."""
+    taken = {column: column for column in (*entity.key, *(c for c in m.columns if "." not in c))}
+    for name in m.columns:
+        lookup, dot, _ = name.partition(".")
+        shown, place = name.replace(".", "__"), f"entities.{entity.name}.lookup.{lookup}"
+        if dot and len(shown) > 63:
+            _err(place, f"measures.{m.name} reads {name} as {shown}, which has {len(shown)} characters, and PostgreSQL ends a name "
+                        "after 63: give the lookup a shorter name")
+        if dot and shown in taken:
+            _err(place, f"measures.{m.name} reads {name} as {shown}, and that is the name of {taken[shown]} too: give the lookup "
+                        "another name")
+        taken[shown] = name
+
+
 def check_measures(cfg: Config):
     """Give combine and ratio measures their parts, and refuse what cannot give a right number. with_universe() runs it
     again, because an option of a decision can change agg and closure_join."""
@@ -750,6 +853,10 @@ def check_measures(cfg: Config):
         ref = f"measures.{m.name}"
         if m.agg in COMPOSED:
             _parts(cfg, m, ref)
+        for setting in ("factor", "divisor"):
+            if getattr(m, setting) and m.agg not in ("sum", "avg"):
+                _err(ref, f"{setting} is only for agg = \"sum\" or \"avg\", and this measure has agg = \"{m.agg}\": remove {setting}, or "
+                          "choose one of the two")
         if m.closure_join and m.agg in NOT_ADDITIVE:
             _err(ref, f"closure_join adds up the values of several keys, and an agg of {m.agg} does not add up: remove "
                       "closure_join here and give it to a sum or count measure")
@@ -815,7 +922,8 @@ def _gold_decimals(cfg: Config, ref: str, gg: Gold):
         if col not in gg.map or col in gg.key:
             _err(ref, f"decimals {col!r}: name a column of map that is not in key (key columns are matched exactly)")
         _int(f"{ref} decimals.{col}", places, 0, MAX_DECIMALS)
-    divided = {f"m_{m.name}.value": m for m in cfg.measures.values() if m.agg in ("avg", "ratio")}
+    divided = {f"m_{m.name}.value": m for m in cfg.measures.values()
+               if m.agg in ("avg", "ratio") or any(t.divisor for t in m.sources)}
     for col, member in gg.map.items():
         if member in divided and col not in gg.decimals:
             _err(ref, f"{col} shows measures.{divided[member].name}, the result of a division, whose last digits depend on how "
@@ -1009,6 +1117,52 @@ def load_other(path: str | Path, option: str, stage: str) -> Config:
         raise
 
 
+def _lookups(ref: str, table, entity: Entity, entities: dict):
+    """The lookups of one entity. One can go on from another one that stands below it."""
+    if not isinstance(table, dict):
+        _err(ref, "must be a table, such as lookup = { customer = \"customer_id\" }")
+    for name, value in table.items():
+        _id(ref, name)
+        entity.lookup[name] = _lookup(f"{ref}.{name}", name, value, entities)
+
+    def follow(name: str, path: tuple):
+        if name in path:
+            _err(f"{ref}.{name}", f"{' -> '.join([*path[path.index(name):], name])} is a circle: one of these lookups has to start from a "
+                                  "column of the own table")
+        for held in entity.lookup[name].by:
+            if "." in held:
+                follow(held.partition(".")[0], (*path, name))
+    for lookup in entity.lookup.values():
+        for held in lookup.by:
+            _column(f"{ref}.{lookup.name}", held, entity)
+    for name in entity.lookup:
+        follow(name, ())
+
+
+def _lookup(ref: str, name: str, value, entities: dict) -> Lookup:
+    if isinstance(value, str) and name not in entities:
+        _err(ref, f"a column alone finds the entity with the name of the lookup, and no entity is called {name}: write {name} = {{ entity = "
+                  "\"<the entity>\", by = \"<the column>\" }")
+    value = {"entity": name, "by": value} if isinstance(value, str) else value
+    if not isinstance(value, dict):
+        _err(ref, "must be the column that holds the key, such as \"customer_id\", or a table with entity and by")
+    _known_keys(value, ("entity", "by", "only_row"), ref, ("entity",))
+    found = entities.get(value["entity"]) if isinstance(value["entity"], str) else None
+    if found is None:
+        _err(ref, "entity must be the name of an entry of [entities]")
+    if value.get("only_row", True) is not True:
+        _err(ref, "only_row can only be true: leave it out when by names the column that holds the key")
+    if ("by" in value) == ("only_row" in value):
+        _err(ref, f"needs either by, the column that holds the key of entities.{found.name}, or only_row = true for a table with exactly one row")
+    by = [value["by"]] if isinstance(value.get("by"), str) else value.get("by", [])
+    if not _all(str, by):
+        _err(ref, "by must be a string or a list of strings")
+    if "by" in value and len(by) != len(found.key):
+        _err(ref, f"by names {len(by)} column(s), and the key of entities.{found.name} has {len(found.key)} ({', '.join(found.key)}): name one for "
+                  "each of them, in this order")
+    return Lookup(name, found.name, tuple(by), "only_row" in value)
+
+
 def _load(path: str | Path) -> Config:
     p = Path(path)
     if not p.is_file():
@@ -1058,7 +1212,7 @@ def _config(raw: dict, p: Path) -> Config:
     for name, e in _named_tables(raw, "entities").items():
         ref = f"entities.{name}"
         _id(ref, name)
-        _known_keys(e, ("table", "key", "allow_empty"), ref, ("table", "key"))
+        _known_keys(e, ("table", "key", "allow_empty", "lookup"), ref, ("table", "key"))
         if not e.get("key"):
             _err(ref, "key is required")
         if type(e.get("allow_empty", False)) is not bool:
@@ -1069,6 +1223,8 @@ def _config(raw: dict, p: Path) -> Config:
         for k in e["key"]:
             _name(ref, k)
         entities[name] = Entity(name, e["table"], list(e["key"]), e.get("allow_empty", False))
+    for name, entity in entities.items():      # a lookup can name an entity that stands below it
+        _lookups(f"entities.{name}.lookup", raw["entities"][name].get("lookup", {}), entity, entities)
 
     _check_keys(raw.get("cube", {}), Cube, "cube")
     cube = Cube(**raw.get("cube", {}))

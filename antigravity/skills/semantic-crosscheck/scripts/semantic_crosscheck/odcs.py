@@ -68,8 +68,9 @@ def _filtered(measure) -> bool:
 
 
 def _over_tables(cfg) -> list:
-    """The measures that belong to a column of a table. A combine or ratio measure has none that could carry it."""
-    return [m for m in cfg.measures.values() if not m.parts]
+    """The measures that belong to a column of a table. A combine or ratio measure has none that could carry it, and a
+    measure that reads a lookup, a factor or a divisor would look like one of its own column alone."""
+    return [m for m in cfg.measures.values() if not (m.parts or m.joined or m.factor or m.divisor)]
 
 
 def _binding(measure) -> dict:
@@ -403,8 +404,9 @@ def run(cfg, args, out) -> Result:
     res.add("odcs:datacontract_lint", status, "", **detail)
     covered = audited["full_coverage" if strict else "complete"]
     res.add("odcs:coverage", "pass" if covered else "fail", "", require_full_coverage=strict, **audited)
+    placed = {m.name for m in _over_tables(cfg)}
     for m in cfg.measures.values():
-        if m.parts:                         # a property of the contract is a column, and this measure has none
+        if m.name not in placed:            # a property of the contract is a column, and this measure is more than one
             res.add(f"odcs:measure:{m.name}", "not_run", f"measures.{m.name}", reason="unsupported_measure_kind")
     try:
         delta = audit_v320_delta(json.loads(text.partition("\nschema:\n")[2]),
@@ -422,9 +424,10 @@ def run(cfg, args, out) -> Result:
         res.next_safe_action = "review missing or changed declaration IDs before replacing the contract"
     elif not covered:
         res.next_safe_action = "review partial and unsupported declarations against the original configuration"
-    elif len(_over_tables(cfg)) < len(cfg.measures):
+    elif len(placed) < len(cfg.measures):
+        joined = any(not m.parts for m in cfg.measures.values() if m.name not in placed)
         res.next_safe_action = ("a data contract describes columns: write the measures named above, which are made of other "
-                                "measures, into its description by hand")
+                                f"measures{' or read more than one column (lookup, factor, divisor)' if joined else ''}, into its description by hand")
     elif status == "not_run":
         res.next_safe_action = (
             f"install datacontract-cli=={PINNED_CLI_VERSION} and set {DATACONTRACT_ENV} "

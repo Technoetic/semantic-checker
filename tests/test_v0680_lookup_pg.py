@@ -2,17 +2,42 @@
 
   WorldTest     the gold SQL that was written by hand returns the numbers that Python computes from the rows (no Cube, no
                 generated SQL: the two sides of the expectations agree with each other)
+  RightTest     30 measures with lookups: what build counts, every gold query, every total, group and pair of V3; and the whole
+                pipeline with every mutant of a filter, a factor or a divisor over a lookup and a report that passes
+  MistakeTest   ten wrong entries, each side by side with the right ones, and gold SQL with the wrong key: the next step names
+                the measure and the lookup behind it, and never a right entry alone
+  ChangeTest    rows that change. After a PASS a factor, a customer or the setup row is another one: the report is not_run. What
+                build says about a repeated and a missing key, two rows for only_row, a value without a factor and a divisor
+                of 0, and V3 stops where a join would count a row twice
+  RefusedTest   a wrong column of a lookup or of a measure and types that do not fit: exit 2 in build with the name of the entry
 
 Skipped unless SXC_TEST_ADMIN_DSN names a superuser connection; the classes that serve a model also need the Cube adapter
 (SXC_CUBE_HOME) with node on PATH. test_v0680_lookup.py holds what can be tested without a server.
 """
 
+import contextlib
+import io
+import json
+import os
+import shutil
+import tempfile
 import unittest
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
+from unittest import mock
 
 import lookupworld as world
 import pgfixture
+import sxc
+from bakeryworld import columns_of, one_column
+from semantic_crosscheck import config, cube_run, evidence, next_step
+from semantic_crosscheck.result import EXIT_CONFIG, Result
+
+READY = pgfixture.available() and shutil.which("node") is not None and cube_run.installed(cube_run.cube_home())
+OPERATORS = ["measure_filter_drop", "measure_normalization_drop", "measure_filter_not_drop", "measure_range_drop", "measure_range_edge",
+             "measure_factor_drop", "measure_divisor_drop"]
+CUBE = '[cube]\nversion = "1.8.47"\nport = 0\n'
 
 
 def plain(value):
@@ -55,3 +80,299 @@ class WorldTest(unittest.TestCase):
         self.assertGreater(world.ENTRY[88][4] * 1440, 2 ** 31)
         self.assertIn(date(2025, 12, 25), [c[3] for c in world.CUSTOMER])                # the bounds of late_orders
         self.assertIn(date(2026, 3, 20), [c[3] for c in world.CUSTOMER])
+
+
+class ShopTest(unittest.TestCase):
+    maxDiff = None
+    fixture = "sxc_t_lookup"
+
+    @classmethod
+    def setUpClass(cls):
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        cls.addClassCleanup(environment.stop)
+        cls.fx = world.Shop(cls.fixture)
+        cls.addClassCleanup(cls.fx.teardown)
+        cls.fx.setup()
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="sxc_t_lookup_pg_"))
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def write(self, *arguments, files: dict | None = None, **more):
+        world.write(self.folder, world.text(*arguments, **more), files)
+
+    def stage(self, name: str, *args, code: int = 0) -> dict:
+        """result.json of a stage that has to end with this exit code."""
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            got = sxc.main([name, "--config", str(self.folder / "crosscheck.toml"), "--out", str(self.folder / "out"), *args])
+        self.said = said.getvalue()
+        path = self.folder / "out" / name / "result.json"
+        self.assertTrue(path.is_file(), self.said)
+        result = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(got, code, [c for c in result["checks"] if c["status"] != "pass"] or self.said)
+        return result
+
+    @staticmethod
+    def details(result: dict, *prefixes: str) -> dict:
+        return {c["id"]: (c["status"], {k: v for k, v in c["detail"].items()}) for c in result["checks"] if c["id"].startswith(prefixes)}
+
+
+def counted(entity: str, lookup: str) -> tuple[int, int]:
+    """The rows of an entity and those whose lookup has a key that is not there, from the rows of lookupworld.py."""
+    customers, countries = {c[0]: c[2] for c in world.CUSTOMER}, {c[0] for c in world.COUNTRY}
+    orders, products = {o[0]: o[1] for o in world.ORDERS}, {p[0] for p in world.PRODUCT}
+    missing = {
+        ("order", "customer"): [o for o in world.ORDERS if o[1] is not None and o[1] not in customers],
+        ("order", "country"): [o for o in world.ORDERS if customers.get(o[1]) is not None and customers[o[1]] not in countries],
+        ("order_line", "order"): [line for line in world.LINE if line[1] is not None and line[1] not in orders],
+        ("order_line", "buyer"): [line for line in world.LINE if orders.get(line[1]) is not None and orders[line[1]] not in customers],
+        ("order_line", "product"): [line for line in world.LINE if line[2] is not None and line[2] not in products],
+        ("product", "parent"): [p for p in world.PRODUCT if p[1] is not None and p[1] not in products],
+        ("capacity_entry", "line"): [e for e in world.ENTRY if e[8] is not None and (e[7], e[8]) not in {row[:2] for row in world.ROUTING}],
+    }.get((entity, lookup), [])
+    return len({"order": world.ORDERS, "order_line": world.LINE, "product": world.PRODUCT, "capacity_entry": world.ENTRY}[entity]), len(missing)
+
+
+@unittest.skipUnless(READY, "needs SXC_TEST_ADMIN_DSN, node on PATH and an installed Cube adapter (SXC_CUBE_HOME)")
+class RightTest(ShopTest):
+    PIPELINE = ("new_orders", "new_orders_any", "orders_outside_eu", "late_orders", "run_time", "setup_hours", "avg_run_time", "cost", "run_by_day")
+
+    def test_every_measure(self):
+        self.write(rest=world.REST + '\n[ontology]\nhierarchy = "parts"\nclass_column = "section"\n')
+        build = self.stage("build")
+        looked_up = ["product", "shop", "work_center", "customer", "country", "order", "time_factor", "routing_line"]
+        self.assertEqual(self.details(build, "node_key:"),
+                         {f"node_key:{name}": ("pass", {"null_keys": 0, "duplicate_keys": 0}) for name in looked_up})
+        wanted = {f"lookup:{entity}:{name}": counted(entity, name) for entity, own in world.LOOKUPS.items() for name in own if name != "setup"}
+        self.assertEqual(self.details(build, "lookup:"), {
+            "lookup:capacity_entry:setup": ("pass", {"rows": 1}),
+            **{i: ("pass", {"rows": rows, "without_row": lost, **({"severity": "warning", "violations": lost} if lost else {})})
+               for i, (rows, lost) in wanted.items()}})
+        self.assertEqual({i for i, (_rows, lost) in wanted.items() if lost},
+                         {"lookup:order:customer", "lookup:order:country", "lookup:order_line:buyer", "lookup:capacity_entry:line"})
+        factors = self.details(build, "factor:")
+        self.assertEqual(set(factors), {f"factor:{name}" for name, entry in world.MEASURES.items() if "factor = " in entry or "divisor = " in entry})
+        self.assertEqual({(status, d["no_factor"], d["no_divisor"]) for status, d in factors.values()}, {("pass", 0, 0)})
+        self.assertEqual(factors["factor:run_minutes"][1]["rows"], sum(e[1] is not None and e[2] == "RUN" and e[4] is not None for e in world.ENTRY))
+
+        self.stage("cube")
+        verify = self.stage("verify", "--only", "v1,v2,v3", code=1)                          # 1: V4 did not run
+        status = {c["id"]: c["status"] for c in verify["checks"]}
+        self.assertEqual({i: found for i, found in status.items() if found != "pass"}, {"scope:v4": "not_run"})
+        self.assertLessEqual({f"v1:{name}" for name in world.GOLD} | {f"v3:total:m_{name}.value" for name in world.MEASURES}, set(status))
+        cfg = config.load(self.folder / "crosscheck.toml")
+        parts = {"avg": ("numerator", "denominator"), "ratio": ("numerator", "denominator"), "sum": ("value",), "count": ("value",), "combine": ("value",)}
+        self.assertEqual({i.split(":")[2] for i in status if i.startswith("v3:additive:m_")},
+                         {f"m_{m.name}.{part}" for m in cfg.measures.values() if not m.dated for part in parts.get(m.agg, ())})
+        self.assertIn("v3:additive:m_grandchildren.value:product.section", status)            # its key comes through a lookup
+        self.assertIn("v3:pair:m_shop_pieces.value+m_shop_weight.value", status)
+
+    def test_the_whole_pipeline(self):
+        gold = {"orders": columns_of(world.GOLD["orders"], self.PIPELINE), "capacity": columns_of(world.GOLD["capacity"], self.PIPELINE),
+                "month_run": world.GOLD["month_run"]}
+        self.write({name: world.MEASURES[name] for name in self.PIPELINE}, gold, rest=CUBE, verify=f"mutation_operators = {json.dumps(OPERATORS)}\n")
+        self.stage("build")
+        self.stage("cube")
+        verify = self.stage("verify")
+        mutants = {c["id"]: c["detail"]["detection"] for c in verify["checks"] if c["id"].startswith("v4:")}
+        cfg = config.load(self.folder / "crosscheck.toml")
+        self.assertEqual(mutants, {f"v4:{op}:{target}": "authored" for op, target in evidence.operator_targets(cfg) if op in OPERATORS})
+        self.assertEqual({i.split(":")[1] for i in mutants}, set(OPERATORS))
+        self.assertEqual({c["status"] for c in verify["checks"]}, {"pass"})
+        self.assertEqual(self.stage("report")["status"], "pass")
+        report = (self.folder / "out" / "report.md").read_text(encoding="utf-8")
+        self.assertIn("lookup:order:customer", report)
+        self.assertIn("Rows hold a key that the looked-up table does not have.", report)
+
+
+_NEW, _TIME = world.MEASURES["new_orders"], world.MEASURES["run_time"]
+WRONG = {   # wrong entry: (its text, the gold query, the column with the right values, what the next step has to name with the measure)
+    "ship_to": (_NEW.replace("customer.", "receiver."), "orders", "new_orders", "entities.order.lookup.receiver (entities.customer by ship_to_id)"),
+    "ship_to_vat": (world.MEASURES["avg_vat"].replace("country.", "receiver_country."), "orders", "avg_vat",
+                    "entities.order.lookup.receiver (entities.customer by ship_to_id)"),
+    "vat_type": (world.MEASURES["customer_types"].replace("customer_type", "country_code"), "orders", "customer_types", "column (customer.country_code)"),
+    "seconds": (_TIME.replace("unit.minutes", "unit.seconds"), "capacity", "run_time", "factor (unit.seconds)"),
+    "exchanged": (_TIME.replace("unit.minutes", "x").replace("target.minutes", "unit.minutes").replace('"x"', '"target.minutes"'), "capacity", "run_time",
+                  "factor (target.minutes), divisor (unit.minutes)"),
+    "no_divisor": (_TIME.replace(world._HOURS, ""), "capacity", "run_time", "factor (unit.minutes), agg (sum)"),
+    "no_factor": (_TIME.replace('factor = "unit.minutes"\n', ""), "capacity", "run_time", "column (run_time), divisor (target.minutes)"),
+    "blocked": (_TIME.replace(world._OPEN, 'filter = { kind = ["RUN"] }\n'), "capacity", "run_time", "filter (kind)"),
+    "joined": (world.MEASURES["sales_by_day"].replace("order.ordered_on", "buyer.joined_on"), "month_sales", "shown", "date_column (buyer.joined_on)"),
+    "children": (world.MEASURES["grandchildren"].replace("parent.parent_id", "parent_id"), "products", "grandchildren", "by (parent_id)"),
+}
+
+
+@unittest.skipUnless(READY, "needs SXC_TEST_ADMIN_DSN, node on PATH and an installed Cube adapter (SXC_CUBE_HOME)")
+class MistakeTest(ShopTest):
+    fixture = "sxc_t_lookup_wrong"
+    RECEIVER = {"receiver": '{ entity = "customer", by = "ship_to_id" }', "receiver_country": '{ entity = "country", by = "receiver.country_code" }'}
+
+    def after(self, verify: dict, *failed: str) -> str:
+        """The next step for these checks beside every check that passed."""
+        found = Result("verify")
+        for c in verify["checks"]:
+            if c["id"] in failed or c["status"] == "pass":
+                found.add(c["id"], c["status"], c["config_ref"], **c["detail"])
+        return next_step.after_differences(config.load(self.folder / "crosscheck.toml"), found, {})
+
+    def test_a_wrong_entry_beside_the_right_ones(self):
+        gold = {f"w_{name}": one_column(world.GOLD[query], column, name, world.GOLD[query]["map"][column].split(".")[0].removeprefix("m_"))
+                for name, (_entry, query, column, _named) in WRONG.items()}
+        gold["s_ship_to"] = {**world.GOLD["orders"], "sql": "s_ship_to"}
+        right = {query: world.GOLD[query] for query in ("orders", "capacity", "month_sales", "products")}
+        self.write({**world.MEASURES, **{name: entry for name, (entry, *_) in WRONG.items()}}, {**right, **gold},
+                   {**world.LOOKUPS, "order": {**world.LOOKUPS["order"], **self.RECEIVER}},
+                   files={"s_ship_to": world.SQL["orders"].replace("o.bill_to_id", "o.ship_to_id")})
+        self.stage("cube")
+        verify = self.stage("verify", "--only", "v1", code=1)
+        status = {c["id"]: c["status"] for c in verify["checks"]}
+        self.assertEqual({i for i, found in status.items() if found == "fail"}, {f"v1:{name}" for name in gold})
+        self.assertEqual({i for i, found in status.items() if found == "pass"}, {f"v1:{name}" for name in right})
+        for name, (*_, named) in WRONG.items():
+            with self.subTest(name):
+                said = self.after(verify, f"v1:w_{name}")
+                self.assertTrue(said.startswith(f"measures.{name}: "), said)
+                self.assertIn(named, said)
+        self.assertIn("or the gold SQL is wrong", self.after(verify, "v1:s_ship_to"))         # five shops confirm no entry for sure
+
+    def test_the_one_lookup_of_all_measures_is_wrong(self):
+        """Every order is found by the wrong column and nothing beside it is right: the next step names the lookup, too."""
+        lookups = {**world.LOOKUPS, "order": {**world.LOOKUPS["order"], "customer": self.RECEIVER["receiver"]}}
+        self.write({name: world.MEASURES[name] for name in ("new_orders", "avg_vat", "shop_pieces")},
+                   {"orders": columns_of(world.GOLD["orders"], ("new_orders", "avg_vat")),
+                    "shop_lines": columns_of(world.GOLD["shop_lines"], ("pieces",))}, lookups, rest=CUBE)
+        self.stage("cube")
+        verify = self.stage("verify", "--only", "v1", code=1)
+        self.assertEqual([c["id"] for c in verify["checks"] if c["status"] == "fail"], ["v1:orders"])
+        said = verify["next_safe_action"]
+        self.assertTrue(said.startswith("entities.order.lookup.customer: columns avg_vat and new_orders differ in orders; "), said)
+        self.assertIn("by (ship_to_id)", said)
+
+
+BY_HEART = """SELECT w.work_center_no, round(sum(e.run_time::numeric * CASE e.cap_unit_code WHEN 'MIN' THEN 1 WHEN 'HOUR' THEN 60 ELSE 1440 END) / 60, 4) AS hours
+FROM shop.work_center w LEFT JOIN shop.capacity_entry e ON e.work_center_no = w.work_center_no AND e.kind = 'RUN'
+GROUP BY w.work_center_no
+"""
+HOURS = {"sql": "hours", "key": ["work_center_no"], "decimals": {"hours": 4}, "map": {"work_center_no": "work_center.work_center_no", "hours": "m_hours.value"},
+         "cube_query": {"dimensions": ["work_center.work_center_no"], "measures": ["m_hours.value"]}}
+HOURS_ENTRY = world._RUN + 'agg = "sum"\ndivisor = "target.minutes"\nfilter = { kind = ["RUN"] }\n'
+
+
+@unittest.skipUnless(READY, "needs SXC_TEST_ADMIN_DSN, node on PATH and an installed Cube adapter (SXC_CUBE_HOME)")
+class ChangeTest(ShopTest):
+    fixture = "sxc_t_lookup_change"
+
+    def test_a_changed_row_of_a_looked_up_table_ends_a_pass(self):
+        """The gold SQL knows the factors by heart, so nothing but the configuration names shop.time_factor.minutes."""
+        self.write({"hours": HOURS_ENTRY, "new_orders": _NEW}, {"hours": HOURS}, rest=CUBE, files={"hours": BY_HEART},
+                   verify='mutation_operators = ["measure_factor_drop"]\n')
+        for stage in ("build", "cube", "verify"):
+            self.stage(stage)
+        self.assertEqual(self.stage("report")["status"], "pass")
+        for change, back, status in (
+                ("time_factor SET seconds = seconds + 1", "time_factor SET seconds = seconds - 1", "pass"),      # no setting names it
+                ("customer SET joined_on = joined_on + 1", "customer SET joined_on = joined_on - 1", "pass"),
+                ("time_factor SET minutes = 61 WHERE unit_code = 'HOUR'", "time_factor SET minutes = 60 WHERE unit_code = 'HOUR'", "not_run"),
+                ("customer SET customer_type = 'loyal' WHERE customer_id = 1", "customer SET customer_type = 'new' WHERE customer_id = 1", "not_run"),
+                ("setup SET show_capacity_in = 'MIN'", "setup SET show_capacity_in = 'HOUR'", "not_run"),
+                ("orders SET bill_to_id = 2 WHERE order_id = 1", "orders SET bill_to_id = 6 WHERE order_id = 1", "not_run")):
+            with self.subTest(change):
+                self.fx.as_owner(f"UPDATE shop.{change}")
+                try:
+                    self.assertEqual(self.stage("report", code=0 if status == "pass" else 1)["status"], status, self.said)
+                finally:
+                    self.fx.as_owner(f"UPDATE shop.{back}")
+        self.assertEqual(self.stage("report")["status"], "pass")
+
+    def test_what_build_says_about_the_rows(self):
+        names = ("new_orders", "run_time", "setup_hours", "cost")
+        self.write({name: world.MEASURES[name] for name in names}, {}, rest=CUBE)
+        run = sum(e[1] is not None and e[2] == "RUN" and e[4] is not None and not world._BLOCKED[e[1]] for e in world.ENTRY)
+        setup = sum(e[1] is not None and e[5] is not None for e in world.ENTRY)
+        repeated = {"reason": "lookup_not_unique"}
+        for change, back, expected, named in (
+                (["INSERT INTO shop.time_factor VALUES ('HOUR', 60, 3600)"],
+                 ["DELETE FROM shop.time_factor WHERE unit_code = 'HOUR'", "INSERT INTO shop.time_factor VALUES ('HOUR', 60, 3600)"],
+                 {"node_key:time_factor": ("fail", {"null_keys": 0, "duplicate_keys": 1, "reason": "duplicate_keys"}),
+                  "factor:run_time": ("not_run", {**repeated, "lookup": "unit"}), "factor:setup_hours": ("not_run", {**repeated, "lookup": "target"})},
+                 "entities.time_factor.key: "),
+                (["INSERT INTO shop.customer VALUES (NULL, 'new', 'DE', DATE '2026-01-01')"], ["DELETE FROM shop.customer WHERE customer_id IS NULL"],
+                 {"node_key:customer": ("fail", {"null_keys": 1, "duplicate_keys": 0, "reason": "null_keys"})}, "entities.customer.key: "),
+                (["INSERT INTO shop.setup VALUES (2, 'MIN')"], ["DELETE FROM shop.setup WHERE setup_id = 2"],
+                 {"lookup:capacity_entry:setup": ("fail", {"rows": 2, "reason": "not_one_row"}),
+                  "lookup:capacity_entry:target": ("not_run", {**repeated, "lookup": "setup"}),
+                  "factor:run_time": ("not_run", {**repeated, "lookup": "setup"}), "factor:setup_hours": ("not_run", {**repeated, "lookup": "setup"})},
+                 "entities.capacity_entry.lookup.setup: only_row needs exactly one row in shop.setup, which has 2"),
+                (["UPDATE shop.capacity_entry SET cap_unit_code = 'WEEK' WHERE entry_no = 1"],
+                 ["UPDATE shop.capacity_entry SET cap_unit_code = 'HOUR' WHERE entry_no = 1"],
+                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 1, "no_divisor": 0, "reason": "no_factor"})},
+                 "measures.run_time: unit.minutes is NULL for 1 row(s) that have a run_time: complete minutes in shop.time_factor (entities.time_factor)"),
+                (["UPDATE shop.setup SET show_capacity_in = NULL"], ["UPDATE shop.setup SET show_capacity_in = 'HOUR'"],
+                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 0, "no_divisor": run, "reason": "no_divisor"}),
+                  "factor:setup_hours": ("fail", {"rows": setup, "no_factor": 0, "no_divisor": setup, "reason": "no_divisor"})},
+                 f"measures.setup_hours: target.minutes is NULL or 0 for {setup} row(s) that have a setup_minutes"),
+                (["UPDATE shop.time_factor SET minutes = 0 WHERE unit_code = 'HOUR'"], ["UPDATE shop.time_factor SET minutes = 60 WHERE unit_code = 'HOUR'"],
+                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 0, "no_divisor": run, "reason": "no_divisor"}),
+                  "factor:setup_hours": ("fail", {"rows": setup, "no_factor": 0, "no_divisor": setup, "reason": "no_divisor"})},
+                 f"measures.run_time: target.minutes is NULL or 0 for {run} row(s) that have a run_time")):
+            with self.subTest(change[0]):
+                self.fx.as_owner(*change)
+                try:
+                    build = self.stage("build", code=1)
+                finally:
+                    self.fx.as_owner(*back)
+                self.assertEqual({i: found for i, found in self.details(build, "node_key:", "lookup:", "factor:").items() if found[0] != "pass"}, expected)
+                self.assertIn(named, build["next_safe_action"])
+        self.stage("build")
+
+    def test_v3_stops_where_a_join_counts_twice(self):
+        """Cube joins and counts the row twice. The other side asks for one value, so PostgreSQL stops instead of doing the same."""
+        self.write({"hours": HOURS_ENTRY}, {}, rest=CUBE)
+        self.stage("cube")
+        day = "INSERT INTO shop.time_factor VALUES ('DAY', 1440, 86400)"
+        for change, back, found, named in (
+                (day, ["DELETE FROM shop.time_factor WHERE unit_code = 'DAY'", day], ("sqlstate", "21000"), "node_key:time_factor"),
+                ("UPDATE shop.time_factor SET minutes = 0 WHERE unit_code = 'HOUR'", ["UPDATE shop.time_factor SET minutes = 60 WHERE unit_code = 'HOUR'"],
+                 ("http_status", 400), "factor:hours")):                       # a divisor of 0 already stops the query of Cube
+            with self.subTest(found):
+                self.fx.as_owner(change)
+                try:
+                    verify = self.stage("verify", "--only", "v3", code=1)
+                finally:
+                    self.fx.as_owner(*back)
+                total = next(c for c in verify["checks"] if c["id"] == "v3:total:m_hours.value")
+                self.assertEqual((total["status"], total["detail"].get(found[0])), ("error", found[1]), total)
+                self.assertIn(named, verify["next_safe_action"])
+
+
+@unittest.skipUnless(pgfixture.available(), "needs SXC_TEST_ADMIN_DSN")
+class RefusedTest(ShopTest):
+    fixture = "sxc_t_lookup_refused"
+
+    def test_build_names_the_wrong_entry(self):
+        def order(customer: str) -> dict:
+            return {**world.LOOKUPS, "order": {"customer": f'{{ entity = "customer", by = "{customer}" }}'}}
+
+        for measure, lookups, named in (
+                (_NEW, order("bill_to"), ("entities.order.lookup.customer", "bill_to", "shop.orders")),
+                (_NEW, order("shop_id"), ("entities.order.lookup.customer", "shop_id (text)", "customer_id (integer)", "entities.customer")),
+                (_NEW.replace("customer.customer_type", "customer.type"), world.LOOKUPS, ("measures.m.filter", "type", "shop.customer")),
+                (_TIME.replace("unit.minutes", "unit.minuts"), world.LOOKUPS, ("measures.m.factor", "minuts", "shop.time_factor")),
+                (_TIME.replace("unit.minutes", "unit.unit_code"), world.LOOKUPS, ("measures.m.factor", "the type of unit.unit_code is text")),
+                (_TIME.replace("target.minutes", "target.unit_code"), world.LOOKUPS, ("measures.m.divisor", "the type of target.unit_code is text")),
+                (_NEW, {**world.LOOKUPS, "product": {"parent": '{ entity = "product", by = "parent" }'}},      # no measure reads it
+                 ("entities.product.lookup.parent", "parent", "shop.product"))):
+            with self.subTest(named[:2]):
+                self.write({"m": measure}, {}, lookups, rest=CUBE)
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+                    code = sxc.main(["build", "--config", str(self.folder / "crosscheck.toml"), "--out", str(self.folder / "out")])
+                self.assertEqual(code, EXIT_CONFIG, said.getvalue())
+                for words in named:
+                    self.assertIn(words, said.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

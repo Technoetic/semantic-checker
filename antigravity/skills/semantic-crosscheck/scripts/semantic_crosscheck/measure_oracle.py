@@ -542,10 +542,11 @@ def _model_files(out):
 
 
 def _refuse_kind(cfg, spec):
-    """A specification adds up or counts one column, and its time_window has the days of UTC."""
+    """A specification adds up or counts one column of its entity, its predicate reads the same table, and its time_window has
+    the days of UTC."""
     cube, _, member = spec['cube_query']['measures'][0].partition('.')
     measure = cfg.measures.get(cube.removeprefix('m_')) if cube.startswith('m_') and member == 'value' else None
-    if measure is not None and (measure.parts or measure.agg in ('avg', 'count_distinct')
+    if measure is not None and (measure.parts or measure.agg in ('avg', 'count_distinct') or measure.joined or measure.factor or measure.divisor
                                 or (measure.zone and 'time_window' in spec)):
         raise NotRun('unsupported_measure_kind', 'measures.' + measure.name)
 

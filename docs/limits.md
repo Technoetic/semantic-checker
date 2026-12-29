@@ -118,7 +118,7 @@ V4는 변이마다 Cube 프로세스를 새로 시작하므로 `verify`가 오�
 <a id="supported"></a>
 ## 지원하는 모델과 실행 환경
 
-- **지표의 종류.** `crosscheck.toml`의 지표는 `sum`, `count`, `min`, `max`, `avg`, `count_distinct`입니다. 다른 지표로 만드는 `combine`(더하고 빼기)과 `ratio`(비율)도 있습니다. 지표 하나는 표 하나의 열을 읽습니다. 행마다 계산하는 식, 다른 표의 열, 두 열을 견주는 필터는 [뷰에 담아](../skills/semantic-crosscheck/references/config.md#what-still-needs-a-view) 씁니다. 중앙값과 백분위수, 앞선 기간과 견준 값, 움직이는 기간의 서로 다른 값 개수는 지원하지 않습니다.
+- **지표의 종류.** `crosscheck.toml`의 지표는 `sum`, `count`, `min`, `max`, `avg`, `count_distinct`입니다. 다른 지표로 만드는 `combine`(더하고 빼기)과 `ratio`(비율)도 있습니다. 지표 하나는 표 하나의 열을 읽고, 키로 찾은 [다른 표의 열](../skills/semantic-crosscheck/references/config.md#looking-up-another-table)도 필터나 단위 환산에 씁니다. 그 밖의 식, 두 열을 견주는 필터, 키로 찾을 수 없는 행은 [뷰에 담아](../skills/semantic-crosscheck/references/config.md#what-still-needs-a-view) 씁니다. 중앙값과 백분위수, 앞선 기간과 견준 값, 움직이는 기간의 서로 다른 값 개수는 지원하지 않습니다.
 - **`real`과 `double precision` 열.** 합계·최솟값·최댓값의 마지막 자릿수가 Cube와 PostgreSQL에서 다를 수 있고, 합은 더하는 순서에 따라 달라집니다. 그래서 데이터가 옳아도 비교가 실패할 수 있습니다. 열을 `numeric`으로 바꾼 뷰를 엔터티의 `table`로 쓰고, gold SQL도 그 뷰를 읽게 합니다. 한쪽만 바꾸면 차이가 남습니다.
 - **gold 질의의 파라미터.** 값을 바꿔 가며 도는 파라미터는 질의마다 하나입니다. 여러 파라미터는 `param_sets`에 적습니다. [조합 범위](parameter-pair-coverage.md)를 선언하면 실제 V2 비교에서 확인된 쌍과 남은 쌍을 볼 수 있습니다.
 - **gold 질의의 날짜.** `timeDimensions`의 날짜 범위는 `dateRange`로 적습니다. 기간별로 묶으려면 `granularity`에 `day`·`week`·`month`·`quarter`·`year` 가운데 하나를 적고, `map`에는 `<cube>.<시간 차원>.<granularity>`로 적습니다.

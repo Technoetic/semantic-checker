@@ -62,8 +62,8 @@ RULES = (
     Rule(("doctor", "demo", "cube", "semantic-preflight", "report"), None,
          "structural", "the environment, the demo load, the served model, an offline preflight, report bookkeeping: "
                        "one side"),
-    Rule(("build",), (("source", "rows"), ("node_key", "<entity>"), ("shape", "<id>"), ("closure", "<h>"),
-                      ("rule_view", "<id>"), ("rule_subjects", "view"), ("build", "clean")),
+    Rule(("build",), (("source", "rows"), ("node_key", "<entity>"), ("lookup", "<entity>", "<name>"), ("factor", "<measure>"),
+                      ("shape", "<id>"), ("closure", "<h>"), ("rule_view", "<id>"), ("rule_subjects", "view"), ("build", "clean")),
          "structural", "a rule on the source data, or the build's own outcome: one side"),
     Rule(("build",), (("closure_apply", "<h>"),),
          "generated", "the closure table against a recomputation by the same builder in the same transaction"),
@@ -267,6 +267,8 @@ _REMEDIES = {
                                "excludes",
     "measure_range_drop": "add a gold query, stratum or parameter set whose keys have source rows outside the range of {m}",
     "measure_range_edge": "add a gold query, stratum or parameter set whose keys have a source row exactly at this limit of {m}",
+    "measure_factor_drop": "add a gold query, stratum or parameter set whose keys have source rows of {m} with another factor than 1",
+    "measure_divisor_drop": "add a gold query, stratum or parameter set whose keys have source rows of {m} with another divisor than 1",
     "dated_days_in_utc": "add a gold query that shows {m} by day or month, or a parameter set whose date range starts or ends "
                          "on a day with rows in the hours in which UTC has another date",
 }
@@ -325,12 +327,12 @@ def v4_violations(result) -> list:
 MUTATION_OPERATORS = ("closure_depth_shift", "closure_path_count_one", "closure_qty_single_path", "measure_filter_drop",
                       "measure_normalization_drop", "measure_agg_to_max", "dated_shift_one_day", "closure_join_swap",
                       "closure_end_swap")
-# The operators for the kinds avg, count_distinct, combine and ratio and for filter_not, filter_range and timezone. They
-# belong to a run only when a measure of the configuration has a target for them (kind_targets).
+# The operators for the kinds avg, count_distinct, combine and ratio and for filter_not, filter_range, factor, divisor and
+# timezone. They belong to a run only when a measure of the configuration has a target for them (kind_targets).
 KIND_OPERATORS = ("measure_average_of_averages", "measure_average_counts_nulls", "measure_distinct_to_count",
                   "measure_parts_swap", "measure_scale_drop", "measure_part_filter_drop", "measure_term_drop",
                   "measure_term_sign", "measure_filter_not_drop", "measure_range_drop", "measure_range_edge",
-                  "dated_days_in_utc")
+                  "measure_factor_drop", "measure_divisor_drop", "dated_days_in_utc")
 # What config.load and mutate.selected say about an empty verify.mutation_operators: such a run would pass without V4.
 NO_OPERATORS = ('an empty list leaves V4 out of every run; name at least one operator or use "default". To leave V4 out '
                 "of one run use verify --only v1,v2,v3, which never passes")
@@ -419,8 +421,9 @@ def kind_targets(m) -> list[tuple[str, str, str]]:
     for name, measures in parts.items():
         if any(any(_filters(t)) for t in measures):
             add("measure_part_filter_drop", name, name)
-        if m.agg == "combine":
+        if m.agg == "combine" and len(parts) > 1:           # nothing is left of a combine without its only term
             add("measure_term_drop", name, name)
+        if m.agg == "combine":
             add("measure_term_sign", name, name)
     for column in m.filter_not:
         add("measure_filter_not_drop", f"filter_not.{column}", column)
@@ -428,6 +431,9 @@ def kind_targets(m) -> list[tuple[str, str, str]]:
         add("measure_range_drop", f"filter_range.{column}", column)
         for bound in bounds:
             add("measure_range_edge", f"filter_range.{column}", f"{column}.{bound}")
+    for setting in ("factor", "divisor"):
+        if getattr(m, setting):
+            add(f"measure_{setting}_drop", setting)
     if m.zone:
         out.append(("dated_days_in_utc", m.name, f"{_measure_cube(m.name)}.ts[timezone]"))
     return out

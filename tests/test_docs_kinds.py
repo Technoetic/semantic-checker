@@ -1,8 +1,10 @@
-"""The sections of references/config.md about the kinds of measures, against the code: the table of the kinds and the table of the
-operators name what the code has, the examples load and give a model, and the links into config.md have a target. No database
-is needed; test_measure_kinds_pg.py runs the examples with PostgreSQL and Cube.
+"""The sections of references/config.md about the kinds of measures and about lookups, against the code: the table of the kinds,
+the table of the operators and the tables of the lookups name what the code has, the examples load and give a model, and the links
+into config.md have a target. No database is needed; test_measure_kinds_pg.py runs the examples of the kinds with PostgreSQL
+and Cube.
 """
 
+import json
 import re
 import shutil
 import tempfile
@@ -12,7 +14,7 @@ from pathlib import Path
 import bakeryworld as bakery
 import pgfixture
 import test_measure_kinds as unit
-from semantic_crosscheck import config, cube_gen, evidence, stage_cube
+from semantic_crosscheck import config, cube_gen, evidence, node_keys, stage_cube
 
 REFERENCES = pgfixture.ROOT / "skills" / "semantic-crosscheck" / "references"
 CONFIG_MD = (REFERENCES / "config.md").read_text(encoding="utf-8")
@@ -51,8 +53,8 @@ class ExampleCatalog(unit.Catalog):
     """The columns of the bakery and of the view of the example."""
 
     def run(self, sql, **params):
-        if "information_schema.columns" in sql and params["t"] == "order_line_kg":
-            return [["line_id", "integer"], ["product_id", "text"], ["kg", "numeric"]]
+        if "information_schema.columns" in sql and params["t"] == "order_line_discount":
+            return [["line_id", "integer"], ["product_id", "text"], ["discount", "numeric"]]
         return super().run(sql, **params)
 
 
@@ -84,10 +86,46 @@ class Examples(unittest.TestCase):
         cfg = config.load(bakery.write(folder, bakery.text({}, {}) + "\n" + toml, files))
         self.assertEqual(sorted(files), sorted(g.id for g in cfg.gold))
         self.assertLessEqual({"combine", "ratio"}, {m.agg for m in cfg.measures.values()})
-        self.assertIn("order_line_kg", view)
+        self.assertIn("order_line_discount", view)
         model = cube_gen.generate(cfg, ExampleCatalog())[0]
         stage_cube.check_kinds(cfg, model)
         self.assertLessEqual({f"m_{name}" for name in cfg.measures}, {cube["name"] for cube in model["cubes"]})
+
+
+class LookupCatalog:
+    """The columns of the tables that the examples of the lookups name; those without a type are text."""
+    COLUMNS = {"orders": "order_id product_id customer_id", "customer": "customer_id customer_type", "product": "product_id",
+               "capacity_ledger_entry": "entry_no work_center_no cap_unit_code order_no line_no run_time:integer", "work_center": "work_center_no blocked:boolean",
+               "time_factor": "unit_code minutes:integer", "manufacturing_setup": "setup_id show_capacity_in", "routing_line": "order_no line_no"}
+
+    def run(self, _sql, **params):
+        return [[name, kind or "text"] for name, _, kind in (column.partition(":") for column in self.COLUMNS[params["t"]].split())]
+
+
+class LookupSection(unittest.TestCase):
+    """Looking up another table: the two examples with the entities that they name, and the tables."""
+    TEXT = section("Looking up another table")
+    NAMED = {"product": ["product_id"], "work_center": ["work_center_no"], "time_factor": ["unit_code"], "manufacturing_setup": ["setup_id"],
+             "routing_line": ["order_no", "line_no"]}
+
+    def test_the_examples_give_a_model(self):
+        folder = Path(tempfile.mkdtemp(prefix="sxc_t_docs_lookup_"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        text = 'version = 1\n[source]\ndsn_env = "SXC_PG_DSN"\nschemas = ["shop", "erp"]\noutput_schema = "out"\n'
+        text += "".join(f'[entities.{name}]\ntable = "erp.{name}"\nkey = {json.dumps(key)}\n' for name, key in self.NAMED.items())
+        (folder / "crosscheck.toml").write_text("\n".join([text, *re.findall(r"```toml\n(.*?)```", self.TEXT, re.DOTALL)]), encoding="utf-8")
+        cfg = config.load(folder / "crosscheck.toml")
+        self.assertEqual({name: sorted(entity.lookup) for name, entity in cfg.entities.items() if entity.lookup},
+                         {"order": ["customer"], "capacity_entry": ["center", "line", "setup", "target", "unit"]})
+        sql = {cube["name"]: cube["sql"] for cube in cube_gen.generate(cfg, LookupCatalog())[0]["cubes"] if cube["name"].startswith("m_")}
+        self.assertIn("t.\"customer__customer_type\" IN ('new')", sql["m_new_customer_orders"])
+        self.assertIn('t."run_time"::numeric * t."unit__minutes"::numeric / t."target__minutes"::numeric', sql["m_run_time"])
+
+    def test_the_tables(self):
+        tables = [rows(part) for part in self.TEXT.split("| Check |")]
+        self.assertEqual([row[0].strip("`") for row in tables[0]], ["entity", "by", "only_row"])
+        self.assertEqual([row[0].strip("`").partition(":")[0] + ":" for row in rows("|" + self.TEXT.split("| Check |")[1])],
+                         [node_keys.PREFIX, node_keys.LOOKUP, node_keys.FACTOR])
 
 
 class Links(unittest.TestCase):

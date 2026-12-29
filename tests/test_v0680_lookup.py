@@ -10,8 +10,10 @@ import unittest
 from pathlib import Path
 
 import lookupworld as world
-from semantic_crosscheck import config, cube_gen, evidence, mutate, shape_q, stage_cube
-from semantic_crosscheck.result import EXIT_CONFIG, StageError
+from semantic_crosscheck import (challenge_contract, config, console, constant_sensitivity, contracts, cube_gen, evidence, expect, mutate, next_step,
+                                 node_keys, origin, shape_q, stage_cube, stage_verify)
+from semantic_crosscheck.result import EXIT_CONFIG, Check, StageError
+from test_measure_kinds_stages import StageTest
 
 FOLDER = tempfile.mkdtemp(prefix="sxc_t_lookup_")
 TYPES = {f"shop.{name}": dict(column.split(" ", 1) for column in columns.replace("numeric(5,2)", "numeric").replace("numeric(10,2)", "numeric")
@@ -358,6 +360,173 @@ class Types(unittest.TestCase):
                           self.refusal(RUN + f'{setting} = "unit.minutes"\n', capacity_entry={"run_time": "text"}))
         self.assertIn('[measures.m]: agg = "avg" needs a numeric column, and customer.customer_type has the type text',
                       self.refusal(ORDER + 'column = "customer.customer_type"\nagg = "avg"\n'))
+
+
+class Origin(unittest.TestCase):
+    """The state of the source data holds what a lookup finds: otherwise a changed factor would leave a PASS standing."""
+
+    def test_the_columns_that_a_pass_belongs_to(self):
+        cfg = load({"new": COUNT + 'filter = { "country.region" = ["EU"] }\n', "hours": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n'},
+                   lookups={"order": world.LOOKUPS["order"], "capacity_entry": world.LOOKUPS["capacity_entry"]}, rest="")
+        found = origin.configured_columns(cfg)
+        self.assertEqual({name: found[name] for name in ("order", "customer", "country", "capacity_entry", "time_factor", "manufacturing_setup")}, {
+            "order": {"order_id", "shop_id", "bill_to_id"}, "customer": {"customer_id", "country_code"}, "country": {"country_code", "region"},
+            "capacity_entry": {"entry_no", "work_center_no", "run_time", "cap_unit_code", "order_no", "line_no"}, "time_factor": {"unit_code", "minutes"},
+            "manufacturing_setup": {"setup_id", "show_capacity_in"}})
+        self.assertEqual(found["shop"], {"shop_id"})                      # nothing looks it up and nothing measures it
+
+
+class BuildChecks(unittest.TestCase):
+    def test_what_build_counts(self):
+        cfg = load({"m": COUNT})                                          # no measure reads a lookup, and every one is counted
+        self.assertTrue(node_keys.has_checks(cfg))
+        self.assertEqual([ref for ref, _entity, _found in node_keys.lookups(cfg)],
+                         [f"entities.{entity}.lookup.{name}" for entity, names in (
+                             ("order", ("customer", "country")), ("product", ("parent",)), ("order_line", ("order", "buyer", "product")),
+                             ("capacity_entry", ("setup", "target", "center", "unit", "line"))) for name in names])
+        self.assertEqual(node_keys.node_entities(load({"m": COUNT}, rest="")),
+                         ["customer", "country", "product", "order", "time_factor", "work_center", "routing_line"])
+        without = load({"m": COUNT}, lookups={}, rest="")
+        self.assertEqual((node_keys.has_checks(without), node_keys.node_entities(without)), (False, []))
+        self.assertTrue(node_keys.has_checks(load({"m": RUN + 'factor = "quantity"\n'}, lookups={}, rest="")))
+
+    def test_the_next_step_after_a_total_that_stopped(self):
+        cfg = load({"hours": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n', "new": COUNT})
+        said = {code: stage_verify._error_action(Check("v3:total:m_hours.value", "error", detail, "measures.hours"), cfg) for code, detail in (
+            ("21000", {"sqlstate": "21000"}), ("400", {"http_status": 400, "error": "CubeError"}))}
+        self.assertEqual(said["21000"], "v3:total:m_hours.value could not run (21000), because a lookup found more than one row: rerun build and "
+                         "correct what node_key:time_factor, lookup:capacity_entry:setup name, then rerun build, cube and verify")
+        self.assertEqual(said["400"], "Cube rejected the query of v3:total:m_hours.value (HTTP 400), as it does when a divisor is 0. Read factor:hours in "
+                         "the result of build first, then check the members, filters and parameters of measures.hours, then rerun verify")
+        self.assertEqual(stage_verify._error_action(Check("v3:total:m_new.value", "error", {"http_status": 400}, "measures.new"), cfg),
+                         "Cube rejected the query of v3:total:m_new.value (HTTP 400): check the members, filters and parameters of measures.new, then "
+                         "rerun verify")
+
+    def test_the_warning_of_the_report(self):
+        def said(*ids) -> list:
+            return console.warnings_md([{"id": i, "stage": "build", "config_ref": "x", "violations": 2} for i in ids])[2:-1 - len(ids)]
+        violated = 'Rows violate these rules, which pass because of `severity = "warning"`.'
+        alone = "Rows hold a key that the looked-up table does not have. The columns of the lookup are NULL for them, so filters leave them out."
+        self.assertEqual([said("lookup:order:customer"), said("shape:s"), said("shape:s", "lookup:order:customer")], [[alone], [violated], [violated, alone]])
+
+
+class NextStep(unittest.TestCase):
+    def test_a_floating_point_factor_is_named_with_its_table(self):
+        cfg = load({"m": RUN + 'factor = "unit.minutes"\n', "d": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n', "own": RUN})
+        notes = next_step.float_notes(cfg, model_of(cfg, time_factor={"minutes": "double precision"}))
+        self.assertEqual(set(notes), {"m_m.value"})                       # the gold SQL rounds a quotient
+        self.assertIn("measures.m: column unit.minutes is double precision", notes["m_m.value"])
+        self.assertIn("use the view as the table of entities.time_factor", notes["m_m.value"])
+
+
+class Readers(StageTest):
+    """The other stages that read measures. Each one judges a measure with a lookup rightly or says which one it cannot judge;
+    none leaves the lookup out in silence. The stages run through the command line, and a connection would be an error."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = world.write(self.folder, world.text())
+        self.cfg = config.load(self.path)
+        self.beyond = [m.name for m in self.cfg.measures.values() if m.parts or m.joined or m.factor or m.divisor]
+
+    def test_contracts_and_impact_see_a_lookup(self):
+        lock = self.folder / "lock.json"
+        self.stage("contracts", "--snapshot", lock)
+        path = self.folder / "changed.toml"
+        text = self.path.read_text(encoding="utf-8")
+        path.write_text(text.replace('by = "setup.show_capacity_in"', 'by = "cap_unit_code"'), encoding="utf-8")
+        result = self.stage("contracts", "--check", lock, path=path)[2]
+        drift = next(c for c in result["checks"] if c["id"] == "contracts:drift")
+        before, after = (contracts.build_lock(cfg)["declarations"] for cfg in (self.cfg, config.load(path)))
+        divided = {f"measure:{m.name}" for m in self.cfg.measures.values() if m.divisor}
+        self.assertEqual({name for name in before if before[name] != after[name]}, {"entity:capacity_entry"} | divided)
+        self.assertEqual((drift["status"], drift["detail"]["drifted_count"]), ("fail", len(divided) + 1))
+        self.stage("impact", "--config-new", path)
+        report = json.loads((self.out / "impact" / "blast_radius.json").read_text(encoding="utf-8"))
+        self.assertIn("entities.capacity_entry", {entry["path"] for entry in report["changed_entries"]})
+        self.assertLessEqual({"lookup:capacity_entry:target", "lookup:capacity_entry:unit"}, set(report["concrete_check_ids"]))
+        self.assertIn("build", report["must_rerun_stages"])
+
+    def test_impact_of_a_factor(self):
+        path = self.folder / "changed.toml"
+        path.write_text(self.path.read_text(encoding="utf-8").replace('factor = "line.unit_cost"', 'factor = "line.line_no"'), encoding="utf-8")
+        self.stage("impact", "--config-new", path)
+        report = json.loads((self.out / "impact" / "blast_radius.json").read_text(encoding="utf-8"))
+        self.assertEqual([entry["path"] for entry in report["changed_entries"]], ["measures.cost.factor"])
+        self.assertLessEqual({"factor:cost", "v3:total:m_cost.value", "v4:measure_factor_drop:cost"}, set(report["concrete_check_ids"]))
+
+    def test_odcs_leaves_out_and_names_them(self):
+        target = self.folder / "contract.yaml"
+        code, said, result = self.stage("odcs", "--export", target)
+        self.assertEqual((code, self.unsupported(result)), (1, [f"measures.{name}" for name in self.beyond]))
+        self.assertIn("are made of other measures or read more than one column (lookup, factor, divisor)", result["next_safe_action"])
+        text = target.read_text(encoding="utf-8")
+        self.assertEqual(self.beyond, list(world.MEASURES))                # each measure of the shop is one of them
+        self.assertNotIn("sxcMeasures", text)
+
+    def test_ossie_describes_them(self):
+        target = self.folder / "model.yaml"
+        code, said, result = self.stage("ossie", "--export", target)
+        self.assertEqual(code, 0, result["checks"])
+        model = json.loads(target.read_text(encoding="utf-8").partition("semantic_model:\n")[2])[0]
+        described = {m["measure"]: m for m in json.loads(model["custom_extensions"][0]["data"])["measures_without_metric"]}
+        self.assertEqual((model.get("metrics", []), set(described)), ([], set(world.MEASURES)))
+        self.assertEqual((described["run_time"]["factor"], described["run_time"]["divisor"], sorted(described["run_time"]["lookup"])),
+                         ("unit.minutes", "target.minutes", ["center", "setup", "target", "unit"]))
+        self.assertIn("a lookup, factor or divisor reads more than their column", said)
+        fields = {d["name"]: {f["name"] for f in d["fields"]} for d in model["datasets"]}
+        self.assertLessEqual({"customer_id", "joined_on", "country_code"}, fields["customer"])
+        self.assertLessEqual({"unit_code", "minutes"}, fields["time_factor"])
+        self.assertNotIn("customer.joined_on", fields["order"])
+        links = {r["name"]: r for r in model["relationships"]}
+        self.assertEqual((links["lookup_order_customer"]["from"], links["lookup_order_customer"]["to"]), ("order", "customer"))
+        self.assertEqual(links["lookup_order_country"]["from"], "customer")                 # it goes on from the customer
+        self.assertNotIn("lookup_capacity_entry_setup", links)                              # only_row: no column refers to the row
+
+    def test_grain_and_measure_oracle_name_the_measure(self):
+        contract = {"measure": "new_orders", "source": {"entity": "order", "table": "shop.orders", "key": ["order_id"]}, "group_by": ["shop_id"],
+                    "aggregate": {"function": "count", "column": "order_id"}, "filters": {"exact": {}, "normalized": {}},
+                    "output": {"cube": "m_new_orders", "key": ["key"], "value": "value", "reaggregate": "sum"},
+                    "node": {"entity": "shop", "table": "shop.shops", "key": ["shop_id"]},
+                    "join": {"relationship": "one_to_one", "node_key": ["shop_id"], "output_key": ["key"]},
+                    "null_policy": {"operation": "exclude", "allow_excluded_rows": True}}
+        code, _said, result = self.stage("grain", "--spec", self.document("grain.json", {"schema_version": 1, "contracts": [contract]}))
+        self.assertEqual((code, self.unsupported(result)), (1, ["measures.new_orders"]))
+        for measure, entity, column in (("new_orders", "order", "order_id"), ("shop_pieces", "order_line", "pieces"), ("cost", "capacity_entry", "quantity")):
+            with self.subTest(measure):
+                spec = {"schema_version": 1, "entity": entity, "column": column, "aggregation": "count" if measure == "new_orders" else "sum", "where": [],
+                        "cube_query": {"measures": [f"m_{measure}.value"]}}
+                code, _said, result = self.stage("measure-oracle", "--spec", self.document("oracle.json", spec))
+                self.assertEqual((code, self.unsupported(result)), (1, [f"measures.{measure}"]))
+
+    def test_a_business_contract_cannot_name_a_looked_up_grain(self):
+        def judged(measure, gold, grain):
+            binding = {"measure": measure, "gold": gold, "cube_member": f"m_{measure}.value"}
+            context = {"unit": "pieces", "grain": grain, "population": "all", "aggregation": self.cfg.measures[measure].agg, "denominator": "not_applicable",
+                       "time_basis": "none", "timezone": "not_applicable"}
+            metric = {"id": measure, "label": measure, "aliases": [], "definition": "made up", "review": "reviewed", "binding": binding, "context": context,
+                      "period_kind": "none"}
+            plan = {"metric_id": measure, "term": measure, "binding": binding, "context": context, "period": {"kind": "none"}}
+            code, _said, result = self.stage("semantic-preflight", "--contract", self.document("c.json", {"version": 1, "metrics": [metric]}),
+                                             "--plan", self.document("p.json", {"version": 1, "selections": [plan]}))
+            return code, [c["detail"]["reason"] for c in result["checks"] if c["id"].startswith("contract_")]
+        self.assertEqual(judged("shop_pieces", "shop_lines", "shop_id"), (1, ["unsupported_measure_kind"]))
+        self.assertEqual(judged("new_orders", "orders", "shop_id"), (0, ["declarations_match"]))        # its own column, whatever the filter reads
+
+    def test_constants_are_looked_for_where_they_stand(self):
+        found = {c["target"]: c["column_ref"] for c in constant_sensitivity.extract_constants(self.cfg) if c["target"].startswith(("mid_vat", "late_"))}
+        self.assertEqual(found, {"mid_vat_orders.filter_range.country.vat.min_exclusive": "country.vat",
+                                 "mid_vat_orders.filter_range.country.vat.max_inclusive": "country.vat",
+                                 "late_orders.filter_range.customer.joined_on.min_exclusive": "customer.joined_on",
+                                 "late_orders.filter_range.customer.joined_on.max_inclusive": "customer.joined_on"})
+
+    def test_a_challenge_knows_the_new_checks_only_where_they_are(self):
+        self.assertLessEqual({"lookup:", "factor:"}, set(challenge_contract.expected_statement(self.cfg)["allowed_prefixes"]))
+        self.assertFalse({"lookup:", "factor:"} & set(challenge_contract.expected_statement(load({"m": COUNT}, lookups={}))["allowed_prefixes"]))
+
+    def test_expect_copies_the_looked_up_tables(self):
+        """The fixture has the tables of all entities, so a case can fill the table that a lookup finds."""
+        self.assertLessEqual({"shop.customer", "shop.time_factor", "shop.setup"}, set(expect.fixture_relations(self.cfg)))
 
 
 if __name__ == "__main__":
