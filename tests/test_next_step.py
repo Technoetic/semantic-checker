@@ -639,6 +639,87 @@ class NextStepTest(VerifyRun):
         self.assertNotIn("entities.part.key", self.step(key_found=False), "other rows find their part")
         self.assertTrue(self.step(on_hand=(max, ("MAIN", "SUB"))).startswith("measures.on_hand: "))
 
+    # -- a key that a single measure looks up
+    def one_measure(self):
+        """The stock query with one measure, the only one that is joined to the part table, and no hierarchy."""
+        q03, rows = self.gold_of("q03_stock"), self.gold_rows
+        self.cfg.gold, self.cfg.shapes = [q03], []
+        self.cfg.ontology = type(self.cfg.ontology)(class_column=self.cfg.ontology.class_column)   # for the additive check
+        self.cfg.hierarchies.clear()
+        for name in ("consigned", "firm_open", "firm_open_dated"):
+            del self.cfg.measures[name]
+        del q03.map["consigned"]
+        q03.zero_if_null.remove("consigned")
+        q03.cube_query["measures"] = ["m_on_hand.value"]
+        self.gold_rows = lambda gid, params: [{c: v for c, v in r.items() if c != "consigned"} for r in rows("q03_stock", params)]
+
+    def test_a_key_that_a_single_measure_looks_up_stands_after_by(self):
+        """build passes, because the wrong column is unique as well, and every setting that the step named was right."""
+        self.one_measure()
+        wanted = ("measures.on_hand: column on_hand differs in q03_stock; either measures.on_hand or the gold SQL is wrong. Compare "
+                  "its entity (entities.stock), column (qty), agg (sum), by (part_id), node (entities.part, key part_id) and "
+                  "filter_normalized (location_id) with the gold SQL of q03_stock first, correct the wrong side, then rerun build, "
+                  "cube and verify")
+        for answers in ({}, {"additive:m_on_hand": self.LOST}):
+            with self.subTest(answers):
+                self.v3(answers)
+                self.assertEqual(self.step(key_found=False), wanted)
+
+    def test_a_key_that_finds_a_row_is_not_listed(self):
+        self.one_measure()
+        self.assertNotIn("node (", self.step(on_hand=(max, ("MAIN", "SUB"))), "two parts have one entry each, so they agree")
+        more = {"on_hand": (lambda found: sum(found) + 1, ("MAIN", "SUB"))}
+        self.assertIn("node (", self.step(**more), "every value differs, and nothing shows that the key is found")
+        self.v3({"additive:m_on_hand": self.ALL_FOUND})
+        self.assertNotIn("node (", self.step(**more), "the V3 check found the parts by this key")
+
+    def test_a_measure_that_another_query_confirms_by_its_own_key_leaves_the_node(self):
+        """The query without the part table shows that entity, column, agg, by and filters are right."""
+        self.one_measure()
+        run = self._run_binding
+        listed = [{"part_id": p, "on_hand": Side().stocked(p, Side().on_hand)} for p in (B, C, D, E)]
+        self.cfg.gold.append(replace(self.gold_of("q03_stock"), id="stock_by_part", params={}, zero_if_null=[],
+                                     map={"part_id": "m_on_hand.key", "on_hand": "m_on_hand.value"},
+                                     cube_query={"dimensions": ["m_on_hand.key"], "measures": ["m_on_hand.value"]}))
+        self.bindings["stock_by_part"] = [("all", {})]
+        self._run_binding = lambda conn, client, cfg, g, params, cache=None, types=None: (
+            compare.compare_rows(g, listed, listed, types) if g.id == "stock_by_part"
+            else run(conn, client, cfg, g, params, cache, types))
+        text = self.step(key_found=False)
+        self.assertEqual(self.named(text), {"measures.on_hand", "entities.part"})
+        self.assertIn("Other gold queries confirm the rest of the entry: compare its node (entities.part, key part_id) with the gold "
+                      "SQL of q03_stock first", text)
+
+    # -- rows that one gold query lacks
+    def test_an_inner_join_in_the_gold_sql_comes_before_the_node_table(self):
+        """LEFT JOIN written as JOIN: the part without stock is gone, and the step sent the reader to a correct entity."""
+        rows = self.gold_rows
+        self.gold_rows = lambda gid, params: [r for r in rows(gid, params) if gid != "q03_stock" or r["part_id"] != G]
+        self.assertEqual(self.step(),
+                         "gold[2] q03_stock: Cube has extra rows, as when an inner JOIN or a condition in the gold SQL removes rows. "
+                         "Look for one first, then compare the filters of gold[2] and entities.part, its table (sxc_demo.part) and key "
+                         "(part_id), with the gold SQL, correct the wrong side, then rerun build, cube and verify")
+
+    def test_a_node_table_with_too_many_rows_in_two_gold_queries_comes_first(self):
+        q03, rows = self.gold_of("q03_stock"), self.gold_rows
+        more = {**CLASSES, "SECRET-H": "raw"}
+        self.assertEqual(self.named(self.step(classes=more)), {"gold[2]", "entities.part"}, "one gold query shows it: both are named")
+        self.gold_rows = lambda gid, params: rows("q03_stock" if gid == "q03_again" else gid, params)
+        self.cfg.gold.append(replace(q03, id="q03_again", map=dict(q03.map)))
+        self.bindings["q03_again"] = self.BINDINGS["q03_stock"]
+        text = self.step(classes=more)
+        self.assertTrue(text.startswith("entities.part: Cube has extra rows in q03_stock and q03_again; either entities.part or the "
+                                        "gold SQL is wrong. Compare its table (sxc_demo.part) and key (part_id)"), text)
+
+    def test_missing_rows_or_a_column_that_differs_as_well_leave_the_entity_first(self):
+        old = {p: c for p, c in CLASSES.items() if p != G}
+        self.assertTrue(self.step(classes=old).startswith("entities.part: Cube lacks rows in q03_stock; either"))
+        rows = self.gold_rows
+        self.gold_rows = lambda gid, params: [{**r, "part_class": "x"} if gid == "q03_stock" else r for r in rows(gid, params)
+                                              if gid != "q03_stock" or r["part_id"] != G]
+        self.cfg.gold = [self.gold_of("q03_stock")]
+        self.assertTrue(self.step().startswith("entities.part: Cube has extra rows and column part_class differs in q03_stock; either"))
+
     def test_the_key_leaves_another_mistake_visible(self):
         text = self.step(key_found=False, edges=[(p, c, 1) for p, c, _q in EDGES])
         self.assertTrue(text.startswith("entities.part.key: "), text)
