@@ -112,6 +112,13 @@ class AnchorTest(unittest.TestCase):
                 if fragment:
                     self.assertIn(fragment, ANCHOR.findall(read(ROOT / page)))
 
+    def test_the_changelog_promises_these_anchors_only(self):
+        """The anchors that GitHub made from the old headings are gone with the headings: `#설치`, `#결과-읽기` and others."""
+        entry = " ".join(read(CHANGELOG).split("\n## [0.68.0]", 1)[1].split("\n## [", 1)[0].split())
+        said = re.search(r"Old links to its marks, such as (.+?), still lead to the text; a link to a heading that moved opens", entry)
+        self.assertLessEqual(set(re.findall(r"`#([a-z-]+)`", said.group(1))), set(self.OLD))
+        self.assertNotIn("설치", anchors_of(README))
+
     def test_anchors_sit_above_their_headings(self):
         for path in (README, *PAGES):
             lines = read(path).split("\n")

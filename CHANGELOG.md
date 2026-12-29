@@ -112,8 +112,9 @@ the generated pipeline, and there is less to read and fewer commands. No new run
     17 find something in your own data, model or SQL, 24 only check their own input
     ([table](docs/reference/cli.md#optional-stages)).
 - **Documents.** The README fits on a few screens, with the first command on the first one; its long sections are pages of
-  their own, and there is an English version (`README.en.md`). Old links into the README still lead to the text. New are
-  how this tool differs from [tests of data](docs/concepts.md#data-tests) and what stays on the computer
+  their own, and there is an English version (`README.en.md`). Old links to its marks, such as `#install` and `#stages`,
+  still lead to the text; a link to a heading that moved opens the top of the page. New are how this tool
+  differs from [tests of data](docs/concepts.md#data-tests) and what stays on the computer
   [after uninstalling](docs/install.md#uninstall).
 - **Removed.** 54 functions of the Python package that no stage, tool or documented sample used
   ([list](docs/references.md)).
