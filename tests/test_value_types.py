@@ -109,7 +109,7 @@ class TotalOfAMeasureTest(unittest.TestCase):
 class FloatMeasureTest(unittest.TestCase):
     """The next step of verify when a measure over a real or double precision column differs (sxc_demo.stock.qty here)."""
     NOTE = ("measures.on_hand: column qty is {}, whose last digits differ between Cube and PostgreSQL and with the order of "
-            "addition; cast it to numeric in a view and use that view as the entity")
+            "addition; cast it to numeric in a view, use the view as the table of entities.stock and read it in the gold SQL too")
     ALONE = ", then rerun build, cube and verify. A difference that stays after that has another cause"
 
     def step(self, *checks, column_type: str = "double precision", agg: str = "sum", tried=None) -> tuple[str, str]:
@@ -278,13 +278,14 @@ class ValueTypesPgTest(unittest.TestCase):
                 + measure("exact_rate", "rate", "max", "event_exact") + measure("exact_sum", "rate", "sum", "event_exact")
                 + measure("moved", "qty", "sum", "event_copy") + measure("last_booked", "booked", "max", "event_copy"))
         golds = {}
-        for name, column, agg, table in (("max_rate", "rate", "max", "event"), ("exact_rate", "rate", "max", "event_exact"),
-                                         ("moved", "qty", "sum", "event_copy")):
+        for name, member, column, agg, table in (
+                ("max_rate", "max_rate", "rate", "max", "event"), ("exact_rate", "exact_rate", "rate", "max", "event_exact"),
+                ("moved", "moved", "qty", "sum", "event_copy"), ("half_way", "exact_rate", "rate", "max", "event")):
             golds[name] = (f"SELECT i.item_id, {agg}(e.{column}) AS value FROM sxc_demo.item i "
                            f"LEFT JOIN sxc_demo.{table} e ON e.item_id = i.item_id GROUP BY i.item_id")
             text += (f'[[gold]]\nid = "{name}"\nsql = "{name}.sql"\nkey = "item_id"\n[gold.cube_query]\n'
-                     f'dimensions = ["item.item_id"]\nmeasures = ["m_{name}.value"]\n[gold.map]\n'
-                     f'item_id = "item.item_id"\nvalue = "m_{name}.value"\n')
+                     f'dimensions = ["item.item_id"]\nmeasures = ["m_{member}.value"]\n[gold.map]\n'
+                     f'item_id = "item.item_id"\nvalue = "m_{member}.value"\n')
         project = Path(tempfile.mkdtemp(dir=self.tmp))
         (project / "crosscheck.toml").write_text(text, encoding="utf-8", newline="\n")
         for name, sql in golds.items():
@@ -297,12 +298,15 @@ class ValueTypesPgTest(unittest.TestCase):
         result = json.loads((project / "out" / "verify" / "result.json").read_text(encoding="utf-8"))
         failed = {c["id"] for c in result["checks"] if c["status"] == "fail"}
         self.assertTrue({"v1:max_rate", "v2:max_rate:all", "v3:total:m_sum_share.value"} <= failed, failed)
-        self.assertFalse({i for i in failed if "max_rate" not in i and "sum_share" not in i},
+        half = {"v1:half_way", "v2:half_way:all"}   # the entity reads the numeric view, its gold SQL still reads the table
+        self.assertTrue(half <= failed, failed)
+        self.assertFalse({i for i in failed - half if "max_rate" not in i and "sum_share" not in i},
                          "numeric values, a count, exact halves and the columns of a materialized view agree")
         self.assertEqual(result["next_safe_action"], "measures.max_rate: column rate is double precision, whose last digits "
-                         "differ between Cube and PostgreSQL and with the order of addition; cast it to numeric in a view and "
-                         "use that view as the entity, then rerun build, cube and verify. A difference that stays after that "
-                         "has another cause")
+                         "differ between Cube and PostgreSQL and with the order of addition; cast it to numeric in a view, "
+                         "use the view as the table of entities.event and read it in the gold SQL too, then rerun build, cube "
+                         "and verify. A difference that stays after that has another cause; also look at gold[3] half_way "
+                         "(column value differs in half_way)")
 
     @unittest.skipUnless(ENABLED, NEEDS_CUBE)
     def test_a_total_over_times_agrees_and_one_second_is_found(self):

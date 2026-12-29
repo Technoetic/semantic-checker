@@ -164,7 +164,8 @@ stages on a quiet copy of the database before you change the configuration or th
   normalisation, rows whose grain column is NULL).
 - The `next:` line says that a column is `real` or `double precision`: the last digits of such values differ between Cube
   and PostgreSQL and with the order of addition, so V1, V2, `v3:total` and `v3:additive` can fail on correct data. Cast
-  the column to `numeric` in a view and use that view as the entity.
+  the column to `numeric` in a view, use that view as the table of the entity and read it in the gold SQL too: a gold
+  query that still reads the original column keeps differing. For the `quantity` of a hierarchy the line says the same.
 - `v3:additive:<member>:<member>` fails: the groups, NULL group included, do not add up to the total
   (`equal` false: a relationship declared many-to-one that is one-to-many in the data, such as a node key repeated
   since the last build, whose `node_key:<entity>` check counts such keys, or measure keys missing from the node table),

@@ -21,7 +21,8 @@ entry instead of the gold query that happened to notice, narrowed down by what t
               reading another member (the value of another measure, another depth or count of the closure), the two ends
               of the closure exchanged. The change that removes the difference says what to look at
   binary      a measure over a real or double precision column comes first when no trial explains its difference: both sides
-              can be right and still differ in the last digits (float_notes)
+              can be right and still differ in the last digits (float_notes). So does the qty of a hierarchy whose quantity
+              the closure oracle could not read exactly
 
 A comparison cannot tell which side is wrong, so every sentence keeps the gold SQL as the other candidate. Nothing here
 changes a status. The text holds names from the configuration and counts, never a row value.
@@ -71,7 +72,8 @@ def float_notes(cfg, model: dict, res=None) -> dict[str, str]:
              for c in model.get("cubes", []) for x in c.get("measures", [])}
     members = {f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}": m for m in cfg.measures.values()}
     notes = {member: f"measures.{m.name}: column {m.column} is {types[member]}, whose last digits differ between Cube and "
-                     "PostgreSQL and with the order of addition; cast it to numeric in a view and use that view as the entity"
+                     "PostgreSQL and with the order of addition; cast it to numeric in a view, use the view as the table of "
+                     f"entities.{m.entity} and read it in the gold SQL too"
              for member, m in members.items() if types.get(member)}
     for h in cfg.hierarchies.values():
         if any(c.id == f"v3:closure_oracle:{h.name}" and c.detail.get("reason") == "unsupported_quantity"
