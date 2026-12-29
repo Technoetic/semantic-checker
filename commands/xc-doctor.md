@@ -120,6 +120,8 @@ using a more privileged role.
 - A failed or `not_run` check gives exit code 1; the `next:` line names the first thing to fix.
 - Exit code 2 is a configuration error, an unknown `--require` component or a `--config` file that does
   not exist: fix what the message names.
+- Exit code 3: the connection to the database was lost while `doctor` read it (since v0.68.0). Check the server, then
+  rerun `doctor`.
 - Read every NOT PROVEN line to the user. A component listed there is not verified, even when the
   stage passed.
 - doctor prints local paths in two places: at the end of the summary line (`result.json`) and in the install

@@ -12,7 +12,7 @@ python skills/semantic-crosscheck/scripts/sxc.py grain --config examples/grain/c
 
 Set the environment variable named by `source.dsn_env` to the dedicated database's read-only check connection. Credentials stay out of the config, manifest, command arguments and results. The stage performs no DDL, writes, config mutation or Cube execution. It does not join the default pipeline.
 
-Exit code 0 requires all selected obligations; 1 includes failed and incomplete checks; 2 is an invalid input; 3 is a missing DSN or a database that cannot be reached. The `next:` line then names the option, the entry of `crosscheck.toml` or the environment variable to correct, never a value. An unsafe alias suppresses every write: use the exit code instead of trusting an older result file.
+Exit code 0 requires all selected obligations; 1 includes failed and incomplete checks; 2 is an invalid input; 3 is a missing DSN, a database that cannot be reached or a connection that is lost during the run (since v0.68.0). The `next:` line then names the option, the entry of `crosscheck.toml` or the environment variable to correct, never a value. An unsafe alias suppresses every write: use the exit code instead of trusting an older result file.
 
 ## What is checked
 

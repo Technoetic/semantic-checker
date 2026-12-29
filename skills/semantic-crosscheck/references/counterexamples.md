@@ -243,9 +243,9 @@ the failed relation ids and every transform specification. Results hold pair cou
 hashes of the transform specifications and fixture. Replay needs the same SQL file, `--seed` and profile;
 the transforms are recomputed from the saved rows and a file whose recorded transforms differ is refused before
 connecting. A missing `ancestor`/`descendant`/`qty` column, a duplicate pair, NULLs, non-text ids or a
-non-numeric `qty` is the `counterexample:metamorphic:shape` error; database, driver and connection failures stay
-`counterexample:query`. Any other exception is a fault of the tool, not a statement about the SQL, and is
-recorded as `stage` error.
+non-numeric `qty` is the `counterexample:metamorphic:shape` error; database and driver failures stay
+`counterexample:query`, and a lost connection stops the stage with exit 3 (since v0.68.0). Any other exception is a
+fault of the tool, not a statement about the SQL, and is recorded as `stage` error.
 
 What the relations do not cover: errors that every transform preserves, such as a reversed edge direction, the
 wrong quantity column or a mis-mapped filter; correctness of the business rule; and any SQL other than the given

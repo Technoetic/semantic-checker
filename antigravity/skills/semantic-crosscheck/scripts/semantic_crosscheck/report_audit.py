@@ -67,6 +67,7 @@ STALE_WHY = {
     "stale_dependency": "{stage} depends on {dep}, which is stale",
     "no_timestamp": "{stage} or {dep} has no readable run time, so {stage} cannot be shown to be current",
     "inputs_changed": "{stage} ran with a different {dep} than the current files",
+    "stopped": "{stage} stopped before it finished, and {stage}/result.json says why",
     "data_revision_missing": "{stage} has no stable evidence for the configured data revision",
     "data_revision_changed": "{stage} checked a different data revision",
     "data_revision_unavailable": "{stage} cannot be bound to a readable current data revision",
@@ -226,6 +227,11 @@ def _cube_runtime_staleness(r: dict, current: dict):
     return None if recorded == current else "cube_runtime_changed"
 
 
+def _stopped(r: dict) -> bool:
+    """Whether the stage stopped: sxc.py then records one check `stage` and no inputs, which says nothing about the files."""
+    return not r.get("inputs") and any(c.get("id") == "stage" and c.get("status") == "error" for c in _checks(r))
+
+
 def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_runtime: dict, current_cube: dict,
                required: list[str], origin_stale: dict) -> dict:
     stale = {}
@@ -237,7 +243,8 @@ def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_
             expected_keys = DOCTOR_INPUTS if stage == "doctor" and stage in required else INPUTS.get(stage, ())
             changed = [k for k in expected_keys if recorded.get(k) != current_inputs.get(k)]
             if changed:
-                stale[stage] = {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"}
+                stale[stage] = ({"after": "its own stop", "why": "stopped"} if _stopped(results[stage])
+                                else {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"})
                 continue
         if stage == "cube":
             why = _cube_runtime_staleness(results[stage], current_cube)
@@ -341,6 +348,9 @@ def _next_action(results: dict, counted: dict, required: list[str], stale: dict)
     todo = [s for s in _order(required) if (s in required and s not in results) or (s in stale and counted.get(s) is not None)]
     for stage in _order(required):
         if stage in todo:
+            if stale.get(stage, {}).get("why") == "stopped":
+                hint = results[stage].get("next_safe_action") or f"correct that, then rerun {stage}"
+                return f"{stage} stopped, and {stage}/result.json says why: {hint}"
             stale_todo = [s for s in todo if s in results]
             missing = [s for s in todo if s not in results]
             if stale_todo and missing:

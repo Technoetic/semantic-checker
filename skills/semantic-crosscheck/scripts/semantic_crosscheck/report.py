@@ -86,6 +86,7 @@ STALE_WHY = {
     "stale_dependency": "{stage} depends on {dep}, which is stale",
     "no_timestamp": "{stage} or {dep} has no readable run time, so {stage} cannot be shown to be current",
     "inputs_changed": "{stage} ran with a different {dep} than the current files",
+    "stopped": "{stage} stopped before it finished, and {stage}/result.json says why",
     "data_revision_missing": "{stage} has no stable evidence for the configured data revision",
     "data_revision_changed": "{stage} checked a different data revision",
     "data_revision_unavailable": "{stage} cannot be bound to a readable current data revision",
@@ -203,14 +204,19 @@ def cube_runtime_staleness(r: dict, current: dict) -> str | None:
     return None if recorded == current else "cube_runtime_changed"
 
 
+def stopped(r: dict) -> bool:
+    """Whether the stage stopped: sxc.py then records one check `stage` and no inputs, which says nothing about the files."""
+    return not r.get("inputs") and any(c.get("id") == "stage" and c.get("status") == "error" for c in _checks(r))
+
+
 def staleness(results: dict, current_inputs: dict | None = None, current_provenance: dict | None = None,
               current_runtime: dict | None = None, current_cube: dict | None = None, *,
               require_doctor: bool = False, origin_stale: dict | None = None) -> dict:
     """{stage: {"after": dependency, "why": key of STALE_WHY}} for every stale stage, decided in pipeline order so
     that a stage depending on a stale stage is stale too. With current_inputs (result.inputs_fingerprint of the
-    current configuration), a stage that recorded different or no inputs is stale as well. current_cube is the Cube
-    version and SQL planner the cube stage must have recorded (cube_run.runtime_facts of the pinned version when
-    None). origin_stale names the stages whose database, source data or generated objects are not the current ones
+    current configuration), a stage that recorded different or no inputs is stale as well, and one that stopped is told
+    as such. current_cube is the Cube version and SQL planner the cube stage must have recorded (cube_run.runtime_facts of
+    the pinned version when None). origin_stale names the stages whose database, source data or generated objects are not the current ones
     (origin.staleness)."""
     if current_cube is None:
         current_cube = cube_run.runtime_facts(config.CUBE_VERSION)
@@ -223,7 +229,8 @@ def staleness(results: dict, current_inputs: dict | None = None, current_provena
             expected_keys = DOCTOR_INPUTS if (stage == "doctor" and require_doctor) else INPUTS.get(stage, ())
             changed = [k for k in expected_keys if recorded.get(k) != current_inputs.get(k)]
             if changed:
-                stale[stage] = {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"}
+                stale[stage] = ({"after": "its own stop", "why": "stopped"} if stopped(results[stage])
+                                else {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"})
                 continue
         if stage == "cube":
             why = cube_runtime_staleness(results[stage], current_cube)
@@ -351,8 +358,8 @@ def _evidence(results: dict, counted: dict, required: list[str], stale: dict) ->
 
 
 def _next_action(results: dict, counted: dict, required: list[str], stale: dict) -> str:
-    """The first thing to do, in pipeline order: fix a stage that is current and did not pass, or (re)run the stages
-    that are stale or missing."""
+    """The first thing to do, in pipeline order: fix a stage that stopped, or is current and did not pass, or (re)run the
+    stages that are stale or missing."""
     if not results:
         after_doc = [r for r in required if r != "doctor"]
         return f"run `sxc.py doctor`, then {', '.join(after_doc)} (for the demo: demo before build), then rerun report"
@@ -362,6 +369,9 @@ def _next_action(results: dict, counted: dict, required: list[str], stale: dict)
             if stage == contract_evidence.STAGE:
                 return ('Run `sxc.py semantic-preflight --config FILE --contract CONFIGURED_CONTRACT '
                         '--plan CONFIGURED_PLAN` with the configured files, then rerun report.')
+            if stale.get(stage, {}).get("why") == "stopped":
+                hint = results[stage].get("next_safe_action") or f"correct that, then rerun {stage}"
+                return f"{stage} stopped, and {stage}/result.json says why: {hint}"
             return _rerun_action(todo, results)
         status = counted.get(stage)
         if status not in (None, "pass"):

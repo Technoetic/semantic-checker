@@ -37,6 +37,9 @@ set, a database that cannot be used and a missing Cube adapter or Node.js end
 the stage with exit code 3 (environment missing) before anything is created; the
 message names the variable, never its value. A Cube process that does not start
 is a `not_run` check (exit code 1), so that the result keeps the cleanup check.
+Since 0.68.0 a connection that is lost during the run ends the stage with exit
+code 3 too; the schemas of that run can then still be in the test database, and
+the `next:` line says so.
 A Cube that starts but does not answer within `--statement-timeout-ms` is
 `cube_replay:runtime` `error` with `reason=cube_timeout` (since 0.67.0): raise the
 value or repeat on a quiet PC. Every other failure of the run keeps the reason

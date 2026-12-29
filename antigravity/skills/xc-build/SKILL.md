@@ -189,7 +189,8 @@ views: they are rewritten on every run.
   its columns (a sum over text, an integer `by` and a text key), or a table or view in the output schema
   that has a name build uses but not its mark (`unmarked_objects`); with `[data_rules]` and `views = true` also an
   invalid rule file or a rule
-  whose constants do not suit its column types. Exit code 3: no connection, PostgreSQL older than 17, a
+  whose constants do not suit its column types. Exit code 3: no connection, or one that was lost while the stage ran
+  (since v0.68.0: check the server, then rerun `build`), PostgreSQL older than 17, a
   source table the check role cannot read, or an output schema it cannot create or use.
 
 Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded).

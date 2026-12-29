@@ -1005,7 +1005,7 @@ def run(args, argv, cli, diagnostic_inputs) -> int:
         mod = importlib.import_module(f"semantic_crosscheck.{OPTIONAL[stage]}")
         if stage == "grain":
             args._diagnostic_configuration_sha = diagnostic_cfg_sha
-        res = mod.run(cfg, args, out)
+        res = stops.run(stage, args, mod.run, cfg, args, out)
         if stage == 'expect' and any(getattr(c, 'spec_source', None) is not None for g in cfg.gold for c in g.expect):
             if hashlib.sha256(Path(cfg.path).read_bytes()).hexdigest() != expect_cfg_sha:
                 raise StageError('expect: configuration_changed', EXIT_CONFIG)
