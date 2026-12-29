@@ -7,6 +7,7 @@ driver has blanks instead of the comments. What only looks like a comment, in a 
 has to stay as it is.
 """
 
+import hashlib
 import importlib.util
 import os
 import shutil
@@ -15,7 +16,8 @@ import unittest
 from pathlib import Path
 
 import pgfixture
-from semantic_crosscheck import compare, config, counterexample, db, origin, sweep, write_access
+from semantic_crosscheck import (compare, config, counterexample, db, gold_lineage, origin, provenance, sql_structure, sweep,
+                                 write_access)
 
 HAS_PG8000 = importlib.util.find_spec("pg8000") is not None
 HEADER = "/* Report: demo, kept by planning.\n   It doesn't count holds /* since 10:30 */ and costs $5 for \"all\" */\n"
@@ -73,9 +75,24 @@ class WithoutCommentsTest(unittest.TestCase):
             path.write_text("SELECT 1", encoding="utf-8")
             self.assertNotEqual(counterexample._read_sql(path)[1], digest)      # the digest is that of the file
 
+    @unittest.skipUnless(HAS_PG8000 and sql_structure._parser(), "pg8000 or the optional PG17 parser is not installed")
+    def test_the_lineage_of_a_gold_query_is_the_same(self):
+        """The parser gets the query with $1 instead of :name, as the server does."""
+        cfg = config.load(pgfixture.DEMO_CONFIG)
+        cfg.verify.gold_lineage = {"ddl": "views.sql", "base_tables": ["sxc_demo.part"]}
+        lineage = gold_lineage.Lineage(cfg, (b"CREATE VIEW audit.made AS SELECT * FROM sxc_out.has_component_closure;",))
+        self.assertTrue(lineage.ready)
+        for sql, found in (("SELECT * FROM sxc_demo.part WHERE part_id = :k", gold_lineage.CLEAR),
+                           ("SELECT * FROM audit.made WHERE ancestor = :k", gold_lineage.GENERATED),
+                           ("SELECT ':x /* y */' FROM sxc_demo.part WHERE part_id = :k -- don't: z", gold_lineage.CLEAR),
+                           ("SELECT * FROM sxc_demo.part; SELECT * FROM sxc_demo.part", gold_lineage.UNKNOWN)):
+            for comment in ("", "/* don't: x */ ", "/* a :load */ ", HEADER):
+                with self.subTest(sql=sql, comment=comment):
+                    self.assertEqual(lineage.classify(comment + sql), found)
+
 
 class CommentsInGoldFilesTest(unittest.TestCase):
-    """The gold queries of the demo with and without a comment at the beginning, against PostgreSQL."""
+    """The gold queries of the demo and a revision query, with and without comments, against PostgreSQL."""
 
     @classmethod
     def setUpClass(cls):
@@ -116,6 +133,19 @@ class CommentsInGoldFilesTest(unittest.TestCase):
         self.assertEqual([t.label for t in texts if not t.complete], [])
         self.assertEqual((found, failed), expected)
         self.assertEqual(failed, {})
+
+    def test_the_data_revision_is_the_same(self):
+        """The query of source.data_revision_sql_file has no parameters: the driver missed one that stood in a comment."""
+        def revision(sql):
+            return provenance._read_revision("SXC_PG_DSN", sql, 10000)
+        text = "SELECT 'load 7 :a /* :b */'::text -- it's :c"
+        expected = hashlib.sha256(b"sxc-data-revision-v1\0load 7 :a /* :b */").hexdigest()
+        for sql in (text, "/* a :load */ " + text, HEADER + text, text.replace("::text", " /* don't: x */ ::text")):
+            with self.subTest(sql=sql):
+                self.assertEqual(revision(sql), expected)
+        for sql in ("SELECT 'a'::text; SELECT 'b'::text", "/* a :load */ SELECT 'a'::text; /* x */ SELECT 'b'::text"):
+            with self.subTest(sql=sql), self.assertRaises(provenance.RevisionError):
+                revision(sql)
 
 
 if __name__ == "__main__":

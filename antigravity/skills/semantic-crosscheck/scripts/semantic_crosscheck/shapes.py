@@ -27,6 +27,7 @@ Turtle grammar requires. fk_review_sql() proposes NOT VALID foreign keys for sha
 a file for a person to review, never executed by the tool.
 """
 
+import hashlib
 import re
 from decimal import Decimal, InvalidOperation
 
@@ -109,8 +110,14 @@ def only_in_sql(cfg) -> list[str]:
     return [s.id for s in cfg.shapes if no_shacl_reason(s) and not (cfg.verify.shacl_pairs and pair_form(s))]
 
 
+def reason_compares(cfg) -> bool:
+    """Whether reason has something to compare: an ontology, or a shape with a SHACL form. report requires reason only
+    then, and build and reason name the next stage by the same condition."""
+    return bool(cfg.ontology.hierarchy) or len(only_in_sql(cfg)) < len(cfg.shapes)
+
+
 def only_in_sql_notes(cfg) -> list[str]:
-    """What reason says about these shapes, for a report without a reason result."""
+    """What reason says about these shapes, for a report that does not require reason."""
     return [f"shacl:{sid}: no SHACL form (sql_violation); checked only in SQL (shape:{sid} in build)"
             for sid in only_in_sql(cfg)]
 
@@ -228,10 +235,11 @@ def _create_view(conn, cfg, shape, mark) -> dict:
         attempt(conn, log[-1:])   # leave no stale or broken view behind; a failure here changes nothing reported
         return {"shape": shape.id, "violations": None, "sql": _script(log), "sqlstate": code}
     found = {"shape": shape.id, "violations": count, "sql": _script(log)}
-    if count and shape.class_:   # does one row at least find its item, or none of them?
+    if count and shape.class_:   # does one row at least find its item, or none of them? An empty table says nothing about its key
         target, cls = cfg.entities[shape.target], cfg.entities[shape.class_]
         _code, rows = attempt(conn, [f"SELECT EXISTS (SELECT 1 FROM {ident.qualified(target.table)} t JOIN "
-                                     f"{ident.qualified(cls.table)} c ON c.{ident.quote(cls.key[0])} = t.{ident.quote(shape.path)})"])
+                                     f"{ident.qualified(cls.table)} c ON c.{ident.quote(cls.key[0])} = t.{ident.quote(shape.path)}) "
+                                     f"OR NOT EXISTS (SELECT 1 FROM {ident.qualified(cls.table)})"])
         if rows and rows[0][0] is False:
             found["no_key_found"] = True
     return found
@@ -246,7 +254,7 @@ def create_views(conn, cfg) -> list[dict]:
 
     Returns [{"shape": id, "violations": n, "sql": ddl}] in configuration order, with "replaced": True for a view that
     had the mark of another definition and "no_key_found": True for a class shape when no row of the target finds the key
-    of the class entity. Each shape runs under a savepoint: a database error (a broken trusted
+    of the class entity although its table has rows. Each shape runs under a savepoint: a database error (a broken trusted
     predicate, a type mismatch, a timeout) gives {"violations": None, "sqlstate": code}, the shape's view is dropped so
     no stale definition survives, and the other shapes still build. Raises marks.ForeignObjects, before the first
     change, when a relation of one of these names exists without build's mark.
@@ -267,24 +275,41 @@ _FK_REVIEW_HEAD = (
     "-- FOR REVIEW ONLY: the tool never executes this file; a person decides whether to apply it.",
     "-- NOT VALID adds a constraint without checking existing rows. Fix the rows listed by the shape's view first,",
     "-- then run the commented VALIDATE CONSTRAINT. The referenced key needs a primary key or unique constraint.",
-    "",
 )
-_FK_REVIEW = re.compile(re.escape("\n".join(_FK_REVIEW_HEAD)) + r"""(?:
--- .*: violating rows in .*
-ALTER TABLE (.*) ADD CONSTRAINT (.*) FOREIGN KEY \(.*\)
-  REFERENCES .* \(.*\) NOT VALID;
--- ALTER TABLE \1 VALIDATE CONSTRAINT \2;
-)*""")
+_FK_REVIEW_EDIT = "-- You can edit this file: build replaces it only while every line is as build wrote it."
+_FK_DIGEST = re.compile(r"^-- SHA-256 of the other lines: ([0-9a-f]{64})\n", re.M)
+_NAME = r"[a-z_][a-z0-9_]*"      # what ident.check allows
+# What the file proposes for one shape: 1 the id of the shape, 2 the statement.
+_FK_PROPOSAL = re.compile(rf"""
+-- shapes\[[0-9]+\] ({_NAME}): violating rows in {_NAME}\.v_shape_\1
+((ALTER TABLE "{_NAME}"\."{_NAME}") ADD CONSTRAINT "sxc_fk_\1" FOREIGN KEY \("{_NAME}"\)
+  REFERENCES "{_NAME}"\."{_NAME}" \("{_NAME}"\) NOT VALID;)
+-- \3 VALIDATE CONSTRAINT "sxc_fk_\1";
+""")
 
 
-def is_fk_review(text: str) -> bool:
-    """Whether the text reads as fk_review_sql() writes it for some configuration: a person has added nothing to it."""
-    return _FK_REVIEW.fullmatch(text) is not None
+def is_fk_review(text: str, cfg) -> bool:
+    """Whether the text is one that fk_review_sql() wrote, for this configuration or another, and that nobody has changed
+    since: the digest it carries is the digest of its other lines. A file of v0.66.0 or before carries none. It passes
+    when nothing but proposals in the form of build follows the head, and the proposal for a shape that cfg still has
+    is the one that cfg gives."""
+    carried = _FK_DIGEST.search(text)
+    if carried:
+        return carried[1] == _fk_digest(text[:carried.start()] + text[carried.end():])
+    now = {m[1]: m[2] for m in _FK_PROPOSAL.finditer(fk_review_sql(cfg))}
+    head = "\n".join(_FK_REVIEW_HEAD) + "\n"
+    return (text.startswith(head) and not _FK_PROPOSAL.sub("", text[len(head):])
+            and all(now.get(m[1], m[2]) == m[2] for m in _FK_PROPOSAL.finditer(text)))
+
+
+def _fk_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def fk_review_sql(cfg) -> str:
-    """NOT VALID foreign keys for the shapes with fk_ddl = "review_only", for a person to review."""
-    lines = list(_FK_REVIEW_HEAD)
+    """NOT VALID foreign keys for the shapes with fk_ddl = "review_only", for a person to review. The last line of the
+    head is the digest of all others, by which build tells later whether somebody has worked on the file."""
+    lines = [""]
     for shape in cfg.shapes:
         if shape.fk_ddl != "review_only":
             continue
@@ -299,7 +324,8 @@ def fk_review_sql(cfg) -> str:
             f"-- ALTER TABLE {table} VALIDATE CONSTRAINT {name};",
             "",
         ]
-    return "\n".join(lines)
+    head, proposals = "\n".join((*_FK_REVIEW_HEAD, _FK_REVIEW_EDIT, "")), "\n".join(lines)
+    return f"{head}-- SHA-256 of the other lines: {_fk_digest(head + proposals)}\n{proposals}"
 
 
 # ---- SHACL (Turtle) -------------------------------------------------------------------------------

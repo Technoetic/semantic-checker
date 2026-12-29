@@ -734,14 +734,17 @@ q = "m_q.value"
             conn.run("ROLLBACK")
             conn.close()
 
-    def doctor(self, gold: dict | None = None, entities: str = CONFIG) -> tuple:
-        """(exit code, {check name after privileges:: detail} of the failed no_write checks, console, result)."""
+    def doctor(self, gold: dict | None = None, entities: str = CONFIG, shapes: dict | None = None) -> tuple:
+        """(exit code, {check name after privileges:: detail} of the failed no_write checks, console, result). shapes are
+        {id: sql_violation} over the rows of src.plain."""
         folder = Path(tempfile.mkdtemp(dir=self.tmp))
         (folder / "gold").mkdir()
         text = entities
         for gold_id, sql in ({"g": self.ONLY_GOLD} if gold is None else gold).items():
             text += self.GOLD.format(gold_id)
             (folder / "gold" / f"{gold_id}.sql").write_text(sql, encoding="utf-8")
+        for shape_id, sql in (shapes or {}).items():
+            text += f'[[shapes]]\nid = "{shape_id}"\ntarget = "plain"\nsql_violation = """{sql}"""\n'
         (folder / "crosscheck.toml").write_text(text, encoding="utf-8")
         code, console = cli("doctor", "--config", str(folder / "crosscheck.toml"), "--out", str(folder / "out"))
         result = json.loads((folder / "out" / "doctor" / "result.json").read_text(encoding="utf-8"))
@@ -1135,6 +1138,67 @@ q = "m_q.value"
         lines = [line for line in result["not_proven"] if "gold queries" in line]
         self.assertEqual(len(lines), 1, result["not_proven"])
         self.assertIn("could not prepare the gold queries a (SQLSTATE 42P01)", lines[0])
+        self.assertNotIn("not_there", json.dumps(result))
+
+    # ---- tables that only an sql_violation reads -------------------------------------------------------------
+    LIMITS = "EXISTS (SELECT 1 FROM src.goldonly g WHERE g.id = t.id AND g.qty < t.qty) -- no table of an entity"
+
+    def test_a_table_that_only_an_sql_violation_reads(self):
+        """build reads it, so nothing may write to it either; doctor did not say a word about such a table."""
+        _code, failed, _console, result = self.doctor(gold={}, shapes={"own": "t.qty < 0", "limits": self.LIMITS})
+        check = check_of(result, "privileges:no_write_shape:limits")
+        self.assertEqual((failed, check["status"], check["config_ref"], check["detail"]),
+                         ({}, "pass", "shapes[1] limits", {"tables": 1, "held": ""}))
+        self.grant("GRANT DELETE ON src.goldonly TO {check}", undo=("REVOKE DELETE ON src.goldonly FROM {check}",))
+        self.assertTrue(self.can_change("src.goldonly", "DELETE FROM src.goldonly WHERE id < 3"))
+        _code, failed, _console, result = self.doctor(gold={}, shapes={"own": "t.qty < 0", "limits": self.LIMITS})
+        self.assertEqual(failed, {"no_write_shape:limits": {"tables": 1, "held": "DELETE"}})
+        self.assertIn("can change the 1 table(s) that only the sql_violation of shape limits reads", result["next_safe_action"])
+        self.assertLessEqual(result["next_safe_action"].count(". "), 1)
+
+    def test_a_table_under_a_view_that_only_an_sql_violation_reads(self):
+        self.grant("GRANT USAGE ON SCHEMA hid TO {check}", "GRANT UPDATE ON hid.gold_base TO {check}",
+                   undo=("REVOKE ALL ON hid.gold_base FROM {check}", "REVOKE ALL ON SCHEMA hid FROM {check}"))
+        _code, failed, _console, _result = self.doctor(shapes={"limits": "t.qty > (SELECT max(qty) FROM src.gold_vw)"})
+        self.assertEqual(failed, {"no_write_shape:limits": {"tables": 2, "held": "UPDATE"}})
+
+    def test_an_sql_violation_over_tables_of_entities_has_no_check(self):
+        """What a predicate over its own row, over another entity, or over a table of the output schema reads is covered."""
+        self.as_check("CREATE TABLE sxc_out.own_table (id int, qty int)")
+        _code, failed, _console, result = self.doctor(shapes={
+            "own": "t.qty < 0 /* a :name */", "other": "EXISTS (SELECT 1 FROM src.vw v WHERE v.id = t.id AND v.qty::int > 90)",
+            "output": "t.id IN (SELECT id FROM sxc_out.own_table)"})
+        self.assertEqual((failed, [c["id"] for c in result["checks"] if "no_write_shape" in c["id"]]), ({}, []))
+        self.assertEqual([line for line in result["not_proven"] if "could not prepare" in line], [])
+
+    def test_an_array_slice_in_an_sql_violation(self):
+        """build sends the predicate as it is. The driver takes the `:2` of a slice for a parameter, so doctor said of a
+        correct shape that PostgreSQL could not prepare it, and did not look at the tables that it reads."""
+        part = "(ARRAY[t.id, t.id])[1:2] = ARRAY[0, 0]"
+        predicates = {"own": f"{part} -- it's :x", "limits": f"{part} OR {self.LIMITS}"}
+        _code, failed, _console, result = self.doctor(gold={}, shapes=predicates)
+        self.assertEqual([line for line in result["not_proven"] if "could not prepare" in line], [])
+        self.assertEqual((failed, [c["id"] for c in result["checks"] if "no_write_shape" in c["id"]]),
+                         ({}, ["privileges:no_write_shape:limits"]))
+        self.grant("GRANT DELETE ON src.goldonly TO {check}", undo=("REVOKE DELETE ON src.goldonly FROM {check}",))
+        self.assertEqual(self.doctor(gold={}, shapes=predicates)[1], {"no_write_shape:limits": {"tables": 1, "held": "DELETE"}})
+
+    def test_an_sql_violation_never_runs_in_doctor(self):
+        """A text of two statements is refused, not run, and neither is a parameter taken for one."""
+        _code, _failed, _console, result = self.doctor(gold={}, shapes={
+            "two": "t.id < 0); SELECT pg_sleep(60); SELECT (true", "colon": "t.qty > :x"})
+        lines = [line for line in result["not_proven"] if "could not prepare" in line]
+        self.assertEqual(len(lines), 1, result["not_proven"])
+        self.assertIn("the sql_violation of the shapes two (SQLSTATE 42601), colon (SQLSTATE 42601), so doctor", lines[0])
+
+    def test_an_sql_violation_that_cannot_be_prepared_is_named(self):
+        self.grant("GRANT DELETE ON src.goldonly TO {check}", undo=("REVOKE DELETE ON src.goldonly FROM {check}",))
+        _code, failed, _console, result = self.doctor(gold={}, shapes={
+            "a": "t.id IN (SELECT id FROM src.not_there)", "b": "t.missing > 0", "limits": self.LIMITS})
+        self.assertEqual(sorted(failed), ["no_write_shape:limits"])            # the next shape is still looked at
+        lines = [line for line in result["not_proven"] if "could not prepare" in line]
+        self.assertEqual(len(lines), 1, result["not_proven"])
+        self.assertIn("the sql_violation of the shapes a (SQLSTATE 42P01), b (SQLSTATE 42703), so doctor does not know", lines[0])
         self.assertNotIn("not_there", json.dumps(result))
 
 

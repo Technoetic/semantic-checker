@@ -15,15 +15,16 @@ doctor's own query looks at one table and at what the check role itself holds. T
     function that they call may still write
   - what a role is: SUPERUSER, CREATEROLE, owner of the database, or a member of the two predefined roles that run
     programs or write files on the server (PostgreSQL documents them as a way to superuser access)
-  - tables that only gold SQL reads: the server prepares each gold query, as verify does, and never runs it here; the
-    locks that preparing takes name every table and view the query refers to
+  - tables that only gold SQL or the sql_violation of a shape reads: the server prepares each gold query, as verify
+    does, and each such predicate over the rows of its target, and never runs them here; the locks that preparing takes
+    name every table and view that the SQL refers to
 What no query of the catalogs decides is named in UNCHECKED. The answers are counts and PostgreSQL's own keywords, never
 the name of a table, function or role: commands/xc-doctor.md has the statements that list them in psql.
 """
 
 from dataclasses import dataclass
 
-from . import db, origin
+from . import db, ident, origin
 
 MIN_PG_MEMBERSHIP_OPTIONS = 160000        # pg_auth_members.inherit_option and set_option
 MIN_PG_MAINTAIN = 170000
@@ -38,12 +39,13 @@ UNCHECKED = ("privileges:no_write: not checked are other views, rules, triggers,
 _SYSTEM = "('pg_catalog', 'information_schema')"
 _WRITES = frozenset("insert update delete merge truncate copy execute do call create alter drop grant revoke refresh".split())
 MIN_PG_SQL_BODY = 140000                  # pg_get_function_sqlbody(): bodies written as BEGIN ATOMIC
-_SAVEPOINT = "sxc_gold_tables"
+_SAVEPOINT = "sxc_tables_read"
 
 
 @dataclass(frozen=True)
 class Access:
-    """What leads to one entry: an entity's table, or the tables of one gold query that no entity covers."""
+    """What leads to one entry: an entity's table, or the tables of one gold query or sql_violation that no entity
+    covers."""
     tables: int = 0                 # tables and views that the entry names
     own: tuple = ()                 # WAYS that the check role itself has to them
     by_set_role: tuple = ()         # WAYS of the roles that it can switch to or give itself
@@ -209,18 +211,33 @@ def to_tables(conn, server_version_num: int, tables: dict) -> dict[str, Access]:
 def gold_tables(conn, cfg) -> tuple[dict, dict]:
     """({gold id: OIDs of the tables and views outside the output schema that its SQL reads}, {gold id: SQLSTATE, ''
     for an error without one} for the queries that could not be prepared). The caller holds the transaction."""
+    return _tables_read(conn, cfg, {
+        g.id: lambda g=g: conn.prepare(db.without_comments(g.sql_path(cfg).read_text(encoding="utf-8-sig"))).name_bin
+        for g in cfg.gold})
+
+
+def shape_tables(conn, cfg) -> tuple[dict, dict]:
+    """The same by shape id, for the shapes with an sql_violation: the condition as build's view has it. A predicate has no
+    parameters, and conn.prepare() would look for them: it takes the `:2` of an array slice `t.codes[1:2]` for one."""
+    return _tables_read(conn, cfg, {
+        s.id: lambda s=s: conn.prepare_statement(
+            f"SELECT 1 FROM {ident.qualified(cfg.entities[s.target].table)} t WHERE (\n{s.sql_violation}\n)", ())[0]
+        for s in cfg.shapes if s.sql_violation})
+
+
+def _tables_read(conn, cfg, prepares: dict) -> tuple[dict, dict]:
     found, failed = {}, {}
-    for gold in cfg.gold:
+    for key, prepare in prepares.items():
         conn.run(f"SAVEPOINT {_SAVEPOINT}")
         try:
-            statement = conn.prepare(db.without_comments(gold.sql_path(cfg).read_text(encoding="utf-8-sig")))
+            statement = prepare()
             try:
-                found[gold.id] = [int(row[0]) for row in conn.run(LOCKED_SQL, s=cfg.source.output_schema)]
+                found[key] = [int(row[0]) for row in conn.run(LOCKED_SQL, s=cfg.source.output_schema)]
             finally:
-                statement.close()
-        except Exception as e:  # noqa: BLE001 - a query that cannot run is verify's finding; here its tables are unknown
+                conn.close_prepared_statement(statement)
+        except Exception as e:  # noqa: BLE001 - what cannot run is a finding of build or verify; here its tables are unknown
             state = e.args[0].get("C", "") if e.args and isinstance(e.args[0], dict) else ""
-            failed[gold.id] = str(state)
+            failed[key] = str(state)
         finally:
             conn.run(f"ROLLBACK TO SAVEPOINT {_SAVEPOINT}")       # gives the locks back
             conn.run(f"RELEASE SAVEPOINT {_SAVEPOINT}")
@@ -248,7 +265,7 @@ def refresh_hint(place: str, relation: str) -> str:
 
 
 def hint(place: str, found: dict) -> str:
-    """What to do about the first of these findings, '' without one. `place` names the table or the gold query."""
+    """What to do about the first of these findings, '' without one. `place` names the table or the SQL that reads it."""
     if found.get("role_attributes"):
         return (f"the check role is, or can become, more than a reader ({found['role_attributes']}), and nothing protects "
                 "the source tables from such a role. Take that away, or point source.dsn_env at a role made by "
