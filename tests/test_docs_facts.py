@@ -110,7 +110,7 @@ class StageListsTest(unittest.TestCase):
         rows = " ".join(line.split("|")[1] for line in text.split("\n") if line.startswith("|"))
         left_out = line_with(page, "이 표에 없는 검사는 설계 문서 6절에만 있습니다")
         for stage, pattern in catalogue.catalogue():
-            if stage == "any":
+            if stage in ("any", "optional"):
                 continue
             with self.subTest(stage=stage, check=pattern):
                 self.assertTrue(stage in rows or stage.replace("-", "_") in rows or f"`{stage}`" in left_out)

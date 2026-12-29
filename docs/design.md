@@ -398,12 +398,13 @@ since v0.15.0.
 
 Every check id a result can hold. `<entity>`, `<h>`, `<id>`, `<gold>`, `<name>` and `<target>` are
 configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a stratum name, `values`,
-`param_sets` or `all`.
+`param_sets` or `all`. In the first column `any` is every stage, and `optional` is every stage outside the
+pipeline.
 
 | Stage | Check id | Passes when | Other outcomes |
 |---|---|---|---|
 | any | `stage` | never passes | `error`: the stage stopped before its own checks (`message` for exit 2 or 3, `reason=interrupted`, or `exception` and `sqlstate`) |
-| any | `diagnostic:output` | never passes | `error` (`output_unavailable`): a stage outside the pipeline could not write its result safely. The path is not shown, and completed checks do not become a pass |
+| optional | `diagnostic:output` | never passes | `error` (`output_unavailable`): the stage could not write its result safely. The path is not shown, and completed checks do not become a pass |
 | measure-oracle | `measure_oracle` | A separately authored bounded SUM/COUNT matches an explicit Cube query globally, by one group/period, or for global related-row eligibility | `fail` on a value mismatch; `not_run` for unsupported types or exhausted bounds; sanitized `error` for invalid/stale inputs or execution failure. Optional diagnostic only: empty coverage and separate raw/Cube snapshots remain disclosed, and a pass adds no default report authority. |
 | any | `data_revision:stable` | build/reason/cube/verify configured start/end source and Cube revision hashes agree | `fail` on change; `error` when a probe cannot run; omitted and explicitly unbound without a probe |
 | report | `data_revision:current` | error check only | `error` when the configured current revision cannot be read; missing or changed stage evidence is also stale |
