@@ -174,8 +174,10 @@ def require_pairs(cfg, out, stage: str, extra: dict | None = None) -> None:
         if doc is None or doc.get("stage") != pred:
             raise StageError(f"pair {name}: pair_source_invalid", EXIT_CONFIG)
         if doc.get("source_id") != expected:
-            raise StageError(f"pair {name}: source_id mismatch ({expected[:12]} != {doc['source_id'][:12]})",
-                             EXIT_CONFIG)
+            refused = StageError(f"pair {name}: source_id mismatch ({expected[:12]} != {doc['source_id'][:12]})", EXIT_CONFIG)
+            setattr(refused, "next_action", f"{pred} ran with another configuration, gold SQL, verification engine or --universe: "
+                                            f"run `sxc.py {pred}` with the --config and --universe of this run, then rerun {stage}")
+            raise refused
 
 
 def _artifact_present(out: Path, stage: str) -> bool:
