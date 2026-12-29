@@ -32,7 +32,7 @@ import lookupworld as world
 import pgfixture
 import sxc
 from bakeryworld import columns_of, one_column
-from semantic_crosscheck import config, cube_run, evidence, next_step
+from semantic_crosscheck import config, cube_run, evidence, next_step, node_keys
 from semantic_crosscheck.result import EXIT_CONFIG, Result
 
 READY = pgfixture.available() and shutil.which("node") is not None and cube_run.installed(cube_run.cube_home())
@@ -387,6 +387,18 @@ class ChangeTest(ShopTest):
                 self.assertEqual({i: found for i, found in self.details(build, "node_key:", "lookup:", "factor:").items() if found[0] != "pass"}, expected)
                 self.assertIn(named, build["next_safe_action"])
         self.stage("build")
+
+    def test_a_lookup_is_counted_with_one_join(self):
+        """Not with a search of the looked-up table per row, which takes minutes for 150,000 rows and 50,000 keys without an index."""
+        self.write({"new_orders": _NEW}, {}, rest=CUBE)
+        cfg = config.load(self.folder / "crosscheck.toml")
+        conn = pgfixture._admin(self.fx.name)
+        self.addCleanup(conn.close)
+        for ref, entity, lookup in node_keys.lookups(cfg):
+            if not lookup.only_row:
+                plan = "\n".join(row[0] for row in conn.run(f"EXPLAIN {node_keys.lookup_statement(cfg, entity, lookup)}"))
+                self.assertIn("Anti Join", plan, ref)
+                self.assertNotIn("SubPlan", plan, ref)
 
     def test_v3_stops_where_a_join_counts_twice(self):
         """Cube joins and counts the row twice. The other side asks for one value, so PostgreSQL stops instead of doing the same."""

@@ -198,15 +198,16 @@ def _problems(entity, nulls: int, repeated: int) -> str:
 
 def lookup_statement(cfg, entity, lookup) -> str:
     """The rows of an entity and those of them whose lookup has a complete key and finds nothing; for only_row the rows of
-    the looked-up table."""
+    the looked-up table. NOT EXISTS stands in a WHERE clause, where PostgreSQL makes one join of it: in the FILTER of an aggregate it
+    would search the looked-up table once per row, for minutes when its key has no index."""
     found = cfg.entities[lookup.entity]
     if lookup.only_row:
         return f"SELECT count(*) FROM {ident.qualified(found.table)}"
     rows, at = cube_gen.joins(cfg, entity, lookup.by)
     given = " AND ".join(f"{at(c)} IS NOT NULL" for c in lookup.by)
     same = " AND ".join(f"n.{ident.quote(key)} = {at(c)}" for key, c in zip(found.key, lookup.by))
-    return (f"SELECT count(*), count(*) FILTER (WHERE {given} AND NOT EXISTS (SELECT 1 FROM {ident.qualified(found.table)} n WHERE {same})) "
-            f"FROM {rows}")
+    return (f"SELECT (SELECT count(*) FROM {ident.qualified(entity.table)}), (SELECT count(*) FROM {rows} WHERE {given} "
+            f"AND NOT EXISTS (SELECT 1 FROM {ident.qualified(found.table)} n WHERE {same}))")
 
 
 def factor_statement(cfg, m) -> str:

@@ -1328,9 +1328,14 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
         return f"{c.id} timed out in Cube: raise [cube].query_timeout_s or narrow the query of {ref}, then rerun verify"
     if d.get("cube") == "row_limit":
         return f"{c.id} reached Cube's row limit: narrow the query of {ref} (filters or parameters), then rerun verify"
-    if d.get("sqlstate") == "57014":
-        return f"{c.id} hit source.statement_timeout_ms: raise it in crosscheck.toml, then rerun verify"
     measure = cfg.measures.get(ref.removeprefix("measures.")) if cfg is not None and c.id.startswith("v3:total:") else None
+    if d.get("sqlstate") == "57014":
+        found = [cfg.entities[e] for e in dict.fromkeys(f.entity for t in (measure.sources if measure else ()) for f in t.joined if not f.only_row)]
+        if found:                                            # V3 searches a looked-up table once per row of the measure
+            keys = " and ".join(f"{', '.join(e.key)} of {e.table} (entities.{e.name}.key)" for e in found)
+            return (f"{c.id} hit source.statement_timeout_ms: it looks for {keys} once per row, so make sure that an index on "
+                    f"{'this key' if len(found) == 1 else 'these keys'} exists, or raise the time limit in crosscheck.toml, then rerun verify")
+        return f"{c.id} hit source.statement_timeout_ms: raise it in crosscheck.toml, then rerun verify"
     if d.get("http_status"):
         gold = next((g for g in (cfg.gold if cfg is not None else ())
                      if c.id == f"v1:{g.id}" or c.id.startswith(f"v2:{g.id}:")), None)

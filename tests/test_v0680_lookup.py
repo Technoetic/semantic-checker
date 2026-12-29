@@ -455,6 +455,23 @@ class BuildChecks(unittest.TestCase):
                          "Cube rejected the query of v3:total:m_new.value (HTTP 400): check the members, filters and parameters of measures.new, then "
                          "rerun verify")
 
+    def test_the_next_step_after_a_total_that_took_too_long(self):
+        """V3 searches the looked-up table once per row: without an index on its key a higher limit alone is no remedy."""
+        cfg = load({"hours": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n', "cost": RUN + 'factor = "line.unit_cost"\n', "plain": RUN,
+                    "both": 'agg = "combine"\nterms = { hours = 1, cost = 1 }\n'})
+
+        def said(name: str) -> str:
+            return stage_verify._error_action(Check(f"v3:total:m_{name}.value", "error", {"sqlstate": "57014"}, f"measures.{name}"), cfg)
+        factor, line = "unit_code of shop.time_factor (entities.time_factor.key)", "order_no, line_no of shop.routing_line (entities.routing_line.key)"
+        limit = "or raise the time limit in crosscheck.toml, then rerun verify"
+        self.assertEqual(said("hours"), f"v3:total:m_hours.value hit source.statement_timeout_ms: it looks for {factor} once per row, so make sure that an "
+                                        f"index on this key exists, {limit}")
+        self.assertIn(f"it looks for {factor} and {line} once per row, so make sure that an index on these keys exists, {limit}", said("both"))
+        # the neighbours: a measure without a lookup and another check keep their text
+        for check_id, ref in (("v3:total:m_plain.value", "measures.plain"), ("v1:q", "gold[0] q")):
+            self.assertEqual(stage_verify._error_action(Check(check_id, "error", {"sqlstate": "57014"}, ref), cfg),
+                             f"{check_id} hit source.statement_timeout_ms: raise it in crosscheck.toml, then rerun verify")
+
     def test_the_warning_of_the_report(self):
         def said(*ids) -> list:
             return console.warnings_md([{"id": i, "stage": "build", "config_ref": "x", "violations": 2} for i in ids])[2:-1 - len(ids)]
