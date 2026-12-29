@@ -45,17 +45,39 @@ WALKED = ("min_depth", "max_depth", "path_count")
 WALK = (*WALKED, "pairs")   # closure members that depend on the edges alone
 ONCE = "tried on one comparison"
 RERUN = "then rerun build, cube and verify"
+ORACLE_KEYS = "smallint, integer, bigint, numeric, text, varchar, uuid, boolean, date, timestamp and timestamptz"   # closure_oracle
 
 
-def float_notes(cfg, model: dict) -> dict[str, str]:
+def oracle_notes(cfg, h) -> dict[str, str]:
+    """{reason of v3:closure_oracle: what to do} for the two reasons that lie in the columns of the hierarchy and not in a
+    stage before verify. The reason alone does not say which column it is, nor whether the type or a value is behind it."""
+    table = cfg.entities[h.edge].table
+    return {"unsupported_key_type_or_collation":
+            f"hierarchies.{h.name}: the independent recomputation compares parent ({h.parent}) and child ({h.child}) of {table} "
+            f"only when both have the same type, one of {ORACLE_KEYS}, with a deterministic collation (not char(n), not a "
+            f"domain). Cast both, and the columns compared with them (the key of entities.{h.node}, by of its measures), to one "
+            "such type in views, use the views as the tables of the entities and read them in the gold SQL too",
+            "unsupported_quantity":
+            f"hierarchies.{h.name}: quantity ({h.quantity}) of {table} is real or double precision, or holds NaN or an "
+            "infinity, so the closure has no exact quantity to compare; cast it to numeric in a view, correct NaN and infinite "
+            f"values, use the view as the table of entities.{h.edge} and read it in the gold SQL too"}
+
+
+def float_notes(cfg, model: dict, res=None) -> dict[str, str]:
     """{Cube member: what to do} for the measures whose value comes from a real or double precision column (cube_gen
-    records that type as meta.sxc_type). There is no tolerance: numeric gives both sides the same digits."""
+    records that type as meta.sxc_type), and for the qty of a hierarchy whose quantity the closure oracle of `res` could not
+    read exactly. There is no tolerance: numeric gives both sides the same digits."""
     types = {f"{c.get('name')}.{x.get('name')}": (x.get("meta") or {}).get("sxc_type")
              for c in model.get("cubes", []) for x in c.get("measures", [])}
     members = {f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}": m for m in cfg.measures.values()}
-    return {member: f"measures.{m.name}: column {m.column} is {types[member]}, whose last digits differ between Cube and "
-                    "PostgreSQL and with the order of addition; cast it to numeric in a view and use that view as the entity"
-            for member, m in members.items() if types.get(member)}
+    notes = {member: f"measures.{m.name}: column {m.column} is {types[member]}, whose last digits differ between Cube and "
+                     "PostgreSQL and with the order of addition; cast it to numeric in a view and use that view as the entity"
+             for member, m in members.items() if types.get(member)}
+    for h in cfg.hierarchies.values():
+        if any(c.id == f"v3:closure_oracle:{h.name}" and c.detail.get("reason") == "unsupported_quantity"
+               for c in (res.checks if res is not None else ())):
+            notes[f"{naming.cube_closure(h.name)}.qty"] = oracle_notes(cfg, h)["unsupported_quantity"]
+    return notes
 
 
 def float_step(note: str) -> str:

@@ -252,7 +252,7 @@ def run(cfg, args, out: Path) -> Result:
                   gold_sha256=str(inputs.get("gold_sha256", "")))
         st = challenge_contract.verify_statement_check(cfg, spec, v.res.to_dict())
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
-    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model))
+    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model, v.res))
     return v.res
 
 
@@ -1303,7 +1303,7 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
 
 
-def _not_run_action(c: Check) -> str:
+def _not_run_action(c: Check, cfg=None) -> str:
     why = c.detail.get("reason", "not_run")
     if why == "suite_budget":
         return (f"{c.id} reached verify.mutant_max_items before the suite finished: raise that explicit item budget "
@@ -1311,6 +1311,10 @@ def _not_run_action(c: Check) -> str:
     if c.id.startswith("v3:closure_oracle:") and why == "budget_exceeded":
         return (f"{c.id} exceeded the independent oracle limit {c.detail['limit']}: use a smaller hierarchy or review "
                 "closure_oracle.Limits before raising the bound; no partial closure was certified")
+    if c.id.startswith("v3:closure_oracle:") and cfg is not None:
+        note = next_step.oracle_notes(cfg, cfg.hierarchies[c.id.removeprefix("v3:closure_oracle:")]).get(why)
+        if note:
+            return f"{note}, {next_step.RERUN}"
     if why == "suite_incomplete" and c.detail.get("killed_by"):
         return (f"{c.id}: killed only by {_killer(c.detail)}, while gold items were left out "
                 f"({', '.join(c.detail.get('excluded', []))}): make every gold query and closure run (full verify, "
@@ -1467,4 +1471,4 @@ def _next_action(res: Result, cfg=None, tried: dict | None = None, floats: dict 
                 "inspect the source edges and generated closure, rerun build and cube, then rerun verify")
     if st == "fail":
         return _fail_action(res, first, cfg, tried, floats or {})
-    return _not_run_action(first)
+    return _not_run_action(first, cfg)

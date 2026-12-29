@@ -200,6 +200,12 @@ stages on a quiet copy of the database before you change the configuration or th
   `write` (check the output directory) or `witness` (the witness query failed; see its SQLSTATE).
 - `not_run` with `reason=closure_not_passed`: gold queries, V3 tests and V4 closure operators over a
   hierarchy whose `closure:<h>` did not pass in `build`. Fix `build` first.
+- `v3:closure_oracle:<h>` is `not_run` with `reason=unsupported_key_type_or_collation` or `unsupported_quantity`: the
+  hierarchy may be right, but the independent recomputation cannot read it. Its parent and child columns have two types
+  (`bigint` and `integer`) or one that is not supported (`char(n)`, a domain), or its quantity is `real` or
+  `double precision` or holds NaN or an infinity. Another `build` does not change that: cast the columns in views, use the
+  views as the tables of the entities and read them in the gold SQL too
+  ([supported types](../skills/semantic-crosscheck/references/config.md#hierarchiesname)).
 - `v4:<operator>:<target>` `not_run` with `reason=suite_incomplete`: the mutant survived a suite with
   items left out (a gated closure, a gold query that could not be planned, or `--gold`); those items
   might have killed it. Make every gold query and closure run, then rerun the full verify.

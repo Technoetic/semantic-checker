@@ -148,6 +148,26 @@ class FloatMeasureTest(unittest.TestCase):
         said, before = self.step(("v3:additive:m_on_hand.value:part.part_class", "measures.on_hand", {"orphan_rows": 3}))
         self.assertEqual(said, f"{note}; also {before}")
 
+    def test_the_quantity_of_a_hierarchy_without_an_exact_value_is_named_as_well(self):
+        """The closure oracle could not read it, so qty can differ in its last digits like a measure over such a column."""
+        cfg = demo_cfg()
+        model = demo_model(cfg)
+        note = ("hierarchies.has_component: quantity (qty_per) of sxc_demo.bom_line is real or double precision, or holds NaN or "
+                "an infinity, so the closure has no exact quantity to compare; cast it to numeric in a view, correct NaN and "
+                "infinite values, use the view as the table of entities.bom_line and read it in the gold SQL too")
+        gold, total = self.differs("q01_explosion", "qty"), ("v3:total:has_component_closure.qty", "hierarchies.has_component", {})
+        for reason, check, wanted in (
+                ("unsupported_quantity", gold, note + self.ALONE), ("unsupported_quantity", total, note + self.ALONE),
+                ("unsupported_quantity", self.differs("q01_explosion", "path_count"), None),
+                ("budget_exceeded", gold, None), ("budget_exceeded", total, None)):
+            with self.subTest(check=check[0], columns=check[2].get("mismatched_columns"), reason=reason):
+                res = Result("verify")
+                res.add("v3:closure_oracle:has_component", "not_run", "hierarchies.has_component", reason=reason, limit="x")
+                res.add(check[0], "fail", check[1], **check[2])
+                before = stage_verify._next_action(res, cfg, None, next_step.float_notes(cfg, model))
+                self.assertNotIn("numeric", before)
+                self.assertEqual(stage_verify._next_action(res, cfg, None, next_step.float_notes(cfg, model, res)), wanted or before)
+
     def test_everything_else_keeps_its_text(self):
         float_total = ("v3:total:m_on_hand.value", "measures.on_hand", {"equal": False})
         for name, checks, setting in (
