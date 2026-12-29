@@ -25,10 +25,14 @@ else:
 
 REPO = package.REPO_URL
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
-DEFINITION_RE = re.compile(r"^ {0,3}\[(?!\^[^\s\]]+\])[^\]\n]+\]:[ \t]*<?([^\s>]+)", re.M)     # [^1]: is a footnote
-HTML_RE = re.compile(r"<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*[\"']?([^\"'\s>]+)", re.I)
-SRCSET_RE = re.compile(r"<(?:img|source)\b[^>]*?\bsrcset\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\"'\s>]+))", re.I)
-CANDIDATE_RE = re.compile(r"(?:^|,)\s*([^\s,]+)")
+# [label]: target "title", also in a quote or a list item and with the target on the next line. [^1]: is a footnote, and a
+# line that goes on with other words is text.
+DEFINITION_RE = re.compile(r"^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*[ \t]*\[(?!\^[^\s\]]+\])[^\]\n]+\]:"
+                           r"(?:[ \t]*\n(?:[ \t]*>)*)?[ \t]*<?((?<=<)[^<>\n]+|(?<!<)[^\s<]\S*)>?(?=[ \t]*$|[ \t]+[\"'(])", re.M)
+TAG_RE = re.compile(r"<(?:a|img|video|audio|source|track)(?=[\s/])(?:[^>\"']|\"[^\"]*\"|'[^']*')*", re.I)
+ATTRIBUTE_RE = re.compile(r"\s(href|src|poster|srcset)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\"'\s>]+))|\"[^\"]*\"|'[^']*'", re.I)
+CANDIDATE_RE = re.compile(r"(?:^|,)\s*([^\s,]+)")     # one picture of a srcset
+WHOLE_RE = re.compile(r"\s*(\S(?:.*\S)?)\s*", re.S)
 _PART = r"[^\s<>\"'\[\]()]"
 BARE_RE = re.compile(rf"https?://(?:{_PART}|\((?:{_PART}|\({_PART}*\))*\))+(?<![.,;:!?*_~])")     # with balanced parentheses
 CONTAINER_RE = re.compile(r" {0,3}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|\[\^[^\s\]]+\]:)")     # a list item or a footnote
@@ -66,11 +70,14 @@ def destinations(text: str) -> list[tuple[int, int]]:
     text = _without_indented_code(text)
     prose = _prose(text)
     found = set(package.link_destinations(text))
-    for pattern in (DEFINITION_RE, HTML_RE):
-        found.update(match.span(1) for match in pattern.finditer(prose))
-    for tag in SRCSET_RE.finditer(prose):
-        start = tag.start(tag.lastindex or 0)
-        found.update((start + match.start(1), start + match.end(1)) for match in CANDIDATE_RE.finditer(tag[tag.lastindex or 0]))
+    found.update(match.span(1) for match in DEFINITION_RE.finditer(prose))
+    for tag in TAG_RE.finditer(prose):
+        for attribute in ATTRIBUTE_RE.finditer(tag[0]):
+            if attribute[1]:             # not only a quoted value of another attribute
+                value = attribute.lastindex or 0
+                start = tag.start() + attribute.start(value)
+                targets = CANDIDATE_RE if attribute[1].lower() == "srcset" else WHOLE_RE
+                found.update((start + match.start(1), start + match.end(1)) for match in targets.finditer(attribute[value]))
     return sorted(found)
 
 

@@ -22,7 +22,7 @@ DIGESTS = ("a" * 64, "b" * 64)
 CORE = "# comment\npg==1.0\n"
 CORE_LOCK = (f"# written by a tool\npg==1.0 \\\n    --hash=sha256:{DIGESTS[0]} \\\n    --hash=sha256:{DIGESTS[1]}\n    # via -r core.txt\n"
              f"six==1.17 ; python_full_version < '3.12' \\\n    --hash=sha256:{DIGESTS[0]}\n    # via pg\n")
-AGREE = "lock files: direct packages, versions, form and `# via` lines agree (pip compares the hashes)\n"
+AGREE = "lock files: direct packages, versions, form and `# via` lines agree (pip compares the hashes with the files)\n"
 
 
 def entry(name: str, *via: str, version: str = "1.0") -> str:
@@ -119,6 +119,21 @@ class CheckTest(unittest.TestCase):
             with self.subTest(name):
                 self.write(core=CORE, core_lock=CORE_LOCK + blocks)
                 self.assertEqual(self.run_main("check"), (0, AGREE, ""))
+
+    def test_other_hashes_for_the_same_version_are_named(self):
+        """One changed or missing hash; a package in one file only, or in two versions, is no matter of the hashes."""
+        more = {"more": "-r core.txt\n"}
+        for changed in (CORE_LOCK.replace("b" * 64, "c" * 64), CORE_LOCK.replace(f" \\\n    --hash=sha256:{DIGESTS[1]}", "")):
+            with self.subTest(changed):
+                self.assertNotEqual(changed, CORE_LOCK)
+                self.write(core=CORE, core_lock=CORE_LOCK, **more, more_lock=changed)
+                self.assertEqual(self.run_main("check")[:2], (
+                    1, "requirements/: pg 1.0 has other hashes in core.lock.txt than in more.lock.txt.\n"
+                       f"lock files: 1 difference(s). Run `{tool.UPDATE}`.\n"))
+        self.write(core=CORE, core_lock=CORE_LOCK, **more, more_lock=CORE_LOCK + entry("tz", "pg"))
+        self.assertEqual(self.run_main("check"), (0, AGREE, ""))
+        self.write(core=CORE, core_lock=CORE_LOCK, **more, more_lock=CORE_LOCK.replace("six==1.17", "six==1.18").replace("a" * 64, "d" * 64))
+        self.assertNotIn("six 1.1", self.run_main("check")[1])
 
     def test_a_direct_package_that_is_missing_is_named_once(self):
         self.write(core=CORE, core_lock=entry("six", "pg", version="1.17"))

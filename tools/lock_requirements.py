@@ -10,8 +10,9 @@ later. CI installs from the lock files with `pip install --require-hashes`; the 
     python tools/lock_requirements.py update --upgrade    also moves the indirect packages to their newest versions
 
 `check` compares the direct packages, the versions, the form and the `# via` lines: a package that such a line names must be
-there, and every other one must come from a direct package. A wrong hash, and a missing package that no line names, stop
-`pip install --require-hashes`, not this check.
+there, and every other one must come from a direct package. A package that stands in several lock files has the same hashes in
+all of them. A wrong hash in all of them, and a missing package that no line names, stop `pip install --require-hashes`, not
+this check.
 
 `update` needs uv in the version below (`python -m pip install uv==<version>`), because another version may write the
 files differently. Exit codes: 0 the files agree, 1 they do not, 2 a file cannot be read, or uv is missing or failed.
@@ -148,6 +149,7 @@ def check(root: Path) -> list[str]:
         raise LockError("requirements/: there is no requirement file.")
     lines: list[str] = []
     versions: dict[str, dict[tuple[str, str], str]] = {}
+    hashes: dict[tuple[str, str], dict[frozenset[str], str]] = {}
     for path in plain:
         lock = folder / (path.stem + SUFFIX)
         if not lock.is_file():
@@ -157,10 +159,14 @@ def check(root: Path) -> list[str]:
         lines += found
         for name, entry in locked.items():
             versions.setdefault(name, {}).setdefault((entry.version, entry.marker), lock.name)
+            hashes.setdefault((name, entry.version), {}).setdefault(frozenset(entry.hashes), lock.name)
     for name, seen in sorted(versions.items()):
         if len(seen) > 1:
             lines.append(f"requirements/: {name} differs between the lock files: " + ", ".join(
                 f"{version}{' ; ' + marker if marker else ''} in {file}" for (version, marker), file in sorted(seen.items())) + ".")
+    for (name, version), seen in sorted(hashes.items()):
+        if len(seen) > 1:
+            lines.append(f"requirements/: {name} {version} has other hashes in {' than in '.join(sorted(seen.values()))}.")
     for lock in sorted(folder.glob("*" + SUFFIX)):
         if not (folder / (lock.name.removesuffix(SUFFIX) + ".txt")).is_file():
             lines.append(f"requirements/{lock.name}: there is no requirement file for it. Delete the lock file.")
@@ -215,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     for line in lines:
         print(line)
     print(f"lock files: {len(lines)} difference(s). Run `{UPDATE}`." if lines
-          else "lock files: direct packages, versions, form and `# via` lines agree (pip compares the hashes)")
+          else "lock files: direct packages, versions, form and `# via` lines agree (pip compares the hashes with the files)")
     return 1 if lines else 0
 
 

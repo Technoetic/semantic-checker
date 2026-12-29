@@ -70,6 +70,26 @@ class PageTextTest(unittest.TestCase):
                 with self.subTest(written), self.assertRaisesRegex(ValueError, "does not lead to a file of v1.2.3"):
                     notes.page_text(written, TAG, PATHS)
 
+    def test_the_other_places_of_a_target(self):
+        """A definition in a quote or a list item or with its target on the next line, a ">" inside an attribute, other tags."""
+        lines = ("> [a]: @", "> > [a]: @", "- [a]: @", "1. [a]: @ 'title'", "- > [a]: @", "[a]:\n@", "> [a]:\n> @", "[a]: <@>",
+                 "[a]:\t@ (title)", '[a]: @\n  "title"', '<img alt="a > b" src="@">', "<img alt='a > b'\n src='@'>", '<video src="@">',
+                 '<audio controls src="@">', '<source type="video/mp4" src="@">', '<video src="https://example.org/a" poster="@">',
+                 '<a title="src=x" href=" @ ">a</a>', '<IMG SRC=@>')
+        for line in lines:
+            with self.subTest(line):
+                self.assertEqual(notes.page_text(line.replace("@", "../../README.md"), TAG, PATHS), line.replace("@", f"{AT}/README.md"))
+                with self.assertRaisesRegex(ValueError, "the link ../missing.md does not lead to a file of v1.2.3"):
+                    notes.page_text(line.replace("@", "../missing.md"), TAG, PATHS)
+                block = "```\n" + line.replace("@", "../missing.md") + "\n```\n"
+                self.assertEqual(notes.page_text(block, TAG, PATHS), block)
+        for text in ("[Note]: this is text", "[1]:\nThis is text", '<img alt="src=../missing.md" src="https://example.org/a">',
+                     "<abbr title=\"../missing.md\">a</abbr>", "<p src='../missing.md'>", "> [^1]: ../missing.md", '<a name="part">'):
+            with self.subTest(text):
+                self.assertEqual(notes.page_text(text, TAG, PATHS), text)
+        with self.assertRaisesRegex(ValueError, "the link ../a b.md does not"):
+            notes.page_text("[a]: <../a b.md>", TAG, PATHS)
+
     def test_a_footnote_and_an_indented_code_block_are_no_links(self):
         for text in ("Text[^1].\n\n[^1]: see the table\n", "Text[^a-b].\n\n[^a-b]: ../missing.md\n",
                      "Text\n\n    [a](../missing.md)\n", "Text\n\n\t<a href=\"missing\">a</a>\n",
