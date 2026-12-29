@@ -88,9 +88,10 @@ These reject `--config`; only `self-audit` takes it for some of its options.
 | [`sssom`](../../docs/stages/sssom.md) | Audit the evidence behind SSSOM mappings |
 | [`tlp`](../../docs/tlp.md) | Test one SQL aggregate over true, false and NULL partitions |
 
-`doctor --maturity` lists which stages are `stable`, `beta` or `experimental`. The stages with a command of their own are
-in the [skill](../semantic-crosscheck/SKILL.md), and the options of all stages in
-[docs/reference/cli.md](../../docs/reference/cli.md).
+The table in [docs/reference/cli.md](../../docs/reference/cli.md#optional-stages) says which of them are `beta` or
+`experimental`. `doctor --maturity` writes the lists of all stages into `doctor/result.json` (checks `maturity:*`) and does
+not print them. The stages with a command of their own are in the [skill](../semantic-crosscheck/SKILL.md), and
+the options of all stages in [docs/reference/cli.md](../../docs/reference/cli.md).
 
 Codex: replace `<PLUGIN_ROOT>` as described in
 [references/codex.md](../semantic-crosscheck/references/codex.md).

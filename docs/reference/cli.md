@@ -38,7 +38,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 <a id="optional-diagnostic-contracts"></a>
 ## 개발자용·특수한 경우
 
-필요할 때만 쓰는 선택 진단입니다. 기본 `report` 판정에 들어가지 않으며, 통과해도 V1~V5 검사를 대신하지 않습니다. 어떤 잘못을 찾을 수 있고 무엇이 필요한지는 [선택 단계 표](#optional-stages)에 있습니다. 단계의 성숙도(`stable`·`beta`·`experimental`)는 `doctor --maturity`가 보여 줍니다.
+필요할 때만 쓰는 선택 진단입니다. 기본 `report` 판정에 들어가지 않으며, 통과해도 V1~V5 검사를 대신하지 않습니다. 어떤 잘못을 찾을 수 있고 무엇이 필요한지는 [선택 단계 표](#optional-stages)에 있습니다. 단계의 성숙도(`stable`·`beta`·`experimental`)는 그 표의 마지막 열에 있습니다.
 
 | 단계 | 역할 | 단계별 옵션 | 주요 산출물 |
 |---|---|---|---|
@@ -103,7 +103,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 
 선택 단계는 41개이고, `report`는 그 결과를 요구하지 않습니다(설정에 `[semantic_preflight]`가 있으면 `semantic-preflight`만 요구합니다). 표의 위쪽 17개는 사용자의 데이터·모델·온톨로지·SQL·매핑에서 잘못을 찾을 수 있습니다. '없음'으로 시작하는 24개는 그런 잘못을 찾지 못하며, 대신 무엇을 확인하는지 적었습니다. 통과해도 확인되지 않은 것은 `NOT PROVEN` 줄에 나옵니다.
 
-PostgreSQL은 17부터 지원하고, `check-model`만 13부터 지원합니다. Cube 어댑터는 `cube-install`로 설치합니다. 성숙도는 `doctor --maturity`가 알려 주는 값입니다. `beta`는 시험을 거쳐 쓸 수 있지만 사용법이 바뀔 수 있고, `experimental`은 예고 없이 바뀔 수 있습니다.
+PostgreSQL은 17부터 지원하고, `check-model`만 13부터 지원합니다. Cube 어댑터는 `cube-install`로 설치합니다. 성숙도는 `doctor --maturity`가 `doctor/result.json`의 `maturity:*` 검사에 적는 값입니다. 콘솔에는 나오지 않습니다. `beta`는 시험을 거쳐 쓸 수 있지만 사용법이 바뀔 수 있고, `experimental`은 예고 없이 바뀔 수 있습니다.
 
 | 단계 | 읽는 것 | 찾을 수 있는 잘못 | 필요한 것 | 성숙도 |
 |---|---|---|---|---|

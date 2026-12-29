@@ -13,11 +13,13 @@ code where it lists stages and exit codes. No database or network is needed.
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pgfixture
 import sxc
@@ -187,6 +189,27 @@ class HelpTest(unittest.TestCase):
             with self.subTest(text=text[:60]):
                 self.assertIn(wanted, text)
                 self.assertNotIn(wrong, text)
+
+
+class MaturityTest(unittest.TestCase):
+    def test_the_pages_say_where_the_lists_of_doctor_stand(self):
+        """`doctor --maturity` prints no list: until v0.68.0 two pages said that it shows them."""
+        with tempfile.TemporaryDirectory(prefix="sxc_t_maturity_") as folder, mock.patch.dict(os.environ):
+            os.environ.pop("SXC_PG_DSN", None)
+            with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said):
+                sxc.main(["doctor", "--maturity", "--out", folder])
+            checks = json.loads(read(Path(folder) / "doctor" / "result.json"))["checks"]
+        lists = {check["id"]: set(check["detail"]["names"].split(",")) for check in checks if check["id"].startswith("maturity:")}
+        self.assertEqual(set().union(*lists.values()), set(sxc.STAGES))
+        for level in stage_maturity.LEVELS:
+            self.assertIn(f"maturity:{level}", lists)
+            self.assertNotIn(level, said.getvalue())
+        for path in (DEV, ROOT / "docs/reference/cli.md", ROOT / "docs/stages/oracle-ledger.md",
+                     ROOT / "skills/semantic-crosscheck/references/codex.md"):
+            for line in re.split(r"\n(?=\n|\|)|(?<=\.) ", read(path)):
+                if "`doctor --maturity`" in line or "doctor --maturity` writes" in line:
+                    with self.subTest(document=path.name):
+                        self.assertIn("doctor/result.json", line)
 
 
 class PageTest(unittest.TestCase):

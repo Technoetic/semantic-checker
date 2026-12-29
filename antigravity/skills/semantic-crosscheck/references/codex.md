@@ -71,7 +71,7 @@ is for and holds the rules for all of them; the page of the stage holds its opti
 | `odcs` | [odcs.md](../../../docs/stages/odcs.md) | `sxc.py odcs --config crosscheck.toml --export datacontract.yaml` (optional `--require-full-coverage`) |
 | `okf` | [okf.md](../../../docs/okf.md) | `sxc.py okf --config crosscheck.toml --export contract-bundle --select q01_explosion` |
 | `ontop` | [ontop.md](../../../docs/ontop.md) | `sxc.py ontop --config crosscheck.toml --properties ontop.properties` |
-| `oracle-ledger` | [oracle-ledger.md](../../../docs/stages/oracle-ledger.md) | `sxc.py oracle-ledger --ledger ledger.json` (rejects `--config`); `sxc.py doctor --maturity` reports stage maturity labels |
+| `oracle-ledger` | [oracle-ledger.md](../../../docs/stages/oracle-ledger.md) | `sxc.py oracle-ledger --ledger ledger.json` (rejects `--config`); `sxc.py doctor --maturity` writes the maturity labels of the stages into `doctor/result.json` |
 | `ossie` | [ossie.md](../../../docs/stages/ossie.md) | `sxc.py ossie --config crosscheck.toml --export ossie.yaml` (optional `--require-full-coverage`) |
 | `pairs` | [pair-source-binding.md](../../../docs/pair-source-binding.md) | `sxc.py pairs --config crosscheck.toml --out .sxc` |
 | `pgvector-defaults` | [pgvector-defaults.md](../../../docs/pgvector-defaults.md) | `sxc.py pgvector-defaults --show fixture.json --out .sxc --quiet` (optional `--sql FILE`, `--recall FILE`, `--min-mean-recall FLOAT`, `--min-tail-recall FLOAT`, `--fail-on-warning`) |
