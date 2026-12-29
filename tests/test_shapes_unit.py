@@ -368,6 +368,19 @@ class FkReviewSqlTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(shapes.is_fk_review(changed, cfg))
 
+    def test_a_proposal_taken_out_of_a_file_without_a_digest_is_not_seen(self):
+        """What is left is a file that v0.66.0 also wrote for a configuration without that shape, and build may replace that
+        one. So commands/xc-build.md tells the user to copy such a file first."""
+        two = demo_config()
+        two.shapes.append(dataclasses.replace(two.shapes[0], id="line_part"))
+        text = shapes.fk_review_sql(two)
+        start = next(m.start() for m in shapes._FK_PROPOSAL.finditer(text) if m[1] == "line_part")
+        self.assertFalse(shapes.is_fk_review(text[:start], two), "a file of this version")
+        self.assertTrue(shapes.is_fk_review(FK_REVIEW_V066, two), "a file of v0.66.0")
+        document = " ".join((pgfixture.ROOT / "commands" / "xc-build.md").read_text(encoding="utf-8").split())
+        self.assertIn("a file from v0.66.0 or before, which has no digest", document)
+        self.assertIn("copy it to another folder before the first build", document)
+
     def test_an_untouched_file_of_another_configuration_is_builds_own(self):
         """The shape was renamed or dropped, or a second one was added, since the file was written."""
         cfg, two = demo_config(), demo_config()
