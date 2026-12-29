@@ -181,6 +181,17 @@ class StageTest(OntopCase):
         self.assertIn("reason=ontop_unavailable", text)
         self.assertIn("a wrong table or key in the configuration is not found", text)
 
+    def test_an_unknown_entity_names_its_option_and_the_names_to_choose_from(self):
+        """The refusal named --properties, the only file on the command line, and the name that was typed stays out of it."""
+        for wanted in (("typed_name",), ("part", "typed_name")):
+            with self.subTest(wanted=wanted):
+                code, text = self.stage(self.properties(keys="SO-1"), entities=wanted)
+                self.assertEqual(code, 2, text)
+                self.assertIn("ERROR   stage  reason=invalid_diagnostic_inputs option=--entity\n", text)
+                self.assertIn("next: --entity: crosscheck.toml has no [entities.<name>] table for this name, only for part, "
+                              "bom_line, sales_order, stock. Correct the name, then rerun ontop\n", text)
+                self.assertNotIn("typed_name", text + self.document)
+
     def test_the_time_limit_ends_the_program_that_the_script_started(self):
         beats, limited = self.tmp / "beats.txt", functools.partial(ontop.run_query, timeout=5)
         started = time.monotonic()
