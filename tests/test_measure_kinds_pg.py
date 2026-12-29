@@ -15,6 +15,8 @@ PATH. test_measure_kinds.py holds what can be tested without a server.
 """
 
 import contextlib
+import dataclasses
+import datetime
 import io
 import json
 import os
@@ -29,7 +31,7 @@ from urllib.parse import urlparse, urlunparse
 import bakeryworld as bakery
 import pgfixture
 import sxc
-from semantic_crosscheck import config, cube_run, evidence, next_step, periods
+from semantic_crosscheck import config, cube_gen, cube_run, evidence, next_step, periods
 from semantic_crosscheck.result import Result
 from test_docs_kinds import examples
 
@@ -112,6 +114,23 @@ WHERE product_id IS NOT NULL AND day BETWEEN DATE '2026-01-01' AND DATE '2026-02
         self.assertEqual([line for line in verify["not_proven"] if line.startswith("gold:")],
                          [f"gold:{name} {column}: compared to {digits} decimal{'s' if digits > 1 else ''}" for name, g in gold.items()
                           for column, digits in g.get("decimals", {}).items()])
+
+
+    def test_the_last_day_of_the_calendar(self):
+        """9999-12-31 stands for "still valid". Each of its four bounds selects what it says, also those that no configuration
+        may name but a mutant does: they ask for the day after, which PostgreSQL knows and Python does not."""
+        bakery.write(self.folder, bakery.text({"m": bakery.MEASURES["january_sales"]}, {}))
+        measure = config.load(self.folder / "crosscheck.toml").measures["m"]
+        admin = pgfixture._admin(self.fx.name)
+        self.addCleanup(admin.close)
+        for kind in ("date", "timestamp", "timestamptz"):
+            rows = (f"(SELECT k AS product_id, CAST(v AS {kind}) AS ordered_at FROM (VALUES ('1 day before', '9999-12-30 23:59:59+09'), "
+                    "('2 last day', '9999-12-31 23:59:59+09'), ('3 no end', 'infinity')) v(k, v)) t")
+            for bound, wanted in (("min_inclusive", [2, 3]), ("min_exclusive", [3]), ("max_inclusive", [1, 2]), ("max_exclusive", [1])):
+                with self.subTest(kind=kind, bound=bound):
+                    where = cube_gen.where_sql(dataclasses.replace(measure, filter_range={"ordered_at": {bound: datetime.date.max}}))
+                    found = admin.run(f"SELECT t.product_id FROM {rows} WHERE {where} ORDER BY 1")
+                    self.assertEqual([int(row[0][0]) for row in found], wanted)
 
 
 class MistakeTest(BakeryTest):

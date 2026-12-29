@@ -3,6 +3,7 @@ timezone, without a server: the SQL that the generator writes, the values that c
 evidence. test_measure_kinds_pg.py runs the same configuration with PostgreSQL and Cube.
 """
 
+import dataclasses
 import datetime
 import json
 import shutil
@@ -10,11 +11,12 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import bakeryworld as bakery
-from semantic_crosscheck import (canon, compare, config, console, cube_gen, db, evidence, measure_checks, mutate, shape_q, stage_cube,
-                                 stage_verify)
+from semantic_crosscheck import (canon, compare, config, console, constant_sensitivity, cube_gen, db, evidence, measure_checks, mutate,
+                                 shape_q, stage_cube, stage_verify)
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
 
 TIMESTAMPTZ = "timestamp with time zone"
@@ -472,6 +474,41 @@ class Mutants(unittest.TestCase):
                          "compares measures.avg_price, measures.customers, measures.price_by_day, measures.customers_by_day shows a "
                          "wrong one")
         self.assertEqual(mutate.column_note(load({"sales": bakery.MEASURES["sales"]})), "")
+
+
+class EndsOfTheCalendar(unittest.TestCase):
+    """9999-12-31 stands for "still valid" in many tables and 0001-01-01 for "always". Python knows no day beyond them."""
+
+    @staticmethod
+    def until(bound: str, day: str):
+        return load({"m": LINE + f'column = "line_id"\nagg = "count"\nfilter_range = {{ ordered_at = {{ {bound} = "{day}" }} }}\n'})
+
+    def test_the_other_edge_of_the_last_day(self):
+        """The mutant of a bound can name the day after the bound."""
+        for bound, day, wanted in (("min_inclusive", "9999-12-31", ">= '10000-01-01 00:00:00 UTC'"),
+                                   ("max_exclusive", "9999-12-31", "< '10000-01-01 00:00:00 UTC'"),
+                                   ("min_inclusive", "9999-12-30", ">= '9999-12-31 00:00:00 UTC'"),
+                                   ("max_exclusive", "9999-12-30", "< '9999-12-31 00:00:00 UTC'")):
+            with self.subTest(bound=bound, day=day):
+                cfg = self.until(bound, day)
+                mutant = next(m for m in mutate.operators(cfg, cube_gen.generate(cfg, Catalog())[0]) if m.operator == "measure_range_edge")
+                self.assertIn(f't."ordered_at" {wanted}', next(c for c in mutant.model["cubes"] if c["name"] == "m_m")["sql"])
+
+    def test_the_plan_of_constant_sensitivity(self):
+        """Its synthetic values lie one day before and up to two days after a day of the configuration."""
+        for day in ("9999-12-31", "9999-12-30", "0001-01-01", "2026-01-31"):
+            for place in ("filter_range", "expect"):
+                with self.subTest(day=day, place=place):
+                    cfg = self.until("min_inclusive", day if place == "filter_range" else "2026-01-31")
+                    if place == "expect":
+                        shown = [SimpleNamespace(params={"until": datetime.date.fromisoformat(day)})]
+                        gold = config.Gold("g", "g.sql", ["k"], {}, {"k": "product.product_id"}, expect=shown)
+                        cfg = dataclasses.replace(cfg, gold=[gold])
+                    plan = constant_sensitivity.sensitivity_plan(cfg, 4)["constants"]
+                    self.assertEqual([len({case["value_digest"] for case in c["cases"]}) for c in plan], [4] * len(plan))
+                    found = {c["config_ref"].partition(".")[0]: (c["value"], c["mutated"]) for c in constant_sensitivity.extract_constants(cfg)}
+                    after = {"9999-12-31": "10000-01-01", "9999-12-30": "9999-12-31", "0001-01-01": "0001-01-02", "2026-01-31": "2026-02-01"}
+                    self.assertEqual(found["gold[g]" if place == "expect" else "measures"], (day, after[day]))
 
 
 class Facets(unittest.TestCase):

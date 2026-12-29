@@ -36,7 +36,7 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
-from . import db, ident, naming
+from . import db, ident, naming, periods
 
 STRING_TYPES = {"text", "character varying", "character", "uuid", "name", "citext"}
 NUMBER_TYPES = {"smallint", "integer", "bigint", "numeric", "real", "double precision"}
@@ -83,14 +83,13 @@ def columns(conn, table: str) -> list[tuple[str, str]]:
     return [(r[0], r[1]) for r in rows]
 
 
-def _bound_sql(bound: str, value, zone: str) -> str:
+def _bound_sql(bound: str, value: Decimal | datetime.date, zone: str) -> str:
     """The comparison of a bound of filter_range. A day is all of its moments: on a timestamp, max_inclusive = a day ends
     where the next day starts. PostgreSQL ignores the zone of the literal unless the column has a time zone."""
     if isinstance(value, Decimal):
         return f"{_BOUNDS[bound]} {value:f}"
-    if bound in ("min_exclusive", "max_inclusive"):
-        value += datetime.timedelta(days=1)
-    return f"{'>=' if bound.startswith('min') else '<'} '{value.isoformat()} 00:00:00 {zone or 'UTC'}'"
+    day = periods.later_day(value, 1 if bound in ("min_exclusive", "max_inclusive") else 0)
+    return f"{'>=' if bound.startswith('min') else '<'} '{day} 00:00:00 {zone or 'UTC'}'"
 
 
 def where_clauses(m, alias: str = "t") -> list[str]:
