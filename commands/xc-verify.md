@@ -154,8 +154,8 @@ stages on a quiet copy of the database before you change the configuration or th
   names the entry of `crosscheck.toml` behind the differing columns or rows, and the settings of it to compare with the
   gold SQL first. It names the gold query itself when other comparisons of the run confirm the entries that query uses,
   or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`). When a key came more than
-  once, it names the side that repeats it: the `cube_query`, the gold SQL, or for both `key`. It starts with
-  `entities.<node>.key` when nothing that Cube looks up by this key is found or agrees: compare the key with the columns
+  once, it names the side that repeats it: the `cube_query`, the gold SQL, or for both `key`. It can start with
+  `entities.<node>.key`: nothing that Cube looks up by this key is found or agrees, so compare the key with the columns
   that the line lists before you touch a measure or the gold SQL.
   Either side can be the wrong one. Common causes: a measure `filter` or
   `filter_normalized` that differs from the gold SQL, a wrong `closure_join` end, a `map` entry

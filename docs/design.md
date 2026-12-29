@@ -883,7 +883,11 @@ well, so the step names them after the entry. What the run already knows narrows
 - The key of a node entity (`entities.<node>.key`) comes before everything else when nothing that Cube looks up by it is
   found (`no_value_joined` of the additive tests, `no_key_joined` or no answered key of the pair tests) or, in two gold
   queries or more, every value of the columns looked up by it differs. Two of them have to show it, two measures or a
-  measure and a hierarchy, and one of them that finds a row or agrees speaks for the key.
+  measure and a hierarchy, and one of them that finds a row or agrees speaks for the key. When only gold queries show it,
+  as in a run without V3, there must be no column by which all that show it look the key up (the table and `by` of a
+  measure, or of every part for a `combine` or `ratio`): a mistake in one measure shows in every measure that shares it. A
+  sum and a count of one table, or a measure and its ratio, then lead to the entry that they share, and a run with V3
+  decides whether it is the key.
 - Rows whose key came more than once are not compared, and the step names the side that repeats it. When Cube alone does
   (`duplicate_keys_cube`), that is the `cube_query` of the gold query, its `filters` before its `dimensions`, and then the
   members that `map` gives to `key`: the other differences of that query follow from them. When the gold SQL alone does,
