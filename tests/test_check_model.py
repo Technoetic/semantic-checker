@@ -385,6 +385,15 @@ class Values(unittest.TestCase):
         self.assertEqual(self.tally(body, ([("a", Decimal("1.01"))], [("a", "1.0049")]))[0].failed, 1)
         self.assertEqual(self.tally(MAP, ([("a", Decimal("1.01"))], [("a", "1.0100001")]))[0].failed, 1)
 
+    def test_the_last_digits_of_a_division_do_not_decide(self):
+        body = MAP + "decimals = { on_hand = 1 }\n"
+        self.assertEqual(self.tally(body, ([("a", Decimal("1.1"))], [("a", "1.04999999999999999999")]))[0].failed, 0)
+        self.assertEqual(self.tally(body, ([("a", Decimal("1.1"))], [("a", "1.0499")]))[0].failed, 1)
+        self.assertEqual(self.tally(MAP, ([("a", Decimal("1.05"))], [("a", "1.04999999999999999999")]))[0].failed, 1)
+        # A gold value that agrees with 0 in this way still proves nothing.
+        total, _ = self.tally(body, ([("a", Decimal("0.05000000000000000001"))], [("a", "0")]))
+        self.assertEqual((total.failed, total.without_values()), (0, ["a.on_hand"]))
+
     def pattern(self, pairs, body=MAP):
         lines = self.tally(body, ([(str(i), g) for i, (g, _) in enumerate(pairs)],
                                   [(str(i), str(c)) for i, (_, c) in enumerate(pairs)]))[1]

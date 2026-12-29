@@ -9,7 +9,7 @@ import json
 import shutil
 import tempfile
 import unittest
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -263,6 +263,34 @@ class SameValues(unittest.TestCase):
                 (Decimal("0.0"), "0.05", 1, "pass"), (None, "0.001", 2, "fail"), ("0.00", None, 2, "fail"), ("12.35", "12.35", 2, "pass")):
             with self.subTest(gold=shown, cube=value, decimals=decimals):
                 self.assertEqual(self.compared([shown], [value], {"v": decimals})[0], wanted)
+
+    def test_the_last_digits_of_a_division_do_not_decide(self):
+        """20, 20 and 23 minutes are 1.05 hours. Divided per row they add up to 1.04999999999999999999, which is as near to 1.1."""
+        for shown, value, decimals, wanted in (
+                ("1.1", "1.04999999999999999999", 1, "pass"), ("1.1", "1.05", 1, "pass"), ("1.0", "1.05", 1, "pass"),
+                ("1.0", "1.05000000000000000001", 1, "pass"), ("1.1", "1.0499", 1, "fail"), ("1.0", "1.0501", 1, "fail"),
+                ("1.1", "1.04999999999999999999", None, "fail"), ("1.05", "1.04999999999999999999", None, "fail"),
+                ("12.35", "12.3449999999999999", 2, "pass"), ("12.35", "12.344999", 2, "fail"), ("-1.1", "-1.04999999999999999999", 1, "pass")):
+            with self.subTest(gold=shown, cube=value, decimals=decimals):
+                self.assertEqual(self.compared([shown], [value], {} if decimals is None else {"v": decimals})[0], wanted)
+
+    def test_a_difference_of_one_unit_is_found_at_every_size(self):
+        """The allowance is a millionth of a unit whatever the size of the numbers is: it never grows with them."""
+        for decimals in range(21):
+            unit = Decimal(1).scaleb(-decimals)
+            for size in ("0", "7", "1234567", "9" * 30):
+                value = Decimal(size + "." + "3" * decimals) if decimals else Decimal(size)
+                for part, wanted in (("1", False), ("0.6", False), ("0.500002", False), ("0.5000005", True), ("0.5", True), ("0.4", True)):
+                    with localcontext(prec=100):                       # the default of 28 digits would round the numbers of this test
+                        pairs = [(sign * value, sign * value + way * unit * Decimal(part)) for sign in (1, -1) for way in (1, -1)]
+                    for gold, cube in pairs:
+                        self.assertEqual(canon.same(gold, cube, "number", decimals), wanted, (decimals, size, part))
+
+    def test_a_value_inside_the_allowance_shows_nothing(self):
+        """What agrees with 0 cannot show a mistake, so gold_values may not count it."""
+        self.assertEqual(self.compared(["0.05000000000000000001"], ["0"], {"v": 1})[0], "pass")
+        self.assertEqual(self.compared(["0.05000000000000000001"], ["0"], {"v": 1})[1]["value_rows"]["v"], 0)
+        self.assertEqual(self.compared(["0.0501"], ["0.0501"], {"v": 1})[1]["value_rows"]["v"], 1)
 
     def test_every_other_column_is_exact(self):
         self.assertEqual(self.compared(["12.35"], ["12.345"])[0], "fail")

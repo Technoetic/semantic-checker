@@ -17,13 +17,14 @@ lookup:<entity>:<name>  every lookup, used or not. without_row counts the rows o
 factor:<measure>   for every measure with a factor or divisor. no_factor and no_divisor count its rows that have a value and no
                    factor, or a divisor that is NULL or 0: the check fails unless both are 0, because such a row would
                    be missing in the sum without a word. no_factor_row and no_divisor_row count those of them for which
-                   the lookup of the number finds no row
+                   the lookup of the number finds no row, no_factor_key and no_divisor_key those of these by the key column
+                   that is NULL: that one has to be completed, and not the looked-up table
 measure_columns()  every column that a lookup or a [measures.<name>] entry names, for build's look into the catalogs: a name
                    that does not exist is exit 2 in build instead of a stop in cube
 check_types()      PostgreSQL is asked whether it has the aggregate and the joins of every measure for the types of their
                    columns: one that does not exist is exit 2 in build instead of HTTP 400 in verify
 check_filters()    PostgreSQL is asked whether the type of each filtered column takes the values of the filter: ">= 5" for an
-                   integer column is exit 2 in build instead of HTTP 400 in verify
+                   integer column, or the number 5 for a text column, is exit 2 in build instead of HTTP 400 in verify
 """
 
 import dataclasses
@@ -182,8 +183,9 @@ def check_types(conn, cfg) -> None:
 def check_filters(conn, cfg) -> None:
     """Stops with exit 2 at a filter value that the type of its column does not take. EXPLAIN plans the conditions as the
     Cube model writes them, one statement per setting, without running them (in UTC: cube checks `timezone`). Only
-    SQLSTATE class 22 counts, and only when the columns can be planned without the conditions: every other error is left
-    to the checks that read the rows. The message holds the column and its type, never the value."""
+    SQLSTATE class 22 (a text that is no value of the type) and 42883 (no comparison of the two types, as for a number and a
+    text column) count, and only when the columns can be planned without the conditions: every other error is left to the
+    checks that read the rows. The message holds the column and its type, never the value."""
     asked = [(m, setting) for m in cfg.measures.values() if not m.parts for setting in FILTERS if getattr(m, setting)]
     if not asked:
         return
@@ -192,10 +194,11 @@ def check_filters(conn, cfg) -> None:
     def state(sql: str) -> str:
         return shapes.attempt(conn, [sql])[0]
 
-    def refused(m, setting: str, columns: dict) -> bool:
+    def refused(m, setting: str, columns: dict) -> str:
         only = dataclasses.replace(m, **{**dict.fromkeys(FILTERS, {}), "timezone": "", setting: columns})
         plain = f"EXPLAIN SELECT {', '.join(cube_gen.ref(c) for c in columns)} FROM {cube_gen.source(cfg, only)}"
-        return state(f"{plain} WHERE {cube_gen.where_sql(only)}").startswith("22") and not state(plain)
+        found = state(f"{plain} WHERE {cube_gen.where_sql(only)}")
+        return found if found.startswith(("22", UNDEFINED)) and not state(plain) else ""
 
     with db.read_only(conn, cfg.source.statement_timeout_ms):
         for m, setting in asked:
@@ -203,9 +206,12 @@ def check_filters(conn, cfg) -> None:
             wrong = [c for c in columns if refused(m, setting, {c: columns[c]})] if refused(m, setting, columns) else []
             if wrong:
                 held, name = cfg.held(m.entity, wrong[0])
+                why = "which does not take a value given here. Write values of that type"
+                if refused(m, setting, {wrong[0]: columns[wrong[0]]}) == UNDEFINED:
+                    why = ("and only text has capital letters and blanks. Use filter for this column" if setting == "filter_normalized" else "which "
+                           "PostgreSQL cannot compare with a value given here. Write values of that type (text in quotes), or cast the column in a view")
                 raise StageError(f"crosscheck.toml [measures.{m.name}.{setting}]: {name} of {held.table} has the type "
-                                 f"{db.scalar(conn, TYPE_SQL, t=ident.qualified(held.table), c=name)}, which does not take a value "
-                                 "given here. Write values of that type", EXIT_CONFIG)
+                                 f"{db.scalar(conn, TYPE_SQL, t=ident.qualified(held.table), c=name)}, {why}", EXIT_CONFIG)
 
 
 def statement(entity) -> str:
@@ -252,13 +258,27 @@ def _row_of(cfg, m, column: str) -> str:
     return f"{lookup}.{cfg.entities[found.entity].key[0]}" if found is not None and not found.only_row else ""
 
 
+def _keys_of(cfg, m, column: str) -> list[str]:
+    """The key columns that lead to the row of a factor or a divisor, in the order in which the lookups are made."""
+    return [key for found in cfg.entities[m.entity].joined([column]) for key in found.by]
+
+
 def factor_statement(cfg, m) -> str:
-    """The rows of a measure that have a value, those of them without a factor or without a divisor, and those for which the
-    lookup of the factor or of the divisor finds no row."""
+    """The rows of a measure that have a value, those of them without a factor or without a divisor, those for which the
+    lookup of the factor or of the divisor finds no row, and for every key column of _keys_of those in which it is the first
+    that is NULL in a row that is there."""
     lacks = [f"{cube_gen.ref(m.factor)} IS NULL" if m.factor else "false",
              f"{cube_gen.ref(m.divisor)} IS NULL OR {cube_gen.ref(m.divisor)} = 0" if m.divisor else "false"]
     rows = {"sxc_factor_row": _row_of(cfg, m, m.factor), "sxc_divisor_row": _row_of(cfg, m, m.divisor)}
     lacks += [f"t.{name} IS NULL" if key else "false" for name, key in rows.items()]
+    for setting in ("factor", "divisor"):
+        before = []
+        for i, key in enumerate(_keys_of(cfg, m, getattr(m, setting))):
+            name, holder = f"sxc_{setting}_key{i}", _row_of(cfg, m, key)
+            rows |= {name: key, f"{name}_row": holder}
+            empty = f"t.{name} IS NULL" + (f" AND t.{name}_row IS NOT NULL" if holder else "")
+            lacks.append(" AND ".join([empty, *before]))
+            before.append(f"NOT ({empty})")
     return (f"SELECT count(*), {', '.join(f'count(*) FILTER (WHERE {lack})' for lack in lacks)} "
             f"FROM {cube_gen.source(cfg, m, {name: key for name, key in rows.items() if key})} "
             f"WHERE {cube_gen.where_sql(m)} AND {cube_gen.ref(m.column)} IS NOT NULL")
@@ -311,30 +331,37 @@ def add_checks(conn, cfg, res) -> None:
         check_id, ref, entity = FACTOR + m.name, f"measures.{m.name}", cfg.entities[m.entity]
         counted = through(check_id, ref, entity, m.joined) and count(check_id, ref, factor_statement(cfg, m))
         if counted:
-            rows, no_factor, no_divisor, *lost = counted
+            rows, no_factor, no_divisor, *lost = counted[:5]
+            empty = iter(counted[5:])                                     # per key column, first those of the factor
+            keys = {f"no_{s}_key": {key: n for key in _keys_of(cfg, m, getattr(m, s)) if (n := next(empty))} for s in ("factor", "divisor")}
             reason = {"reason": "no_factor" if no_factor else "no_divisor"} if no_factor or no_divisor else {}
             res.add(check_id, "fail" if reason else "pass", ref, rows=rows, no_factor=no_factor, no_divisor=no_divisor, **reason,
-                    **{name: n for name, n in zip(("no_factor_row", "no_divisor_row"), lost) if n})
+                    **{name: n for name, n in zip(("no_factor_row", "no_divisor_row"), lost) if n}, **{name: found for name, found in keys.items() if found})
 
 
 def _without(cfg, c, told: dict) -> str:
-    """What to do about a failed factor check. The number is missing in its table, or a lookup finds no row or a wrong one: then its by comes
-    first, that of the factor or divisor before those from which it goes on and before that of the column, which decides which rows
-    have a value. A filter is for rows that have none on purpose. told: (lookups, tables) -> the measure whose clause named them."""
+    """What to do about a failed factor check. The number is missing in its table, a key column is NULL, or a lookup finds no row
+    or a wrong one: then its by comes first, that of the factor or divisor before those from which it goes on and before that
+    of the column, which decides which rows have a value. A filter is for rows that have none on purpose. told: (lookups, tables) -> the measure whose clause named them."""
     m, said, behind = cfg.measures[c.id.removeprefix(FACTOR)], [], {}
     todo: dict[str, dict] = {"complete": {}, "add the missing rows to": {}}
     for setting, wrong in (("factor", "is NULL"), ("divisor", "is NULL or 0")):
         count, lost = c.detail[f"no_{setting}"], c.detail.get(f"no_{setting}_row", 0)
         if not count:
             continue
-        column = getattr(m, setting)
-        held, name = cfg.held(m.entity, column)
+        column, empty = getattr(m, setting), c.detail.get(f"no_{setting}_key", {})
         finds = f"entities.{m.entity}.lookup.{column.rpartition('.')[0]} finds no row"
         said.append(f"{column} {wrong} for {count} row(s) that have a {m.column}"
-                    + (f", for which {finds}" if lost == count else f", and for {lost} of them {finds}" if lost else ""))
-        table = f"{held.table} (entities.{held.name})"
-        todo["add the missing rows to" if lost == count else "complete"][table if lost == count else f"{name} in {table}"] = None
-        behind.update({found.name: ", ".join(found.by) for found in reversed(cfg.entities[m.entity].joined([column])) if not found.only_row})
+                    + (f", for which {finds}" if lost == count else f", and for {lost} of them {finds}" if lost else "")
+                    + (f" ({', '.join(f'{key} is NULL for {n}' for key, n in empty.items())})" if empty else ""))
+        for key in [*empty, *([column] if count > lost else [])]:
+            held, name = cfg.held(m.entity, key)
+            todo["complete"][f"{name} in {held.table} (entities.{held.name})"] = None
+        looked_up = [found for found in cfg.entities[m.entity].joined([column]) if not found.only_row]
+        if lost > sum(empty.values()):                                    # any of the lookups on the way can be the one without a row
+            todo["add the missing rows to"][" or ".join(dict.fromkeys(
+                f"{cfg.entities[found.entity].table} (entities.{found.entity})" for found in looked_up))] = None
+        behind.update({found.name: ", ".join(found.by) for found in reversed(looked_up)})
     places = [f"{what} {' and '.join(tables)}" for what, tables in todo.items() if tables]
     if behind:
         behind.update({found.name: ", ".join(found.by) for found in reversed(cfg.entities[m.entity].joined([m.column]))

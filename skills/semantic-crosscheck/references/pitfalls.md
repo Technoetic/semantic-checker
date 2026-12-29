@@ -129,7 +129,10 @@ gold SQL and `crosscheck.toml` avoid them too.
   (model compile errors keep their text), and results keep only the SQLSTATE or HTTP status.
   `SXC_CUBE_DEBUG=1` shows the full text, locally.
 - **Cube reads timestamps to the millisecond.** Time values are compared at millisecond resolution
-  (truncated, as Cube's PostgreSQL type parser does); finer differences cannot be checked through Cube.
+  (truncated, as Cube's PostgreSQL type parser does); finer differences cannot be checked through Cube. It also ends the
+  last day of a `dateRange` at 23:59:59.999, so a row stamped `23:59:59.999999` on that day is left out and a correct
+  gold query fails. A `date` column and a measure with `timezone` count it: set `timezone` (`"UTC"` for days in UTC) for a
+  `timestamp with time zone`, and name a view with the column cast to `date` for a `timestamp` without one.
 - **min and max keep their column's kind.** A min or max over a text column is compared as text
   (`'007'` is not `'7'`) and over a date or timestamp column as time; sums and counts as numbers. This
   holds for the gold queries and, since v0.67.0, for the totals of V3.

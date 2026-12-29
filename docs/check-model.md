@@ -79,7 +79,7 @@ cases    = [{ year = 2026 }]
 | `cases` | list of parameter sets; each is one comparison |
 | `key` | gold columns that identify a row; without it, the columns mapped to dimensions; a file with measures only has one row |
 | `where` | an SQL condition on the columns of the gold result; a row that does not fulfil it is left out, and so is the Cube row with the same key (`max_rows` counts the rows before `where`) |
-| `decimals` | column = number of decimals of the gold value: values are the same when they differ by at most half a unit of the last decimal; the output counts the values that are the same only in this way |
+| `decimals` | column = number of decimals of the gold value: values are the same when they differ by at most half a unit of the last decimal and a millionth of that unit (the digits that a division loses); the output counts the values that are the same only in this way |
 | `null_is_zero`, `ignore_zero_rows` | override for this file |
 | `allow_empty` | accept a file whose gold values are all NULL or 0 |
 | `skip` | a reason; the file is deliberately not compared |

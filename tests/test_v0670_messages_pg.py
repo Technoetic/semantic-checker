@@ -140,10 +140,26 @@ class MeasureTypeTest(DatabaseCase):
                                  "does not take a value given here. Write values of that type")
 
     def test_other_errors_of_a_filter_are_left_to_the_checks_that_read_rows(self):
-        for line, relation in (("filter = { item = [5] }", "typed"), ('filter_normalized = { no = ["5"] }', "typed"),   # 42883
-                               ('filter = { note = ["5"] }', "typed_zero")):                          # 22012, whatever the filter is
-            with self.subTest(line):
-                self.assertEqual(self.filtered(line, relation=relation), "")
+        self.assertEqual(self.filtered('filter = { note = ["5"] }', relation="typed_zero"), "")       # 22012, whatever the filter is
+        self.assertEqual(self.filtered('filter = { note = [5] }', relation="typed_zero"), "")
+
+    def test_a_filter_value_of_another_type_is_named_with_the_type(self):
+        """PostgreSQL has no = for text and integer. build and cube passed, and verify had an HTTP 400 that did not name the filter."""
+        for setting, column, value, kind in (
+                ("filter", "item", "[5]", "text"), ("filter", "item_varchar", "[5]", "character varying(40)"), ("filter", "item_char", "[5]", "character(40)"),
+                ("filter", "item_domain", "[5]", "sxc_demo.item_no"), ("filter", "grade", "[1]", "sxc_demo.grade"), ("filter", "flag", "[1]", "boolean"),
+                ("filter", "day", "[20260101]", "date"), ("filter_not", "no", "[true]", "integer"), ("filter_not", "note", "[5]", "text"),
+                ("filter_range", "day", "{ min_inclusive = 1 }", "date"), ("filter_range", "note", '{ max_exclusive = "1" }', "text")):
+            with self.subTest(setting=setting, column=column):
+                good = "big = { min_inclusive = 1 }" if setting == "filter_range" else 'share = ["1.5"]'
+                self.assertEqual(self.filtered(f"{setting} = {{ {good}, {column} = {value} }}"),
+                                 f"crosscheck.toml [measures.typed_0.{setting}]: {column} of sxc_demo.typed has the type {kind}, which "
+                                 "PostgreSQL cannot compare with a value given here. Write values of that type (text in quotes), or cast the "
+                                 "column in a view")
+        self.assertEqual(self.filtered('filter_normalized = { item = ["X"], no = ["5"] }'),
+                         "crosscheck.toml [measures.typed_0.filter_normalized]: no of sxc_demo.typed has the type integer, and only text has capital "
+                         "letters and blanks. Use filter for this column")
+        self.assertEqual(self.filtered("filter = { no = [5], small = [1], share = [1], amount = [2], big = [5] }"), "")
 
     def test_keys_of_other_types_and_measures_without_a_join_pass(self):
         nodes = ('[entities.numbered]\ntable = "sxc_demo.numbered"\nkey = ["id"]\n\n'
