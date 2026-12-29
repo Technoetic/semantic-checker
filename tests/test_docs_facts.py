@@ -129,7 +129,8 @@ class MissingPartsTest(unittest.TestCase):
                 shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns(".sxc"))
             examples, demo = root / "examples", ["--config", root / "demo" / "crosscheck.toml"]
             other = shutil.copy(demo[1], root / "demo" / "other.toml")
-            queries = [examples / "boundary-schema" / f"{name}.sql" for name in ("inclusive", "exclusive")]
+            query = root / "query.sql"
+            query.write_text("SELECT part_id FROM part\n", encoding="utf-8")     # a table that counterexample generates
             calls = {"doctor": demo, "demo": demo, "build": demo, "cube": demo, "rdfunit": demo, "ontop": demo,
                      "robot": [*demo, "--other-config", other], "odcs": [*demo, "--export", root / "contract.yaml"],
                      "check-model": ["--config", examples / "check-model" / "cube-check.toml"],
@@ -138,7 +139,7 @@ class MissingPartsTest(unittest.TestCase):
                      "measure-oracle": ["--config", examples / "measure-oracle" / "crosscheck.toml",
                                         "--spec", examples / "measure-oracle" / "sum.json"],
                      "grain": ["--config", examples / "grain" / "crosscheck.toml", "--spec", examples / "grain" / "contract.json"],
-                     "counterexample": ["--reference-sql", queries[0], "--candidate-sql", queries[1]],
+                     "counterexample": ["--reference-sql", query, "--candidate-sql", query],
                      "cube-replay": ["--mutation-operator", "measure_agg_to_max", "--allow-scratch-schema"],
                      "plan-compare": ["--spec", examples / "plan-compare" / "integer-index.json"],
                      "tlp": ["--spec", examples / "tlp" / "sum-null.json"], "morph-kgc": [], "shacl-corpus": []}
