@@ -10,6 +10,7 @@ import sys
 import subprocess
 import urllib.error
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch, Mock
 
@@ -56,6 +57,23 @@ class LogTest(unittest.TestCase):
         ):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 flow.parse_log(raw, TREE)
+
+    def test_the_step_writes_its_summary_into_the_stream_of_the_runner(self):
+        """The program of the integration step, run over one small test: its stderr alone holds the lines in the order that
+        parse_log asks for."""
+        workflow = (Path(flow.__file__).resolve().parents[1] / flow.WORKFLOW).read_text(encoding="utf-8")
+        step = workflow.split("- name: Unit and integration tests (no skips)\n", 1)[1]
+        program = textwrap.dedent(step.split("python - <<'EOF'\n", 1)[1].split("\n          EOF\n", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tests").mkdir()
+            (Path(tmp) / "tests" / "test_one.py").write_text(
+                "import unittest\n\n\nclass One(unittest.TestCase):\n    def test_one(self):\n        print('said by a test')\n",
+                encoding="utf-8")
+            run = subprocess.run([sys.executable, "-"], input=program, cwd=tmp, capture_output=True, text=True,
+                                 encoding="utf-8", timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        raw = f"integration source: commit={COMMIT} tree={TREE}\n{run.stderr}".encode()
+        self.assertEqual(flow.parse_log(raw, TREE)["run"], 1)
 
 
 class RunTest(unittest.TestCase):

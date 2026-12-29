@@ -298,8 +298,10 @@ jobs:
 
           suite = unittest.defaultTestLoader.discover("tests")
           result = unittest.TextTestRunner(verbosity=2).run(suite)
+          # stderr, where the runner wrote "Ran" and "OK": the release tool checks the order of these lines, and GitHub
+          # does not keep the order between the two streams of a step.
           print(f"integration tests: run={result.testsRun}, skipped={len(result.skipped)}, "
-                f"failures={len(result.failures)}, errors={len(result.errors)}")
+                f"failures={len(result.failures)}, errors={len(result.errors)}", file=sys.stderr)
           if result.skipped:
               for test, reason in result.skipped:
                   print(f"::error::skipped {test.id()}: {reason}")
