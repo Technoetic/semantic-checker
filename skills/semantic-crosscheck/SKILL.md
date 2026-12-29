@@ -16,7 +16,7 @@ that they agree with each other and with hand-written gold SQL:
 | Semantic layer | Cube Core data model served on 127.0.0.1 | `cube`, `verify` |
 
 A disagreement between two layers is a defect in one of them. Every failed check names the
-`crosscheck.toml` entry to fix (`config_ref`).
+`crosscheck.toml` entry it belongs to (`config_ref`), and the `next:` line says what to correct first.
 
 ## When to use
 
@@ -28,8 +28,10 @@ A disagreement between two layers is a defect in one of them. Every failed check
 - The user wants the keys that break structural data rules over such a hierarchy, checked by two independent
   evaluations: the optional `data-rules` stage with a `[data_rules]` rule file (see Optional data rules below).
 
-Not for: designing an ontology from scratch, migrating data, PostgreSQL versions before 17, or
-databases where a read-only check role cannot be provided.
+Not for: checking a Cube model, OWL ontology or SHACL shapes file that already exists (every layer that is
+checked is generated from `crosscheck.toml`; say so instead of reporting such a file as verified), designing an
+ontology from scratch, migrating data, PostgreSQL versions before 17, or databases where a read-only check role
+cannot be provided.
 
 ## Stage order
 
@@ -93,7 +95,7 @@ For v0.51.0 and later, compare both ROBOT inputs from a single snapshot. Treat a
 
 Since v0.50.0, two more explicitly selected diagnostics are available:
 
-- `robot --config PATH --other-config FILE`: compare the ontologies two configuration files generate over the same database with `robot diff` (`robot:diff`), check the detected OWL 2 profile with `robot validate-profile` (`robot:profile`, `--profile` overrides the detected EL/QL/RL/DL), run SPARQL rules with `robot verify` (`robot:verify`, `--verify-queries FILE|DIR`), extract an SLME module with `robot extract` (`robot:extract`, `--extract-method BOT|TOP|STAR`), and run the OBO QC report with `robot report` (`robot:report`, `--report-fail-on ERROR|WARN|INFO|none`) ([command](../../commands/xc-robot.md), [contract](../../docs/robot.md)). ROBOT is not bundled: set `SXC_ROBOT` or put `robot` on PATH. Without it every check is `not_run`. The stage is diagnostic and its checks are not part of the default report verdict.
+- `robot --config PATH --other-config FILE`: compare the ontologies two configuration files generate over the same database with `robot diff` (`robot:diff`), check the detected OWL 2 profile with `robot validate-profile` (`robot:profile`, `--profile` overrides the detected EL/QL/RL/DL), run SPARQL rules with `robot verify` (`robot:verify`, `--verify-queries FILE|DIR`), and since v0.54.0 extract an SLME module with `robot extract` (`robot:extract`, `--extract-method BOT|TOP|STAR`), and run the OBO QC report with `robot report` (`robot:report`, `--report-fail-on ERROR|WARN|INFO|none`) ([command](../../commands/xc-robot.md), [contract](../../docs/robot.md)). ROBOT is not bundled: set `SXC_ROBOT` or put `robot` on PATH. Without it every check is `not_run`. The stage is diagnostic and its checks are not part of the default report verdict.
 - `rdfunit --config PATH [--minimum N]`: run schema-derived minimum-count tests, one per entity ("this class must have at least N rows", default N = 1), so an empty layer fails explicitly instead of passing vacuously ([command](../../commands/xc-rdfunit.md), [contract](../../docs/rdfunit.md)). The stage is diagnostic and its `rdfunit:<entity>` checks are not part of the default report verdict.
 
 Since v0.48.0, `reason` also takes three opt-in oracle flags, each of which adds checks without changing any existing verdict: `--shacl-gold` validates each SHACL value group a second time with pySHACL under OWL-RL inference (`shacl:gold:<id>`, [SHACL engines](../../docs/shacl-engines.md)); `--elk` classifies an EL-profile ontology with ELK and cross-checks HermiT (`owl:elk`, [ELK routing](../../docs/elk.md)); `--oops` uploads the generated ontology to the OOPS! service and reports its pitfalls (`oops:<code>`, [OOPS! scan](../../docs/oops.md)). A missing engine or unreachable service leaves the new checks `not_run`.
@@ -142,9 +144,12 @@ plugin's `requirements/` files). The roles come from
 
 1. **Edit `crosscheck.toml`, never the generated output.** `build.sql`, `shapes.ttl`,
    `fk_review.sql`, `rules.sql`, the Cube YAML, `model.json`, the closure tables and the `v_shape_*`,
-   `v_rule_*` and `v_rules_subjects` views are rewritten on every run. When a check fails, fix the
-   configuration entry named in `config_ref` (for data rules, the rule in the `[data_rules]` rule file), the
-   gold SQL, or the source data.
+   `v_rule_*` and `v_rules_subjects` views are rewritten on every run. An added or edited `.yml` or `.yaml`
+   file in `cube/model/` stops `cube` (exit 2, `other_files`): move it out of that folder, and never delete
+   it without asking the user. A `build/fk_review.sql` that a person has worked on is kept; copy one from
+   v0.66.0 or before first, because `build` misses some changes in it. When a check fails, correct what
+   `next_safe_action` names: the configuration entry (for data rules, the rule in the `[data_rules]` rule
+   file), the gold SQL, or the source data.
 2. **A pass means only what the checks prove.** Show the NOT PROVEN lines with every verdict: empty
    strata, equivalent mutants, shapes compared only in SQL, vacuous defined classes, SHACL and closure
    comparisons of empty sets and pair tests that compared no key (`empty: true`), sampled or chunked
@@ -176,8 +181,9 @@ plugin's `requirements/` files). The roles come from
 
 `result.json` has `status` (fail-closed: any `error` > any `fail` > any `not_run` > all `pass`),
 `checks` (id, status, `config_ref`, `detail` with counts), `not_proven` and `next_safe_action`. Start
-from `next_safe_action`, fix the entry named in `config_ref`, rerun the stage, then rerun the stages
-after it.
+from `next_safe_action`: it says what to correct first. Then rerun the stage and the stages after it.
+`config_ref` is the entry that a check belongs to. For `v1:` and `v2:` that is the gold query that noticed
+the difference; it can be right, so do not change it only because it is named.
 
 - `not_run` means a check could not run or was left out, with the reason in its detail
   (`closure_not_passed`, `excluded_by_only`, `excluded_by_gold`, `excluded_by_option`, `suite_incomplete`,
@@ -196,12 +202,17 @@ after it.
   them with the verdict. They never change it. `verify.gold_observation = "require"` (opt-in) turns those
   disclosures into statuses (`generated_only`, `unattributed`, `no_rows_compared`, `gold_evidence:<element>`), and
   a require-mode `fail` V4 check still carries `killed_by`: read `detection`.
-- `report` requires `build`, `cube` and `verify` (and `reason` with an ontology or shapes) to have run
-  after the stages they depend on, and passes only when all of them passed.
-- With `source.data_revision_sql_file`, start/end probes and report freshness checks bind evidence
-  to a hashed source revision and engine fingerprint. The source owner must advance the revision
-  atomically with every relevant data change and never reuse it. Without this contract, data freshness
-  remains explicitly unbound/unproven. Independent SQL/Cube sessions do not share an MVCC snapshot.
+- `report` requires `build`, `cube` and `verify` to have run after the stages they depend on, and passes only when
+  all of them passed. It requires `reason` too with an `[ontology]` or a shape that `reason` can compare: one without
+  an `sql_violation`, or a property pair with `verify.shacl_pairs = true`. Otherwise skip `reason`; it would end
+  `not_run`. A `doctor` or `demo` result that exists and did not pass also fails the report; one never run does not.
+- `report` reads the database and the files again. A stage is `stale` when source rows (`why=data_changed`), generated
+  tables (`generated_tables_changed`), generated files (`generated_files_changed`) or the database (`database_changed`)
+  differ from what it checked: rerun as `next:` says. Not seen: a change undone between two readings. For source rows
+  `source.data_fingerprint = "disclose"` only adds a `not_proven` line and `"off"` compares nothing; without the DSN
+  variable the database is not read. SQL and Cube sessions share no MVCC snapshot.
+- `source.data_revision_sql_file` also binds evidence to a hashed revision, which the source owner must advance
+  atomically with every relevant data change and never reuse.
 
 Every check id is listed in [docs/design.md](../../docs/design.md).
 
@@ -328,8 +339,8 @@ outside default report gates: ASTRA `decisions` (`[decisions.<id>]` with
 `excluded` reasons, `--decisions-md`), `claims` (`[[prior_insights]]`/
 `[[findings]]` DOI/URL/artifact evidence, byte-exact `quote.exact` in pinned
 local `[[claims.sources]]`, claims lock artifact hashes) and `universes`
-(`derived_from` delta definitions; stages accept `--universe ID`, with
-`--out-root DIR` stale detection); FlashProve `error-report --spec FILE`
+(`derived_from` delta definitions; stages that load a configuration accept
+`--universe ID`, with `--out-root DIR` stale detection); FlashProve `error-report --spec FILE`
 (`L-inf` worst case vs self-drift baseline), `guardrail commit|receipt`
 (`report --guardrail-check FILE` verifies commit <-> receipt <-> results) and
 `reason --subset-acceptance` with `--jena` (`reason:subset:jena:<group>`);

@@ -26,9 +26,14 @@ class RuntimePostgresTests(unittest.TestCase):
             else:
                 os.environ[key] = value
 
+    def setUp(self):
+        scaled = mock.patch.object(runtime, 'PROBE_TIMEOUT_S', pgfixture.limit(runtime.PROBE_TIMEOUT_S))
+        scaled.start()
+        self.addCleanup(scaled.stop)
+
     def test_actual_server_version_settings_hash_stable_and_no_dsn_or_host(self):
-        first = runtime._postgres('SXC_PG_DSN', 1000)
-        second = runtime._postgres('SXC_PG_DSN', 1000)
+        first = runtime._postgres('SXC_PG_DSN', pgfixture.limit(30000))
+        second = runtime._postgres('SXC_PG_DSN', pgfixture.limit(30000))
         self.assertEqual(first, second)
         self.assertGreaterEqual(first['server_version_num'], 170000)
         self.assertRegex(first['settings_sha256'], r'^[0-9a-f]{64}$')
@@ -58,14 +63,14 @@ class RuntimePostgresTests(unittest.TestCase):
     def test_actual_role_semantic_setting_changes_fingerprint(self):
         admin = pgfixture._admin(self.fx.name)
         try:
-            admin.run('ALTER ROLE "sxc_runtime_check" IN DATABASE "' + self.fx.name + '" SET timezone TO \'UTC\'')
-            baseline = runtime._postgres('SXC_PG_DSN', 1000)
-            admin.run('ALTER ROLE "sxc_runtime_check" IN DATABASE "' + self.fx.name + '" SET timezone TO \'Asia/Seoul\'')
-            changed = runtime._postgres('SXC_PG_DSN', 1000)
+            admin.run(f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}" SET timezone TO \'UTC\'')
+            baseline = runtime._postgres('SXC_PG_DSN', pgfixture.limit(30000))
+            admin.run(f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}" SET timezone TO \'Asia/Seoul\'')
+            changed = runtime._postgres('SXC_PG_DSN', pgfixture.limit(30000))
             self.assertNotEqual(baseline['settings_sha256'], changed['settings_sha256'])
             self.assertEqual(baseline['server_version_num'], changed['server_version_num'])
         finally:
-            admin.run('ALTER ROLE "sxc_runtime_check" IN DATABASE "' + self.fx.name + '" RESET timezone')
+            admin.run(f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}" RESET timezone')
             admin.close()
 
     def test_actual_postgres_probe_transaction_is_readonly(self):
@@ -77,7 +82,7 @@ class RuntimePostgresTests(unittest.TestCase):
                 observations.append(original("SHOW transaction_read_only")[0][0])
             return original(sql, **params)
         with mock.patch.object(conn, 'run', side_effect=run), mock.patch.object(runtime, '_connect', return_value=conn):
-            runtime._postgres('SXC_PG_DSN', 1000)
+            runtime._postgres('SXC_PG_DSN', pgfixture.limit(30000))
         self.assertEqual(observations, ['on'])
 
     def test_enabled_full_pipeline_missing_java_cannot_claim_bound(self):

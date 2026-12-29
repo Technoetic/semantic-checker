@@ -18,11 +18,11 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from semantic_crosscheck import canon, config, db, ident, naming, shapes, stage_build
+from semantic_crosscheck import canon, closure, config, db, ident, marks, naming, shapes, stage_build
 from semantic_crosscheck.config import Hierarchy, Shape
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS, StageError
 
-from test_shapes_unit import export_graph, focus_keys, pyshacl, rdflib
+from test_shapes_unit import FK_REVIEW_V066, export_graph, fk_review_edits, focus_keys, pyshacl, rdflib
 
 PREFIX = "sxc_t_build"
 ROW_VALUE_MARKERS = ("P-0", "SO-0", "P-ORPHAN")   # demo key prefixes: never allowed in results or console output
@@ -141,6 +141,26 @@ class BuildCleanTest(_BuildCase):
             self.assertNotIn(b"\r\n", f.read_bytes(), f.name)
             self.assert_no_row_values(f.read_text(encoding="utf-8"))
 
+    def test_a_review_file_that_somebody_worked_on_stays(self):
+        """build replaces fk_review.sql only while it is as a build wrote it (all edits: test_shapes_unit.py)."""
+        out, written, other = self.tmp / "review", shapes.fk_review_sql(self.cfg), copy.deepcopy(self.cfg)
+        other.shapes[0].id = "line_part"
+        path, left = out / "build" / "fk_review.sql", "build/fk_review.sql was not written by build, was changed since, or comes"
+        edits = fk_review_edits(written)
+        for name, text, stays in (("no file", None, False), ("of another configuration", shapes.fk_review_sql(other), False),
+                                  ("of v0.66.0", FK_REVIEW_V066, False), ("with other line ends", written.replace("\n", "\r\n"), False),
+                                  ("of v0.66.0 for another table", FK_REVIEW_V066.replace('"bom_line"', '"old_line"'), True),
+                                  *((edit, edits[edit], True) for edit in ("another name for the constraint", "another column",
+                                                                           "a remark behind the comment")),
+                                  ("with a remark", written + "-- agreed\n", True), ("of the user", "-- written by me\n", True)):
+            with self.subTest(name):
+                if text is not None:
+                    path.write_bytes(text.encode("utf-8"))
+                code, console = cli("build", "--config", str(pgfixture.DEMO_CONFIG), "--out", str(out))
+                self.assertEqual((code, path.read_bytes().decode("utf-8")), (EXIT_PASS, text if stays else written), console)
+                self.assertEqual(left in console, stays)
+                self.assertEqual("move it away and rerun build" in console, stays)
+
     def test_rebuild_changes_nothing(self):
         res = stage_build.run(self.cfg, args(), self.tmp / "rebuild")
         self.assertEqual(res.status, "pass")
@@ -150,6 +170,8 @@ class BuildCleanTest(_BuildCase):
     def test_an_acyclic_build_removes_old_cycle_examples(self):
         cycles = naming.cycles_table(self.cfg, "has_component")
         self.check_role(f"CREATE TABLE IF NOT EXISTS {ident.qualified(cycles)} (start text, length int, path text)", write=True)
+        _closure, mark = closure.planned(self.cfg, self.cfg.hierarchies["has_component"])
+        self.check_role(marks.comment_statement(mark), write=True)      # a table without the mark is not build's to drop
         res = stage_build.run(self.cfg, args("has_component"), self.tmp / "acyclic")
         self.assertEqual(get_check(res, "closure:has_component").status, "pass")
         self.assertFalse(self.relation_exists(cycles))
@@ -158,12 +180,15 @@ class BuildCleanTest(_BuildCase):
         view = ident.qualified(naming.shape_view(self.cfg, "qty_positive"))
         self.check_role(f"DROP VIEW {view}", write=True)
         self.check_role(f"CREATE VIEW {view} AS SELECT 1 AS other_column", write=True)
+        old = marks.planned(self.cfg, marks.SHAPE, "qty_positive", "SELECT 1 AS other_column")
+        self.check_role(marks.comment_statement(old), write=True)       # a view without the mark is not build's to drop
         res = stage_build.run(self.cfg, args("has_component"), self.tmp / "replace")
         self.assertEqual(get_check(res, "shape:qty_positive").status, "pass")
         cols = self.check_role("SELECT column_name FROM information_schema.columns WHERE table_schema = 'sxc_out' "
                                "AND table_name = 'v_shape_qty_positive' ORDER BY ordinal_position")
         self.assertEqual([r[0] for r in cols], self.cfg.entities["bom_line"].key)
         self.assertIn(f"DROP VIEW {view};", (self.tmp / "replace" / "build" / "build.sql").read_text(encoding="utf-8"))
+        self.assertTrue(get_check(res, "shape:qty_positive").detail["other_definition_replaced"])
 
     def test_database_errors_stay_with_their_shape(self):
         cfg = copy.deepcopy(self.cfg)
@@ -190,7 +215,7 @@ class BuildCleanTest(_BuildCase):
         no_table.entities["stock"].table = "sxc_demo.no_such_table"
         edge = copy.deepcopy(self.cfg)
         edge.hierarchies["has_component"].quantity = "qty"
-        for cfg, ref, name in ((typo, "shapes[4] typo", "qty_perr"), (no_table, "shapes[2] stock_nonnegative", "no_such_table"),
+        for cfg, ref, name in ((typo, "shapes[4] typo", "qty_perr"), (no_table, "entities.stock", "no_such_table"),
                                (edge, "hierarchies.has_component", "column qty ")):
             with self.assertRaises(StageError) as e:
                 stage_build.run(cfg, args(), self.tmp / "typo")
@@ -209,7 +234,7 @@ class BuildCleanTest(_BuildCase):
             with self.assertRaises(StageError) as e:
                 stage_build.run(cfg, args(), self.tmp / "unreadable")
             self.assertEqual(e.exception.exit_code, EXIT_ENV)
-            self.assertIn(f"cannot read {table} (used by [shapes[2] stock_nonnegative])", str(e.exception))
+            self.assertIn(f"cannot read {table} (used by [entities.stock])", str(e.exception))
 
     def test_only_the_named_hierarchy_is_built(self):
         cfg = copy.deepcopy(self.cfg)

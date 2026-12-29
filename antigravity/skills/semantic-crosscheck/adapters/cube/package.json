@@ -12,5 +12,13 @@
     "@cubejs-backend/postgres-driver": "1.8.47",
     "@cubejs-backend/server-core": "1.8.47",
     "express": "4.22.3"
+  },
+  "overrides": {
+    "@cubejs-infra/post-installer": {
+      "@cubejs-backend/shared": "1.8.47"
+    },
+    "get-uri": {
+      "basic-ftp": "6.2.8"
+    }
   }
 }

@@ -128,12 +128,19 @@ class NumbersTest(ConfigCase):
                          (1000, 65535, 1, -3))
 
     def test_mutation_operator_list_shape(self):
-        for value in ('"all"', "[3]", '"closure_depth_shift"'):
+        for value in ('"all"', "[3]", '"closure_depth_shift"', '["closure_depth_shift", 3]', '""', "true"):
             with self.subTest(value=value):
                 msg = self.refused(set_key(DEMO, "verify", "mutation_operators", value))
-                self.assertIn("[verify.mutation_operators]", msg)
-        cfg = config.load(self.write(set_key(DEMO, "verify", "mutation_operators", "[]")))
-        self.assertEqual(cfg.verify.mutation_operators, [])
+                self.assertIn('[verify.mutation_operators]: use "default" or a list of operator names', msg)
+        one = config.load(self.write(set_key(DEMO, "verify", "mutation_operators", '["measure_filter_drop"]')))
+        self.assertEqual(one.verify.mutation_operators, ["measure_filter_drop"], "a shorter list stays allowed")
+
+    def test_an_empty_mutation_operator_list_is_refused(self):
+        """Until 0.66.0 it left V4 out of every run and verify still passed."""
+        msg = self.refused(set_key(DEMO, "verify", "mutation_operators", "[]"))
+        self.assertEqual(msg, "crosscheck.toml [verify.mutation_operators]: an empty list leaves V4 out of every run; "
+                              'name at least one operator or use "default". To leave V4 out of one run use verify '
+                              "--only v1,v2,v3, which never passes")
 
 
 class TablesAndEncodingTest(ConfigCase):

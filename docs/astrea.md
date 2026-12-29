@@ -1,6 +1,6 @@
 # Astrea 방식 shape 생성 (v0.51.0)
 
-Astrea(Casanova et al., ESWC 2020, Apache-2.0)는 온톨로지 제약을
+Astrea(Cimmino et al., ESWC 2020, Apache-2.0)는 온톨로지 제약을
 SHACL shape으로 자동 생성하는 시스템이다. SXC는 Astrea를 번들로
 제공하지 않으며, Astrea 코드도 가져오지 않는다. 이 문서는
 `reason --astrea`가 Astrea의 매핑 아이디어를 SXC 방식으로 어떻게

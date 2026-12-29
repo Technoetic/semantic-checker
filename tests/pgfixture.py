@@ -3,10 +3,18 @@
 Enabled only when SXC_TEST_ADMIN_DSN names a superuser connection (for example
 postgresql://postgres@127.0.0.1:5432/postgres). SXC_TEST_ROLE_PASSWORD, when set, becomes the password of the
 two test roles (needed where the server requires password authentication, such as a CI service container).
+
+Databases and roles belong to the whole server, so their names end in a token of this test run (RUN): two runs can use
+one server at the same time. In SQL take the names from the fixture (fx.name, fx.owner, fx.check) or from run_name(),
+never write one out. What a run created is dropped when it ends.
 """
 
+import atexit
 import os
+import re
+import secrets
 import sys
+import unittest
 import urllib.parse
 from pathlib import Path
 
@@ -15,18 +23,54 @@ SCRIPTS = ROOT / "skills" / "semantic-crosscheck" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from semantic_crosscheck import db, demo  # noqa: E402
+from semantic_crosscheck import db, demo, shapes  # noqa: E402
 
 ADMIN_ENV = "SXC_TEST_ADMIN_DSN"
 PASSWORD_ENV = "SXC_TEST_ROLE_PASSWORD"
+TIME_SCALE_ENV = "SXC_TEST_TIME_SCALE"
 DEMO_CONFIG = ROOT / "demo" / "crosscheck.toml"
+RUN = "_r" + secrets.token_hex(3)
+_names = set()          # every database and role name of this run
+
+
+def limit(value, most=None):
+    """A time limit of a test, in seconds or milliseconds, multiplied by SXC_TEST_TIME_SCALE for a slow or busy machine.
+
+    `most` is the largest value that the code under test accepts. Choose a limit that is only a guard against a hang
+    generously, because it costs no time. The factor ends at 10: processes that a test expects to be stopped live for
+    600 seconds, so that no limit can wait until they end by themselves."""
+    try:
+        scale = float(os.environ.get(TIME_SCALE_ENV) or 1)
+    except ValueError:
+        scale = 0.0
+    if not 1 <= scale <= 10:
+        raise ValueError(f"{TIME_SCALE_ENV} must be a number from 1 to 10.")
+    scaled = type(value)(value * scale)
+    return scaled if most is None else min(scaled, most)
+
+
+def symlink(target, link, target_is_directory: bool = False) -> None:
+    """Create a symbolic link, or skip the test where this account may not create one."""
+    try:
+        os.symlink(target, link, target_is_directory=target_is_directory)
+    except (FileExistsError, FileNotFoundError, NotADirectoryError):
+        raise                                  # a mistake in the test, not a missing right
+    except (OSError, NotImplementedError):
+        raise unittest.SkipTest("symbolic links cannot be created here; on Windows, Developer Mode or an "
+                                "elevated shell allows them") from None
 
 
 def available() -> bool:
     return bool(os.environ.get(ADMIN_ENV))
 
 
+def _on_server(name: str) -> str:
+    """The name on the server when a test passes the short name that it gave to PgFixture or run_name()."""
+    return name + RUN if name + RUN in _names else name
+
+
 def dsn_for(user: str, database: str) -> str:
+    user, database = _on_server(user), _on_server(database)
     base = urllib.parse.urlparse(os.environ[ADMIN_ENV])
     pw = os.environ.get(PASSWORD_ENV)
     auth = urllib.parse.quote(user) + (":" + urllib.parse.quote(pw, safe="") if pw else "")
@@ -40,7 +84,7 @@ def _admin(database: str | None = None):
     base = os.environ[ADMIN_ENV]
     if database:
         u = urllib.parse.urlparse(base)
-        base = urllib.parse.urlunparse(u._replace(path="/" + database))
+        base = urllib.parse.urlunparse(u._replace(path="/" + _on_server(database)))
     os.environ[env] = base
     try:
         return db.connect(env)
@@ -48,12 +92,55 @@ def _admin(database: str | None = None):
         del os.environ[env]
 
 
+def run_name(base: str) -> str:
+    """The name of a database or role in this run: `base` and the token of the run (unchanged when it has it already)."""
+    name = base if base.endswith(RUN) else base + RUN
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", name):
+        raise ValueError(f"{base}: use lower-case letters, digits and _, at most {63 - len(RUN)} characters.")
+    _names.add(name)
+    return name
+
+
+def _drop(databases, roles) -> list[str]:
+    """Drop the databases, then the roles. Returns the roles that a database still needs, for a later call."""
+    kept = []
+    a = _admin()
+    try:
+        for name in databases:
+            a.run(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        for name in roles:
+            try:
+                a.run(f'DROP ROLE IF EXISTS "{name}"')
+            except Exception as exc:
+                if shapes.sqlstate(exc) != "2BP01":      # dependent objects still exist
+                    raise
+                kept.append(name)
+    finally:
+        a.close()
+    return kept
+
+
+@atexit.register
+def _drop_the_rest() -> None:
+    """A test class whose setUpClass failed never reaches its teardown, and several fixtures share one role."""
+    if not (_names and available()):
+        return
+    try:
+        kept = _drop(sorted(_names), sorted(_names))
+    except Exception as exc:
+        kept = [f"{type(exc).__name__}; look for names that end in {RUN}"]
+    if kept:
+        print("pgfixture: left on the test server: " + ", ".join(kept), file=sys.stderr)
+
+
 class PgFixture:
     """setup() creates database `name`, roles xc_owner/xc_check, schemas sxc_demo (owner) and sxc_out (check),
-    loads the demo variant as the loader role and points SXC_PG_DSN / SXC_PG_OWNER_DSN at the new database."""
+    loads the demo variant as the loader role and points SXC_PG_DSN / SXC_PG_OWNER_DSN at the new database.
+    The attributes name, owner and check hold the names on the server (see run_name)."""
 
     def __init__(self, name: str, variant: str = "clean", owner: str = "xc_owner", check: str = "xc_check"):
-        self.name, self.variant, self.owner, self.check = name, variant, owner, check
+        self.name, self.owner, self.check = run_name(name), run_name(owner), run_name(check)
+        self.variant = variant
         self.loaded = None
         self.data = None
 
@@ -93,11 +180,5 @@ class PgFixture:
     def check_conn(self):
         return db.connect("SXC_PG_DSN")
 
-    def teardown(self, drop: bool = True):
-        if not drop:
-            return
-        a = _admin()
-        try:
-            a.run(f'DROP DATABASE IF EXISTS "{self.name}" WITH (FORCE)')
-        finally:
-            a.close()
+    def teardown(self):
+        _drop([self.name], [self.owner, self.check])

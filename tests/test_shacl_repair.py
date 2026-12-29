@@ -11,7 +11,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import pgfixture  # noqa: F401
+import pgfixture
 from semantic_crosscheck.result import StageError
 
 SH = 'http://www.w3.org/ns/shacl#'
@@ -53,7 +53,7 @@ class RepairTests(unittest.TestCase):
         (self.root / 'after.ttl').write_text(AFTER, encoding='utf-8')
         (self.root / 'shapes.ttl').write_text(SHAPES, encoding='utf-8')
 
-    def run_fixture(self, document=None, timeout_ms=30000):
+    def run_fixture(self, document=None, timeout_ms=pgfixture.limit(30000)):
         self.spec.write_text(json.dumps(document or manifest()), encoding='utf-8')
         return self.m.run(None, argparse.Namespace(spec=self.spec, timeout_ms=timeout_ms), self.out)
 

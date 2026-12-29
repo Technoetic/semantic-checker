@@ -18,6 +18,9 @@ code: pass each one as its own argument and never splice them into a shell strin
   the gold queries use.
 - While fixing one gold query, narrow the run with `--gold` and `--only`. A narrowed run is never a
   result: finish with a full run before reporting.
+- For a check of the data that runs often, a second configuration file with a shorter `verify.mutation_operators` list
+  gives a run that can pass and names what it leaves out: see
+  [frequent checks](../semantic-crosscheck/references/config.md#frequent-checks-with-a-shorter-operator-list).
 
 ## Command
 
@@ -75,7 +78,8 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" verify --config
   mutant; an item that still errors after one retry leaves the mutant unjudged (`error`,
   `reason=suite_error`). A witness query first counts the rows the mutation would change on the current
   data; a witness of 0 means the mutant is equivalent here and goes to not proven. V4 is the slowest
-  part.
+  part: before each mutant it prints a line such as `V4 12/47 measure_agg_to_max:on_hand` on stderr,
+  unless `--quiet`.
 - Since 0.23.0 the suite runs the items of authored gold queries first, then the items of gold queries whose SQL
   contains generated text, then V3, and each V4 check with `killed_by` also records `detection`, `facet` and
   `gold_comparing`. A passing `v4:<operator>:<target>` means a replayed suite item failed against the mutant, and
@@ -93,6 +97,10 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" verify --config
   accepted_gaps` names known gaps. See the
   [configuration reference](../semantic-crosscheck/references/config.md) and
   [design, "Evidence kinds"](../../docs/design.md#evidence-kinds).
+- Since 0.67.0 a full-scope run adds one check, `gold_values`: every measure the gold queries compare held a value in
+  at least one comparison. Without it an emptied table, or a measure filter that selects no row, passed everything:
+  Cube answers NULL, the gold SQL coalesces to 0 and `zero_if_null` calls the two equal. A 0 that Cube returns is a
+  value. A run narrowed by `--only` or `--gold` does not get the check.
 - `--only` and `--gold` leave a `not_run` check for every part (`scope:v1` ... `scope:v4`) and every gold
   query (`scope:gold:<id>`) they skip, so a narrowed run exits 1.
 - Since v0.62.0, `--challenge FILE` checks the challenge spec sha256 against `[challenge] sha256` before
@@ -106,12 +114,15 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" verify --config
   `crosscheck.toml`) let CI or operators tighten enforcement without trusting project config defaults.
   When either flag is passed, `verify/result.json` records `evidence.caller_overrides`. See
   [gold lineage](../../docs/gold-lineage.md).
-- `verify.mutation_operators` is checked before anything runs: an unknown operator is exit 2, also with
+- `verify.mutation_operators` is checked before anything runs: an unknown operator or an empty list is exit 2, also with
   `--only v1`.
 - Gold SQL runs with bound parameters in a read-only transaction; it is trusted code from the
   configuration and is labelled as such in reports. Results go to `.sxc/verify/result.json`, the Cube log
   to `.sxc/verify/server.log` and each mutant to `.sxc/verify/mutants/<operator>__<target>/`; `--out DIR`
   changes the directory and `--quiet` prints only the summary line.
+- Since v0.67.0 the result also records the database, the source data, the closure tables and views and the model
+  files that verify worked on (`origin`), and `report` compares them with the current state: see
+  [/xc-report](../xc-report/SKILL.md), "Failures".
 - Codex: replace `<PLUGIN_ROOT>` as described in
   [references/codex.md](../semantic-crosscheck/references/codex.md).
 
@@ -127,12 +138,12 @@ Unsupported equality semantics and exceeded resource bounds are explicitly not r
 disclosed as having no nonempty coverage.
 
 Exit code 0: every check passed (`v1:<gold>`, `v2:<gold>:<stratum>`, `v3:total:<member>`,
-`v3:additive:<member>:<member>`, `v3:pair:<member>+<member>`, `v4:<operator>:<target>`) and none was left
-out. A pass means only what these checks prove on this data. Always show the NOT PROVEN lines (empty
+`v3:additive:<member>:<member>`, `v3:pair:<member>+<member>`, `v4:<operator>:<target>`, `gold_values`) and none
+was left out. A pass means only what these checks prove on this data. Always show the NOT PROVEN lines (empty
 strata, equivalent mutants, sampled or chunked pair tests, pair tests that compared no key, join paths additivity
 does not apply to, kills by checks
-between generated layers only, facets without authored evidence, gold queries that compared no row, gold SQL with
-generated text) next to the verdict. A full verify that passes still says nothing about which mutants a gold query
+between generated layers only, facets without authored evidence, gold queries that compared no row, measures
+accepted although they held no value, gold SQL with generated text) next to the verdict. A full verify that passes still says nothing about which mutants a gold query
 detected: read `detection` in the V4 details, or the `  EVIDENCE  ` lines of [/xc-report](../xc-report/SKILL.md).
 
 ## Failures
@@ -140,24 +151,39 @@ detected: read `detection` in the V4 details, or the `  EVIDENCE  ` lines of [/x
 Decide which side is wrong before changing anything: the hand-written gold SQL or the configuration
 that generated the model. Fix `crosscheck.toml` or the gold SQL file, never the generated model.
 
-- `v1:<gold>` or `v2:<gold>:<stratum>` fails: the detail counts missing keys, extra keys, differing
-  columns and duplicate keys (counts only, no values). Common causes: a measure `filter` or
+Since v0.67.0 verify also says when the source data changed while it ran: a NOT PROVEN line names the entries, and the
+`next:` line of a failed run starts with them. The gold SQL and Cube may then have read different rows, so repeat the
+stages on a quiet copy of the database before you change the configuration or the gold SQL.
+
+- `v1:<gold>` or `v2:<gold>:<stratum>` fails: the line names the columns that differ with their counts
+  (`mismatched_columns: on_hand=12`) and counts missing, extra and duplicate keys, never a value. The `next:` line
+  names the entry of `crosscheck.toml` behind the differing columns or rows, and the settings of it to compare with the
+  gold SQL first. It names the gold query itself when other comparisons of the run confirm the entries that query uses,
+  or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`). When a key came more than
+  once, it names the side that repeats it: the `cube_query`, the gold SQL, or for both `key`. It starts with
+  `entities.<node>.key` when nothing that Cube looks up by this key is found or agrees: compare the key with the columns
+  that the line lists before you touch a measure or the gold SQL.
+  Either side can be the wrong one. Common causes: a measure `filter` or
   `filter_normalized` that differs from the gold SQL, a wrong `closure_join` end, a `map` entry
   pointing at the wrong member, NULL versus 0 without `zero_if_null`, or a text value whose spelling
-  differs (`'1.10'` and `'1.1'` are different text).
+  differs.
 - `v3:total:<member>` fails: Cube's total differs from SQL computed from the configuration (filters,
   normalisation, rows whose grain column is NULL).
+- The `next:` line says that a column is `real` or `double precision`: the last digits of such values differ between Cube
+  and PostgreSQL and with the order of addition, so V1, V2, `v3:total` and `v3:additive` can fail on correct data. Cast
+  the column to `numeric` in a view, use it as the table of the entity and read it in the gold SQL too.
 - `v3:additive:<member>:<member>` fails: the groups, NULL group included, do not add up to the total
-  (`equal` false: a relationship declared many-to-one that is one-to-many in the data, such as a repeated
-  node key, or measure keys missing from the node table), or Cube's NULL group differs from the rows
+  (`equal` false: a relationship declared many-to-one that is one-to-many in the data, such as a node key repeated
+  since the last build, whose `node_key:<entity>` check counts such keys, or measure keys missing from the node table),
+  or Cube's NULL group differs from the rows
   without a classified dimension row (`null_group_equal` false; `orphan_rows` counts the rows with no
-  dimension row at all).
+  dimension row at all, `no_value_joined` says that every value of the measure is on such a row).
 - `v3:pair:<member>+<member>` fails: measures queried together differ from the same measures queried
   alone, which is join fan-out (wrong grain or relationship). A chunked test (since 0.9.0)
   adds up its counts over every chunk and the NULL key group (`null_key_group` holds the latter's own);
   when it is `error`, `chunks_compared` says how many chunks finished, and when it is `not_run`
   (`keys_not_answered`), `answered_keys` is below `compared_keys`: Cube's together or alone answers left keys
-  out, and those keys were not compared.
+  out, and those keys were not compared. `no_key_joined`, also in a pass: no row of the two measures finds the node table.
 - `v3w:pair_witness:<member>+<member>` (since 0.11.0, with `verify.existence_witness`)
   fails: an alone answer left out a key the measure has rows for under `crosscheck.toml`'s filters in
   both reads (`absent_with_facts`; for the closure `qty`, a key the closure table still has), or a key
@@ -181,10 +207,19 @@ that generated the model. Fix `crosscheck.toml` or the gold SQL file, never the 
   `write` (check the output directory) or `witness` (the witness query failed; see its SQLSTATE).
 - `not_run` with `reason=closure_not_passed`: gold queries, V3 tests and V4 closure operators over a
   hierarchy whose `closure:<h>` did not pass in `build`. Fix `build` first.
+- `v3:closure_oracle:<h>` is `not_run` with `unsupported_key_type_or_collation` or `unsupported_quantity`: cast the
+  columns that the `next:` line names.
 - `v4:<operator>:<target>` `not_run` with `reason=suite_incomplete`: the mutant survived a suite with
   items left out (a gated closure, a gold query that could not be planned, or `--gold`); those items
   might have killed it. Make every gold query and closure run, then rerun the full verify.
 - `v4:suite` `not_run`: no suite item passes on the unmutated model; fix the V1 to V3 failures first.
+- `gold_values` is `not_run` with `reason=no_values_compared`: the measures under `empty` held no value in any gold
+  comparison, so nothing shows that they are right, although every other check passes. Check the measure's `filter`
+  and the rows of its table first (a misspelled status or location code selects nothing), or add a parameter set
+  that reaches rows. When the state is known, for example no consigned stock today, list `measures.<m>` in
+  `verify.accepted_gaps`; the check then passes and leaves a NOT PROVEN line. With `reason=no_rows_compared` every
+  comparison of the run had zero rows on both sides: check the data, the parameters and the strata of the gold queries
+  under `empty_gold`.
 - Only with `verify.gold_observation = "require"`: `v4:<operator>:<target>` fails with `reason=generated_only` (or
   `unattributed`) when only a check between generated layers (or an item of no known kind) killed the mutant;
   `killed_by` still names that item. Add the gold query, stratum or parameter set the `next:` line describes, or,
@@ -193,16 +228,24 @@ that generated the model. Fix `crosscheck.toml` or the gold SQL file, never the 
   `gold_evidence:<element>` fails with the reason of the first facet without authored evidence (`no_values`,
   `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`) or is `not_run` (`gold_not_run`,
   `not_in_model`); `v1:<gold>` is `not_run` (`no_rows_compared`) when every comparison of that gold query had zero
-  rows on both sides. A NOT PROVEN line names the operators `verify.mutation_operators` leaves out.
+  rows on both sides.
+- A NOT PROVEN line starts with `verify.mutation_operators leaves out`: the configuration selects fewer than the nine
+  operators, so this result does not say whether the suite would notice changes of the other kinds. Show the line with
+  the verdict; the complete list belongs in the configuration that decides about a model.
 - `error` on V1 to V3: the detail names the error type, SQLSTATE or HTTP status (a V2 stratum check counts
   the errors of its bindings by type under `errors` and by SQLSTATE under `sqlstates`, so for them its
   `next:` line names no Cube or SQLSTATE cause); for V1 and V3, and for a V2 check whose gold query could
-  not be planned, the `next:` line names the cause (`members_not_in_model`: fix `cube_query` and `map`; a
+  not be planned, the `next:` line names the cause (`members_not_in_model`: fix `cube_query` and `map`; HTTP 400
+  for a gold query: the measure first when Cube refused a V3 check of it as well, which reads no gold entry, and for
+  HTTP 400 and 500 also [long names](../semantic-crosscheck/references/config.md#conventions); a
   Cube timeout: raise `cube.query_timeout_s` or narrow the query; the row limit: narrow the query with
   filters or parameters; SQLSTATE `57014`: raise `source.statement_timeout_ms`; `cube=invalid_response`:
   Cube's answer was not a load result for the query (no `data` list of row objects, or a row without a
   mapped member, `MissingMember`), so nothing was compared: check the adapter with
   `/xc-doctor --require cube` and rerun [/xc-cube](../xc-cube/SKILL.md)).
+- `error` with `expected_check_missing` (since v0.67.0): the configuration asks for this check, but the run left it out,
+  for example because the generated model lacks a join. Rerun [/xc-cube](../xc-cube/SKILL.md), then this stage. If it is still
+  missing, that is a defect in semantic-crosscheck: reinstall the plugin, and report it if it stays.
 - Exit code 2: no cube result or model, an unknown `--only` or `--gold` value, or an unknown mutation
   operator. Exit code 3: Cube could not start; see [/xc-cube](../xc-cube/SKILL.md).
 
@@ -213,4 +256,11 @@ unexecuted reasons for each selected mutant instance. See [coverage](../../docs/
 
 Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded).
 
-Since v0.61.0, the optional offline diagnostics `sxc.py decisions`, `sxc.py claims`, `sxc.py universes`, `sxc.py census`, `sxc.py impact`, `sxc.py error-report`, `sxc.py guardrail` and `sxc.py constant-sensitivity` are also available (see docs/reference/cli.md).
+## Related stages
+
+- `guardrail` writes a commitment before a run and a receipt after it, which passes only when the checks ran as announced:
+  see [docs/guardrail.md](../../docs/guardrail.md).
+- `error-report` compares pairs of numbers from a file, offline and without a configuration: see
+  [docs/error-report.md](../../docs/error-report.md).
+
+Since v0.61.0, the optional offline diagnostics `sxc.py decisions`, `sxc.py claims`, `sxc.py universes`, `sxc.py census`, `sxc.py impact` and `sxc.py constant-sensitivity` are also available (see docs/reference/cli.md).

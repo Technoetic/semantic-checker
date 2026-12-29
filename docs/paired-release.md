@@ -24,6 +24,23 @@ python tools/paired_release.py --plan examples/paired-release/plan.json --baseli
 
 이번 지표는 같은 사례를 같은 횟수만큼 시도한 결과다. 실행 시간과 컴퓨팅 비용은 측정하지 않았다. 이 실험의 SQL은 메모리 내 SQLite에서 실행하고, 판정에는 플러그인의 실제 행 비교 함수를 사용한다. 일반 사용자의 기본 보고서와 운영 데이터 판정은 별개다.
 
+## 내려받은 릴리스 파일 확인하기
+
+릴리스 노트의 수치를 인용하거나 ZIP을 설치하기 전에, 받은 파일이 공개된 그 파일인지 확인한다. 저장소를 복제한 폴더에서 실행하고, GitHub CLI는 2.102.0 이상을 쓴다. 2.93.0보다 낮은 판은 서명 키를 나눠 주는 서버에 로그인 토큰을 보낼 수 있었고, 2.102.0보다 낮은 판은 심볼릭 링크를 따라 지정한 폴더 밖에 파일을 쓸 수 있었다.
+
+```sh
+gh release download v0.67.0 --repo Technoetic/semantic-crosscheck --dir release-files
+gh release verify v0.67.0 --repo Technoetic/semantic-crosscheck
+gh release verify-asset v0.67.0 release-files/semantic-crosscheck-0.67.0.zip --repo Technoetic/semantic-crosscheck
+python tools/verify_release_bundle.py --tag v0.67.0 release-files
+```
+
+- `gh release verify`는 GitHub가 릴리스마다 서명해 둔 기록을 확인하고, 그 릴리스에 있는 파일과 SHA-256을 보여 준다.
+- `gh release verify-asset`은 받은 파일 하나를 그 기록과 대조한다. 공개된 파일이 아니면 종료 코드 1로 끝난다.
+- `verify_release_bundle.py`는 복제한 저장소의 태그로 ZIP을 다시 만들어 비교하고, CI 실행 기록도 확인한다. 결과의 `archive`가 `byte-identical`이면 바이트까지 같고, `same contents, different compression`이면 내용은 모두 같고 압축 방식만 다르다(Windows용 Python 3.14처럼 zlib이 다른 경우). 그 밖의 차이는 실패이며, 어느 파일이 다른지 알려 준다.
+
+GitHub의 기록은 이 태그로 어떤 파일이 공개됐는지 보여 준다. 누가 어떻게 만든 파일인지는 증명하지 않으며, 태그 자체에는 서명이 없다.
+
 ## 소표본 통계 해석과 실험 설계 기준 (v0.31.0)
 
 `tools/paired_release.py`는 각 노출 집단(`heldout`, `development`, `unknown`)의 확정 쌍에 대해 `groups.<exposure>.statistics` 아래 `detections`(`expected == "error"`)와 `false_positives`(`expected == "clean"`)의 쌍체 통계를 Python 표준 라이브러리(`math.comb`, `statistics.NormalDist`)만으로 함께 계산한다.

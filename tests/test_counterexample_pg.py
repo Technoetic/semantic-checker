@@ -23,7 +23,7 @@ class CounterexamplePostgresTest(unittest.TestCase):
         try:
             with db.write_tx(owner):
                 owner.run('CREATE SEQUENCE sxc_demo.ce_readonly_probe')
-                owner.run('GRANT USAGE ON SEQUENCE sxc_demo.ce_readonly_probe TO xc_check')
+                owner.run(f'GRANT USAGE ON SEQUENCE sxc_demo.ce_readonly_probe TO "{cls.fx.check}"')
         finally:
             owner.close()
 
@@ -40,7 +40,7 @@ class CounterexamplePostgresTest(unittest.TestCase):
         values = dict(reference_sql=str(EXAMPLES / (scenario + '-reference.sql')),
                       candidate_sql=str(EXAMPLES / (scenario + '-candidate.sql')),
                       scenario=scenario, seed=7, max_examples=2, max_shrink_steps=300,
-                      statement_timeout_ms=1000, dsn_env='SXC_PG_DSN', replay=None)
+                      statement_timeout_ms=pgfixture.limit(1000), dsn_env='SXC_PG_DSN', replay=None)
         values.update(changes)
         return SimpleNamespace(**values)
 
@@ -68,7 +68,7 @@ class CounterexamplePostgresTest(unittest.TestCase):
                 try:
                     answer = ce.evaluate(connection, payload['tables'],
                                          Path(args.reference_sql).read_text(encoding='utf-8'),
-                                         Path(args.candidate_sql).read_text(encoding='utf-8'), 1000)
+                                         Path(args.candidate_sql).read_text(encoding='utf-8'), pgfixture.limit(1000))
                 finally:
                     connection.close()
                 self.assertFalse(answer['equal'])

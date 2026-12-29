@@ -17,7 +17,7 @@ from pathlib import Path
 import pgfixture
 
 import sxc
-from semantic_crosscheck import config, report
+from semantic_crosscheck import config, report, seam_assembly, stage_build, stage_reason
 from semantic_crosscheck.result import Result, inputs_fingerprint
 
 DEMO_INPUTS = inputs_fingerprint(config.load(pgfixture.DEMO_CONFIG))
@@ -155,6 +155,18 @@ class ReportVerdict(unittest.TestCase):
         self.assertEqual(report.required_stages(cfg), ["build", "cube", "verify"])
         self.assertEqual(report.required_stages(self.cfg), ["build", "reason", "cube", "verify"])
         self.assertEqual(report.required_stages(None), ["build", "reason", "cube", "verify"])
+        # Each of the two alone is enough: a configuration with both (the demo) does not show that.
+        base = plain.read_text(encoding="utf-8")
+        alone = {
+            "shapes": '[[shapes]]\nid = "item_checked"\ntarget = "item"\npath = "weight"\nmin_inclusive = 0\n',
+            "ontology": '[entities.part]\ntable = "src.part"\nkey = ["part_id"]\n[hierarchies.has_part]\nedge = "part"\n'
+                        'node = "item"\nparent = "parent_id"\nchild = "child_id"\nquantity = "qty"\n'
+                        '[ontology]\nhierarchy = "has_part"\n'}
+        for name, tables in alone.items():
+            with self.subTest(only=name):
+                only = config.loads((base + tables).encode("utf-8"), self.tmp / f"{name}.toml")
+                self.assertEqual((bool(only.shapes), bool(only.ontology.hierarchy)), (name == "shapes", name == "ontology"))
+                self.assertEqual(report.required_stages(only), ["build", "reason", "cube", "verify"])
         pipeline(self.tmp, ("build", "cube", "verify"), inputs=inputs_fingerprint(cfg))
         self.assertEqual(self.run_report(cfg).status, "pass")
         write_result(self.tmp, "reason", checks=(), start=3, finish=3, inputs=inputs_fingerprint(cfg))   # nothing to check
@@ -164,6 +176,140 @@ class ReportVerdict(unittest.TestCase):
         self.assertTrue(any(n.startswith("stage reason is optional for this configuration") for n in res.not_proven))
         js = json.loads((self.tmp / "report.json").read_text(encoding="utf-8"))
         self.assertEqual((js["stages"]["reason"]["required"], js["stages"]["reason"]["counted_as"]), (False, None))
+
+    ITEMS = ('version = 1\n[source]\nschemas = ["src"]\n[entities.item]\ntable = "src.item"\nkey = ["item_id"]\n'
+             '[entities.kind]\ntable = "src.kind"\nkey = ["kind_id"]\n')
+    DATES = '[[shapes]]\nid = "dates"\ntarget = "item"\nsql_violation = "t.sent_on < t.made_on"\n'
+
+    BOUND = '[[shapes]]\nid = "weight"\ntarget = "item"\npath = "weight"\nmin_inclusive = 0\n'
+
+    def test_reason_is_required_only_when_it_can_compare_a_shape(self):
+        """A configuration whose only rule is an sql_violation could never pass: reason has nothing to compare then. build
+        and reason name the next stage by the same condition, so nobody is sent to a stage that report does not want, or
+        told to add a rule to a configuration that needs none."""
+        pairs, no_pair = "[verify]\nshacl_pairs = true\n", self.DATES.replace("t.made_on", "t.made_on - 1")
+        bound = self.BOUND
+        hierarchy = ('[hierarchies.within]\nedge = "item"\nnode = "kind"\nparent = "parent_id"\nchild = "child_id"\n'
+                     'quantity = "qty"\n')
+        ontology = hierarchy + '[ontology]\nhierarchy = "within"\n'
+        without, asked = ["build", "cube", "verify"], ["build", "reason", "cube", "verify"]
+        built, narrowed = Result("build"), Result("reason")
+        built.add("closure:within", "pass", "")
+        narrowed.add("scope:owl", "not_run", "", reason="excluded_by_only")
+        for name, tables, required in (
+                ("no shape and no ontology", hierarchy, without),
+                ("an ontology and no shape", ontology, asked),
+                ("one sql_violation", self.DATES, without),
+                ("a class beside the predicate in one entry", self.DATES + 'path = "kind_id"\nclass = "kind"\n', without),
+                ("shacl_pairs and a predicate that is no pair", no_pair + pairs, without),
+                ("shacl_pairs and a pair", self.DATES + pairs, asked),
+                ("another shape with a bound", self.DATES + bound, asked),
+                ("an ontology", self.DATES + ontology, asked)):
+            with self.subTest(name):
+                cfg = config.loads((self.ITEMS + tables).encode("utf-8"), self.tmp / "crosscheck.toml")
+                self.assertEqual(report.required_stages(cfg), required)
+                self.assertEqual(list(seam_assembly._required_pipeline_stages(cfg)), required)
+                step = stage_build.next_action(cfg, built)
+                self.assertTrue(step.startswith(f"run `sxc.py {required[1]}`"), step)
+                self.assertIn("run `sxc.py cube`" if required == without else ", then `sxc.py cube`", step)
+                for res in (Result("reason"), narrowed):
+                    step = stage_reason.next_action(cfg, res)
+                    self.assertIn("nothing was compared", step)
+                    self.assertEqual(step.endswith("report does not ask for reason then: run `sxc.py cube`"), required == without, step)
+                    self.assertEqual("add [[shapes]]" in step, required == asked, step)
+
+    def test_a_rule_that_only_sql_checks_can_pass_and_is_named(self):
+        path = self.tmp / "crosscheck.toml"
+        path.write_text(self.ITEMS + self.DATES, encoding="utf-8", newline="\n")
+        cfg = config.load(path)
+        inputs = inputs_fingerprint(cfg)
+        line = "shacl:dates: no SHACL form (sql_violation); checked only in SQL (shape:dates in build)"
+
+        def report_and_audit() -> tuple:
+            res = self.run_report(cfg)
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                audit = sxc.main(["report-audit", "--config", str(path), "--out", str(self.tmp)])
+            self.assertEqual(audit, 0, said.getvalue())
+            return res.status, (self.tmp / "report.md").read_text(encoding="utf-8").count(line), res.not_proven.count(line)
+
+        pipeline(self.tmp, ("build", "cube", "verify"), inputs=inputs)
+        self.assertEqual(report_and_audit(), ("pass", 1, 1))
+        write_result(self.tmp, "reason", checks=(), start=3, finish=3, not_proven=[line], inputs=inputs)
+        self.assertEqual(report_and_audit(), ("pass", 1, 1), "reason ran and compared nothing: the line stays on the console")
+        shutil.rmtree(self.tmp / "reason")
+        write_result(self.tmp, "build", checks=(("shape:dates", "fail"),), start=0, finish=1, inputs=inputs)
+        self.assertEqual(report_and_audit(), ("fail", 1, 1), "rows that violate the rule still fail")
+
+    def test_a_result_of_reason_from_before_a_new_rule(self):
+        """build names cube when report does not ask for reason, so the result of reason stays as old as it is. It does not
+        count, whatever it says, and report-audit has no finding. It has one when the verdict needs reason, and when
+        somebody writes into report.json that the old result counts."""
+        path = self.tmp / "crosscheck.toml"
+
+        def judged(tables: str, reason: str) -> tuple:
+            """Overall status and findings of report-audit: reason ran before `tables` came into crosscheck.toml."""
+            path.write_text(self.ITEMS + self.DATES, encoding="utf-8", newline="\n")
+            write_result(self.tmp, "reason", checks=(("shacl:x", reason),), start=2, finish=3,
+                         inputs=inputs_fingerprint(config.load(path)))
+            path.write_text(self.ITEMS + self.DATES + tables, encoding="utf-8", newline="\n")
+            cfg = config.load(path)
+            for minute, stage in ((0, "build"), (4, "cube"), (6, "verify")):
+                write_result(self.tmp, stage, start=minute, finish=minute + 1, inputs=inputs_fingerprint(cfg))
+            return self.run_report(cfg).status, self.findings(path)
+
+        second = self.DATES.replace('"dates"', '"late"').replace("t.made_on", "t.made_on - 1")
+        for reason in ("pass", "fail", "not_run"):
+            with self.subTest(reason=reason):
+                self.assertEqual(judged(second, reason), ("pass", []))
+        self.assertEqual(judged(second + self.BOUND, "pass"), ("not_run", ["source_text:reason.config"]))
+        self.assertEqual(judged(second, "pass"), ("pass", []))
+        view = json.loads((self.tmp / "report.json").read_text(encoding="utf-8"))
+        view["stages"]["reason"]["counted_as"] = "pass"
+        (self.tmp / "report.json").write_text(json.dumps(view), encoding="utf-8")
+        self.assertEqual(self.findings(path), ["flag_mismatch:reason.counted_as"])
+
+    def test_a_rule_that_is_newer_than_the_result_of_reason_is_named(self):
+        """The old result of reason names the rules of then, so report.md had no line for a rule that came later."""
+        def line(rule: str) -> str:
+            return f"shacl:{rule}: no SHACL form (sql_violation); checked only in SQL (shape:{rule} in build)"
+
+        path = self.tmp / "crosscheck.toml"
+        late = self.DATES.replace('"dates"', '"late"').replace("t.made_on", "t.made_on - 1")
+        for name, tables, named in (("one more rule", self.DATES + late, ("dates", "late")), ("renamed", late, ("late",)),
+                                    ("the same rules", self.DATES, ("dates",))):
+            with self.subTest(name):
+                path.write_text(self.ITEMS + tables, encoding="utf-8", newline="\n")
+                cfg = config.load(path)
+                pipeline(self.tmp, ("build", "cube", "verify"), inputs=inputs_fingerprint(cfg))
+                write_result(self.tmp, "reason", checks=(), start=2, finish=3, not_proven=[line("dates")],
+                             inputs=dict(inputs_fingerprint(cfg), config_sha256="0" * 64))
+                res = self.run_report(cfg)
+                text = (self.tmp / "report.md").read_text(encoding="utf-8")
+                self.assertEqual((res.status, self.findings(path)), ("pass", []))
+                for rule in named:
+                    self.assertEqual((rule, text.count(line(rule)), res.not_proven.count(line(rule))), (rule, 1, 1))
+
+    def findings(self, path: Path) -> list[str]:
+        """What report-audit finds in the report of this configuration."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            sxc.main(["report-audit", "--config", str(path), "--out", str(self.tmp)])
+        audit = json.loads((self.tmp / "report_audit" / "result.json").read_text(encoding="utf-8"))
+        return [found for check in audit["checks"] for found in check["detail"]["finding_ids"]]
+
+    def test_a_required_reason_names_these_rules_itself(self):
+        """Then the line stands in the result of reason, and in report.md under `reason:`, and report does not repeat it."""
+        line = "shacl:dates: no SHACL form (sql_violation); checked only in SQL (shape:dates in build)"
+        for name, tables, listed in (("another shape has a SHACL form", self.DATES + self.BOUND, 1),
+                                     ("the predicate is a property pair", self.DATES + "[verify]\nshacl_pairs = true\n", 0)):
+            with self.subTest(name):
+                path = self.tmp / "crosscheck.toml"
+                path.write_text(self.ITEMS + tables, encoding="utf-8", newline="\n")
+                cfg = config.load(path)
+                pipeline(self.tmp, ("build", "reason", "cube", "verify"), inputs=inputs_fingerprint(cfg))
+                write_result(self.tmp, "reason", start=2, finish=3, not_proven=[line] * listed, inputs=inputs_fingerprint(cfg))
+                res = self.run_report(cfg)
+                self.assertEqual((res.status, res.not_proven.count(line)), ("pass", 0))
+                self.assertEqual((self.tmp / "report.md").read_text(encoding="utf-8").count(line), listed)
 
     def test_results_recorded_with_other_inputs_are_stale(self):
         """Editing crosscheck.toml or a gold query after a passing run, without rerunning, must not pass."""

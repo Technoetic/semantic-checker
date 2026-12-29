@@ -56,7 +56,7 @@ class ExhaustivePostgresTest(unittest.TestCase):
 
     def args(self, sql=REFERENCE, **changes):
         values = dict(metamorphic_sql=str(sql), reference_sql=None, candidate_sql=None, scenario='bom_exhaustive', seed=7,
-                      max_examples=None, max_shrink_steps=256, statement_timeout_ms=5000, dsn_env='SXC_PG_DSN',
+                      max_examples=None, max_shrink_steps=256, statement_timeout_ms=pgfixture.limit(5000), dsn_env='SXC_PG_DSN',
                       replay=None, constraints=None)
         values.update(changes)
         return SimpleNamespace(**values)
@@ -77,7 +77,7 @@ class ExhaustivePostgresTest(unittest.TestCase):
         self.assertNotIn('postgresql://', encoded)
 
     def oracle_mismatches(self, connection, sql, fixture):
-        return mm.oracle_compare(fixture, mm.closure_map(*mm.answer(connection, fixture, sql, 5000)))[1]
+        return mm.oracle_compare(fixture, mm.closure_map(*mm.answer(connection, fixture, sql, pgfixture.limit(5000))))[1]
 
     def test_reference_passes_the_oracle_and_relations_over_the_whole_enumeration(self):
         for profile in (None, str(EXAMPLES / 'constraints.json')):
@@ -142,7 +142,8 @@ class ExhaustivePostgresTest(unittest.TestCase):
             # The K11 gap this scenario closes: the default seeded bom_diamond run sees UNION in only a few of 64 cases.
             detected = []
             for index in range(64):
-                outcome = mm.check_case(connection, ce.generate('bom_diamond', 7, index), text, 5000, None, 7, index)
+                outcome = mm.check_case(connection, ce.generate('bom_diamond', 7, index), text,
+                                        pgfixture.limit(5000), None, 7, index)
                 if any(entry['status'] == 'fail' for entry in outcome.values()):
                     detected.append(index)
         finally:

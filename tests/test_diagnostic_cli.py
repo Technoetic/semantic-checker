@@ -41,11 +41,14 @@ class DiagnosticCliTests(unittest.TestCase):
         self.assertTrue(args.explain_inconsistency)
         self.assertEqual((args.explain_max_axioms,args.explain_max_checks,args.explain_timeout_ms),(8,9,100))
 
-    def test_new_summaries_do_not_render_output_paths(self):
+    def test_new_summaries_name_the_result_file_once_and_only_when_it_was_written(self):
         for stage in ('shacl_repair','grain'):
             result=Result(stage);result.add('check:0001','not_run','',reason='unsupported')
-            text=sxc._summary(result,Path('private-path-canary')/'result.json',False)
-            self.assertNotIn('private-path-canary',text)
+            path=Path('private-path-canary')/'result.json'
+            text=sxc._summary(result,path,False)
+            self.assertTrue(text.splitlines()[0].endswith(f'  -> {path}'),text)
+            self.assertEqual(text.count('private-path-canary'),1)
+            self.assertNotIn('->',sxc._summary(result,None,False))
 
     def test_new_parser_errors_do_not_echo_private_values(self):
         for stage in ('grain','shacl-repair'):

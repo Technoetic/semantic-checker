@@ -166,7 +166,10 @@ def run(cfg, args, _out) -> Result:
         else:
             res.add("contracts:drift", "not_run", "", reason="lock_integrity_failed")
         _graph_digest_check(res, cfg)
-        if not report["passed"]:
+        if not report["integrity_ok"]:
+            res.next_safe_action = ("--check: this is no usable lock file, so nothing was compared. Check the path, or write "
+                                    "a new lock with --snapshot after a review, then rerun contracts")
+        elif not report["passed"]:
             res.next_safe_action = (
                 "Inspect drifted, removed, added or relocated declarations against the approved specification lock, "
                 "restore unintended edits, or re-snapshot only after review."

@@ -46,7 +46,7 @@ class MetamorphicPostgresTest(unittest.TestCase):
 
     def args(self, sql=REFERENCE, **changes):
         values = dict(metamorphic_sql=str(sql), reference_sql=None, candidate_sql=None, scenario='bom_diamond', seed=7,
-                      max_examples=4, max_shrink_steps=256, statement_timeout_ms=5000, dsn_env='SXC_PG_DSN',
+                      max_examples=4, max_shrink_steps=256, statement_timeout_ms=pgfixture.limit(5000), dsn_env='SXC_PG_DSN',
                       replay=None, constraints=None)
         values.update(changes)
         return SimpleNamespace(**values)
@@ -127,7 +127,8 @@ class MetamorphicPostgresTest(unittest.TestCase):
         chain['bom_line'] = [row for row in chain['bom_line'] if row[0] != 'C' and row[1] != 'C']
         connection = self.fx.check_conn()
         try:
-            outcome = mm.check_case(connection, chain, CANDIDATE.read_text(encoding='utf-8'), 5000, None, 7, 0)
+            outcome = mm.check_case(connection, chain, CANDIDATE.read_text(encoding='utf-8'),
+                                    pgfixture.limit(5000), None, 7, 0)
         finally:
             connection.close()
         self.assertEqual((outcome['mr1_unfold']['status'], outcome['mr1_unfold']['reason']), ('not_run', 'no_diamond'))

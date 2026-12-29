@@ -27,10 +27,11 @@ Turtle grammar requires. fk_review_sql() proposes NOT VALID foreign keys for sha
 a file for a person to review, never executed by the tool.
 """
 
+import hashlib
 import re
 from decimal import Decimal, InvalidOperation
 
-from . import ident, naming
+from . import ident, marks, naming
 from .result import EXIT_CONFIG, StageError
 
 # (Shape attribute, SQL operator a valid value satisfies, SHACL constraint parameter)
@@ -101,6 +102,24 @@ def pair_form(shape) -> tuple[str, str, str] | None:
     except ident.IdentError:
         return None
     return (a, op, b) if a != b else None
+
+
+def only_in_sql(cfg) -> list[str]:
+    """The ids of the shapes that reason cannot compare, so that only build checks them: an sql_violation has no SHACL
+    form, except as a property pair when verify.shacl_pairs is set."""
+    return [s.id for s in cfg.shapes if no_shacl_reason(s) and not (cfg.verify.shacl_pairs and pair_form(s))]
+
+
+def reason_compares(cfg) -> bool:
+    """Whether reason has something to compare: an ontology, or a shape with a SHACL form. report requires reason only
+    then, and build and reason name the next stage by the same condition."""
+    return bool(cfg.ontology.hierarchy) or len(only_in_sql(cfg)) < len(cfg.shapes)
+
+
+def only_in_sql_notes(cfg) -> list[str]:
+    """What reason says about these shapes, for a report that does not require reason."""
+    return [f"shacl:{sid}: no SHACL form (sql_violation); checked only in SQL (shape:{sid} in build)"
+            for sid in only_in_sql(cfg)]
 
 
 def pair_constraint(shape) -> tuple[str, str, str] | None:
@@ -174,9 +193,9 @@ def sqlstate(e: BaseException) -> str:
     return str(arg.get("C", "")) if isinstance(arg, dict) else ""
 
 
-def _attempt(conn, statements: list[str]) -> tuple[str, list]:
+def attempt(conn, statements: list[str]) -> tuple[str, list]:
     """Run statements under a savepoint. Returns ('', rows of the last statement) or (SQLSTATE, []) after rolling
-    the savepoint back, so one failing shape leaves the caller's transaction usable."""
+    the savepoint back, so one failing statement leaves the caller's transaction usable."""
     conn.run(f"SAVEPOINT {_SAVEPOINT}")
     try:
         rows = []
@@ -193,23 +212,37 @@ def _attempt(conn, statements: list[str]) -> tuple[str, list]:
     return "", rows or []
 
 
-def _create_view(conn, cfg, shape) -> dict:
+def planned(cfg) -> list:
+    """Every shape view with its mark (marks.py), in configuration order. A view's definition is its SELECT."""
+    return [marks.planned(cfg, marks.SHAPE, shape.id, violation_sql(cfg, shape)) for shape in cfg.shapes]
+
+
+def _create_view(conn, cfg, shape, mark) -> dict:
     view = ident.qualified(naming.shape_view(cfg, shape.id))
     select = violation_sql(cfg, shape)
-    log = [f"CREATE OR REPLACE VIEW {view} AS\n{select}"]
-    code, _ = _attempt(conn, log)
+    comment = marks.comment_statement(mark)
+    log = [f"CREATE OR REPLACE VIEW {view} AS\n{select}", comment]
+    code, _ = attempt(conn, log)
     if code == "42P16":   # the view's columns changed (another target or key): replace it by drop and create
-        log += [f"DROP VIEW {view}", f"CREATE VIEW {view} AS\n{select}"]
-        code, _ = _attempt(conn, log[1:])
+        log = [log[0], f"DROP VIEW {view}", f"CREATE VIEW {view} AS\n{select}", comment]
+        code, _ = attempt(conn, log[1:])
     count = None
     if not code:
-        code, rows = _attempt(conn, [f"SELECT count(*) FROM {view}"])
+        code, rows = attempt(conn, [f"SELECT count(*) FROM {view}"])
         count = int(rows[0][0]) if not code else None
     if code:
         log.append(f"DROP VIEW IF EXISTS {view}")
-        _attempt(conn, log[-1:])   # leave no stale or broken view behind; a failure here changes nothing reported
+        attempt(conn, log[-1:])   # leave no stale or broken view behind; a failure here changes nothing reported
         return {"shape": shape.id, "violations": None, "sql": _script(log), "sqlstate": code}
-    return {"shape": shape.id, "violations": count, "sql": _script(log)}
+    found = {"shape": shape.id, "violations": count, "sql": _script(log)}
+    if count and shape.class_:   # does one row at least find its item, or none of them? An empty table says nothing about its key
+        target, cls = cfg.entities[shape.target], cfg.entities[shape.class_]
+        _code, rows = attempt(conn, [f"SELECT EXISTS (SELECT 1 FROM {ident.qualified(target.table)} t JOIN "
+                                     f"{ident.qualified(cls.table)} c ON c.{ident.quote(cls.key[0])} = t.{ident.quote(shape.path)}) "
+                                     f"OR NOT EXISTS (SELECT 1 FROM {ident.qualified(cls.table)})"])
+        if rows and rows[0][0] is False:
+            found["no_key_found"] = True
+    return found
 
 
 def _script(statements: list[str]) -> str:
@@ -217,24 +250,66 @@ def _script(statements: list[str]) -> str:
 
 
 def create_views(conn, cfg) -> list[dict]:
-    """Create or replace every shape view inside the caller's transaction and count its rows.
+    """Create or replace every shape view inside the caller's transaction, mark it and count its rows.
 
-    Returns [{"shape": id, "violations": n, "sql": ddl}] in configuration order. Each shape runs under a savepoint:
-    a database error (a broken trusted predicate, a type mismatch, a timeout) gives {"violations": None,
-    "sqlstate": code}, the shape's view is dropped so no stale definition survives, and the other shapes still build.
+    Returns [{"shape": id, "violations": n, "sql": ddl}] in configuration order, with "replaced": True for a view that
+    had the mark of another definition and "no_key_found": True for a class shape when no row of the target finds the key
+    of the class entity although its table has rows. Each shape runs under a savepoint: a database error (a broken trusted
+    predicate, a type mismatch, a timeout) gives {"violations": None, "sqlstate": code}, the shape's view is dropped so
+    no stale definition survives, and the other shapes still build. Raises marks.ForeignObjects, before the first
+    change, when a relation of one of these names exists without build's mark.
     """
-    return [_create_view(conn, cfg, shape) for shape in cfg.shapes]
+    planned_views = planned(cfg)
+    existing = marks.check(conn, cfg, planned_views)
+    views = []
+    for shape, mark in zip(cfg.shapes, planned_views):
+        view = _create_view(conn, cfg, shape, mark)
+        if marks.redefined(existing, mark) and not view.get("sqlstate"):
+            view["replaced"] = True
+        views.append(view)
+    return views
+
+
+_FK_REVIEW_HEAD = (
+    "-- semantic-crosscheck: foreign keys proposed by shapes with fk_ddl = \"review_only\" (generated from crosscheck.toml).",
+    "-- FOR REVIEW ONLY: the tool never executes this file; a person decides whether to apply it.",
+    "-- NOT VALID adds a constraint without checking existing rows. Fix the rows listed by the shape's view first,",
+    "-- then run the commented VALIDATE CONSTRAINT. The referenced key needs a primary key or unique constraint.",
+)
+_FK_REVIEW_EDIT = "-- You can edit this file: build replaces it only while every line is as build wrote it."
+_FK_DIGEST = re.compile(r"^-- SHA-256 of the other lines: ([0-9a-f]{64})\n", re.M)
+_NAME = r"[a-z_][a-z0-9_]*"      # what ident.check allows
+# What the file proposes for one shape: 1 the id of the shape, 2 the statement.
+_FK_PROPOSAL = re.compile(rf"""
+-- shapes\[[0-9]+\] ({_NAME}): violating rows in {_NAME}\.v_shape_\1
+((ALTER TABLE "{_NAME}"\."{_NAME}") ADD CONSTRAINT "sxc_fk_\1" FOREIGN KEY \("{_NAME}"\)
+  REFERENCES "{_NAME}"\."{_NAME}" \("{_NAME}"\) NOT VALID;)
+-- \3 VALIDATE CONSTRAINT "sxc_fk_\1";
+""")
+
+
+def is_fk_review(text: str, cfg) -> bool:
+    """Whether the text is one that fk_review_sql() wrote, for this configuration or another, and that nobody has changed
+    since: the digest it carries is the digest of its other lines. A file of v0.66.0 or before carries none. It passes
+    when nothing but proposals in the form of build follows the head, and the proposal for a shape that cfg still has
+    is the one that cfg gives."""
+    carried = _FK_DIGEST.search(text)
+    if carried:
+        return carried[1] == _fk_digest(text[:carried.start()] + text[carried.end():])
+    now = {m[1]: m[2] for m in _FK_PROPOSAL.finditer(fk_review_sql(cfg))}
+    head = "\n".join(_FK_REVIEW_HEAD) + "\n"
+    return (text.startswith(head) and not _FK_PROPOSAL.sub("", text[len(head):])
+            and all(now.get(m[1], m[2]) == m[2] for m in _FK_PROPOSAL.finditer(text)))
+
+
+def _fk_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def fk_review_sql(cfg) -> str:
-    """NOT VALID foreign keys for the shapes with fk_ddl = "review_only", for a person to review."""
-    lines = [
-        "-- semantic-crosscheck: foreign keys proposed by shapes with fk_ddl = \"review_only\" (generated from crosscheck.toml).",
-        "-- FOR REVIEW ONLY: the tool never executes this file; a person decides whether to apply it.",
-        "-- NOT VALID adds a constraint without checking existing rows. Fix the rows listed by the shape's view first,",
-        "-- then run the commented VALIDATE CONSTRAINT. The referenced key needs a primary key or unique constraint.",
-        "",
-    ]
+    """NOT VALID foreign keys for the shapes with fk_ddl = "review_only", for a person to review. The last line of the
+    head is the digest of all others, by which build tells later whether somebody has worked on the file."""
+    lines = [""]
     for shape in cfg.shapes:
         if shape.fk_ddl != "review_only":
             continue
@@ -249,7 +324,8 @@ def fk_review_sql(cfg) -> str:
             f"-- ALTER TABLE {table} VALIDATE CONSTRAINT {name};",
             "",
         ]
-    return "\n".join(lines)
+    head, proposals = "\n".join((*_FK_REVIEW_HEAD, _FK_REVIEW_EDIT, "")), "\n".join(lines)
+    return f"{head}-- SHA-256 of the other lines: {_fk_digest(head + proposals)}\n{proposals}"
 
 
 # ---- SHACL (Turtle) -------------------------------------------------------------------------------

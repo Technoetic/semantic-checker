@@ -53,9 +53,8 @@ from semantic_crosscheck import stage_data_rules as sdr
 ROOT = pgfixture.ROOT
 EXAMPLE = ROOT / "examples" / "data-rules"
 FIXTURE = EXAMPLE / "fixture.sql"
-DATABASE = "sxc_t_rules"
-ASCII_DATABASE = "sxc_t_rules_ascii"
-OWNER, CHECK, READER = "xc_owner", "xc_check", "xc_rules_reader"
+DATABASE, ASCII_DATABASE = pgfixture.run_name("sxc_t_rules"), pgfixture.run_name("sxc_t_rules_ascii")
+OWNER, CHECK, READER = (pgfixture.run_name(role) for role in ("xc_owner", "xc_check", "xc_rules_reader"))
 CHECK_ENV, READER_ENV, ASCII_ENV = "SXC_PG_DSN", "SXC_T_RULES_READER_DSN", "SXC_T_RULES_ASCII_DSN"
 VARIANT_MARK = "-- variant:"
 U_ACUTE = chr(0xDA)                # U with acute accent: the fixture's non-ASCII key starts with it
@@ -804,6 +803,7 @@ class CleanRoomExampleTest(_RulesCase):
     def test_build_creates_and_marks_every_rule_view_and_the_subjects_view(self):
         checks = by_id(self.build)
         self.assertEqual(self.build_code, 0, self.build_console)
+        self.assertEqual(self.build["inputs"]["data_rules_sha256"], self.res["inputs"]["data_rules_sha256"])
         for rule_id in BASE:
             view = checks[f"rule_view:{rule_id}"]
             self.assertEqual((view["status"], view["detail"]["view"]), ("pass", f"sxc_out.v_rule_{rule_id}"))
@@ -818,8 +818,9 @@ class CleanRoomExampleTest(_RulesCase):
         self.assertIn(dsql.subjects_view_statement(cfg, spec, plan), build_sql)
         marked = as_check("SELECT c.relname, obj_description(c.oid, 'pg_class') FROM pg_class c JOIN pg_namespace n "
                           "ON n.oid = c.relnamespace WHERE n.nspname = 'sxc_out' AND c.relkind = 'v' ORDER BY 1")
-        self.assertEqual(sorted(map(tuple, marked)), sorted([(f"v_rule_{r}", dsql.VIEW_MARKER) for r in BASE]
-                                                            + [("v_rules_subjects", dsql.VIEW_MARKER)]))
+        text = "semantic-crosscheck data rule view: {}, rows are cross-checked only by sxc.py data-rules"
+        self.assertEqual(sorted(map(tuple, marked)), sorted([(f"v_rule_{r}", text.format(f"rule {r}")) for r in BASE]
+                                                            + [("v_rules_subjects", text.format("subjects"))]))
 
     def test_every_rule_is_evaluated_on_both_paths_and_decided_by_severity(self):
         self.assertEqual(self.code, 1, self.console)
@@ -1558,11 +1559,11 @@ class SnapshotTest(_RulesCase):
 
         def prepare_with_a_slow_gate(cfg, spec, plan, selected):
             prep = prepare(cfg, spec, plan, selected)
-            prep.gates = [dsql.Gate(g.gate, g.entity, g.columns, dsql.Statement(dsql.Sql("SELECT pg_sleep(5)")))
+            prep.gates = [dsql.Gate(g.gate, g.entity, g.columns, dsql.Statement(dsql.Sql(f"SELECT pg_sleep({pgfixture.limit(5)})")))
                           if g.gate == "height" else g for g in prep.gates]
             return prep
 
-        p = self.project("snap_gate_timeout", "sxc_snap", "sxc_out_snap", views="false", timeout_ms=1000)
+        p = self.project("snap_gate_timeout", "sxc_snap", "sxc_out_snap", views="false", timeout_ms=pgfixture.limit(1000))
         with mock.patch.object(sdr, "prepare", prepare_with_a_slow_gate):
             code, console, res = p.data_rules()
         self.assertEqual(code, 1, console)
@@ -1596,14 +1597,15 @@ class SnapshotTest(_RulesCase):
         self.assert_rules(res, {k: v for k, v in BASE.items() if k != "parent_unknown"}, BASE_DETAIL)
 
     def test_a_statement_timeout_is_an_error_with_its_hint(self):
-        p = self.project("snap_timeout", "sxc_snap", "sxc_out_snap", views="false", timeout_ms=1000)
-        res = self.replaced_rule("kit_without_bom", "SELECT pg_sleep(5)", p)
+        timeout = pgfixture.limit(1000)
+        p = self.project("snap_timeout", "sxc_snap", "sxc_out_snap", views="false", timeout_ms=timeout)
+        res = self.replaced_rule("kit_without_bom", f"SELECT pg_sleep({pgfixture.limit(5)})", p)
         checks = by_id(res)
         rule = checks["rule:kit_without_bom"]
         self.assertEqual((rule["status"], rule["detail"]["sqlstate"], rule["detail"]["timeout_ms"]),
-                         ("error", "57014", 1000))
+                         ("error", "57014", timeout))
         self.assert_rules(res, {k: v for k, v in BASE.items() if k != "kit_without_bom"}, BASE_DETAIL, lookups=False)
-        self.assertIn("raise source.statement_timeout_ms (now 1000) or narrow the run with --rule",
+        self.assertIn(f"raise source.statement_timeout_ms (now {timeout}) or narrow the run with --rule",
                       res["next_safe_action"])
 
 
@@ -1698,8 +1700,12 @@ class ViewLifecycleTest(_RulesCase):
         self.assertTrue(res["next_safe_action"].startswith("rule_lookup:temporary_name hit a database error"))
 
     def test_orphan_cleanup_drops_only_marked_rule_views(self):
+        """A rule view that somebody renamed is that person's, inside and outside the prefix v_rule_; only the comment of
+        v0.66 and earlier, which is the same for every view, cannot tell."""
         p = self.fresh("orphans")
         marker = dsql.VIEW_MARKER
+        renamed = {"v_rule_kit_without_bom": "v_rule_my_copy", "v_rule_temporary_name": "my_names"}
+        as_check(*(f"ALTER VIEW sxc_out_orphans.{old} RENAME TO {new}" for old, new in renamed.items()))
         as_check("CREATE VIEW sxc_out_orphans.v_rule_kept_by_user AS SELECT 1 AS x",
                  "CREATE VIEW sxc_out_orphans.v_rule_noted AS SELECT 2 AS x",
                  "COMMENT ON VIEW sxc_out_orphans.v_rule_noted IS 'notes of a person'",
@@ -1720,6 +1726,9 @@ class ViewLifecycleTest(_RulesCase):
         found = views()
         self.assertTrue({"v_rule_kept_by_user", "v_rule_noted", "marked_elsewhere", "uses_drift",
                          "v_rule_stored_level_drift"} <= found, found)    # a dependent view keeps it
+        self.assertTrue({*renamed, *renamed.values()} <= found, found)
+        said = "NOTE  sxc_out_orphans: dropped 1 data rule view(s) that this build no longer creates: "
+        self.assertIn(said + "v_rule_planted\n", console)
         self.assertNotIn("v_rule_planted", found)
         self.assertIn("rule views: 1 marked view(s) the rule file no longer generates could not be dropped",
                       " ".join(build["not_proven"]))
@@ -1727,14 +1736,15 @@ class ViewLifecycleTest(_RulesCase):
         self.assertIn('DROP VIEW IF EXISTS "sxc_out_orphans"."v_rule_planted";', build_sql)
         self.assertIn("-- a marked rule view the rule file no longer generates was not dropped (SQLSTATE 2BP01)",
                       build_sql)
-        for kept in ("v_rule_kept_by_user", "v_rule_noted", "marked_elsewhere"):
+        for kept in ("v_rule_kept_by_user", "v_rule_noted", "marked_elsewhere", *renamed.values()):
             self.assertNotIn(kept, build_sql)
         as_check("DROP VIEW sxc_out_orphans.uses_drift")
         code, console, build = p.build()
         self.assertEqual(code, 0, console)
         found = views()
         self.assertNotIn("v_rule_stored_level_drift", found)
-        self.assertTrue({"v_rule_kept_by_user", "v_rule_noted", "marked_elsewhere"} <= found, found)
+        self.assertIn(said + "v_rule_stored_level_drift\n", console)
+        self.assertTrue({"v_rule_kept_by_user", "v_rule_noted", "marked_elsewhere", *renamed.values()} <= found, found)
         self.assertEqual(found & {f"v_rule_{r}" for r in BASE},
                          {f"v_rule_{r}" for r in BASE if r != "stored_level_drift"})
 

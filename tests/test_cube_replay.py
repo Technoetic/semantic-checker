@@ -1,6 +1,8 @@
 """Synthetic Cube replay contracts; failing guards must never contact a database."""
+import contextlib
 import copy
 import importlib
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import pgfixture  # noqa: F401
+import sxc
 from semantic_crosscheck import mutate
 from semantic_crosscheck.result import StageError
 
@@ -52,11 +55,47 @@ class CubeReplayTest(unittest.TestCase):
             artifact.parent.mkdir(); artifact.write_text('stale', encoding='utf-8')
             with patch.dict(os.environ, {'SXC_PG_DSN': 'postgresql://secret@private.invalid/private_database_sentinel'}):
                 os.environ.pop('SXC_CUBE_REPLAY_DSN', None)
-                result = replay.run(None, arguments(), tmp)
+                with self.assertRaises(StageError) as raised:
+                    replay.run(None, arguments(), tmp)
             self.assertFalse(artifact.exists())
-        self.assertEqual(result.status, 'not_run')
-        self.assertNotIn('secret', json.dumps(result.to_dict()))
-        self.assertNotIn('private_database_sentinel', json.dumps(result.to_dict()))
+        self.assertEqual(raised.exception.exit_code, 3, 'a DSN variable that is not set is a missing environment')
+        self.assertIn('SXC_CUBE_REPLAY_DSN is not set', str(raised.exception))
+        self.assertNotIn('secret', str(raised.exception))
+        self.assertNotIn('private_database_sentinel', str(raised.exception))
+
+    def test_an_unusable_database_is_a_missing_environment_named_without_connection_values(self):
+        for dsn, words in [('postgresql://private_user@127.0.0.1:1/private_database', 'cannot connect to the database'),
+                           ('mysql://private_user@127.0.0.1:1/private_database', 'must start with postgresql://')]:
+            with self.subTest(words=words), tempfile.TemporaryDirectory() as tmp, \
+                    patch.dict(os.environ, {'SXC_CUBE_REPLAY_DSN': dsn}), \
+                    patch.object(replay.cube_run, 'installed', return_value=True), \
+                    patch.object(replay.procutil, 'which', return_value='node'):
+                text = io.StringIO()
+                with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
+                    code = sxc.main(['cube-replay', '--mutation-operator', 'measure_agg_to_max',
+                                     '--allow-scratch-schema', '--out', tmp])
+                result = json.loads((Path(tmp) / 'cube_replay' / 'result.json').read_text(encoding='utf-8'))
+                self.assertEqual((code, result['status'], [c['id'] for c in result['checks']]), (3, 'error', ['stage']))
+                for shown in (text.getvalue(), json.dumps(result)):
+                    self.assertIn('SXC_CUBE_REPLAY_DSN', shown)
+                    self.assertIn(words, shown)
+                    for value in ('private_user', 'private_database', '127.0.0.1'):
+                        self.assertNotIn(value, shown)
+                self.assertFalse((Path(tmp) / 'cube_replay' / 'fixture.json').exists())
+
+    def test_a_missing_adapter_or_node_is_a_missing_environment(self):
+        dsn = {'SXC_CUBE_REPLAY_DSN': 'postgresql://private_user@private.invalid/private_database'}
+        for installed, words in [(False, 'cube-install'), (True, 'Node.js')]:
+            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as tmp, \
+                    patch.dict(os.environ, {**dsn, 'SXC_CUBE_HOME': tmp}), \
+                    patch.object(replay.cube_run, 'installed', return_value=installed), \
+                    patch.object(replay.procutil, 'which', return_value=None), \
+                    patch.object(replay.db, 'connect', side_effect=AssertionError('forbidden connection')):
+                with self.assertRaises(StageError) as raised:
+                    replay.run(None, arguments(), tmp)
+                self.assertEqual(raised.exception.exit_code, 3)
+                self.assertIn(words, str(raised.exception))
+                self.assertNotIn('private', str(raised.exception))
 
     def test_every_operator_has_a_bound_fixture_and_replay_rejects_tampering(self):
         for operator in mutate.OPERATORS:

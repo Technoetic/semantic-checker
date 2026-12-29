@@ -43,6 +43,17 @@ INTRO = [
     "detected.",
     "Authored expected rows (`expect`) are not read by report.",
 ]
+RULES = ("shapes[0] child_exists, shapes[1] qty_positive, shapes[2] stock_nonnegative, shapes[3] open_le_total, "
+         "ontology.no_children[0]")
+UNCHECKED_MD = [   # what follows from demo/crosscheck.toml alone (tests/test_report_scope.py)
+    "- Gold queries with authored expected rows: 0 of 5 (separate stage: `expect`). Only such rows can show a mistake that "
+    "the gold SQL shares with crosscheck.toml.",
+    f"- Rules without independent evidence: 5 ({RULES}). Every check of a rule reads the same entry, so a rule that is too "
+    "weak or missing passes."]
+UNCHECKED = [
+    "  EVIDENCE  gold queries with authored expected rows: 0 of 5 (separate stage: expect)",
+    f"  EVIDENCE  rules without independent evidence: 5 ({RULES}); every check of a rule reads the same entry, so a rule "
+    "that is too weak or missing passes"]
 HEADER = ["| Kind | What the two sides are | Pass | Fail | Error | Not run |", "|---|---|---:|---:|---:|---:|"]
 SIDES = {
     "authored": "gold SQL a person wrote (no verbatim generated text found) against the served model; {z} of them "
@@ -217,6 +228,7 @@ class SectionAndLinesTest(ReportOutputs):
             "- Authored checks that compared no row: 1 (v2:q02_where_used:top); in strata named `empty`: 1 "
             "(v2:q01_explosion:empty). Gold queries that compared no row: none.",
             "- Gold SQL with generated text: none.",
+            *UNCHECKED_MD,
             "- Stages not included: none.",
             ""])
         self.assertLess(md.index("## Checks that did not pass"), md.index("## Evidence"))
@@ -229,7 +241,7 @@ class SectionAndLinesTest(ReportOutputs):
             "  EVIDENCE  facets: 2 of 4 compared with rows holding values by authored gold SQL, 1 more detected by an "
             "authored mutant kill; no authored evidence: part+m_firm_open (no_gold_reads)",
             "  EVIDENCE  zero rows: 1 authored check(s) compared no row (v2:q02_where_used:top), 1 more in strata "
-            "named empty; gold queries that compared no row: none; gold SQL with generated text: none"])
+            "named empty; gold queries that compared no row: none; gold SQL with generated text: none", *UNCHECKED])
         authored = [c[0] for c in VERIFY_CHECKS if c[0].startswith(("v1:", "v2:"))]
         self.assertEqual(js["evidence"], {
             "schema_version": 1, "rule_version": evidence.RULE_VERSION,
@@ -256,7 +268,8 @@ class SectionAndLinesTest(ReportOutputs):
             "facets_reason": "",
             "zero_row_checks": ["v2:q02_where_used:top"],
             "empty_stratum_zero_row_checks": ["v2:q01_explosion:empty"],
-            "gold_no_rows": [], "gold_generated_text": []})
+            "gold_no_rows": [], "gold_generated_text": [],
+            "expected_rows": {"gold": 5, "authored": []}, "rules_without_independent_evidence": RULES.split(", ")})
 
     def test_quiet_prints_no_evidence_line(self):
         write_pipeline(self.tmp, recorded())
@@ -321,12 +334,30 @@ class SectionAndLinesTest(ReportOutputs):
             f"  EVIDENCE  facets: 0 of 13 compared with rows holding values by authored gold SQL, 0 more detected by "
             f"an authored mutant kill; no authored evidence: {cut}; accepted: acc1",
             "  EVIDENCE  zero rows: 1 authored check(s) compared no row (v1:q01_explosion); gold queries that compared "
-            "no row: q01_explosion; gold SQL with generated text: q02_where_used"])
+            "no row: q01_explosion; gold SQL with generated text: q02_where_used", *UNCHECKED])
         self.assertTrue(console[0].startswith("  EVIDENCE  checks by kind (pass of all): authored 3/3 (1+0 compared "
                                               "no row), recomputed 1/1, generated 5/5,"))
 
+    def test_operators_left_out_are_not_proven(self):
+        """A pass with a shorter verify.mutation_operators says less, so report names the rest next to the verdict."""
+        line = ("verify.mutation_operators leaves out closure_depth_shift, dated_shift_one_day; V4 judges only the "
+                "selected operators, so changes of those kinds are not proven to be detected")
+        for left_out in ([], ["closure_depth_shift", "dated_shift_one_day"]):
+            with self.subTest(left_out=left_out):
+                mutation = dict(recorded()["mutation"], operators_selected=9 - len(left_out),
+                                operators_not_selected=left_out)
+                write_pipeline(self.tmp, recorded(mutation=mutation))
+                code, console = run_report(self.tmp)
+                self.assertEqual(code, 0, "a shorter list still passes")
+                self.assertEqual(console.count(f"  NOT PROVEN  {line}\n"), 1 if left_out else 0)
+                js = json.loads((self.tmp / "report.json").read_text(encoding="utf-8"))
+                self.assertEqual(js["not_proven"].count(line), 1 if left_out else 0)
+                md = (self.tmp / "report.md").read_text(encoding="utf-8")
+                self.assertEqual(md.count(line), 1 if left_out else 0)
+
     def test_no_operator_selected(self):
-        """verify.mutation_operators = []: the mutant line says 0 of 9 and names every operator."""
+        """A result of 0.66.0 with verify.mutation_operators = []: the mutant line says 0 of 9 and names every
+        operator."""
         mutation = dict(split(), operators_selected=0, operators_not_selected=list(evidence.MUTATION_OPERATORS))
         checks = [c for c in VERIFY_CHECKS if not c[0].startswith("v4:")]
         write_pipeline(self.tmp, recorded(mutation=mutation), verify_checks=checks)

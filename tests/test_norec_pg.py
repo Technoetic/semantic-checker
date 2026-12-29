@@ -42,13 +42,13 @@ class NoRecPostgresTest(unittest.TestCase):
 
     def args(self, **changes):
         value = dict(spec=str(self.path), oracle='norec', seed=7, max_examples=2,
-                     statement_timeout_ms=1000, dsn_env='SXC_PG_DSN', replay=None)
+                     statement_timeout_ms=pgfixture.limit(1000), dsn_env='SXC_PG_DSN', replay=None)
         return SimpleNamespace(**dict(value, **changes))
 
     def evaluate(self, spec):
         conn = self.fx.check_conn()
         try:
-            return tlp.evaluate(conn, tlp.ce.generate('nulls', 7, 0), spec, 1000, oracle='norec')
+            return tlp.evaluate(conn, tlp.ce.generate('nulls', 7, 0), spec, pgfixture.limit(1000), oracle='norec')
         finally:
             conn.close()
 
@@ -92,7 +92,7 @@ class NoRecPostgresTest(unittest.TestCase):
 
     def test_timeout_error_reserved_alias_and_bounds_never_pass(self):
         for relation, code in (('SELECT 1 / 0 AS qty', '22012'),
-                               ('SELECT 1 AS qty FROM pg_sleep(2)', '57014'),
+                               (f'SELECT 1 AS qty FROM pg_sleep({pgfixture.limit(2)})', '57014'),
                                ('SELECT i AS qty FROM generate_series(1,10001) AS i', ''),
                                ('SELECT 1 AS qty, TRUE AS __sxc_tlp_p', ''),
                                ('SELECT 1 AS qty, 2 AS qty', '42702')):

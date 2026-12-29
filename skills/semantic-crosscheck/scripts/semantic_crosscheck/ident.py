@@ -1,8 +1,12 @@
-"""SQL identifier safety. Every identifier that reaches SQL text goes through these helpers."""
+"""SQL identifier safety. Every identifier that reaches SQL text goes through these helpers. Also here: the characters
+that a text in a generated Cube model may not have."""
 
 import re
 
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+# What a text in a generated model may not hold, also inside quotes: Cube reads a backslash as an escape and { } as a template,
+# writes CR LF as LF, and indents the lines of a query with several measures. No text of PostgreSQL holds U+0000.
+CUBE_SPECIAL = "\\{}\r\n\0"
 
 
 class IdentError(ValueError):

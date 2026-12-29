@@ -33,13 +33,13 @@ class MeasureOracleJoinPgTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as output:
             args = ['--config', str(EXAMPLE / 'crosscheck.toml'), '--out', output, '--quiet']
             command = [sys.executable, str(pgfixture.SCRIPTS / 'sxc.py')]
-            built = subprocess.run([*command, 'cube', *args], capture_output=True, timeout=300)
+            built = subprocess.run([*command, 'cube', *args], capture_output=True, timeout=pgfixture.limit(300))
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             for name, status, code in [('eligible', 'pass', 0), ('multiplied', 'fail', 1)]:
                 with self.subTest(name=name):
                     path = EXAMPLE / (name + '.json')
                     run = subprocess.run([*command, 'measure-oracle', *args, '--spec', str(path)],
-                                         capture_output=True, timeout=300)
+                                         capture_output=True, timeout=pgfixture.limit(300))
                     self.assertEqual(run.returncode, code, run.stdout + run.stderr)
                     receipt = json.loads((Path(output) / 'measure_oracle/result.json').read_text(encoding='utf-8'))
                     self.assertEqual(receipt['status'], status)
@@ -59,7 +59,7 @@ class MeasureOracleJoinPgTest(unittest.TestCase):
             path = Path(output) / 'one-order.json'
             path.write_text(json.dumps(document), encoding='utf-8')
             run = subprocess.run([*command, 'measure-oracle', *args, '--spec', str(path)],
-                                 capture_output=True, timeout=300)
+                                 capture_output=True, timeout=pgfixture.limit(300))
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             receipt = json.loads((Path(output) / 'measure_oracle/result.json').read_text(encoding='utf-8'))
             detail = receipt['checks'][0]['detail']

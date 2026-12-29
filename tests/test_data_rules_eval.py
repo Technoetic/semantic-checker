@@ -1730,7 +1730,7 @@ class ImportBoundaryTest(unittest.TestCase):
         code = ("import sys, semantic_crosscheck.data_rules_eval; "
                 "print(sorted(m for m in sys.modules if m.startswith('semantic_crosscheck')))")
         out = subprocess.run([sys.executable, "-c", code], cwd=pgfixture.SCRIPTS, capture_output=True, text=True,
-                             check=True, timeout=60).stdout
+                             check=True, timeout=pgfixture.limit(60)).stdout
         self.assertEqual(out.strip(),
                          "['semantic_crosscheck', 'semantic_crosscheck.canon', 'semantic_crosscheck.data_rules_eval']")
 

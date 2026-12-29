@@ -265,7 +265,7 @@ def _read_sql(path):
         text = raw.decode('utf-8-sig')
         if not text.strip():
             raise ValueError('blank SQL file')
-        return text, hashlib.sha256(raw).hexdigest()
+        return db.without_comments(text), hashlib.sha256(raw).hexdigest()
     except (OSError, UnicodeError, ValueError, TypeError):
         raise StageError('counterexample: trusted SQL file missing, blank, too large or not UTF-8', EXIT_CONFIG) from None
 
@@ -330,7 +330,8 @@ def run(cfg, args, out):
     timeout = _int(getattr(args, 'statement_timeout_ms', 10000), 1000, 120000, 'statement_timeout_ms')
     scenario = args.scenario or 'nulls'
     if scenario not in SCENARIOS or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', args.dsn_env):
-        raise StageError('counterexample: invalid scenario or DSN environment variable name', EXIT_CONFIG)
+        raise StageError('counterexample: --dsn-env takes the name of an environment variable, --scenario one of its '
+                         'choices', EXIT_CONFIG)
     profile_path = getattr(args, 'constraints', None)
     profile = constraints.load(profile_path, SCHEMA) if profile_path is not None else None
     reference, reference_sha = _read_sql(args.reference_sql)

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pgfixture
+from consoletext import without_result_path
 from semantic_crosscheck import config
 from semantic_crosscheck.result import Result, StageError
 from test_expect import BASE, GOLD, CASE, args
@@ -165,7 +166,7 @@ class SourceTests(unittest.TestCase):
             mod.preflight(cfg, self.out)
         self.source.unlink()
         original.rename(self.source)
-        self.out.symlink_to(self.root, target_is_directory=True)
+        pgfixture.symlink(self.root, self.out, target_is_directory=True)
         with self.assertRaises(StageError):
             mod.preflight(cfg, self.out)
 
@@ -250,8 +251,9 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         public = json.loads((self.out / 'expect' / 'result.json').read_text(encoding='utf-8'))
         self.assertIn('spec_sources', public['inputs'])
+        console = without_result_path(run.stdout + run.stderr, self.out, 'expect')
         for private in ('definition.md', 'private-object', 'private-revision', str(self.root)):
-            self.assertNotIn(private, json.dumps(public) + run.stdout + run.stderr)
+            self.assertNotIn(private, json.dumps(public) + console)
 
     def test_real_cli_malformed_binding_protects_stale_result(self):
         self.load()

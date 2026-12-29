@@ -15,7 +15,10 @@ Set `SXC_CUBE_REPLAY_DSN` to the dedicated test connection before running.
 `--dsn-env NAME` selects another explicitly supplied test variable. There is no
 fallback to the operational configuration or its connection. The normal pinned
 Cube adapter must already be installed and Node.js available. `--seed` defaults
-to 7; `--statement-timeout-ms` defaults to 10000 and accepts 1000–120000.
+to 7; `--statement-timeout-ms` defaults to 10000 and accepts 1000–120000. The
+value limits every SQL statement and every answer of Cube, and the first answer
+also covers the first start of Cube, which compiles the model. Values of a few
+seconds therefore cannot succeed on an ordinary PC.
 
 The explicit `--allow-scratch-schema` flag permits two random private schemas
 in that test database. It does not check whether a caller-selected database is
@@ -26,7 +29,15 @@ physical input, configuration, connection and engine fingerprints around runtime
 comparisons. Cleanup checks each successfully created schema's OID, drops known
 owned relations, and removes those schemas without `CASCADE`. Existing schema
 name collisions are errors and do not authorize cleanup of the colliding schema.
-A connection or cleanup failure cannot pass.
+A connection or cleanup failure cannot pass. Since 0.67.0 a variable that is not
+set, a database that cannot be used and a missing Cube adapter or Node.js end
+the stage with exit code 3 (environment missing) before anything is created; the
+message names the variable, never its value. A Cube process that does not start
+is a `not_run` check (exit code 1), so that the result keeps the cleanup check.
+A Cube that starts but does not answer within `--statement-timeout-ms` is
+`cube_replay:runtime` `error` with `reason=cube_timeout` (since 0.67.0): raise the
+value or repeat on a quiet PC. Every other failure of the run keeps the reason
+`runtime_execution_failed`.
 
 All nine built-in operators have fixed distinguishing templates:
 

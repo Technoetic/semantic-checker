@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pgfixture
 import sxc
+from consoletext import without_result_path
 from semantic_crosscheck import db, sql_structure
 from test_sql_structure import SQL, expectation
 
@@ -38,8 +39,9 @@ class SqlStructureCliTest(unittest.TestCase):
             except SystemExit as exc:
                 code = exc.code
         console = stdout.getvalue() + stderr.getvalue()
-        self.assertNotIn('private-', console)
-        self.assertNotIn(str(self.root), console)
+        shown = without_result_path(console, self.out, 'sql-structure')
+        self.assertNotIn('private-', shown)
+        self.assertNotIn(str(self.root), shown)
         self.assertNotIn('sales_order', console)
         return code, console
 

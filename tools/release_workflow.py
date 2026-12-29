@@ -22,9 +22,11 @@ from urllib.parse import urlsplit
 if __package__:
     from .verify_release_bundle import REPO, V2_SCHEMA, EXPECTED_JOBS, INTEGRATION_JOB, verify
     from . import build_release_zip as archive
+    from . import release_notes
 else:
     from verify_release_bundle import REPO, V2_SCHEMA, EXPECTED_JOBS, INTEGRATION_JOB, verify
     import build_release_zip as archive
+    import release_notes
 
 SLUG = "Technoetic/semantic-crosscheck"
 BASE = f"repos/{SLUG}"
@@ -226,6 +228,7 @@ def verify_main(tag, commit, repo):
             and ref("heads/main")["object"]["sha"] == commit, "main source does not match the requested SHA")
     require(archive.resolve_version(repo, commit) == tag[1:], "tag differs from source version")
     require((repo / "docs" / "releases" / f"{tag}.md").is_file(), "canonical release notes missing")
+    release_notes.read(repo, tag, commit)  # refuses a dead link before the immutable tag exists
     return get_tree(commit)
 
 
@@ -390,7 +393,7 @@ def publish(args, repo, tree):
             and archive._git(repo, "rev-parse", f"refs/tags/{args.tag}").decode().strip() == tag_object,
             "local annotated tag mismatch")
     runs = preflight(args, tree)
-    body = (repo / "docs" / "releases" / f"{args.tag}.md").read_text(encoding="utf-8")
+    body = release_notes.read(repo, args.tag, args.commit)
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         paths = bundle_files(args, tree, tag_object, runs, repo, folder)
@@ -408,6 +411,7 @@ def publish(args, repo, tree):
                 download_bundle(release_state(release_id, args, body, draft=False), paths,
                                 Path(public_dir), args, repo, public=True)
             print(f"Existing public release verified without mutation: {REPO}/releases/tag/{args.tag}")
+            release_notes.report_links(body)
             return
         doc = release_state(release_id, args, body, draft=True)
         require(len(doc["assets"]) == len({a["name"] for a in doc["assets"]})
@@ -443,6 +447,7 @@ def publish(args, repo, tree):
             download_bundle(release_state(release_id, args, body, draft=False), paths,
                             Path(public_dir), args, repo, public=True)
         print(f"Public release verified: {REPO}/releases/tag/{args.tag}")
+        release_notes.report_links(body)
 
 
 def main():

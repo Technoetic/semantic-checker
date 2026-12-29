@@ -74,10 +74,11 @@ class QuickStartProseTest(unittest.TestCase):
         prose = quickstart.quick_start()
         self.assertEqual(re.findall(r"`NOT PROVEN` (\d+)줄", prose), [str(len(notes))])
         self.assertEqual(re.findall(r"안내가 나옵니다\((\d+)줄\)", prose), [str(revision), str(runtime)])
-        rest = re.search(r"나머지 (\d+)줄은 reason의 (\d+)줄과 verify의 (\d+)줄", prose)
+        rest = re.search(r"나머지 (\d+)줄은 ([^.]*)입니다", prose)
         self.assertIsNotNone(rest)
-        self.assertEqual([int(n) for n in rest.groups()], [sum(other.values()), other["reason"], other["verify"]])
-        self.assertEqual(sum(other.values()), other["reason"] + other["verify"])
+        self.assertEqual(int(rest.group(1)), sum(other.values()))
+        self.assertEqual({stage: int(n) for stage, n in re.findall(r"(\w+)의 (\d+)줄", rest.group(2))},
+                         {stage: n for stage, n in other.items() if n}, "every stage with other lines, and its number")
 
 
 class FailureExampleTest(unittest.TestCase):
@@ -95,9 +96,11 @@ class FailureExampleTest(unittest.TestCase):
         self.assertEqual(blocks, goldens)
         checks = json.loads(read(GOLDEN / "build_fail" / "result.json"))["checks"]
         statuses = [c["status"] for c in checks]
-        self.assertEqual((statuses.count("fail"), statuses.count("pass"), len(checks)), (2, 4, 6))
+        self.assertEqual((statuses.count("fail"), statuses.count("pass"), len(checks)), (2, 6, 8))
         self.assertIn("검사 두 개가 실패", section)
-        self.assertIn("통과한 검사 4개", section)
+        self.assertIn("통과한 검사 6개", section)
+        counts = goldens[0].split("checks: ", 1)[1].split("  ->", 1)[0]
+        self.assertIn(f"| 첫 줄의 `{counts}` |", section, "first line of the table")
         warning = next(c for c in checks if c["id"] == "shape:stock_nonnegative")
         self.assertEqual((warning["status"], warning["detail"]["severity"], warning["detail"]["violations"]),
                          ("pass", "warning", 1))
@@ -157,12 +160,12 @@ class ReferenceSplitTest(unittest.TestCase):
 
 class SupportWindowTest(unittest.TestCase):
     """v0.27.0 gives, for each minimum runtime, the date or month its upstream support ends and the page it was read
-    from (checked 2026-11-16). The dates are the projects' published schedules, not something this checkout enforces,
+    from (checked 2026-12-27). The dates are the projects' published schedules, not something this checkout enforces,
     so the test holds the column, the dates and their sources, and nothing in it fails when one of the dates passes."""
 
     ROWS = {"Python + pg8000": ("2027-10", "https://peps.python.org/pep-0664/"),
             "PostgreSQL": ("2029-11-08", "https://www.postgresql.org/support/versioning/"),
-            "Java": ("2027-10", "https://adoptium.net/support/"),
+            "Java": ("2032-01", "https://adoptium.net/support/"),
             "Node.js + npm": ("2027-04-30", "https://github.com/nodejs/Release")}
 
     def test_requirements_table_gives_each_minimum_its_upstream_end_of_support(self):
@@ -178,7 +181,7 @@ class SupportWindowTest(unittest.TestCase):
                 last = row.rsplit(" | ", 1)[1]
                 self.assertIn(day, last)
                 self.assertIn(f"]({source})", last)
-        self.assertIn("2026-11-16에 확인", section)
+        self.assertIn("2026-12-27에 확인", section)
         self.assertIn("Node.js 22(2027-04-30)", section)
 
 

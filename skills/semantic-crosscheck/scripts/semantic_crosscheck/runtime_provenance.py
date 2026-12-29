@@ -40,7 +40,8 @@ PG_SQL = ('SELECT current_setting(\'server_version_num\'), '
           + ', '.join(_PG_DATABASE_COLUMNS.get(name, "current_setting('" + name + "')") for name in PG_SETTINGS)
           + ', ' + ', '.join(PG_NULLABLE_METADATA) + ' '
             'FROM pg_catalog.pg_database WHERE datname = current_database()')
-PROBE_TIMEOUT_S = 5
+# Starting Node or Java alone can take more than five seconds on a busy PC, and that says nothing about the runtime.
+PROBE_TIMEOUT_S = 30
 MAX_OUTPUT_BYTES = 8192
 MAX_METADATA_BYTES = 16 << 20
 MAX_FILE_BYTES = 512 << 20
@@ -71,13 +72,13 @@ def _digest(value, domain=b'sxc-runtime-v1\0'):
 
 
 def _connect(env_name):
-    # db.connect has no connection deadline. Reuse its parser/TLS semantics, with a
-    # socket deadline as well as the transaction's bounded statement timeout.
+    # The parser and the TLS semantics of db.connect, with the deadline of a probe in place of
+    # connect_timeout; the transaction's statement timeout is bounded as well.
     import pg8000.native
     dsn = os.environ.get(env_name)
     if not dsn:
         raise RuntimeEvidenceError('postgres_unavailable')
-    return pg8000.native.Connection(**db._parse(dsn, env_name), timeout=PROBE_TIMEOUT_S)
+    return pg8000.native.Connection(**{**db._parse(dsn, env_name), 'timeout': PROBE_TIMEOUT_S})
 
 
 def _postgres(env_name, timeout_ms):

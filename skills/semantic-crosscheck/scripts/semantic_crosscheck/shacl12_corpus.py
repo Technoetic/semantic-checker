@@ -762,12 +762,12 @@ def load_shacl12_suite(root):
     Without pyoxigraph the suite cannot load at all, which is an
     environment error, not a support record.
     """
+    files = _suite_files(root)
     try:
         import pyoxigraph
     except ImportError:
         raise StageError("--shacl12-suite requires pyoxigraph (requirements/reason.txt) "
                          "to parse the suite manifests", EXIT_ENV) from None
-    files = _suite_files(root)
     cases, visited = {}, set()
 
     def manifest(rel, depth):
@@ -939,9 +939,9 @@ def run_suite(root, allow_unpinned, timeout_ms) -> Result:
     when its outcome was classified (supported/unsupported); an engine
     error or a missing engine stays error/not_run. An unpinned suite runs
     nothing unless explicitly allowed, and an allowed one can never pass."""
+    cases, files, sha256 = load_shacl12_suite(root)            # says what is missing: the folder or the package
     import pyoxigraph
 
-    cases, files, sha256 = load_shacl12_suite(root)
     pinned = sha256 == SHACL12_SUITE_SHA256
     runnable = pinned or allow_unpinned
     result = Result("shacl_corpus")

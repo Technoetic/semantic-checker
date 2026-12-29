@@ -9,12 +9,19 @@ lists everything that needs fixing.
                                               connection opens; server_version_num >= 170000
   privileges:temporary                        the check role may create temporary tables in the database (build's
                                               closure works in temporary tables)
-With a configuration it also proves the security model of the check role (design section 3):
+With a configuration it also checks the privileges of the check role (design section 3):
   privileges:select:<entity>      USAGE on the schema and SELECT on the source table
-  privileges:no_write:<entity>    the check role cannot change the source table or its schema: no INSERT or UPDATE
-                                  (on any column), DELETE, TRUNCATE or TRIGGER on the table; not the owner of the table
-                                  or of its schema, nor a member of either owner's role (a member could SET ROLE to the
-                                  owner, and a schema owner can drop every table in the schema); no CREATE on the schema
+  privileges:no_write:<entity>    no way for the check role to change the source table or its schema was found: no INSERT
+                                  or UPDATE (on any column), DELETE, TRUNCATE or TRIGGER on the table; not the owner of
+                                  the table or of its schema, nor a member of either owner's role (a member could SET ROLE
+                                  to the owner, and a schema owner can drop every table in the schema); no CREATE on the
+                                  schema. The same for every role that it can switch to or give itself, for partitions,
+                                  inheritance parents and children and the tables under a view, for SECURITY DEFINER
+                                  functions, and no attribute that stands above grants (write_access.py). What the
+                                  catalogs cannot tell is one NOT PROVEN line
+  privileges:no_write_gold:<gold> the same for tables that this gold query reads and no entity names; only such queries
+                                  have this check
+  privileges:no_write_shape:<shape>   the same for tables that only the sql_violation of this shape reads
   output_schema                   the output schema exists with CREATE and USAGE, or the role may create it
 Privileges are read by OID from the catalogs inside a read-only transaction, so a missing schema or table is
 reported, never raised. A missing table gets its own hint: run the demo stage first (demo schema) or check
@@ -41,14 +48,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, coverage_matrix, cube_install, cube_run, db, demo, ident, procutil, stage_maturity
+from . import (config, coverage_matrix, cube_install, cube_run, db, demo, ident, procutil, stage_maturity,
+               write_access)
 from .result import EXIT_CONFIG, Result, StageError
 
 COMPONENTS = ("core", "reason", "cube")
 MIN_PYTHON, MIN_PG, MIN_JAVA = (3, 11), 170000, 11
 MIN_PG_NULLS_NOT_DISTINCT = 150000
 MIN_PG_18 = 180000
-WRITE_PRIVILEGES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "TRIGGER")
+WRITE_PRIVILEGES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "TRIGGER", "MAINTAIN")
 PROBE_TIMEOUT_S = 60
 PLUGIN_ROOT = Path(__file__).resolve().parents[4]          # holds requirements/ (the repository root)
 
@@ -95,8 +103,10 @@ def _privileges_sql(server_version_num: int = MIN_PG) -> str:
         if ver >= MIN_PG_18
         else "0"
     )
+    maintain = "coalesce(c.relkind = 'm' AND has_table_privilege(c.oid, 'MAINTAIN'), false)" if ver >= MIN_PG else "false"
     return f"""
     SELECT n.oid IS NOT NULL AS schema_exists, c.oid IS NOT NULL AS table_exists,
+           coalesce(c.oid, 0)::bigint AS relation_oid,
            coalesce(c.relkind::text, '') AS relkind,
            coalesce(c.relpersistence::text, 'p') AS relpersistence,
            coalesce(c.relispopulated, true) AS is_populated,
@@ -124,6 +134,7 @@ def _privileges_sql(server_version_num: int = MIN_PG) -> str:
            coalesce(has_table_privilege(c.oid, 'DELETE'), false) AS can_delete,
            coalesce(has_table_privilege(c.oid, 'TRUNCATE'), false) AS can_truncate,
            coalesce(has_table_privilege(c.oid, 'TRIGGER'), false) AS can_trigger,
+           {maintain} AS can_maintain,
            coalesce(pg_has_role(c.relowner, 'MEMBER'), false) AS member_of_owner,
            coalesce(c.relrowsecurity, false) AS row_security,
            coalesce(c.relforcerowsecurity, false) AS force_row_security,
@@ -479,8 +490,9 @@ def select_hint(cfg, name: str, row: dict) -> str:
 
 
 def write_findings(row: dict) -> dict:
-    """The detail of privileges:no_write: every way the check role could change the source table or its schema."""
-    return {"held": ",".join(p for p in WRITE_PRIVILEGES if row[f"can_{p.lower()}"]),
+    """What the check role itself holds on the source table or its schema: the part of the detail of
+    privileges:no_write that is always there. write_access.findings() adds the ways that lead there from elsewhere."""
+    return {"held": ",".join(p for p in WRITE_PRIVILEGES if row.get(f"can_{p.lower()}")),
             "member_of_owner": row["member_of_owner"], "schema_owner": row["schema_owner"],
             "schema_create": row["schema_create"]}
 
@@ -777,19 +789,73 @@ def _privileges(conn, cfg, res: Result, hints: dict, server_version_num: int = M
         if not ok:
             hints.setdefault(f"privileges:select:{name}", select_hint(cfg, name, r))
         res.not_proven.extend(catalog_warnings(name, r))
+    _no_write(conn, cfg, rows, res, hints, server_version_num)
+
+
+HOLDS_ITSELF = ("the check role can change source tables: revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on them (or its "
+                "membership in a role that has these rights) and CREATE on their schema, make another role own the tables and the schema (and drop the check role's "
+                "membership in those owners), or point source.dsn_env at a read-only role")
+
+
+# SQL of the configuration that may read tables without an entity: the check, the section, one entry, several, their tables
+_SQL_READERS = (("no_write_gold", "gold", "gold query", "gold queries", write_access.gold_tables),
+                ("no_write_shape", "shapes", "the sql_violation of shape", "sql_violation of the shapes", write_access.shape_tables))
+
+
+def _no_write(conn, cfg, rows: dict, res: Result, hints: dict, server_version_num: int):
+    """privileges:no_write:<entity>, privileges:no_write_gold:<gold> and privileges:no_write_shape:<shape>, and what they
+    leave open as NOT PROVEN lines."""
+    attributes = write_access.role_attributes(conn, server_version_num)
+    access = write_access.to_tables(conn, server_version_num, {n: [r["relation_oid"]] for n, r in rows.items()
+                                                                if r["table_exists"]})
     for name, r in rows.items():
+        cid, ref = f"privileges:no_write:{name}", f"entities.{name}"
         if not r["table_exists"]:
-            res.add(f"privileges:no_write:{name}", "not_run", f"entities.{name}", reason="table_missing")
+            res.add(cid, "not_run", ref, reason="table_missing")
             continue
-        found = write_findings(r)
-        ok = not (found["held"] or found["member_of_owner"] or found["schema_owner"] or found["schema_create"])
-        res.add(f"privileges:no_write:{name}", _st(ok), f"entities.{name}", **found)
-        if not ok:
-            hints.setdefault(f"privileges:no_write:{name}",
-                             "the check role can change source tables: revoke INSERT, UPDATE, DELETE, TRUNCATE and "
-                             "TRIGGER on them and CREATE on their schema, make another role own the tables and the "
-                             "schema (and drop the check role's membership in those owners), or point source.dsn_env "
-                             "at a read-only role")
+        itself, others = write_findings(r), write_access.findings(attributes, access.get(name, write_access.Access()))
+        res.add(cid, _st(not (any(itself.values()) or others)), ref, **itself, **others)
+        if any(itself.values()) or others:
+            table, held = cfg.entities[name].table, [value for value in itself.values() if value]
+            # a membership that has all of these rights as well comes first: while it lasts, REVOKE on the tables changes nothing
+            rights = {value for value in (*itself["held"].split(","), *(k for k, v in itself.items() if v is True)) if value}
+            by_membership = rights <= set(access.get(name, write_access.Access()).by_set_role)
+            text = write_access.hint(table, others) if attributes or by_membership else HOLDS_ITSELF
+            if held == [write_access.MAINTAIN] and not attributes:
+                text = write_access.refresh_hint(f"the materialized view {table}", table)
+            hints.setdefault(cid, text)
+    covered = frozenset().union(*(a.covered for a in access.values()))
+    more, unknown = [], []
+    for check, section, one, several, tables_of in _SQL_READERS:
+        read, failed = tables_of(conn, cfg)
+        left = write_access.to_tables(conn, server_version_num, {key: [oid for oid in oids if oid not in covered]
+                                                                 for key, oids in read.items()})
+        more += left.values()
+        for i, entry in enumerate(getattr(cfg, section)):
+            if entry.id not in left:
+                continue
+            found, others = left[entry.id], write_access.findings(attributes, left[entry.id])
+            cid, ref, reader = f"privileges:{check}:{entry.id}", f"{section}[{i}] {entry.id}", f"only {one} {entry.id} reads"
+            res.add(cid, _st(not (found.own or others)), ref, tables=found.tables, held=",".join(found.own), **others)
+            if found.own or others:
+                place = f"the {found.tables} table(s) that {reader}"
+                if found.own == (write_access.MAINTAIN,) and not attributes:
+                    hints.setdefault(cid, write_access.refresh_hint(f"a materialized view that {reader}", "<materialized view>"))
+                hints.setdefault(cid, write_access.hint(place, others) if attributes or set(found.own) <= set(found.by_set_role) else
+                                 f"the check role can change {place}: revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on "
+                                 "them (or its membership in a role that has these rights), CREATE on their schema and any "
+                                 "ownership, or point source.dsn_env at a read-only role")
+        if failed:
+            which = ", ".join(f"{key} (SQLSTATE {code})" if code else key for key, code in failed.items())
+            unknown.append(f"privileges:no_write: PostgreSQL could not prepare the {several} {which}, so doctor does "
+                           "not know which tables only they read. Rerun doctor when these queries run")
+    res.not_proven.append(write_access.UNCHECKED)
+    undecided = max((a.undecided_functions for a in (*access.values(), *more)), default=0)
+    if undecided:
+        res.not_proven.append(f"privileges:no_write: the check role may use {undecided} SECURITY DEFINER function(s) whose "
+                              "owner may change source tables, and their text shows no writing statement (or they are "
+                              "STABLE, triggers or part of an extension). What they call was not followed")
+    res.not_proven += unknown
 
 
 def _temporary(conn, ref: str, res: Result, hints: dict):
@@ -809,6 +875,30 @@ def _output_schema(conn, cfg, res: Result, hints: dict):
     if not ok:
         hints["output_schema"] = (f"create schema {schema} owned by the check role (CREATE SCHEMA {schema} AUTHORIZATION "
                                   f"<check role>) or grant it CREATE and USAGE on {schema}, then rerun doctor")
+
+
+def _refusal(cause) -> tuple[str, dict]:
+    """(reason, detail) of a failed connection attempt; never the text of the exception."""
+    state = _sqlstate(cause)
+    detail = {"exception": type(cause).__name__ if cause else "", "sqlstate": state}
+    if isinstance(cause, db.NoPassword):
+        return "no_password", detail
+    if isinstance(cause, (StageError, ValueError)):
+        return "bad_dsn", detail | ({"parameter": cause.parameter} if getattr(cause, "parameter", "") else {})
+    return ("rejected" if state else "unreachable"), detail
+
+
+def connect_hint(env: str, reason: str, detail: dict, error) -> str:
+    if reason == "bad_dsn":                    # these messages name the variable and the parameter, never a value
+        return f"{error}. Correct {env}, then rerun doctor"
+    if reason == "no_password":
+        return (f"the server asks for a password, and there is none in {env} or in PGPASSWORD: set PGPASSWORD (or put the "
+                "password into the DSN, percent-encoded), then rerun doctor")
+    if reason == "rejected":
+        return (f"the server refused the connection (SQLSTATE {detail['sqlstate']}): correct the role, password, database or "
+                f"options in {env}, or the server's pg_hba.conf, then rerun doctor")
+    return (f"start PostgreSQL or fix {env} (scheme postgresql://, host, port, database and role; "
+            "password in PGPASSWORD), then rerun doctor")
 
 
 def _database(cfg, res: Result, hints: dict, have_pg8000: bool):
@@ -832,12 +922,9 @@ def _database(cfg, res: Result, hints: dict, have_pg8000: bool):
     try:
         conn = db.connect(env, require_pg17=False)
     except (StageError, DatabaseError, InterfaceError) as e:
-        cause = e.__cause__ if isinstance(e, StageError) else e
-        state = _sqlstate(cause)
-        reason = "bad_dsn" if isinstance(cause, (StageError, ValueError)) else ("rejected" if state else "unreachable")
-        res.add("connect", "fail", ref, reason=reason, exception=type(cause).__name__ if cause else "", sqlstate=state)
-        hints["connect"] = (f"start PostgreSQL or fix {env} (scheme postgresql://, host, port, database and role; "
-                            "password in PGPASSWORD), then rerun doctor")
+        reason, detail = _refusal(e.__cause__ if isinstance(e, StageError) else e)
+        res.add("connect", "fail", ref, reason=reason, **detail)
+        hints["connect"] = connect_hint(env, reason, detail, e)
         return skip("no_connection", 1)
     res.add("connect", "pass", ref)
     try:
@@ -886,9 +973,11 @@ def _components(cfg, require: set, res: Result, hints: dict):
 
 
 def _next_action(cfg, res: Result, hints: dict) -> str:
-    for c in res.checks:
-        if c.status != "pass" and c.id in hints:
-            return hints[c.id]
+    wanted = [hints[c.id] for c in res.checks if c.status != "pass" and c.id in hints]
+    if wanted and wanted[0] == pip_hint("core") and pip_hint("reason") in wanted:
+        return pip_hint("reason")   # it includes core.txt: one command for the packages of both
+    if wanted:
+        return wanted[0]
     if res.status != "pass":
         return "fix the checks listed above, then rerun doctor"
     if cfg is None:

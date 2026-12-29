@@ -21,7 +21,7 @@ from unittest import mock
 import pgfixture
 
 import sxc
-from semantic_crosscheck import config, demo, doctor, report, provenance
+from semantic_crosscheck import config, demo, doctor, origin, report, provenance
 from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 DEMO_INPUTS = inputs_fingerprint(config.load(pgfixture.DEMO_CONFIG))
@@ -296,7 +296,7 @@ class ReportAggregation(TempDirTest):
         self.assertEqual((build.detail["pass"], build.detail["fail"], build.detail["required"]), (1, 1, True))
         self.assertEqual(next(c for c in res.checks if c.id == "stage:verify").detail, {"reason": "missing", "required": True})
         self.assertEqual((res.status, res.exit_code()), ("error", 1))
-        self.assertEqual(res.not_proven, [provenance.UNBOUND_NOTE])
+        self.assertEqual(res.not_proven, [provenance.UNBOUND_NOTE, origin.NOT_RECORDED])
         self.assertTrue(res.next_safe_action.startswith("fix build first (fail): fix the cycle"))
 
         md = (self.tmp / "report.md").read_text(encoding="utf-8")

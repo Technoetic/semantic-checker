@@ -215,7 +215,7 @@ class GuardrailV0610Test(unittest.TestCase):
             commit_path = Path(tmp) / "commit.json"
             res_commit = flashprove.run_guardrail_commit(
                 __import__("semantic_crosscheck.config", fromlist=["load"]).load(cfg_path),
-                SimpleNamespace(receipt=str(commit_path), only=["v1"], gold=["q01_explosion"], operators=None), out)
+                SimpleNamespace(receipt=str(commit_path), only=None, gold=None, operators=None), out)
             self.assertEqual(res_commit.status, "pass")
             from semantic_crosscheck import config as config_mod
             cfg = config_mod.load(cfg_path)

@@ -1,6 +1,6 @@
 """PostgreSQL access through pg8000 (pure Python). DSNs come only from environment variables.
 
-DSN format: postgresql://user[:password]@host[:port]/database[?sslmode=...&sslrootcert=...]
+DSN format: postgresql://user[:password]@host[:port]/database[?name=value&...]
 (the password may also come from PGPASSWORD; reserved characters in the user name, password or database must be
 percent-encoded). A malformed DSN is an environment error that names the variable, never the DSN: an unencoded '/',
 '#' or '?' in a password makes the URL parser read part of the password as the port or the database, so the parser's
@@ -10,27 +10,46 @@ sslmode follows libpq as far as pg8000 allows: disable (no TLS), allow, prefer o
 it, unverified: pg8000's default), require (TLS, unverified), verify-ca (TLS, certificate checked against sslrootcert
 or the system store) and verify-full (verify-ca plus the host name). Client certificates and revocation lists are not
 supported and are refused rather than silently ignored.
+
+HONOURED parameters work as in libpq, WITHOUT_EFFECT ones only tune the connection and are accepted (config.md lists
+them), and every other name is refused, whether libpq knows it (REFUSED says what to do instead) or not.
 """
 
 import os
 import re
+import socket
 import ssl
 import urllib.parse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from .result import EXIT_ENV, StageError
 
 SSLMODES = ("disable", "allow", "prefer", "require", "verify-ca", "verify-full")
+HONOURED = ("sslmode", "sslrootcert", "application_name", "connect_timeout", "options")
+# libpq names that tune the TCP connection, or belong to GSSAPI, which pg8000 does not have: they change no answer. The
+# client encoding is always UTF-8, and the tool sets an application name of its own.
+WITHOUT_EFFECT = ("client_encoding", "fallback_application_name", "gssdelegation", "gsslib", "keepalives",
+                  "keepalives_count", "keepalives_idle", "keepalives_interval", "krbsrvname", "load_balance_hosts",
+                  "sslcompression", "tcp_user_timeout")
 UNSUPPORTED_SSL = ("sslcert", "sslkey", "sslpassword", "sslcrl", "sslcrldir", "sslcertmode")
-UNSUPPORTED_LIBPQ_SECURITY = (
-    "channel_binding",
-    "sslnegotiation",
-    "target_session_attrs",
-    "sslminprotocolversion",
-    "sslmaxprotocolversion",
-    "gssencmode",
-    "require_auth",
+UNSUPPORTED_LIBPQ_SECURITY = ("channel_binding", "sslnegotiation", "target_session_attrs", "gssencmode", "require_auth")
+UNSUPPORTED_PROTOCOL = ("max_protocol_version", "min_protocol_version", "requirepeer", "ssl_max_protocol_version",
+                        "ssl_min_protocol_version", "sslsni")
+# (names, what the message says about them); the names that hold a secret come first
+REFUSED = (
+    (("password", "user", "host", "hostaddr", "port", "dbname"),
+     "is not read; write it into the URL itself, postgresql://user[:password]@host[:port]/database (the password may "
+     "also come from PGPASSWORD)"),
+    (("oauth_client_secret", "scram_client_key", "scram_server_key", "oauth_client_id", "oauth_issuer", "oauth_scope",
+      "passfile", "service", "servicefile"),
+     "is not supported; write user, host, port and database into the URL and the password into PGPASSWORD"),
+    (UNSUPPORTED_SSL, "is not supported, because client certificates and revocation lists are not implemented"),
+    (UNSUPPORTED_LIBPQ_SECURITY + UNSUPPORTED_PROTOCOL,
+     "is not supported; this tool cannot enforce it, so remove it only if the connection may do without it"),
+    (("ssl", "requiressl"), "is not supported; use sslmode=require, or verify-full to check the certificate as well"),
+    (("replication",), "is not supported; this tool needs an ordinary connection"),
+    (("sslkeylogfile",), "is not supported; no file with the keys of the connection is written"),
 )
 UNSUPPORTED_PG_ENV = {
     "PGSSLCERT": "sslcert",
@@ -41,20 +60,31 @@ UNSUPPORTED_PG_ENV = {
     "PGCHANNELBINDING": "channel_binding",
     "PGSSLNEGOTIATION": "sslnegotiation",
     "PGTARGETSESSIONATTRS": "target_session_attrs",
-    "PGSSLMINPROTOCOLVERSION": "sslminprotocolversion",
-    "PGSSLMAXPROTOCOLVERSION": "sslmaxprotocolversion",
+    "PGSSLMINPROTOCOLVERSION": "ssl_min_protocol_version",
+    "PGSSLMAXPROTOCOLVERSION": "ssl_max_protocol_version",
     "PGGSSENCMODE": "gssencmode",
     "PGREQUIREAUTH": "require_auth",
 }
-CONNECT_TIMEOUT_S = 30
+CONNECT_TIMEOUT_S = 30       # for the connection attempt (connect_timeout changes it) and beyond every statement timeout
+APPLICATION_NAME = "semantic-crosscheck"
 MIN_SERVER_VERSION = 170000   # MERGE ... RETURNING merge_action(), WHEN NOT MATCHED BY SOURCE, COPY ON_ERROR
 _BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})|%00")
+_PLAIN_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
+_NOT_IN_A_HOST = re.compile(r"[^\w.\x80-\U0010ffff-]")      # an ASCII character that no host name has
 _MALFORMED = ("holds a malformed DSN: use postgresql://user[:password]@host[:port]/database and percent-encode "
               "reserved characters (such as / # ? @ : %) in the user name and password")
 
 
 class DsnError(ValueError):
-    """Why a DSN was refused, as a short reason; never any part of the DSN."""
+    """Why a DSN was refused, as a short reason, and the name of the parameter it is about; no other part of the DSN."""
+
+    def __init__(self, reason: str, parameter: str = ""):
+        super().__init__(reason)
+        self.parameter = parameter
+
+
+class NoPassword(Exception):
+    """The server asks for a password and neither the DSN nor PGPASSWORD has one."""
 
 
 def _decode(part: str | None) -> str | None:
@@ -86,7 +116,9 @@ def _scheme_ok(dsn: str) -> bool:
 
 def _split(dsn: str) -> dict | None:
     """The parts of a structurally sound DSN, or None. An '@' after the host part or any '#' means the parser cut a
-    password short (the rest of it would be read as the port, database or parameters), so those are refused too."""
+    password short (the rest of it would be read as the port, database or parameters), so those are refused too. So is a
+    host that no host can be: with an encoded '@' (user%3Apassword%40host) the password is a part of it, and looking it
+    up would send it to the name servers. Only an IPv6 address, which stood in brackets, has a colon there."""
     if not _scheme_ok(dsn):
         return None
     try:
@@ -94,15 +126,42 @@ def _split(dsn: str) -> dict | None:
         port, host = u.port, u.hostname
         if "#" in dsn or "@" in u.path or "@" in u.query or port == 0:
             return None
-        return {"scheme": u.scheme, "raw_user": u.username, "raw_path": u.path, "user": _decode(u.username),
-                "password": _decode(u.password), "host": host, "port": port, "database": _decode(u.path[1:]),
-                "params": _params(u.query)}
+        if host and ":" not in host and _NOT_IN_A_HOST.search(host):
+            return None
+        return {"scheme": u.scheme, "path": u.path[:1], "user": _decode(u.username), "password": _decode(u.password),
+                "host": host, "port": port, "database": _decode(u.path[1:]), "params": _params(u.query)}
     except ValueError:                                     # bad port or brackets, bad percent-encoding
         return None
 
 
+def _refuse_parameters(names: set, env_name: str) -> None:
+    """StageError(exit 3) for the first name that is not honoured or accepted. A name that libpq knows comes before an
+    unknown one: in ?password=a&b=c the name b is a part of the password that somebody forgot to encode."""
+    for refused, why in REFUSED:
+        for name in refused:
+            if name in names:
+                raise StageError(f"{env_name}: DSN parameter {name} {why}", EXIT_ENV) from DsnError("unsupported_parameter", name)
+    unknown = sorted(names - set(HONOURED) - set(WITHOUT_EFFECT))
+    if unknown and all(_PLAIN_NAME.fullmatch(name) for name in unknown):
+        raise StageError(f"{env_name}: unknown DSN parameter {unknown[0]}; correct or remove it ({', '.join(HONOURED)} have "
+                         "an effect here)", EXIT_ENV) from DsnError("unknown_parameter", unknown[0])
+    if unknown:
+        raise StageError(f"{env_name}: a DSN parameter has a name that is no plain word; percent-encode & and = inside a "
+                         "value", EXIT_ENV) from DsnError("unknown_parameter")
+
+
+def _seconds(value: str, env_name: str) -> int | None:
+    """connect_timeout as libpq reads it: whole seconds, no limit (None) for 0 or less; the default without a value."""
+    if not value:
+        return CONNECT_TIMEOUT_S
+    if not re.fullmatch(r"[+-]?[0-9]{1,6}", value):
+        raise StageError(f"{env_name}: connect_timeout must be a whole number of seconds",
+                         EXIT_ENV) from DsnError("connect_timeout", "connect_timeout")
+    return int(value) if int(value) > 0 else None
+
+
 def parse_dsn(dsn: str, env_name: str) -> dict:
-    """user, password, host, port, database, sslmode and sslrootcert of the DSN held by env_name. StageError(exit 3)
+    """user, password, host, port, database and the HONOURED parameters of the DSN held by env_name. StageError(exit 3)
     names env_name and the problem, never the DSN or its password."""
     if not _scheme_ok(dsn):
         raise StageError(f"{env_name}: the DSN must start with postgresql:// or postgres://", EXIT_ENV) from DsnError("scheme")
@@ -112,30 +171,26 @@ def parse_dsn(dsn: str, env_name: str) -> dict:
     seen: dict[str, list[str]] = {}
     for key, value in parts["params"]:
         seen.setdefault(key.lower(), []).append(value)
-    unsupported_ssl = sorted(set(seen) & set(UNSUPPORTED_SSL))
-    if unsupported_ssl:
-        raise StageError(f"{env_name}: DSN parameter {unsupported_ssl[0]} is not supported (client certificates and "
-                         "revocation lists are not implemented)", EXIT_ENV) from DsnError("unsupported_parameter")
-    unsupported_sec = sorted(set(seen) & set(UNSUPPORTED_LIBPQ_SECURITY))
-    if unsupported_sec:
-        raise StageError(f"{env_name}: DSN parameter {unsupported_sec[0]} is not supported (libpq transport/session "
-                         "enforcement is not implemented)", EXIT_ENV) from DsnError("unsupported_parameter")
+    _refuse_parameters(set(seen), env_name)
     for pg_var in sorted(UNSUPPORTED_PG_ENV):
         if os.environ.get(pg_var):
             raise StageError(f"{env_name}: environment variable {pg_var} is not supported "
-                             f"({UNSUPPORTED_PG_ENV[pg_var]} is not implemented)", EXIT_ENV) from DsnError("unsupported_parameter")
-    for sec_key in ("sslmode", "sslrootcert"):
-        if len(seen.get(sec_key, ())) > 1:
-            raise StageError(f"{env_name}: duplicate DSN parameter {sec_key} is not allowed", EXIT_ENV) from DsnError("duplicate_parameter")
-    sslmode = (seen["sslmode"][0] if "sslmode" in seen else "") or os.environ.get("PGSSLMODE", "")
+                             f"({UNSUPPORTED_PG_ENV[pg_var]} is not implemented)", EXIT_ENV) from DsnError("unsupported_parameter", pg_var)
+    for name in HONOURED:
+        if len(seen.get(name, ())) > 1:
+            raise StageError(f"{env_name}: duplicate DSN parameter {name} is not allowed", EXIT_ENV) from DsnError("duplicate_parameter", name)
+    given = {name: seen[name][0] if name in seen else "" for name in HONOURED}
+    sslmode = given["sslmode"] or os.environ.get("PGSSLMODE", "")
     if sslmode and sslmode not in SSLMODES:
-        raise StageError(f"{env_name}: sslmode must be one of {', '.join(SSLMODES)}", EXIT_ENV) from DsnError("sslmode")
-    rootcert = (seen["sslrootcert"][0] if "sslrootcert" in seen else "") or os.environ.get("PGSSLROOTCERT", "")
+        raise StageError(f"{env_name}: sslmode must be one of {', '.join(SSLMODES)}", EXIT_ENV) from DsnError("sslmode", "sslmode")
+    rootcert = given["sslrootcert"] or os.environ.get("PGSSLROOTCERT", "")
     if rootcert and rootcert != "system":
         rootcert = str(Path(rootcert).expanduser().resolve())     # the Cube child runs from another directory
     return {"user": parts["user"] or "", "password": parts["password"] or os.environ.get("PGPASSWORD"),
             "host": parts["host"] or "127.0.0.1", "port": parts["port"] or 5432,
-            "database": parts["database"] or "postgres", "sslmode": sslmode, "sslrootcert": rootcert}
+            "database": parts["database"] or "postgres", "sslmode": sslmode, "sslrootcert": rootcert,
+            "application_name": given["application_name"], "options": given["options"],
+            "connect_timeout": _seconds(given["connect_timeout"], env_name)}
 
 
 def dsn_from_env(env_name: str, purpose: str = "PostgreSQL DSN") -> dict:
@@ -163,17 +218,27 @@ def ssl_context(sslmode: str, rootcert: str, env_name: str):
         ctx = None
     if ctx is None:
         raise StageError(f"{env_name}: sslrootcert could not be loaded as a PEM certificate file",
-                         EXIT_ENV) from DsnError("sslrootcert")
+                         EXIT_ENV) from DsnError("sslrootcert", "sslrootcert")
     if sslmode == "verify-ca":
         ctx.check_hostname = False                         # the certificate chain is still verified (CERT_REQUIRED)
     return ctx
 
 
 def _parse(dsn: str, env_name: str) -> dict:
-    """pg8000.native.Connection keyword arguments for the DSN held by env_name."""
-    p = parse_dsn(dsn, env_name)
-    return {"user": p["user"], "password": p["password"], "host": p["host"], "port": p["port"],
-            "database": p["database"], "ssl_context": ssl_context(p["sslmode"], p["sslrootcert"], env_name)}
+    """pg8000.native.Connection keyword arguments for the DSN held by env_name, without a time limit: connect() adds the
+    one of the DSN, the runtime probe its own (runtime_provenance.PROBE_TIMEOUT_S)."""
+    return _arguments(parse_dsn(dsn, env_name), env_name)
+
+
+def _arguments(p: dict, env_name: str) -> dict:
+    """The same from the parts that parse_dsn() returned."""
+    kwargs = {"user": p["user"], "password": p["password"], "host": p["host"], "port": p["port"],
+              "database": p["database"], "ssl_context": ssl_context(p["sslmode"], p["sslrootcert"], env_name)}
+    if p["application_name"]:
+        kwargs["application_name"] = p["application_name"]
+    if p["options"]:
+        kwargs["startup_params"] = {"options": p["options"]}
+    return kwargs
 
 
 def dsn_endpoint(dsn: str) -> tuple[str, int, str] | None:
@@ -188,6 +253,14 @@ def dsn_endpoint(dsn: str) -> tuple[str, int, str] | None:
     return (parts["host"] or "127.0.0.1").lower(), int(parts["port"] or 5432), parts["database"] or "postgres"
 
 
+def _shown(name: str | None, more: str = "") -> str:
+    """The start of a user or database name up to the first character that such a name hardly ever has, percent-encoded.
+    What follows a colon may be a password (user%3Apassword@host), so the rest is only marked as cut."""
+    name = name or ""
+    end = next((i for i, c in enumerate(name) if not (c.isalnum() or c in "_.@-$+~" + more)), len(name))
+    return urllib.parse.quote(name[:end], safe="$+") + ("..." if end < len(name) else "")
+
+
 def redact(dsn: str) -> str:
     """scheme://user@host:port/database of a DSN, without password or parameters; never raises."""
     parts = _split(dsn) if isinstance(dsn, str) else None
@@ -195,9 +268,28 @@ def redact(dsn: str) -> str:
         return "postgresql://<malformed>"
     host = parts["host"] or ""
     host = f"[{host}]" if ":" in host else host
-    user = f"{parts['raw_user']}@" if parts["raw_user"] else ""
+    user = f"{_shown(parts['user'])}@" if parts["user"] else ""
     port = f":{parts['port']}" if parts["port"] else ""
-    return f"{parts['scheme']}://{user}{host}{port}{parts['raw_path']}"
+    return f"{parts['scheme']}://{user}{host}{port}{parts['path']}{_shown(parts['database'], ' ')}"
+
+
+def _failure(e: Exception, password: str | None) -> tuple[str, Exception]:
+    """What a failed connection attempt says, and the cause to chain; never the text of the exception."""
+    # pg8000 1.31.5 has no message of its own for SCRAM without a password: it decodes None (AttributeError)
+    if password is None and (isinstance(e, AttributeError) or "no password" in str(e)):
+        return "the server asks for a password, and there is none in the DSN or in PGPASSWORD", NoPassword()
+    state = e.args[0].get("C") if e.args and isinstance(e.args[0], dict) else None
+    return type(e).__name__ + (f", SQLSTATE {state}" if state else ""), e
+
+
+def _limit_reads(conn, seconds: float) -> None:
+    """How long a read waits for the server. pg8000 leaves the time limit of the connection attempt on its socket, which
+    would end every statement after 30 seconds, whatever its statement_timeout is. A connection that connect() did not
+    open keeps its limit: the runtime probe has a short deadline of its own."""
+    sock = getattr(conn, "_usock", None)
+    if getattr(conn, "opened_by_connect", False) and isinstance(sock, socket.socket):
+        with suppress(OSError):                            # closed already
+            sock.settimeout(seconds)
 
 
 def connect(env_name: str, require_pg17: bool = True):
@@ -207,8 +299,8 @@ def connect(env_name: str, require_pg17: bool = True):
     dsn = os.environ.get(env_name)
     if not dsn:
         raise StageError(f"environment variable {env_name} is not set (PostgreSQL DSN)", EXIT_ENV)
-    kwargs = _parse(dsn, env_name)
-    kwargs.setdefault("timeout", CONNECT_TIMEOUT_S)
+    p = parse_dsn(dsn, env_name)
+    kwargs = {**_arguments(p, env_name), "timeout": p["connect_timeout"]}
     try:
         import pg8000.native
     except ImportError as e:
@@ -216,14 +308,45 @@ def connect(env_name: str, require_pg17: bool = True):
     try:
         conn = pg8000.native.Connection(**kwargs)
     except Exception as e:  # noqa: BLE001 - surface connection problems as environment errors without the DSN
-        raise StageError(f"cannot connect to {redact(dsn)} ({env_name}): {type(e).__name__}", EXIT_ENV) from e
-    conn.run("SET application_name = 'semantic-crosscheck'")
+        why, cause = _failure(e, kwargs["password"])
+        raise StageError(f"cannot connect to {redact(dsn)} ({env_name}): {why}", EXIT_ENV) from cause
+    setattr(conn, "opened_by_connect", True)
+    _limit_reads(conn, CONNECT_TIMEOUT_S)
+    if "application_name" not in kwargs:
+        conn.run(f"SET application_name = '{APPLICATION_NAME}'")
     if require_pg17:
         version = server_version_num(conn)
         if version < MIN_SERVER_VERSION:
             conn.close()
             raise StageError(f"PostgreSQL 17 or later is required (server_version_num {version})", EXIT_ENV)
     return conn
+
+
+# ---- SQL texts of the user --------------------------------------------------------------------------------
+# One step through an SQL text: what may hold a "/*" that begins no comment, the beginning of a comment, anything else.
+_STEP = re.compile(r"""--[^\n]* | (?<![\w$])[eE]'(?:[^'\\]|\\.|'')*' | '(?:[^']|'')*' | "(?:[^"]|"")*"
+    | (?<![\w$])\$(?P<tag>(?:[^\W\d]\w*)?)\$.*?\$(?P=tag)\$ | /\* | [^-/'"$eE]+ | .""", re.VERBOSE | re.DOTALL)
+
+
+def without_comments(sql: str) -> str:
+    """The text with blanks in place of its /* */ comments, as pg8000 needs it. pg8000 looks for :name parameters in these
+    comments and takes an apostrophe in them for the beginning of a string: `/* Report: stock */` would ask for a
+    parameter, and after `/* don't */` no parameter would be found any more. Length and line ends stay, so that a
+    position in an error message still fits. A comment without an end stays as it is: PostgreSQL then says so."""
+    if "/*" not in sql:
+        return sql
+    out, i = [], 0
+    while step := _STEP.match(sql, i):                             # None only at the end of the text
+        start, i = step.span()
+        if step[0] != "/*":
+            out.append(step[0])
+            continue
+        depth = 1
+        while i < len(sql) and depth:                              # PostgreSQL nests them
+            change = {"/*": 1, "*/": -1}.get(sql[i:i + 2], 0)
+            depth, i = depth + change, i + (2 if change else 1)
+        out.append(sql[start:] if depth else re.sub(r"[^\n]", " ", sql[start:i]))
+    return "".join(out)
 
 
 def rows(conn, sql: str, **params) -> list[dict]:
@@ -252,16 +375,19 @@ def read_only(conn, timeout_ms: int = 60000, isolation: str | None = None):
     if isolation not in ISOLATION_LEVELS:
         raise ValueError(f"read_only: isolation must be one of {ISOLATION_LEVELS}")
     conn.run("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY" if isolation else "BEGIN TRANSACTION READ ONLY")
+    _limit_reads(conn, timeout_ms / 1000 + CONNECT_TIMEOUT_S)
     try:
         conn.run(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
         yield conn
     finally:
         conn.run("ROLLBACK")
+        _limit_reads(conn, CONNECT_TIMEOUT_S)
 
 
 @contextmanager
 def write_tx(conn, timeout_ms: int = 600000):
     conn.run("BEGIN")
+    _limit_reads(conn, timeout_ms / 1000 + CONNECT_TIMEOUT_S)
     try:
         conn.run(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
         yield conn
@@ -269,6 +395,8 @@ def write_tx(conn, timeout_ms: int = 600000):
     except Exception:
         conn.run("ROLLBACK")
         raise
+    finally:
+        _limit_reads(conn, CONNECT_TIMEOUT_S)
 
 
 def server_version_num(conn) -> int:

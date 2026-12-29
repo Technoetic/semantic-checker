@@ -68,7 +68,7 @@ filter = { status = ["OK"] }
 node = "wnode"
 
 [verify]
-mutation_operators = []
+mutation_operators = ["closure_end_swap"]   # needs a hierarchy, so V4 has no mutant here
 """
 WITNESS_TABLES = (
     "CREATE TABLE sxc_demo.wit_node (k text PRIMARY KEY)",

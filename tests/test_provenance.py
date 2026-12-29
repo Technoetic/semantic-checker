@@ -5,6 +5,7 @@ import dataclasses
 import importlib.util
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -226,6 +227,26 @@ class ProvenanceTests(unittest.TestCase):
             first = provenance.engine_fingerprint()
             with mock.patch.object(provenance, '_dependency_versions', return_value={'fixture': '2'}):
                 self.assertNotEqual(first, provenance.engine_fingerprint())
+
+    def test_a_change_of_any_engine_file_changes_the_fingerprint(self):
+        """With the real file list, on a copy of the scripts and the adapter. The test above puts another list in its
+        place, so it cannot see that a file has dropped out of the real one."""
+        skill = Path(provenance.__file__).resolve().parents[2]
+        copy = self.root / 'skill'
+        shutil.copytree(skill / 'scripts', copy / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
+        adapter = copy / 'adapters' / 'cube'
+        adapter.mkdir(parents=True)
+        names = sorted(path.name for path in (skill / 'adapters' / 'cube').iterdir() if path.is_file())
+        self.assertLessEqual({'server.js', 'package.json', 'package-lock.json', 'native-sha256.json'}, set(names))
+        for name in names:
+            shutil.copyfile(skill / 'adapters' / 'cube' / name, adapter / name)
+        package = copy / 'scripts' / 'semantic_crosscheck'
+        with mock.patch.object(provenance, '__file__', str(package / 'provenance.py')):
+            for path in [adapter / name for name in names] + [copy / 'scripts' / 'sxc.py', package / 'cube_run.py']:
+                with self.subTest(file=path.name):
+                    before = provenance.engine_fingerprint()
+                    path.write_bytes(path.read_bytes() + b'\n')
+                    self.assertNotEqual(before, provenance.engine_fingerprint())
 
     def test_report_rejects_old_engine_even_without_revision_configuration(self):
         result = self.passed('build').to_dict()

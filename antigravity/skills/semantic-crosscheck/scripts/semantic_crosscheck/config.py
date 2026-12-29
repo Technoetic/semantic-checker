@@ -11,7 +11,8 @@ type-checked here so a wrong type is a configuration error naming its entry, not
 import datetime
 import re
 import tomllib
-from dataclasses import dataclass, field
+import urllib.parse
+from dataclasses import MISSING, dataclass, field, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PureWindowsPath
 
@@ -32,11 +33,14 @@ DATA_RULES_MAX_ROWS = 2000000    # upper bound of max_export_rows and max_rule_r
 EXPECT_SOURCES = ("authored", "captured")
 GOLD_OBSERVATION = ("disclose", "require")   # verify.gold_observation: disclosure only (default) or check statuses
 DOCTOR_OBSERVATION = ("disclose", "require") # verify.doctor_observation: optional disclosure (default) or required in report
+DATA_FINGERPRINT = ("require", "disclose", "off")   # source.data_fingerprint: changed source data stops a pass (default) or is said
 EXPECT_KEYS = ("source", "spec", "params", "rows", "partial", "fixture_sha256", "spec_source")
 NULL_CELL = {"null": True}       # TOML has no NULL: an expected cell written { null = true } is SQL NULL
 _SCALARS = (str, int, float, datetime.date, datetime.time)   # bool is an int and datetime a date: both accepted
 _MEMBER = re.compile(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_IRI = re.compile(r"https?://(?:(?!\)\()[^\s\x00-\x1f\x7f<>\"{}|\\^`])+[#/]")     # owlready2 splits HermiT's answer at ")("
+_PLAIN_KEY = re.compile(r"[a-z_]{1,40}")   # an unknown key of this form is repeated in the message; a pasted secret is not
 
 
 def _err(ref: str, msg: str):
@@ -83,12 +87,52 @@ def _top_level(raw: dict):
         _err(unknown[0], f"unknown top-level key (expected {', '.join(TABLES)})")
 
 
-def _known_keys(table: dict, allowed: tuple[str, ...], ref: str):
-    """Reject unimplemented options without echoing values or arbitrary quoted key text."""
+def _id(ref: str, name, made: str = "") -> None:
+    """An id of the configuration: a plain identifier, short enough for the longest name that is made from it (naming.py),
+    given as `made` with {} for the id. PostgreSQL ends a name after 63 characters."""
+    longest = 63 - len(made.format(""))
+    if isinstance(name, str) and len(name) > longest:
+        _err(ref, f"the name has {len(name)} characters, at most {longest} are allowed"
+                  + (f", because {made.format('<name>')} is made from it and PostgreSQL ends a name after 63" if made else ""))
+    ident.check(name)
+
+
+def _known_keys(table: dict, allowed: tuple[str, ...], ref: str, required: tuple[str, ...] = ()):
+    """Reject unimplemented options without echoing values or arbitrary quoted key text, then missing required keys."""
     if not isinstance(table, dict):
         _err(ref, "must be a table")
-    if set(table) - set(allowed):
-        _err(ref, f"unknown configuration key (allowed: {', '.join(allowed)})")
+    unknown = sorted(set(table) - set(allowed))
+    if unknown:
+        plain = [key for key in unknown if _PLAIN_KEY.fullmatch(key)]
+        _err(ref, " ".join(["unknown configuration key" + "s" * (len(plain) > 1), *([", ".join(plain)] if plain else [])])
+                  + f" (allowed: {', '.join(allowed)})")
+    missing = [key for key in required if key not in table]
+    if missing:
+        _err(ref, f"missing required key(s): {', '.join(missing)}")
+
+
+def _check_keys(table: dict, cls, ref: str):
+    """_known_keys for a table whose keys are the fields of a dataclass; a [<table>.<name>] entry has its name outside."""
+    named = () if cls in (Shape, Gold) else ("name",)
+    keys = {f.name: f.name.rstrip("_") for f in fields(cls) if f.name not in named}
+    required = [keys[f.name] for f in fields(cls) if f.name in keys and f.default is MISSING and f.default_factory is MISSING]
+    _known_keys(table, tuple(keys.values()), ref, tuple(required))
+
+
+def _named_tables(raw: dict, section: str) -> dict:
+    """[<section>.<name>] entries as {name: table}."""
+    found = raw.get(section, {})
+    if not isinstance(found, dict):
+        _err(section, f"write each entry as a table with its name, [{section}.<name>]")
+    return found
+
+
+def _table_array(raw: dict, section: str) -> list:
+    """[[<section>]] entries as a list of tables."""
+    found = raw.get(section, [])
+    if not isinstance(found, list) or not all(isinstance(entry, dict) for entry in found):
+        _err(section, f"write each entry as [[{section}]]")
+    return found
 
 
 def _decimal(ref: str, v) -> Decimal:
@@ -100,6 +144,22 @@ def _decimal(ref: str, v) -> Decimal:
         _err(ref, f"bound must be a number, got {v!r}")
 
 
+def _iri(ref: str, v) -> str:
+    """A base IRI in ASCII. Java writes HermiT's answer in the character set of the system and owlready2 reads it as
+    UTF-8. Where the two differ, as on most Windows systems, other letters are lost, the names in the answer match
+    nothing and correct rows fail V5."""
+    if not isinstance(v, str):
+        _err(ref, 'write the address as text in quotes, such as "https://example.org/parts#"')
+    if not v.isascii():
+        encoded = urllib.parse.quote(v, safe="%:/?#[]@!$&'()*+,;=")       # a host name would need punycode instead
+        usable = all(part.isascii() for part in v.split("/")[:3]) and _IRI.fullmatch(encoded)
+        _err(ref, "only ASCII characters are possible here, because other letters can get lost in the answer of the "
+                  f"reasoner. Write for example https://example.org/parts#{f' or {encoded}' if usable else ''}")
+    if not _IRI.fullmatch(v):
+        _err(ref, "iri must be an http(s) IRI ending with # or /, without spaces, quotes, )( or any of <>{}|\\^`")
+    return v
+
+
 @dataclass
 class Source:
     dsn_env: str = "SXC_PG_DSN"
@@ -109,6 +169,7 @@ class Source:
     statement_timeout_ms: int = 60000
     data_revision_sql_file: str = ""  # optional query returning exactly one nonempty text revision
     runtime_evidence: bool = False  # opt in to actual full-pipeline runtime boundary probes
+    data_fingerprint: str = "require"  # origin.py: does a pass need the source data the checks read? (DATA_FINGERPRINT)
 
 
 @dataclass
@@ -116,6 +177,7 @@ class Entity:
     name: str
     table: str
     key: list
+    allow_empty: bool = False      # true: build accepts a relation without a row (source:rows) and says so
 
 
 @dataclass
@@ -159,6 +221,7 @@ class Measure:
     closure_join: str = ""           # "" | "ancestor" | "descendant": join this measure to the closure cube
     node: str = ""                   # entity whose key `by` refers to (default: the node entity of the only hierarchy)
     decision: str = ""               # optional ASTRA decision selection "<decision>.<option>"
+    node_defaulted = False           # whether node was left out; no annotation, so no key of the table
 
 
 @dataclass
@@ -230,7 +293,7 @@ class Cube:
 class Verify:
     sweep_k: int = 40              # parameter values per gold query, spread over its strata
     seed: int = 7                  # deterministic sampling
-    mutation_operators: object = "default"   # "default" or a list of operator names
+    mutation_operators: object = "default"   # "default" or a list of at least one operator name
     mutant_bindings: int = 3       # bindings per stratum replayed against each mutant
     mutant_max_items: int = 10000  # logical suite items per mutant, including pair chunks and NULL groups
     mutant_observation: str = "first"  # "all": observe later items without changing the first non-pass verdict
@@ -309,8 +372,6 @@ class Challenge:
 
 def _challenge(raw) -> Challenge:
     _known_keys(raw, ("spec", "sha256"), "challenge")
-    if not isinstance(raw, dict):
-        _err("challenge", "must be a table with spec and sha256")
     spec = raw.get("spec", "")
     _relative_file("challenge.spec", spec)
     pin = raw.get("sha256", "")
@@ -327,8 +388,6 @@ class Pairs:
 
 def _pairs(raw) -> Pairs:
     _known_keys(raw, ("bind",), "pairs")
-    if not isinstance(raw, dict):
-        _err("pairs", "must be a table with bind")
     bind = raw.get("bind", False)
     if type(bind) is not bool:
         _err("pairs.bind", "must be a boolean (true or false)")
@@ -397,13 +456,17 @@ class Config:
 
 
 def _filter_values(ref: str, flt: dict, normalized: bool):
+    key = "filter_normalized" if normalized else "filter"
     for col, vals in flt.items():
         ident.check(col)
         if not isinstance(vals, list) or not vals:
             _err(ref, f"filter {col!r} needs a non-empty list of values")
-        for v in vals:
+        for i, v in enumerate(vals, 1):
             if isinstance(v, bool) or not isinstance(v, (str, int)):
                 _err(ref, f"filter {col!r}: values must be strings or integers")
+            if any(c in str(v) for c in ident.CUBE_SPECIAL):
+                _err(ref, f"{key} {col!r}: value {i} holds a backslash, {{, }}, a line break or U+0000, which Cube does not pass "
+                          "on to PostgreSQL as it is. Filter on another column, for example one that a view over the table adds")
             if normalized and (not isinstance(v, str) or v != v.strip().upper()):
                 _err(ref, f"filter_normalized {col!r}: values must be upper-case and trimmed ({v!r})")
 
@@ -563,16 +626,16 @@ def _parse(text: str, p: Path) -> Config:
         _err("version", "only version = 1 is supported")
     _top_level(raw)
     _credentials(raw)
-    try:
-        src = Source(**raw.get("source", {}))
-    except TypeError as e:
-        _err("source", str(e))
+    _check_keys(raw.get("source", {}), Source, "source")
+    src = Source(**raw.get("source", {}))
     _env_name("source.dsn_env", src.dsn_env)
     _env_name("source.owner_dsn_env", src.owner_dsn_env)
     if not isinstance(src.data_revision_sql_file, str):
         _err("source.data_revision_sql_file", "must be a SQL file name or an empty string")
     if type(src.runtime_evidence) is not bool:
         _err("source.runtime_evidence", "must be a boolean (true or false)")
+    if not isinstance(src.data_fingerprint, str) or src.data_fingerprint not in DATA_FINGERPRINT:
+        _err("source.data_fingerprint", 'use "require", "disclose" or "off"')
     _int("source.statement_timeout_ms", src.statement_timeout_ms, 1000)
     if not isinstance(src.schemas, list) or not src.schemas:
         _err("source.schemas", "list the source schemas")
@@ -582,24 +645,27 @@ def _parse(text: str, p: Path) -> Config:
         _err("source.output_schema", "the output schema must differ from the source schemas")
 
     entities = {}
-    for name, e in raw.get("entities", {}).items():
+    for name, e in _named_tables(raw, "entities").items():
         ref = f"entities.{name}"
-        ident.check(name)
-        _known_keys(e, ("table", "key"), ref)
+        _id(ref, name)
+        _known_keys(e, ("table", "key", "allow_empty"), ref, ("table", "key"))
         if not e.get("key"):
             _err(ref, "key is required")
+        if type(e.get("allow_empty", False)) is not bool:
+            _err(f"{ref}.allow_empty", "must be true or false")
+        if isinstance(e["table"], str) and e["table"].count(".") != 1:
+            _err(f"{ref}.table", 'write the schema and the table, "schema.table"')
         schema, _t = ident.split(e["table"])
         if schema not in src.schemas:
             _err(ref, f"table schema {schema!r} is not listed in source.schemas")
         for k in e["key"]:
             ident.check(k)
-        entities[name] = Entity(name, e["table"], list(e["key"]))
+        entities[name] = Entity(name, e["table"], list(e["key"]), e.get("allow_empty", False))
 
-    try:
-        cube = Cube(**raw.get("cube", {}))
-        verify = Verify(**raw.get("verify", {}))
-    except TypeError as e:
-        _err("cube/verify", str(e))
+    _check_keys(raw.get("cube", {}), Cube, "cube")
+    cube = Cube(**raw.get("cube", {}))
+    _check_keys(raw.get("verify", {}), Verify, "verify")
+    verify = Verify(**raw.get("verify", {}))
     if cube.version != CUBE_VERSION:
         _err("cube.version", f"this release pins Cube {CUBE_VERSION}")
     if cube.dsn_env != "":
@@ -648,6 +714,8 @@ def _parse(text: str, p: Path) -> Config:
     ops = verify.mutation_operators
     if ops != "default" and not (isinstance(ops, list) and all(isinstance(op, str) for op in ops)):
         _err("verify.mutation_operators", 'use "default" or a list of operator names')
+    if not ops:
+        _err("verify.mutation_operators", evidence.NO_OPERATORS)
 
     cfg = Config(p.resolve(), 1, src, entities, {}, [], {}, Ontology(), cube, [], verify)
     if "semantic_preflight" in raw:
@@ -676,19 +744,20 @@ def _parse(text: str, p: Path) -> Config:
     if "pairs" in raw:
         cfg.pairs = _pairs(raw["pairs"])
 
-    for name, h in raw.get("hierarchies", {}).items():
+    for name, h in _named_tables(raw, "hierarchies").items():
         ref = f"hierarchies.{name}"
-        ident.check(name)
-        try:
-            hh = Hierarchy(name=name, **h)
-        except TypeError as e:
-            _err(ref, str(e))
+        _id(ref, name, "{}_descendant")
+        _check_keys(h, Hierarchy, ref)
+        hh = Hierarchy(name=name, **h)
         cfg.entity(hh.edge, ref)
         node = cfg.entity(hh.node, ref)
         if len(node.key) != 1:
             _err(ref, "the node entity needs a single-column key")
         for c in (hh.parent, hh.child, hh.quantity):
             ident.check(c)
+        if hh.parent == hh.child:
+            _err(ref, f"parent and child are the same column {hh.parent!r}: name the column of the item above as parent and the "
+                      "column of the item below it as child")
         if hh.on_cycle not in ("error", "report"):
             _err(ref, "on_cycle must be error or report")
         _int(f"{ref}.max_depth", hh.max_depth, 1, 64)
@@ -697,17 +766,11 @@ def _parse(text: str, p: Path) -> Config:
         cfg.hierarchies[name] = hh
 
     seen = set()
-    for i, s in enumerate(raw.get("shapes", [])):
-        s = dict(s)
-        if "class" in s:
-            s["class_"] = s.pop("class")
-        try:
-            sh = Shape(**s)
-        except TypeError as e:
-            _err(f"shapes[{i}]", str(e))
+    for i, s in enumerate(_table_array(raw, "shapes")):
+        _check_keys(s, Shape, f"shapes[{i}]")
+        sh = Shape(**{"class_" if key == "class" else key: value for key, value in s.items()})
         ref = f"shapes[{i}] {sh.id}"
-        ident.check(sh.id)
-        ident.check("v_shape_" + sh.id)
+        _id(ref, sh.id, "v_shape_{}")
         if sh.id in seen:
             _err(ref, "duplicate shape id")
         seen.add(sh.id)
@@ -735,14 +798,11 @@ def _parse(text: str, p: Path) -> Config:
             astra_spec.decision_ref(f"{ref}.decision", sh.decision, cfg.decisions)
         cfg.shapes.append(sh)
 
-    for name, m in raw.get("measures", {}).items():
+    for name, m in _named_tables(raw, "measures").items():
         ref = f"measures.{name}"
-        ident.check(name)
-        ident.check("m_" + name)
-        try:
-            mm = Measure(name=name, **m)
-        except TypeError as e:
-            _err(ref, str(e))
+        _id(ref, name, "m_{}")
+        _check_keys(m, Measure, ref)
+        mm = Measure(name=name, **m)
         cfg.entity(mm.entity, ref)
         for c in [mm.column, mm.by] + ([mm.date_column] if mm.date_column else []):
             ident.check(c)
@@ -757,7 +817,7 @@ def _parse(text: str, p: Path) -> Config:
         if mm.closure_join and mm.date_column:
             _err(ref, "a dated (row-level) measure cannot be joined to the closure")
         if not mm.node and len(cfg.hierarchies) == 1:
-            mm.node = next(iter(cfg.hierarchies.values())).node
+            mm.node, mm.node_defaulted = next(iter(cfg.hierarchies.values())).node, True
         if mm.node:
             cfg.entity(mm.node, ref)
         if mm.closure_join and len(cfg.hierarchies) != 1:
@@ -773,8 +833,7 @@ def _parse(text: str, p: Path) -> Config:
                        classes=dict(o.get("classes", {})), no_children=list(o.get("no_children", [])))
         if not ont.hierarchy or ont.hierarchy not in cfg.hierarchies:
             _err("ontology.hierarchy", f"unknown hierarchy {ont.hierarchy!r}")
-        if not re.match(r"^https?://[^\s<>\"{}|\\^`]+[#/]$", ont.iri):
-            _err("ontology.iri", "iri must be an http(s) IRI ending with # or /")
+        _iri("ontology.iri", ont.iri)
         if ont.class_column:
             ident.check(ont.class_column)
         for cname in ont.classes.values():
@@ -788,7 +847,7 @@ def _parse(text: str, p: Path) -> Config:
         if len(set(ont.no_children)) != len(ont.no_children):
             _err("ontology.no_children", "list each class value at most once")
         for j, d in enumerate(o.get("defined", [])):
-            _known_keys(d, ("name", "kind", "class"), f"ontology.defined[{j}]")
+            _known_keys(d, ("name", "kind", "class"), f"ontology.defined[{j}]", ("name", "kind"))
             dd = Defined(name=d["name"], kind=d["kind"], cls=d.get("class", ""))
             if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", dd.name) or dd.name in ont.classes.values():
                 _err(f"ontology.defined[{j}]", f"bad or duplicate defined class name {dd.name!r}")
@@ -801,18 +860,16 @@ def _parse(text: str, p: Path) -> Config:
 
     gold_ids = set()
     pair_domains = 0
-    for i, g in enumerate(raw.get("gold", [])):
+    for i, g in enumerate(_table_array(raw, "gold")):
         g = dict(g)
         ref = f"gold[{i}] {g.get('id', '?')}"
+        _check_keys(g, Gold, ref)
         if isinstance(g.get("key"), str):
             g["key"] = [g["key"]]
         params = g.pop("params", {}) or {}
         expects = g.pop("expect", [])
-        try:
-            gg = Gold(**g)
-        except TypeError as e:
-            _err(ref, str(e))
-        ident.check(gg.id)
+        gg = Gold(**g)
+        _id(ref, gg.id)
         if gg.id in gold_ids:
             _err(ref, "duplicate gold id")
         gold_ids.add(gg.id)

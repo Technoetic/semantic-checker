@@ -4,7 +4,8 @@ semantic-crosscheck vendors no third-party code. Its dependencies are installed 
 
 - Python packages from PyPI through `requirements/core.txt`, `requirements/reason.txt`, and the optional
   `requirements/witness.txt` and `requirements/sql-structure.txt` (direct
-  dependencies pinned to exact versions; their own dependencies are resolved by pip);
+  dependencies pinned to exact versions; their own dependencies are resolved by pip, or taken with their
+  hashes from the lock files `requirements/*.lock.txt`);
 - the Cube adapter's npm packages, installed by `sxc.py cube-install` into a per-user directory with
   `npm ci --ignore-scripts` from the committed `package-lock.json`;
 - the Cube native module, downloaded by `cube-install` from the Cube GitHub release and accepted only
@@ -109,6 +110,7 @@ background. See [fixture scope](docs/provenance-fixtures.md).
 | owlready2 | 0.51 | LGPL-3.0-or-later | OWL ontology and the HermiT reasoner (`reason`) |
 | pySHACL | 0.40.2 | Apache-2.0 | SHACL validation (`reason`) |
 | rdflib | 7.6.0 | BSD-3-Clause | RDF graphs for SHACL (`reason`) |
+| owlrl | 7.6.2 | W3C-20150513 | OWL 2 RL reasoning (`reason --owlrl`) |
 | pyoxigraph | 0.5.14 | MIT OR Apache-2.0 | Embedded Oxigraph SPARQL oracle and RDFC-1.0 canonicalization (`contracts` graph digest) |
 | shacl | 0.35.0 | MIT OR Apache-2.0 | SemOps Rust SHACL engine, SHACL 1.2 positive-control oracle (`shacl-corpus --shacl12`, `--shacl12-suite`) |
 | purrdf | 5.1.1 | MIT OR Apache-2.0 OR MulanPSL-2.0 | PurRDF SHACL 1.2 EvalNodeExpr/Infer oracle (`shacl-corpus --shacl12-suite`, Python 3.13+ only) |
@@ -122,23 +124,23 @@ constraint-model principle of [Qex](https://www.microsoft.com/en-us/research/pub
 and uses the separately installed [MIT Z3 implementation](https://github.com/Z3Prover/z3).
 Qex is a research reference, not a bundled tool. Z3 does not supply PostgreSQL query semantics.
 
-Their dependencies, as resolved by pip in the environment the licences were read from:
+Their dependencies, as named in the lock files `requirements/*.lock.txt`; the licences come from the metadata of
+the locked versions:
 
 | Package | Pulled in by | Licence |
 |---|---|---|
-| scramp | pg8000 | MIT-0 |
 | asn1crypto | scramp | MIT |
-| python-dateutil | pg8000 | Dual License: Apache-2.0 and BSD-3-Clause (for different contributions) |
-| six | python-dateutil | MIT |
-| owlrl | 7.6.2 | W3C-20150513 | OWL 2 RL reasoning (`reason --owlrl`) |
+| html5rdf | rdflib (html extra, required by pySHACL) | MIT |
+| importlib-metadata | pySHACL, on Python 3.11 only | Apache-2.0 |
+| lazy-importer | importlib-metadata, on Python 3.11 only | Apache-2.0 |
 | packaging | pySHACL | Apache-2.0 OR BSD-2-Clause |
 | prettytable | pySHACL | BSD-3-Clause |
-| wcwidth | prettytable | MIT |
-| html5rdf | rdflib (html extra, required by pySHACL) | MIT |
 | pyparsing | rdflib | MIT |
-
-On Python 3.11 pySHACL also requires importlib-metadata (and its dependency zipp); their licences were not
-read from local metadata.
+| python-dateutil | pg8000 | BSD-3-Clause |
+| scramp | pg8000 | MIT-0 |
+| tzdata | python-dateutil | Apache-2.0 |
+| wcwidth | prettytable | MIT |
+| zipp | importlib-metadata, on Python 3.11 only | MIT |
 
 ### Components bundled inside owlready2
 
@@ -163,9 +165,9 @@ Direct dependencies pinned in `skills/semantic-crosscheck/adapters/cube/package.
 
 The lockfile pins the complete transitive tree with each package's licence field. For this release the
 licence fields are mostly MIT, Apache-2.0, ISC and BSD-2-Clause or BSD-3-Clause, plus BlueOak-1.0.0,
-0BSD, Unlicense, Python-2.0, MIT OR CC0-1.0 and CC-BY-4.0 (the caniuse-lite data package). Three packages
-(codesandbox-import-utils, codesandbox-import-util-types and rechoir) record no licence field. The Cube
-packages (`@cubejs-backend/*`) are Apache-2.0.
+0BSD, Unlicense, Python-2.0, MIT OR CC0-1.0 and CC-BY-4.0 (the caniuse-lite data package). One package,
+rechoir, has no licence field in the lockfile; its own `package.json` says MIT in the older `licenses` form.
+The Cube packages (`@cubejs-backend/*`) are Apache-2.0.
 
 `npm ci --ignore-scripts` skips every install script. Four packages in the lockfile declare one:
 
@@ -179,12 +181,17 @@ packages (`@cubejs-backend/*`) are Apache-2.0.
 Several packages in the locked tree declare `engines.node >= 22`, which is why the adapter's
 `package.json` and `cube-install` require Node.js 22 or later.
 
-The v0.27.0 lockfile was refreshed within the declared ranges (`npm update` of the advised packages with
-`--package-lock-only --ignore-scripts`). `npm audit --package-lock-only` then reports five unique advisories
-instead of eleven: three for basic-ftp and one each for elliptic and graphql-scalars. Updating every package
-within its declared range leaves the same five, so clearing them needs a change this release does not make (a
-newer Cube pin or package overrides). The adapter listens on 127.0.0.1 only. The two packages the refresh
-added, is-in-ssh and powershell-utils, are MIT; the Cube packages stayed at 1.8.3 in that refresh.
+Two `overrides` in `package.json` replace versions that Cube 1.8.47 would bring in: `@cubejs-infra/post-installer`
+(a helper for install scripts, which `cube-install` never runs) uses `@cubejs-backend/shared` 1.8.47 like the rest
+of Cube, not 1.7.42 with tar 7.5, and `get-uri` uses basic-ftp 6.2.8, not 5.3.1. graphql-scalars is at 1.24.0,
+the last version in Cube's range without the advisory GHSA-x8rm-f576-gq67. The adapter listens on 127.0.0.1 only.
+
+### Known npm advisories
+
+On 2026-12-27 `npm audit --package-lock-only` reported these npm advisories: 1 for the Cube adapter and 6 for the
+shacl-engine adapter (33 before the update of v0.67.0). `tools/npm-advisories.json` lists each of them with the
+package, whether the adapter loads it and the reason why it may stay. CI runs `tools/check_npm_advisories.py`, which
+compares the list with npm's report and fails on a new advisory and on an entry that no longer applies.
 
 ### Cube native module
 
@@ -207,15 +214,17 @@ Direct dependencies pinned in `skills/semantic-crosscheck/adapters/shacl-engine/
 | @rdfjs/dataset | 2.0.2 | MIT |
 
 The lockfile pins the complete transitive tree (the Comunica SPARQL stack shacl-engine builds on) with
-each package's licence field; `npm ci --ignore-scripts` skips every install script. The adapter is a
-library, not a CLI: SXC ships its own `runner.mjs` and runs it with Node.js 22 or later.
+each package's licence field. One package, negotiate, has no licence field in the lockfile; its own
+`package.json` says FreeBSD in the older `licenses` form. `npm ci --ignore-scripts` skips every install
+script. The adapter is a library, not a CLI: SXC ships its own `runner.mjs` and runs it with Node.js 22 or
+later. Its known npm advisories are in the list described above.
 
 ## Runtimes
 
 | Runtime | Needed for | Licence |
 |---|---|---|
 | PostgreSQL 17 or later | every database stage | PostgreSQL License |
-| A Java runtime, 11 or later (CI uses Eclipse Temurin 21) | HermiT in `reason` | GPL-2.0 with the Classpath Exception (OpenJDK builds) |
+| A Java runtime, 11 or later (CI runs an OpenJDK 21 build) | HermiT in `reason` | GPL-2.0 with the Classpath Exception (OpenJDK builds) |
 | Node.js 22 or later | `cube-install`, `cube`, `verify` | MIT, with bundled third-party components |
 | Apache Jena SHACL 6.3.0 (optional external distribution) | `shacl-corpus`; selected distribution uses a Java 21-compatible runtime | Apache-2.0; the binary distribution also carries its own dependency notices |
 | ELK 0.6.0 (optional external distribution) | EL profile classification cross-check in `reason` (`SXC_ELK_JAR`) | Apache-2.0 |
@@ -313,8 +322,8 @@ CI-only workflow, supply-chain, SBOM and code hygiene checks in `.github/workflo
 
 - [rhysd/actionlint](https://github.com/rhysd/actionlint) `v1.7.12` (MIT, official `linux_amd64` tarball verified by SHA-256) for GitHub Actions workflow syntax and expression linting;
 - [zizmorcore/zizmor](https://github.com/zizmorcore/zizmor) `1.32.0` (MIT) for offline GitHub Actions security static analysis;
-- [pypa/pip-audit](https://github.com/pypa/pip-audit) `2.10.1` (Apache-2.0) for auditing pinned `requirements/*.txt` against PyPI vulnerability advisories;
-- [CycloneDX/cyclonedx-python](https://github.com/CycloneDX/cyclonedx-python) (`cyclonedx-bom==9.0.0`, Apache-2.0) for reproducible CycloneDX JSON SBOM checks on `requirements/*.txt`;
+- [pypa/pip-audit](https://github.com/pypa/pip-audit) `2.10.1` (Apache-2.0) for auditing the lock files `requirements/*.lock.txt` against PyPI vulnerability advisories;
+- [CycloneDX/cyclonedx-python](https://github.com/CycloneDX/cyclonedx-python) (`cyclonedx-bom==9.0.0`, Apache-2.0) for reproducible CycloneDX JSON SBOM checks on `requirements/*.lock.txt`;
 - [rohaquinlop/complexipy](https://github.com/rohaquinlop/complexipy) `9.0.0` (MIT) for cognitive complexity ceilings on `tools/` and top-10 hotspot visibility on package scripts;
 - [jendrikseipp/vulture](https://github.com/jendrikseipp/vulture) `2.16` (MIT) for high-confidence (`>= 80%`) dead-code hygiene checks;
 - [osprey-oss/deptry](https://github.com/osprey-oss/deptry) `0.25.1` (MIT) for checking Python package imports against `requirements/*.txt`.

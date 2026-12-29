@@ -56,6 +56,10 @@ each killed or surviving mutant and the kind of each receipt item.
 (reason excluded_by_only) and every gold query --gold leaves out a not_run check scope:gold:<id> (reason
 excluded_by_gold), so a narrowed run never passes.
 
+Every run is held against expected_checks(), which reads the ids of its V1, V2 and scope checks, of the closure oracle
+and of the V3 total and pair tests off the configuration alone: one that is missing at the end becomes an error with
+reason expected_check_missing. A generated model without a join therefore cannot drop its tests and leave a pass.
+
 Evidence (the `evidence` key of verify/result.json; no other stage writes it; statuses do not change): at plan time
 each gold file is read once and matched for generated text (generated_text: the output schema as a qualifier, the bare
 name of a generated relation, a verbatim measure filter clause); a match makes the gold's kind generated, and a
@@ -69,6 +73,12 @@ every element with a gap or an accepted gap gets one not_proven line. Its mutati
 and puts every selected mutant in one bucket (killed with an authored detection, killed by generated checks only,
 unattributed, accepted, survived, not judged, equivalent, not applicable).
 
+Full-scope runs also get one check of their own in both modes, gold_values: not_run (no_values_compared) names the
+measures that held no value in any gold comparison. An emptied table or a filter that selects no row makes Cube answer
+NULL, the gold SQL coalesces to 0 and zero_if_null calls the two equal, so without it every check passed over nothing.
+A 0 that Cube returns is a value (filled_rows of compare.py); verify.accepted_gaps accepts a measure with a not_proven
+line, and a run whose every comparison had zero rows is not_run as well (no_rows_compared).
+
 verify.gold_observation = "require" (opt-in; the default "disclose" changes no status) turns these disclosures into
 statuses, and only ever a pass into a fail or not_run: a V4 kill that only a generated item (or an item of no known
 kind) made fails with reason generated_only or unattributed, or is not_run (suite_incomplete) when suite items were left
@@ -76,23 +86,25 @@ out, unless verify.accepted_gaps lists the check; killed_by still names the firs
 full-scope runs every measure, hierarchy and ontology.class_column gets a check gold_evidence:<element>: pass when none
 of its facets is a gap, not_run when every gap is gold_not_run or not_in_model, else fail with the reason of its first
 other gap. A passing v1:<gold> of a gold query whose every comparison had zero rows is not_run (no_rows_compared); an
-error or a fail stays. Operators verify.mutation_operators leaves out are named in a not_proven line and in the detail
-of every gold_evidence check.
+error or a fail stays. Operators verify.mutation_operators leaves out are named in a not_proven line (both modes, and
+again by report) and in the detail of every gold_evidence check; an empty list is a configuration error.
 
 Results hold counts, check ids and positions in the deterministic binding order, never parameter values or rows.
 """
 
 import contextlib
 import hashlib
+import itertools
 import json
 import re
+import sys
 import uuid
 from pathlib import Path
 from typing import Callable
 
 from . import (closure_oracle, compare, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, mutate, mutation_coverage, naming,
-               shape_q, sweep)
-from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage, reset_append_log
+               next_step, shape_q, sweep)
+from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage
 from .parameter_pairs import PairAudit
 
 PARTS = ("v1", "v2", "v3", "v4")
@@ -101,6 +113,7 @@ MAX_LISTED = 10                    # ids named in one evidence line; the rest ar
 EVIDENCE_SCHEMA = 1
 _SUMS = ("missing_in_cube", "extra_in_cube", "duplicate_keys_gold", "duplicate_keys_cube", "declared_null_as_zero")
 NOT_RUN_REASONS = ("gold_not_run", "not_in_model")   # facet gaps that leave a gold_evidence:<element> check not_run
+GOLD_VALUES = "gold_values"
 _SPACE = re.compile(r"\s+")
 # Any rule view v_rule_<id>: verify does not read the data-rules file, so the match is reported as one fixed item and
 # never as the text it matched (that text may be the content of a literal). ASCII: [a-z] must not match U+017F.
@@ -219,13 +232,15 @@ def run(cfg, args, out: Path) -> Result:
     require_stage(out, "cube")
     model = _model(out)
     v = _Verify(cfg, out, model, only, golds, lineage_snapshot=getattr(args, "_lineage_snapshot", None),
-                force_require=force_require, force_deployed=force_deployed)
+                force_require=force_require, force_deployed=force_deployed,
+                progress=None if getattr(args, "quiet", True) else _progress)
     conn = db.connect(cfg.source.dsn_env)
     try:
         v.run(conn)
     finally:
         conn.close()
     v.scope()
+    v.missing()
     v.res.evidence = v.evidence_object()
     if challenge_raw is not None:
         from . import challenge_contract
@@ -237,8 +252,15 @@ def run(cfg, args, out: Path) -> Result:
                   gold_sha256=str(inputs.get("gold_sha256", "")))
         st = challenge_contract.verify_statement_check(cfg, spec, v.res.to_dict())
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
-    v.res.next_safe_action = _next_action(v.res)
+    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model, v.res))
     return v.res
+
+
+def _progress(number: int, count: int, cid: str) -> None:
+    """The line of a V4 mutant on stderr, before it is judged: V4 is the slowest part of verify."""
+    with contextlib.suppress(AttributeError, OSError, ValueError):   # no stderr, or nobody reads it: the run goes on
+        sys.stderr.write(f"V4 {number}/{count} {cid.removeprefix('v4:')}\n")
+        sys.stderr.flush()
 
 
 def _only(args) -> list[str]:
@@ -255,6 +277,44 @@ def _golds(cfg, args) -> list[tuple[int, object]]:
     if unknown:
         raise StageError(f"--gold: unknown gold id {', '.join(unknown)}", EXIT_CONFIG)
     return [(i, g) for i, g in enumerate(cfg.gold) if not wanted or g.id in wanted]
+
+
+def expected_checks(cfg, only: list[str], golds: list, closure: dict) -> dict[str, str]:
+    """{check id: configuration entry} of the checks this run must have made, whatever their status. closure: hierarchy
+    -> status of its closure in build.
+
+    Read off the configuration and the options only: neither the generated model nor the code that plans tests from it
+    takes part, so a test that either of them drops is missed here. Three kinds are not covered. The additive tests
+    need the class column's type, which only the database knows; a mutant can end without a check and is counted in the
+    evidence object instead; and the optional checks are decided by their own code."""
+    want = {}
+    for i, g in golds:
+        ref = f"gold[{i}] {g.id}"
+        if "v1" in only:
+            want[f"v1:{g.id}"] = ref
+        if "v2" in only:
+            want.update({f"v2:{g.id}:{stratum}": ref for stratum in sweep.strata_names(g)})
+    if "v3" in only:
+        value = {m: naming.member(naming.cube_measure(m), naming.MEASURE_VALUE) for m in cfg.measures}
+        want.update({f"v3:total:{value[m]}": f"measures.{m}" for m in cfg.measures})
+        for h, status in closure.items():
+            want[f"v3:closure_oracle:{h}"] = f"hierarchies.{h}"
+            if status != "pass":                         # without its table the model has no closure cube to test
+                continue
+            totals = [naming.member(naming.cube_closure(h), col) for col in naming.CLOSURE_MEASURES]
+            want.update({f"v3:total:{member}": f"hierarchies.{h}" for member in totals})
+            want.update({f"v3:pair:{totals[0]}+{value[m.name]}": f"measures.{m.name}"
+                         for m in cfg.measures.values() if m.closure_join})
+        for name, entity in cfg.entities.items():
+            if len(entity.key) != 1:                     # Cube joins measures to a node by its one key column
+                continue
+            joined = [m.name for m in cfg.measures.values() if m.node == name and not m.date_column]
+            want.update({f"v3:pair:{value[a]}+{value[b]}": f"measures.{a}, measures.{b}"
+                         for a, b in itertools.combinations(joined, 2)})
+    want.update({f"scope:{part}": "--only" for part in PARTS if part not in only})
+    chosen = {g.id for _i, g in golds}
+    want.update({f"scope:gold:{g.id}": "--gold" for g in cfg.gold if g.id not in chosen})
+    return want
 
 
 def _model(out: Path) -> dict:
@@ -295,8 +355,9 @@ def _by_stratum(bindings: list) -> dict[str, list]:
 
 
 def _detail(r: dict) -> dict:
-    """A comparison as a check detail: without its verdict and its value_rows (kept for the evidence object)."""
-    return {k: v for k, v in r.items() if k not in ("pass", "value_rows")}
+    """A comparison as a check detail: without its verdict, its value_rows (kept for the evidence object) and its
+    filled_rows (kept for gold_values)."""
+    return {k: v for k, v in r.items() if k not in ("pass", "value_rows", "filled_rows")}
 
 
 def mutation_suite(items: list) -> Callable:
@@ -326,6 +387,7 @@ class _Sweep:
         self.sqlstates: dict[str, int] = {}
         self.failed_indexes: list[int] = []
         self.value_rows: dict[str, int] = {}   # per gold column, summed for the evidence object (not in detail())
+        self.filled_rows: dict[str, int] = {}  # per gold column, summed for gold_values (not in detail())
 
     def add(self, j: int, r: dict):
         self.bindings += 1
@@ -339,6 +401,8 @@ class _Sweep:
             self.mismatched[col] = self.mismatched.get(col, 0) + n
         for col, n in r.get("value_rows", {}).items():
             self.value_rows[col] = self.value_rows.get(col, 0) + n
+        for col, n in r.get("filled_rows", {}).items():
+            self.filled_rows[col] = self.filled_rows.get(col, 0) + n
         if r["pass"]:
             return
         self.failed += 1
@@ -370,8 +434,9 @@ class _Sweep:
 
 class _Verify:
     def __init__(self, cfg, out: Path, model: dict, only: list[str], golds: list | None = None, *,
-                 lineage_snapshot=None, force_require: bool = False, force_deployed: bool = False):
+                 lineage_snapshot=None, force_require: bool = False, force_deployed: bool = False, progress=None):
         self.cfg, self.out, self.model, self.only = cfg, out, model, only
+        self.progress = {} if progress is None else {"progress": progress}
         self.golds = list(enumerate(cfg.gold)) if golds is None else golds
         self.res = Result("verify")
         self.known = cube_gen.members(model)
@@ -382,6 +447,8 @@ class _Verify:
         self.items: list[tuple[str, str, object]] = []   # V4 suite: (item id, check id, function(client) -> status)
         self.baseline: dict[str, str] = {}               # item id -> status against the unmutated model
         self.suite_tests: list[dict] = []                # V3 tests in the V4 suite
+        self.differing: dict[str, dict] = {}             # gold id -> its first differing bindings (next_step)
+        self.tried: dict[str, dict] = {}                 # gold id -> the change that removed a difference (next_step)
         self.empty_pairs: list[str] = []                 # passing V3 pair tests that compared no key (empty)
         # why suite items are missing (a survivor of an incomplete suite is not judged)
         self.excluded: set[str] = {"excluded_by_gold"} if len(self.golds) < len(cfg.gold) else set()
@@ -400,7 +467,7 @@ class _Verify:
                 cfg, snapshot,
                 check_deployed=self.force_deployed or bool(cfg.verify.gold_lineage.get("check_deployed")),
             )
-        self.counts: dict[str, dict] = {}                # gold id -> comparisons per part and value_rows per member
+        self.counts: dict[str, dict] = {}                # gold id -> comparisons per part, value/filled_rows per member
         self.pair_audits = {g.id: PairAudit(g) for g in cfg.gold if g.pair_domain is not None}
         self.facet_rows: list[dict] | None = None
         self.ledger: list[dict] = []                     # V4 coverage rows (verify/mutation-coverage.json "mutants")
@@ -435,19 +502,23 @@ class _Verify:
                 self.gold_kinds[g.id] = "generated"
             elif state == gold_lineage.UNKNOWN and not found:
                 self.gold_kinds[g.id] = "unclassified"
-        self.counts[g.id] = {"v1": [0, 0], "v2": [0, 0], "value_rows": dict.fromkeys(sorted(set(g.map.values())), 0)}
+        members = sorted(set(g.map.values()))
+        self.counts[g.id] = {"v1": [0, 0], "v2": [0, 0], "value_rows": dict.fromkeys(members, 0),
+                             "filled_rows": dict.fromkeys(members, 0)}
 
-    def _count(self, g, part: str, comparisons: int, nonempty: int, value_rows: dict):
-        """Comparisons that ran without error, those with a row on either side, and value_rows per compared member."""
+    def _count(self, g, part: str, comparisons: int, nonempty: int, value_rows: dict, filled_rows: dict):
+        """Comparisons that ran without error, those with a row on either side, and value_rows and filled_rows per
+        compared member."""
         c = self.counts.get(g.id)
         if c is None:
             return
         c[part][0] += comparisons
         c[part][1] += nonempty
-        for col, n in value_rows.items():
-            member = g.map.get(col)
-            if member is not None:
-                c["value_rows"][member] = c["value_rows"].get(member, 0) + n
+        for key, rows in (("value_rows", value_rows), ("filled_rows", filled_rows)):
+            for col, n in rows.items():
+                member = g.map.get(col)
+                if member is not None:
+                    c[key][member] = c[key].get(member, 0) + n
 
     def plan_gold(self, conn, i: int, g) -> dict:
         self.note_gold(g)
@@ -523,7 +594,7 @@ class _Verify:
         if self._needs_cube(plans, tests):
             log = self.out / "verify" / "server.log"
             log.parent.mkdir(parents=True, exist_ok=True)
-            reset_append_log(log)
+            cube_run.start_log(log)
             serving = cube_run.serve(self.cfg, self.out / "cube", log)
         else:
             serving = contextlib.nullcontext(None)
@@ -539,6 +610,8 @@ class _Verify:
                     self.v3(conn, client, t, gate)
                 self.empty_pair_line()
                 self.res.not_proven.extend(shape_q.not_applicable(self.cfg, self.model))
+            if self.differing:
+                self.tried = next_step.trials(conn, client, self.cfg, self.kinds, self.differing)
             if "v4" in self.only:
                 for iid, _cid, fn in self.items:
                     if iid not in self.baseline:
@@ -547,6 +620,7 @@ class _Verify:
         self.gold_evidence()
         if "v4" in self.only:
             self.v4(conn)
+        self.gold_values()
         self.operators_line()
         self.facets()
 
@@ -583,6 +657,13 @@ class _Verify:
             if g.id not in kept:
                 self.res.add(f"scope:gold:{g.id}", "not_run", "", reason="excluded_by_gold")
 
+    def missing(self):
+        """After every other check: what expected_checks() asks for and the run did not make is an error."""
+        made = {c.id for c in self.res.checks}
+        for cid, ref in expected_checks(self.cfg, self.only, self.golds, self.closure).items():
+            if cid not in made:
+                self.res.add(cid, "error", ref, reason="expected_check_missing")
+
     def _blocked(self, cid: str, plan: dict) -> bool:
         if plan["gate"]:
             self._gated(cid, plan["gate"])
@@ -610,8 +691,9 @@ class _Verify:
         r = compare.run_binding(conn, client, self.cfg, g, first[1], cache=self.cache, types=plan["types"])
         self.baseline[cid] = compare.status(r)
         self.res.add(cid, compare.status(r), ref, stratum=first[0], **_detail(r))
+        next_step.remember(self.differing, g.id, first[1], r)
         if "error" not in r:
-            self._count(g, "v1", 1, 0 if r.get("empty") else 1, r.get("value_rows", {}))
+            self._count(g, "v1", 1, 0 if r.get("empty") else 1, r.get("value_rows", {}), r.get("filled_rows", {}))
 
     def v2(self, conn, client, plan: dict):
         g, ref = plan["gold"], plan["ref"]
@@ -634,9 +716,10 @@ class _Verify:
                 if j < self.mb:
                     self.baseline[f"{cid}[{j}]"] = compare.status(r)
                 agg.add(j, r)
+                next_step.remember(self.differing, g.id, params, r)
             self.res.add(cid, agg.status(), ref, **agg.detail())
             ran = agg.bindings - agg.errored
-            self._count(g, "v2", ran, ran - agg.empty, agg.value_rows)
+            self._count(g, "v2", ran, ran - agg.empty, agg.value_rows, agg.filled_rows)
 
     def v3(self, conn, client, t: dict, gate: tuple | None):
         cid = f"v3:{t['id']}"
@@ -713,7 +796,7 @@ class _Verify:
             mutation_coverage.Suite(evidence.order_suite(expanded, self.gold_kinds),
                                     max_items=self.cfg.verify.mutant_max_items,
                                     observation=self.cfg.verify.mutant_observation),
-            closure=self.closure, sampled_items=sampled, coverage=ledger)
+            closure=self.closure, sampled_items=sampled, coverage=ledger, **self.progress)
         self.ledger = ledger
         summaries = next((dict(detail["summary"]) for _cid, _st, _ref, detail in checks
                           if detail and "summary" in detail), None)
@@ -930,13 +1013,64 @@ class _Verify:
             if c.id == cid and c.status == "pass":
                 self.res.checks[i] = Check(cid, "not_run", {**c.detail, "reason": "no_rows_compared"}, c.config_ref)
 
+    def gold_values(self):
+        """Full-scope runs, both modes: gold_values, whether the gold comparisons that ran held a value of every measure
+        they compare. not_run (no_values_compared) names the measures without one: Cube answered NULL for every key and
+        zero_if_null made that equal to the 0 of the gold SQL, or no comparison had a row. A 0 that Cube returns is a
+        value (filled_rows); for a count measure it is not, since it counted nothing (value_rows). When every measure
+        had a value or there is none, but no comparison had a row, the check is not_run too (no_rows_compared) and names
+        the gold queries. What verify.accepted_gaps lists passes with a not_proven line. The kind of the gold query and
+        a mutant kill do not matter here, and a measure no gold query of the run compared is not judged: its facet line
+        (N4) or the check of its gold query says so. Without a gold query that ran there is no check."""
+        ran = [(i, g) for i, g in self.golds if self._ran(g.id)[0]]
+        if not self.full or not ran:
+            return
+        accepted = set(self.cfg.verify.accepted_gaps)
+        compared, empty, listed, ref, why = 0, [], [], "", {}
+        for m in self.cfg.measures.values():
+            element, member = f"measures.{m.name}", f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}"
+            seen = self._seen(ran, member, "value_rows" if m.agg == "count" else "filled_rows")
+            if seen is None:
+                continue
+            compared += 1
+            if not seen:
+                (listed if accepted & {element, member} else empty).append(element)
+        detail = {"measures": compared, "gold_queries": len(ran)}
+        if listed:
+            detail["accepted_empty"] = ", ".join(listed)
+            self.res.not_proven.append(f"{GOLD_VALUES}: {_cut(listed)} held no value in any gold comparison; accepted "
+                                       "by verify.accepted_gaps, so this is not proven")
+        if empty:
+            ref, why = empty[0], {"reason": "no_values_compared", "empty": ", ".join(empty)}
+        elif not any(self._ran(g.id)[1] for _i, g in ran):
+            facets = evidence.facets(self.cfg, self.model)
+            left = [(i, g) for i, g in ran if not self._accepts(g, facets, accepted)]
+            names = ", ".join(g.id for _i, g in left or ran)
+            if left:
+                ref, why = f"gold[{left[0][0]}] {left[0][1].id}", {"reason": "no_rows_compared", "empty_gold": names}
+            else:
+                detail["accepted_empty_gold"] = names
+                self.res.not_proven.append(f"{GOLD_VALUES}: every gold comparison had zero rows on both sides "
+                                           f"({names}); accepted by verify.accepted_gaps, so nothing they compare is "
+                                           "proven")
+        self.res.add(GOLD_VALUES, "not_run" if why else "pass", ref, **why, **detail)
+
+    def _seen(self, ran: list, member: str, key: str) -> int | None:
+        """The counted rows of a member over the gold queries that ran and compare it; None when none does."""
+        counts = [self.counts[g.id][key][member] for _i, g in ran if member in self.counts[g.id][key]]
+        return sum(counts) if counts else None
+
+    @staticmethod
+    def _accepts(g, facets: list, accepted: set) -> bool:
+        """Whether verify.accepted_gaps lists every facet (or its element) that a gold query compares."""
+        mine = [f for f in facets if f.compared(set(g.map.values()))]
+        return bool(mine) and all(accepted & {f.id, f.element} for f in mine)
+
     def operators_line(self):
-        """require mode: one not_proven line naming the operators verify.mutation_operators leaves out (N7)."""
+        """Both modes: one not_proven line naming the operators verify.mutation_operators leaves out (N7)."""
         left_out = [op for op in mutate.OPERATORS if op not in mutate.selected(self.cfg)]
-        if self.mode == "require" and left_out:
-            self.res.not_proven.append(f"verify.mutation_operators leaves out {_cut(left_out)}; require mode judges "
-                                       "only the selected operators, so changes of those kinds are not proven to be "
-                                       "detected")
+        if left_out:
+            self.res.not_proven.append(evidence.operators_note(left_out))
 
     def _detections(self) -> dict[str, list[str]]:
         """facet -> the V4 checks on it whose mutant an authored gold item detected."""
@@ -1096,9 +1230,29 @@ class _Verify:
 
 
 # ---- next action -------------------------------------------------------------------------------------
-def _error_action(c: Check) -> str:
+def _refused_measure(cfg, res: Result, gold) -> tuple | None:
+    """(measure, V3 check) of a measure of this gold query when Cube answered HTTP 400 to a V3 check of it as well, which
+    reads no gold entry: one with a refused check of its own comes first, then the one with the most refused pairs."""
+    cubes = {member.split(".", 1)[0] for member in _members(gold)}
+    refused = [c for c in res.checks if c.id.startswith("v3:") and c.status == "error" and c.detail.get("http_status") == 400]
+    found = []
+    for m in cfg.measures.values():
+        mine = [c for c in refused if f"measures.{m.name}" in c.config_ref.split(", ")]
+        own = [c for c in mine if c.config_ref == f"measures.{m.name}"]
+        if mine and naming.cube_measure(m.name) in cubes:
+            found.append((len(own), len(mine), m, (own or mine)[0]))
+    return max(found, key=lambda f: f[:2])[2:] if found else None
+
+
+LONG_NAMES = "whether names in it are long (Cube joins two of them, and PostgreSQL cuts the result after 63 characters)"
+
+
+def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
     d, ref = c.detail, c.config_ref or "named by the check"
     reason = d.get("reason")
+    if reason == "expected_check_missing":
+        return (f"{ref}: the run left out the check {c.id}. Rerun cube, then verify; if the check is still missing, that is "
+                "a defect in semantic-crosscheck, not in your data: reinstall the plugin, and report it if it stays")
     if reason == "suite_error":
         culprit = f"suite item {d['item']}" if d.get("item") else f"the suite ({d.get('exception', 'error')})"
         return (f"{c.id} was not judged: {culprit} could not run against the mutant; make sure PostgreSQL and Cube stay "
@@ -1127,14 +1281,38 @@ def _error_action(c: Check) -> str:
     if d.get("sqlstate") == "57014":
         return f"{c.id} hit source.statement_timeout_ms: raise it in crosscheck.toml, then rerun verify"
     if d.get("http_status"):
+        gold = next((g for g in (cfg.gold if cfg is not None else ())
+                     if c.id == f"v1:{g.id}" or c.id.startswith(f"v2:{g.id}:")), None)
+        apart = next_step.unjoined(cfg, _members(gold)) if gold is not None else None
+        if apart is not None:
+            measure, setting, other = apart
+            if setting == "date_column":
+                return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has a date_column, and such a "
+                        f"measure is never joined to {other}. Use a measure without date_column in this query ({ref}), then "
+                        "rerun build, cube and verify")
+            m = cfg.measures[measure.removeprefix("measures.")]
+            if setting == "node" and m.node and not m.node_defaulted:
+                return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): node of {measure} is {m.node}, so it is not "
+                        f"joined to {other}. Correct node and by ({m.by}) of {measure} or take its member out of {ref}, then "
+                        "rerun build, cube and verify")
+            return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has no {setting} that joins it "
+                    f"to {other}. Add {setting} to {measure} or take its member out of {ref}, then rerun build, cube and "
+                    "verify")
+        refused = _refused_measure(cfg, res, gold) if gold is not None and res is not None and d["http_status"] == 400 else None
+        if refused:
+            m, check = refused
+            return (f"measures.{m.name}: Cube rejected the query of {c.id} (HTTP 400) and also {check.id}, a check of this "
+                    f"measure without gold SQL. Check its column ({m.column}), agg ({m.agg}), by ({m.by}) and filters first, "
+                    f"then the members, filters and parameters of {ref}, and {LONG_NAMES}, then rerun build, cube and verify")
+        long_names = f", and {LONG_NAMES}" if d["http_status"] in (400, 500) else ""
         return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
-                f"parameters of {ref}, then rerun verify")
+                f"parameters of {ref}{long_names}, then rerun verify")
     why = d.get("sqlstate") or d.get("error") or reason or "error"
     return (f"{c.id} could not run ({why}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
 
 
-def _not_run_action(c: Check) -> str:
+def _not_run_action(c: Check, cfg=None) -> str:
     why = c.detail.get("reason", "not_run")
     if why == "suite_budget":
         return (f"{c.id} reached verify.mutant_max_items before the suite finished: raise that explicit item budget "
@@ -1142,10 +1320,16 @@ def _not_run_action(c: Check) -> str:
     if c.id.startswith("v3:closure_oracle:") and why == "budget_exceeded":
         return (f"{c.id} exceeded the independent oracle limit {c.detail['limit']}: use a smaller hierarchy or review "
                 "closure_oracle.Limits before raising the bound; no partial closure was certified")
+    if c.id.startswith("v3:closure_oracle:") and cfg is not None:
+        note = next_step.oracle_notes(cfg, cfg.hierarchies[c.id.removeprefix("v3:closure_oracle:")]).get(why)
+        if note:
+            return f"{note}, {next_step.RERUN}"
     if why == "suite_incomplete" and c.detail.get("killed_by"):
         return (f"{c.id}: killed only by {_killer(c.detail)}, while gold items were left out "
                 f"({', '.join(c.detail.get('excluded', []))}): make every gold query and closure run (full verify, "
                 "passing builds), then rerun verify")
+    if c.id == GOLD_VALUES:
+        return _values_action(c)
     if why == "no_rows_compared":
         return (f"{c.id}: every comparison of this gold query had zero rows on both sides; check its parameters, "
                 "strata and the data, then rerun verify")
@@ -1155,7 +1339,11 @@ def _not_run_action(c: Check) -> str:
     if why == "no_passing_suite_item":
         return "V4 needs suite items that pass on the unmutated model: fix the V1-V3 checks first, then rerun verify"
     if why == "no_binding":
-        return f"{c.id} has no binding (every stratum is empty): check the params of {c.config_ref} or the data"
+        gold = next((g for g in (cfg.gold if cfg is not None else ()) if c.id == f"v1:{g.id}"), None)
+        strata = [s for param in (gold.params.values() if gold is not None else ()) for s in param.strata or ()]
+        meant = ('; when the hierarchy is meant to be empty, add the stratum "empty" (nodes without children) or give fixed '
+                 "values instead of strata") if strata and "empty" not in strata else ""
+        return f"{c.id} has no binding (every stratum is empty): check the params of {c.config_ref} or the data{meant}"
     if why == "witness_incomplete":
         d = c.detail
         return (f"{c.id} left {d.get('undecided_keys')} key(s) undecided (together_absent {d.get('together_absent')} "
@@ -1177,6 +1365,19 @@ def _not_run_action(c: Check) -> str:
                 "declared DDL, and USAGE/SELECT privileges on declared verify.gold_lineage relations, then rerun verify")
     return (f"{c.id} did not run ({why}): make its prerequisite pass (for a closure: build until closure:<h> passes, "
             "then cube), then rerun verify")
+
+
+def _values_action(c: Check) -> str:
+    """gold_values that is not_run: the measures without a value, or the gold queries of a run that compared no row."""
+    if c.detail["reason"] == "no_rows_compared":
+        golds = _cut(c.detail["empty_gold"].split(", "))
+        return (f"every gold comparison had zero rows on both sides ({golds}), so nothing was compared: check the data "
+                "and the parameters and strata of these gold queries, then rerun verify")
+    names = c.detail["empty"].split(", ")
+    its, it = ("its", "it") if len(names) == 1 else ("their", "them")
+    return (f"{_cut(names)} held no value in any gold comparison (NULL, nothing counted, or no row at all): check "
+            f"{its} filter and load rows it selects, add a parameter set that reaches some, or list {it} in "
+            "verify.accepted_gaps; then rerun verify")
 
 
 def _kill_action(c: Check) -> str:
@@ -1211,7 +1412,46 @@ def _element_action(res: Result, c: Check) -> str:
             "them in verify.accepted_gaps, then rerun verify")
 
 
-def _next_action(res: Result) -> str:
+def _model_action(c: Check) -> str:
+    """A V3 test between the Cube model and SQL of the same configuration failed: no gold SQL is involved."""
+    d, ref = c.detail, c.config_ref or "the configuration"
+    kind = c.id.split(":")[1]
+    if kind == "additive" and d.get("orphan_rows"):
+        return (f"{c.id}: the groups do not add up to the total of {ref}, because {d['orphan_rows']} of its source rows "
+                "hold a key that the joined entity lacks. Correct those rows or the table of the entity, rerun build and "
+                "cube, then rerun verify")
+    said = {"additive": f"the groups do not add up to the total of {ref}",
+            "pair": f"Cube gives other values for {ref} when they are asked together than when each is asked alone",
+            }.get(kind, f"Cube's total differs from the SQL that crosscheck.toml describes for {ref}")
+    return (f"{c.id}: {said}; no gold SQL is involved. Check that the key of every joined entity is unique and that the "
+            "source data did not change during the run, rerun build and cube, then rerun verify")
+
+
+def _fail_action(res: Result, c: Check, cfg, tried: dict | None, floats: dict) -> str:
+    """The step after a failed check that has no text of its own in _next_action."""
+    if c.id.startswith(("v1:", "v2:")):
+        named = next_step.after_differences(cfg, res, tried, floats) if cfg is not None else ""
+        return named or (f"{c.id}: the gold SQL and Cube disagree. Compare {c.config_ref or 'the gold query'} and the "
+                         "entries its map names with the gold SQL, correct the wrong side, then rerun build, cube and verify")
+    if c.id.startswith("v3:"):
+        named = next_step.after_differences(cfg, res, tried, floats) if cfg is not None else ""
+        if named:
+            return named
+        note = floats.get(c.id.split(":")[2]) if c.id.startswith(("v3:total:", "v3:additive:")) else None
+        if note and c.detail.get("orphan_rows"):   # rows without a parent and last digits: either can be the reason
+            return f"{note}; also {_model_action(c)}"
+        return next_step.float_step(note) if note else _model_action(c)
+    if c.id == "gold_lineage:deployed_relations":
+        return (f"{c.id}: {c.detail.get('mismatched')} deployed relation(s) differ from the file named in "
+                "verify.gold_lineage.ddl. Update that file or the database, then rerun verify")
+    if c.id.startswith("challenge:"):
+        return (f"{c.id}: this run does not meet the pinned challenge file of [challenge]. Compare the gold queries, keys "
+                "and maps it declares with crosscheck.toml, then rerun verify")
+    return (f"{c.id} failed: compare the crosscheck.toml entry {c.config_ref or 'named by the check'} with the counts of "
+            "the check, rerun build and cube, then rerun verify")
+
+
+def _next_action(res: Result, cfg=None, tried: dict | None = None, floats: dict | None = None) -> str:
     st = res.status
     if st == "pass":
         return "run `sxc.py report` to summarise every stage"
@@ -1223,7 +1463,7 @@ def _next_action(res: Result) -> str:
                     "rerun verify without them before reporting a result")
         return "nothing was verified: add gold queries or measures to crosscheck.toml, run build and cube, then verify"
     if st == "error":
-        return _error_action(first)
+        return _error_action(first, cfg, res)
     if first.id.startswith("gold_evidence:"):
         return _element_action(res, first)
     if st == "fail" and first.id.startswith("v4:") and first.detail.get("reason") in ("generated_only", "unattributed"):
@@ -1243,6 +1483,5 @@ def _next_action(res: Result) -> str:
         return (f"{first.id}: raw-edge expectations disagree with the generated closure in {first.config_ref}; "
                 "inspect the source edges and generated closure, rerun build and cube, then rerun verify")
     if st == "fail":
-        return (f"{first.id} disagrees: fix the crosscheck.toml entry {first.config_ref or 'named by the check'} or its "
-                "gold SQL, rerun build and cube, then rerun verify")
-    return _not_run_action(first)
+        return _fail_action(res, first, cfg, tried, floats or {})
+    return _not_run_action(first, cfg)

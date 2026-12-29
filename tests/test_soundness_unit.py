@@ -359,7 +359,16 @@ class ScopeTest(unittest.TestCase):
         res = self.reason(None, cfg)
         self.assertEqual(res.checks, [], "without shapes and ontology neither part records a check, and none is left out")
         self.assertEqual((res.status, res.exit_code()), ("not_run", 1), "a stage that checked nothing is not a pass")
-        self.assertIn("nothing was compared", res.next_safe_action)
+        self.assertEqual(res.next_safe_action, "nothing was compared: there is no [[shapes]] entry and no [ontology]. report "
+                         "does not ask for reason then: run `sxc.py cube`")
+
+    def test_reason_with_nothing_but_sql_rules_does_not_ask_for_another_rule(self):
+        cfg = demo_cfg()
+        cfg.shapes, cfg.ontology = [s for s in cfg.shapes if s.sql_violation], config.Ontology()
+        res = self.reason(None, cfg)
+        self.assertEqual((res.checks, res.status), ([], "not_run"))
+        self.assertEqual(res.next_safe_action, "nothing was compared: every [[shapes]] entry has an sql_violation, which has "
+                         "no SHACL form, and there is no [ontology]. report does not ask for reason then: run `sxc.py cube`")
 
     def test_reason_next_action_with_a_scope_check(self):
         res = Result("reason")

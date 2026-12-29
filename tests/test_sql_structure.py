@@ -31,7 +31,7 @@ class EnvironmentTest(unittest.TestCase):
     def test_actual_missing_import_and_incompatible_parser_are_unavailable(self):
         with patch.dict(sys.modules, {'pglast': None}):
             self.assertIsNone(sql_structure._parser())
-        for version, pg_version in [('v8.7', (18, 3)), ('v7.21', (17, 7)), ('v7.22', (18, 3))]:
+        for version, pg_version in [('v8.7', (18, 3)), ('v7.21', (17, 7)), (sql_structure.PGLAST_VERSION, (18, 3))]:
             fake = SimpleNamespace(__version__=version, parser=SimpleNamespace(
                 get_postgresql_version=lambda: pg_version))
             with self.subTest(version=version, postgres=pg_version), patch.dict(sys.modules, {'pglast': fake}):

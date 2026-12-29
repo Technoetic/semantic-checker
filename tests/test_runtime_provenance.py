@@ -5,9 +5,11 @@ import contextlib
 import copy
 import hashlib
 import importlib.util
+import itertools
 import json
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -26,6 +28,7 @@ if importlib.util.find_spec('semantic_crosscheck.runtime_provenance'):
     from semantic_crosscheck import runtime_provenance as runtime
 else:
     runtime = None
+SHIPPED_LIMIT = runtime.PROBE_TIMEOUT_S if runtime else None
 
 
 class RuntimeTests(unittest.TestCase):
@@ -36,6 +39,10 @@ class RuntimeTests(unittest.TestCase):
         self.path = self.root / 'crosscheck.toml'
         self.path.write_text('version=1\n[source]\nschemas=["src"]\n', encoding='utf-8')
         self.cfg = config.load(self.path)
+        if runtime:
+            scaled = mock.patch.object(runtime, 'PROBE_TIMEOUT_S', pgfixture.limit(SHIPPED_LIMIT))
+            scaled.start()
+            self.addCleanup(scaled.stop)
 
     def enabled(self):
         self.cfg.source.runtime_evidence = True
@@ -65,6 +72,17 @@ class RuntimeTests(unittest.TestCase):
                 with self.assertRaises(StageError) as raised:
                     config.load(self.path)
                 self.assertIn('source.runtime_evidence', str(raised.exception))
+
+    def test_the_probe_connects_with_its_own_deadline_whatever_the_dsn_says(self):
+        self.need_runtime()
+        import pg8000.native
+        for query in ('', '?connect_timeout=600', '?connect_timeout=0&application_name=nightly'):
+            with self.subTest(query=query), mock.patch.object(pg8000.native, 'Connection') as connection, \
+                    mock.patch.dict(os.environ, {'SXC_PG_DSN': 'postgresql://sxc_check@127.0.0.1:5432/plant' + query}):
+                runtime._connect('SXC_PG_DSN')
+                given = connection.call_args.kwargs
+                self.assertEqual((given['timeout'], given['user'], given['database'], given.get('application_name')),
+                                 (runtime.PROBE_TIMEOUT_S, 'sxc_check', 'plant', 'nightly' if 'nightly' in query else None))
 
     def test_disabled_has_no_runtime_pg_subprocess_or_install_probes(self):
         self.need_runtime()
@@ -370,6 +388,35 @@ class RuntimeTests(unittest.TestCase):
         if os.name == 'nt':
             job.return_value.close.assert_called_once()
 
+    def test_a_program_that_starts_slowly_is_waited_for(self):
+        # A busy PC needs longer than five seconds to start Node or Java; the clock here jumps instead of waiting.
+        self.need_runtime()
+        for seconds, answered in ((20, True), (SHIPPED_LIMIT + 1, False)):
+            process = mock.Mock()
+            process.wait.return_value = process.poll.return_value = 0
+            clock = itertools.chain([0.0], itertools.repeat(float(seconds)))
+            with self.subTest(seconds=seconds), \
+                 mock.patch.object(runtime, 'PROBE_TIMEOUT_S', SHIPPED_LIMIT), \
+                 mock.patch.object(runtime.subprocess, 'Popen', return_value=process), \
+                 mock.patch.object(runtime, '_WindowsProbeJob'), \
+                 mock.patch.object(runtime.os, 'killpg', create=True), \
+                 mock.patch.object(runtime, '_available_pipe_chunk', side_effect=[b'v22.13.1\n', b'']), \
+                 mock.patch.object(runtime.time, 'monotonic', side_effect=clock):
+                if answered:
+                    self.assertEqual(runtime._capture_version(['safe-node', '--version']), b'v22.13.1\n')
+                else:
+                    with self.assertRaises(runtime.RuntimeEvidenceError) as raised:
+                        runtime._capture_version(['safe-node', '--version'])
+                    self.assertEqual(raised.exception.reason, 'version_probe_failed')
+
+    def test_config_md_names_the_shipped_limit(self):
+        # Two sentences in different sections name it, and both have to follow the constant.
+        self.need_runtime()
+        guide = Path(__file__).resolve().parents[1] / 'skills/semantic-crosscheck/references/config.md'
+        sentences = re.split(r'(?<=\.)\s+', guide.read_text(encoding='utf-8'))
+        named = [s for s in sentences if re.search(r'\bprobe\b.* \d+ seconds', s, re.S)]
+        self.assertEqual({re.search(r'(\d+) seconds', s)[1] for s in named}, {str(SHIPPED_LIMIT)}, named)
+
     def test_actual_inherited_pipe_grandchild_cannot_extend_probe_deadline(self):
         self.need_runtime()
         # This deadline check needs the inherited pipe, not a PID file. A hard
@@ -377,15 +424,16 @@ class RuntimeTests(unittest.TestCase):
         # readiness-based test below checks recorded descendant PIDs separately.
         script = self.root / 'version-wrapper.py'
         script.write_text('import subprocess,sys\n'
-                          'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(4)"], '
+                          'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(600)"], '
                           'stdout=sys.stdout,stderr=sys.stderr)\n'
                           'print("v22.13.1",flush=True)\n', encoding='utf-8')
         readers_before = len(threading.enumerate())
         started = time.monotonic()
-        with mock.patch.object(runtime, 'PROBE_TIMEOUT_S', .25), self.assertRaises(runtime.RuntimeEvidenceError):
+        with mock.patch.object(runtime, 'PROBE_TIMEOUT_S', pgfixture.limit(.25)), \
+             self.assertRaises(runtime.RuntimeEvidenceError):
             runtime._capture_version([sys.executable, str(script)])
         elapsed = time.monotonic() - started
-        self.assertLess(elapsed, 1.5, 'inherited pipe writers must not delay closing the probe')
+        self.assertLess(elapsed, pgfixture.limit(10), 'inherited pipe writers must not delay closing the probe')
         self.assertEqual(len(threading.enumerate()), readers_before, 'a probe cannot leave a blocked reader thread')
 
     if os.name == 'nt':  # Platform-specific coverage is registered only where executable.
@@ -406,7 +454,7 @@ class RuntimeTests(unittest.TestCase):
                 return count.value
             script = self.root / 'child-tree.py'
             script.write_text('import subprocess,sys\nfrom pathlib import Path\n'
-                              'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(4)"], '
+                              'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(600)"], '
                               'stdout=sys.stdout,stderr=sys.stderr)\n'
                               'Path(sys.argv[1]).write_text(str(child.pid))\n'
                               'print("v22.13.1",flush=True)\n', encoding='utf-8')
@@ -429,7 +477,8 @@ class RuntimeTests(unittest.TestCase):
                 child = api.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE only for our recorded child PID
                 if child:
                     try:
-                        self.assertEqual(api.WaitForSingleObject(child, 500), 0, 'dedicated probe descendant must terminate')
+                        self.assertEqual(api.WaitForSingleObject(child, pgfixture.limit(10000)), 0,
+                                         'dedicated probe descendant must terminate')
                     finally:
                         api.CloseHandle(child)
             self.assertLessEqual(handle_count(), before + 1)

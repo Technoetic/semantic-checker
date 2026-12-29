@@ -39,7 +39,7 @@ def validate_result(value, expected_stage=None):
     if 'not_proven' in value and (not isinstance(value['not_proven'], list)
                                   or any(not isinstance(item, str) for item in value['not_proven'])):
         raise ResultContractError()
-    for name in ('inputs', 'provenance', 'runtime_evidence'):
+    for name in ('inputs', 'provenance', 'runtime_evidence', 'origin'):
         if name in value and not isinstance(value[name], dict):
             raise ResultContractError()
     seen = set()

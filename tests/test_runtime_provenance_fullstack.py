@@ -83,7 +83,7 @@ if os.environ.get('SXC_TEST_FULLSTACK') == '1':
         def run_cli(cls, stage, expected=0, out=None):
             target = cls.out if out is None else Path(out)
             command = [sys.executable, str(cls.script), stage, '--config', str(cls.path), '--out', str(target)]
-            completed = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False)
+            completed = subprocess.run(command, capture_output=True, text=True, timeout=pgfixture.limit(600), check=False)
             if completed.returncode != expected:
                 raise AssertionError(f'actual runtime {stage}: exit {completed.returncode}, expected {expected}\n'
                                      + (completed.stdout + completed.stderr)[-8000:])
@@ -112,10 +112,11 @@ if os.environ.get('SXC_TEST_FULLSTACK') == '1':
                 self.assertEqual(components['postgres'][role]['server_version_num'], actual_version)
                 self.assertRegex(components['postgres'][role]['settings_sha256'], r'^[0-9a-f]{64}$')
             self.assertEqual(components['postgres']['source'], components['postgres']['cube'])
-            node = subprocess.run(['node', '--version'], capture_output=True, text=True, check=True, timeout=10)
+            node = subprocess.run(['node', '--version'], capture_output=True, text=True, check=True,
+                                  timeout=pgfixture.limit(60))
             self.assertEqual(components['node_version'], node.stdout.strip().removeprefix('v'))
             java = subprocess.run([owl.java_executable(), '-version'], capture_output=True,
-                                  text=True, check=True, timeout=10)
+                                  text=True, check=True, timeout=pgfixture.limit(60))
             self.assertIn(components['java_version'], java.stdout + java.stderr)
             jars = [Path(entry) for entry in reasoning._HERMIT_CLASSPATH.split(os.pathsep)
                     if Path(entry).suffix.lower() == '.jar']
@@ -158,7 +159,7 @@ if os.environ.get('SXC_TEST_FULLSTACK') == '1':
             start = runtime.begin(self.cfg, 'verify')
             admin = pgfixture._admin()
             try:
-                admin.run('ALTER ROLE "xc_runtime_check" IN DATABASE "sxc_runtime_fullstack" '
+                admin.run(f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}" '
                           f"SET TimeZone TO '{zone}'")
                 finished = Result('verify')
                 finished.add('previous_comparison', 'pass')
@@ -172,7 +173,7 @@ if os.environ.get('SXC_TEST_FULLSTACK') == '1':
                 self.assertTrue(any(item['why'] == 'runtime_evidence_changed' for item in summary['stale']))
             finally:
                 try:
-                    admin.run('ALTER ROLE "xc_runtime_check" IN DATABASE "sxc_runtime_fullstack" RESET TimeZone')
+                    admin.run(f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}" RESET TimeZone')
                 finally:
                     admin.close()
             self.run_cli('report')

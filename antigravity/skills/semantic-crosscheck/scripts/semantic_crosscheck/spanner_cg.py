@@ -24,7 +24,7 @@ import re
 import stat
 from pathlib import Path
 
-from . import naming
+from . import naming, node_keys
 from .result import EXIT_CONFIG, Result, StageError
 
 CENSUS_BUCKETS = (
@@ -301,7 +301,7 @@ def config_entries(cfg) -> dict:
 
     for name in sorted(cfg.entities):
         e = cfg.entities[name]
-        put(f"entities.{name}", {"table": e.table, "key": list(e.key)})
+        put(f"entities.{name}", {"table": e.table, "key": list(e.key), **({"allow_empty": True} if e.allow_empty else {})})
     for name in sorted(cfg.hierarchies):
         h = cfg.hierarchies[name]
         for f in ("edge", "node", "parent", "child", "quantity", "max_depth", "on_cycle", "decision"):
@@ -340,7 +340,7 @@ def config_entries(cfg) -> dict:
     for f in ("version", "port", "dsn_env", "startup_timeout_s", "query_timeout_s"):
         put(f"cube.{f}", getattr(cfg.cube, f))
     for f in ("dsn_env", "owner_dsn_env", "schemas", "output_schema", "statement_timeout_ms",
-              "data_revision_sql_file", "runtime_evidence"):
+              "data_revision_sql_file", "runtime_evidence", "data_fingerprint"):
         put(f"source.{f}", getattr(cfg.source, f))
     return out
 
@@ -368,11 +368,16 @@ def impact_report(old_cfg, new_cfg) -> dict:
         if head in ("entities", "hierarchies"):
             stages.add("build")
             prefixes.add("closure:")
+            if head == "entities":
+                concrete.add("source:rows")
             if head == "hierarchies" and len(parts) >= 2 and parts[1] in new_cfg.hierarchies:
                 h = parts[1]
                 concrete.add(f"closure:{h}")
                 prefixes.update({f"v3:closure_oracle:{h}", f"v4:closure_*:{h}", f"v5:closure:{h}"})
                 concrete.add(f"v3:closure_oracle:{h}")
+            prefixes.add(node_keys.PREFIX)
+            if head == "entities" and len(parts) > 1 and parts[1] in node_keys.node_entities(new_cfg):
+                concrete.add(node_keys.PREFIX + parts[1])
         elif head == "shapes":
             stages.add("reason")
             sid = parts[1] if len(parts) > 1 else ""
@@ -384,6 +389,11 @@ def impact_report(old_cfg, new_cfg) -> dict:
                 prefixes.add(f"v5:closure:{h}")
         elif head == "measures":
             stages.update({"reason", "cube", "verify"})
+            setting = parts[2] if len(parts) > 2 else ""
+            if setting not in ("closure_join", "decision"):     # build looks up the columns, the node and the aggregate
+                stages.add("build")
+            if setting == "node":
+                prefixes.add(node_keys.PREFIX)
             m = parts[1] if len(parts) > 1 else ""
             prefixes.update({"v3:", "v4:"})
             if m in new_cfg.measures:

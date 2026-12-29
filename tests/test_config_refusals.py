@@ -1,0 +1,342 @@
+"""Every refusal of config.py, one wrong configuration each: the message starts with the place and says what is wrong.
+
+Why: about half of the refusals were reached by no test, so one of them could disappear unnoticed; and a misspelled or
+missing key in most tables ended in "Measure.__init__() got an unexpected keyword argument 'where'", which names neither the
+allowed keys nor, for [cube] and [verify], the table.
+
+CASES holds (place, change, part of the message). A change maps a dotted path of BASE to a new value (GONE removes the key,
+an index one past the end appends). The test also watches which call of config._err was reached: every case has one of its
+own, so two cases that end in the same refusal, or a case that stops earlier than meant, fail.
+"""
+
+import ast
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import pgfixture  # noqa: F401 - puts the scripts folder on sys.path
+from semantic_crosscheck import config
+from semantic_crosscheck.result import EXIT_CONFIG, StageError
+
+GONE = object()
+SECRET = "postgresql://app:SECRET@host/db"
+SECOND = {"edge": "line", "node": "part", "parent": "parent_id", "child": "child_id", "quantity": "qty"}
+DATED = {"entity": "stock", "column": "qty", "agg": "sum", "by": "part_id", "date_column": "counted_on"}
+LINEAGE = {"ddl": "views.sql", "base_tables": ["app.part"]}
+PINNED = {"spec": "challenge.toml", "sha256": "ab"}
+ROW = {"part_id": "P1", "on_hand": 1}
+BASE = {
+    "version": 1,
+    "source": {"schemas": ["app"]},
+    "entities": {"part": {"table": "app.part", "key": ["part_id"]},
+                 "line": {"table": "app.line", "key": ["parent_id", "child_id"]},
+                 "stock": {"table": "app.stock", "key": ["part_id", "place"]}},
+    "hierarchies": {"has": dict(SECOND)},
+    "shapes": [{"id": "known_child", "target": "line", "path": "child_id", "class": "part"},
+               {"id": "positive", "target": "line", "path": "qty", "min_exclusive": 0}],
+    "measures": {"on_hand": {"entity": "stock", "column": "qty", "agg": "sum", "by": "part_id"}},
+    "ontology": {"hierarchy": "has", "class_column": "kind", "classes": {"raw": "Raw", "made": "Made"},
+                 "no_children": ["raw"], "defined": [{"name": "Assembly", "kind": "has_child"}]},
+    "cube": {},
+    "verify": {},
+    "gold": [{"id": "stock", "sql": "stock.sql", "key": "part_id",
+              "cube_query": {"dimensions": ["part.part_id"], "measures": ["m_on_hand.value"]},
+              "map": {"part_id": "part.part_id", "on_hand": "m_on_hand.value"}}],
+}
+
+
+def case(**changes) -> dict:
+    """A [[gold.expect]] entry of the gold query of BASE."""
+    return {"gold.0.expect": [{k: v for k, v in {"source": "captured", "rows": [ROW], **changes}.items() if v is not GONE}]}
+
+
+CASES = (
+    # numbers, names and files
+    ("verify.sweep_k", {"verify.sweep_k": "many"}, "must be an integer >= 1 (got str)"),
+    ("cube.port", {"cube.port": 70000}, "must be an integer 0..65535"),
+    ("source.dsn_env", {"source.dsn_env": SECRET}, "must be the NAME of an environment variable"),
+    ("source.password", {"source.password": "SECRET"}, "credentials are never stored in the config"),
+    ("output", {"output": {}}, "the [output] table was removed"),
+    ("measure", {"measure": {}}, "unknown top-level key (expected version, source, entities"),
+    ("cube", {"cube": 3}, "must be a table"),
+    ("measures", {"measures": [{}]}, "write each entry as a table with its name, [measures.<name>]"),
+    ("gold", {"gold": {"id": "stock"}}, "write each entry as [[gold]]"),
+    ("shapes[1] positive", {"shapes.1.min_exclusive": True}, "bound must be a number, got True"),
+    ("shapes[1] positive", {"shapes.1.min_exclusive": "none"}, "bound must be a number, got 'none'"),
+    ("semantic_preflight.contract", {"semantic_preflight": {"contract": "../c.json", "plan": "p.json"}},
+     "must be a nonempty relative file path without traversal"),
+    # optional tables
+    ("census.exclude", {"census": {"exclude": "build"}}, "use a list of at most 256 non-empty pattern strings"),
+    ("claims", {"claims": []}, "must be a table with sources = []"),
+    ("challenge.sha256", {"challenge": PINNED}, "must be 64 lowercase hexadecimal digits"),
+    ("pairs.bind", {"pairs": {"bind": "yes"}}, "must be a boolean (true or false)"),
+    ("data_rules.file", {"data_rules": {}}, "is required: the rule file, relative to this configuration"),
+    ("data_rules.views", {"data_rules": {"file": "rules.toml", "views": 1}}, "must be a boolean (true or false)"),
+    # [source] and [entities]
+    ("version", {"version": 2}, "only version = 1 is supported"),
+    ("source.data_revision_sql_file", {"source.data_revision_sql_file": 5}, "must be a SQL file name or an empty string"),
+    ("source.runtime_evidence", {"source.runtime_evidence": "yes"}, "must be a boolean (true or false)"),
+    ("source.schemas", {"source.schemas": []}, "list the source schemas"),
+    ("source.output_schema", {"source.output_schema": "app"}, "the output schema must differ from the source schemas"),
+    ("entities.part", {"entities.part.key": []}, "key is required"),
+    ("entities.part", {"entities.part.table": "other.part"}, "table schema 'other' is not listed in source.schemas"),
+    ("entities.part.table", {"entities.part.table": "part"}, 'write the schema and the table, "schema.table"'),
+    ("hierarchies.has", {"hierarchies.has.edge": "lines"}, "unknown entity 'lines'"),
+    # [cube] and [verify]
+    ("cube.version", {"cube.version": "1.0.0"}, "this release pins Cube"),
+    ("verify.mutant_observation", {"verify.mutant_observation": "some"}, 'use "first" or "all"'),
+    ("verify.shacl_pairs", {"verify.shacl_pairs": "yes"}, "must be a boolean (true or false)"),
+    ("verify.existence_witness", {"verify.existence_witness": 1}, "must be a boolean (true or false)"),
+    ("verify.gold_observation", {"verify.gold_observation": "strict"}, 'use "disclose" or "require"'),
+    ("verify.doctor_observation", {"verify.doctor_observation": "strict"}, 'use "disclose" or "require"'),
+    ("verify.gold_lineage.check_deployed", {"verify.gold_lineage": {**LINEAGE, "check_deployed": "yes"}},
+     "must be true or false"),
+    ("verify.gold_lineage.ddl", {"verify.gold_lineage": {**LINEAGE, "ddl": "views.txt"}}, "must name a local SQL file"),
+    ("verify.gold_lineage.base_tables", {"verify.gold_lineage": {**LINEAGE, "base_tables": "app.part"}},
+     "use a list of at most 256 qualified table names"),
+    ("verify.gold_lineage.base_tables", {"verify.gold_lineage": {**LINEAGE, "base_tables": ["part"]}},
+     "use distinct schema-qualified base table names"),
+    ("verify.mutation_operators", {"verify.mutation_operators": 5}, "list of operator names"),
+    ("verify.accepted_gaps", {"verify.accepted_gaps": "measures.on_hand"}, "must be a list of strings"),
+    ("verify.accepted_gaps[1]", {"verify.accepted_gaps": ["measures.on_hand", "measures.gone"]},
+     "names no measure, hierarchy, ontology.class_column, facet or V4 check"),
+    # [hierarchies] and [[shapes]]
+    ("hierarchies." + "h" * 53, {"hierarchies." + "h" * 53: SECOND}, "the name has 53 characters, at most 52 are allowed"),
+    ("hierarchies.has", {"hierarchies.has.child": "parent_id"}, "parent and child are the same column 'parent_id'"),
+    ("hierarchies.has", {"hierarchies.has.node": "line"}, "the node entity needs a single-column key"),
+    ("hierarchies.has", {"hierarchies.has.on_cycle": "skip"}, "on_cycle must be error or report"),
+    ("shapes[1] known_child", {"shapes.1.id": "known_child"}, "duplicate shape id"),
+    ("shapes[1] positive", {"shapes.1.path": GONE}, "min_exclusive needs path"),
+    ("shapes[0] known_child", {"shapes.0.path": GONE}, "class needs path"),
+    ("shapes[0] known_child", {"shapes.0.class": "line"}, "class entity needs a single-column key"),
+    ("shapes[1] positive", {"shapes.1.min_exclusive": GONE}, "a shape needs class, a bound, or sql_violation"),
+    ("shapes[1] positive", {"shapes.1.severity": "info"}, "bad severity or fk_ddl"),
+    ("shapes[1] positive", {"shapes.1.fk_ddl": "review_only"}, "fk_ddl needs class"),
+    # [measures]
+    ("measures.on_hand", {"measures.on_hand.filter": {"place": []}}, "'place'"),
+    ("measures.on_hand", {"measures.on_hand.filter": {"place": [1.5]}}, "'place'"),
+    ("measures.on_hand", {"measures.on_hand.filter_normalized": {"place": ["main"]}}, "must be upper-case and trimmed"),
+    ("measures.on_hand", {"measures.on_hand.filter": {"place": ["MAIN"]},
+                          "measures.on_hand.filter_normalized": {"place": ["MAIN"]}},
+     "a column cannot be in both filter and filter_normalized"),
+    ("measures.on_hand", {"measures.on_hand.agg": "avg"}, "agg must be one of ('sum', 'count', 'min', 'max')"),
+    ("measures.on_hand", {"measures.on_hand.closure_join": "middle"}, "closure_join must be '', ancestor or descendant"),
+    ("measures.on_hand", {"measures.on_hand": {**DATED, "closure_join": "ancestor"}},
+     "a dated (row-level) measure cannot be joined to the closure"),
+    ("measures.on_hand", {"measures.on_hand.closure_join": "ancestor", "hierarchies.second": SECOND},
+     "closure_join needs exactly one hierarchy"),
+    # [ontology]
+    ("ontology.hierarchy", {"ontology.hierarchy": "other"}, "unknown hierarchy 'other'"),
+    ("ontology.iri", {"ontology.iri": "parts"}, "iri must be an http(s) IRI ending with # or /"),
+    ("ontology.classes", {"ontology.classes.raw": "1st class"}, "bad OWL class name '1st class'"),
+    ("ontology.classes", {"ontology.classes.raw": "Made"}, "OWL class names must be distinct"),
+    ("ontology.no_children", {"ontology.no_children": ["bought"]}, "'bought' is not a key of ontology.classes"),
+    ("ontology.no_children", {"ontology.no_children": ["raw", "raw"]}, "list each class value at most once"),
+    ("ontology.defined[0]", {"ontology.defined.0.name": "Raw"}, "bad or duplicate defined class name 'Raw'"),
+    ("ontology.defined[0]", {"ontology.defined.0.kind": "has_two"}, "kind must be one of ('has_child', "),
+    ("ontology.defined[0]", {"ontology.defined.0.kind": "contains_class"}, "class '' must be a key of ontology.classes"),
+    # [[gold]]
+    ("gold[1] stock", {"gold.1": BASE["gold"][0]}, "duplicate gold id"),
+    ("gold[0] stock", {"gold.0.sql": "gone.sql"}, "gold SQL file not found: gone.sql"),
+    ("gold[0] stock", {"gold.0.key": []}, "key and map are required"),
+    ("gold[0] stock", {"gold.0.zero_if_null": ["on_order"]}, "column 'on_order' is not in map"),
+    ("gold[0] stock", {"gold.0.map.on_hand": "on_hand"}, "bad Cube member 'on_hand' (use cube.member)"),
+    ("gold[0] stock", {"gold.0.cube_query.measures": []}, "map must cover exactly the cube_query dimensions and measures"),
+    ("gold[0] stock", {"gold.0.cube_query.timeDimensions": [{"dimension": "m_on_hand.ts", "granularity": "day"}]},
+     "timeDimensions with granularity are not supported"),
+    ("gold[0] stock params.p", {"gold.0.params": {"p": {}}}, "give exactly one of strata, values_of, values"),
+    ("gold[0] stock params.p", {"gold.0.params": {"p": {"strata": ["bottom"]}}}, "unknown stratum 'bottom' (one of "),
+    ("gold[0] stock params.p", {"gold.0.params": {"p": {"strata": ["top"], "hierarchy": "other"}}},
+     "unknown hierarchy 'other'"),
+    ("gold[0] stock params.p", {"gold.0.params": {"p": {"strata": ["top"]}}, "hierarchies.second": SECOND},
+     "name the hierarchy (the config has zero or several)"),
+    ("gold[0] stock", {"gold.0.params": {"p": {"values": [1]}, "q": {"values": [1]}}}, "sweep one parameter per gold query"),
+    ("gold[0] stock", {"gold.0.params": {"p": {"values": [1]}}, "gold.0.param_sets": [{"p": 1}]},
+     "use either params or param_sets"),
+    ("gold[0] stock", {"gold.0.param_sets": [{}]}, "param_sets entries must be non-empty tables"),
+    ("gold[8] g8", {"gold": [{**BASE["gold"][0], "id": f"g{i}", "param_sets": [{"p": 1, "q": 1}],
+                              "pair_domain": {"values": {"p": [1], "q": [1]}}} for i in range(9)]},
+     "at most eight gold queries may declare a pair_domain"),
+    # [[gold.expect]]: the messages name keys and positions, never an expected value
+    ("gold[0] stock", {"gold.0.expect": {"source": "captured"}}, "expect must be an array of tables ([[gold.expect]])"),
+    ("gold[0] stock expect[0]", case(source="guess"), "source is required"),
+    ("gold[0] stock expect[0]", case(spec=5), "spec must be a string"),
+    ("gold[0] stock expect[0]", case(source="authored"), "an authored case needs spec"),
+    ("gold[0] stock expect[0]", case(partial="yes"), "partial must be a boolean (true or false)"),
+    ("gold[0] stock expect[0]", case(params=[]), "params must be a table of the gold query's parameter values"),
+    ("gold[0] stock expect[0]", case(params={"p": 1}), "the gold query has no parameters: remove params"),
+    ("gold[0] stock expect[0]", {**case(params={"q": 1}), "gold.0.params": {"p": {"values": [1]}}},
+     "params must bind exactly the gold query's parameters (p)"),
+    ("gold[0] stock expect[0]", {**case(params={"p": [1]}), "gold.0.params": {"p": {"values": [1]}}},
+     "params values must be strings, numbers, booleans, dates or times"),
+    ("gold[0] stock expect[0]", case(rows=GONE), "rows is required (rows = [] expects no rows)"),
+    ("gold[0] stock expect[0]", case(fixture_sha256="ab"), "fixture_sha256 must be the 64 lowercase hexadecimal digits"),
+    ("gold[0] stock expect[0]", case(spec_source={"path": "spec.md"}), "spec_source is supported only for authored cases"),
+    ("gold[0] stock expect[0]", case(rows={}), "rows must be an array of tables keyed by gold columns"),
+    ("gold[0] stock expect[0] rows[0]", case(rows=[1]), "must be a table keyed by gold columns"),
+    ("gold[0] stock expect[0] rows[0]", case(rows=[{**ROW, "place": "SECRET"}]), "names a column that is not a gold column"),
+    ("gold[0] stock expect[0] rows[1]", case(partial=True, rows=[ROW, {"part_id": "P2"}]),
+     "a partial case names the same columns in every row"),
+    ("gold[0] stock expect[0] rows[0]", case(rows=[{"part_id": "P1"}]), "column 'on_hand' is missing"),
+    ("gold[0] stock expect[0] rows[0]", case(rows=[{**ROW, "on_hand": {"null": False}}]),
+     "column 'on_hand': the only table value is { null = true } (SQL NULL)"),
+    ("gold[0] stock expect[0] rows[0]", {**case(rows=[{**ROW, "on_hand": {"null": True}}]),
+                                         "gold.0.zero_if_null": ["on_hand"]}, "column 'on_hand' is in zero_if_null"),
+    ("gold[0] stock expect[0] rows[0]", case(rows=[{**ROW, "on_hand": [1]}]),
+     "column 'on_hand': values must be strings, numbers, booleans, dates or times"),
+    ("gold[0] stock expect[0]", case(partial=True, rows=[{"on_hand": 1}]), "a partial case must name every key column"),
+    ("gold[0] stock expect[0]", case(rows=[ROW, ROW]), "rows[0] and rows[1] have the same key"),
+)
+# helper functions of config.py whose every refusal must have a case above
+WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_id", "_known_keys", "_named_tables", "_table_array", "_decimal",
+         "_relative_file", "_census", "_claims_sources", "_challenge", "_pairs", "_data_rules", "entity", "hierarchy", "_member",
+         "_expect_cases", "_expect_rows", "_accepted_gaps")
+
+
+def toml(value) -> str:
+    """A TOML value: JSON strings, numbers, booleans and arrays are valid TOML; tables are written inline."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{json.dumps(k)} = {toml(v)}" for k, v in value.items()) + "}"
+    return "[" + ", ".join(map(toml, value)) + "]" if isinstance(value, list) else json.dumps(value)
+
+
+def changed(changes: dict) -> dict:
+    raw = copy.deepcopy(BASE)
+    for path, value in changes.items():
+        *parents, last = [int(p) if p.isdigit() else p for p in path.split(".")]
+        table = raw
+        for p in parents:
+            table = table.setdefault(p, {}) if isinstance(table, dict) else table[p]
+        if value is GONE:
+            del table[last]
+        elif isinstance(table, list) and last == len(table):
+            table.append(copy.deepcopy(value))
+        else:
+            table[last] = copy.deepcopy(value)
+    return raw
+
+
+def refusals() -> dict[int, str]:
+    """Line of every _err call in config.py -> the function that holds it."""
+    found = {}
+
+    def walk(node, function):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Name) and child.func.id == "_err":
+                found[child.lineno] = function
+            walk(child, child.name if isinstance(child, ast.FunctionDef) else function)
+    walk(ast.parse(Path(config.__file__).read_text(encoding="utf-8")), "")
+    return found
+
+
+class RefusalTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="sxc_t_refusals_")
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "crosscheck.toml"
+        (self.path.parent / "stock.sql").write_text("SELECT 1", encoding="utf-8")
+
+    def load(self, changes: dict) -> config.Config:
+        text = "".join(f"{key} = {toml(value)}\n" for key, value in changed(changes).items())
+        return config.loads(text.encode("utf-8"), self.path)
+
+    def refused(self, changes: dict) -> str:
+        with self.assertRaises(StageError) as caught:
+            self.load(changes)
+        self.assertEqual(caught.exception.exit_code, EXIT_CONFIG)
+        text = str(caught.exception)
+        self.assertNotIn("__init__", text)
+        self.assertNotIn("SECRET", text)
+        return text
+
+    def test_the_base_is_valid(self):
+        self.assertEqual(list(self.load({}).measures), ["on_hand"])
+        self.assertEqual(len(self.load(case()).gold[0].expect), 1)
+
+    def test_each_refusal_names_its_place(self):
+        reached, err = {}, config._err
+
+        def watched(ref, msg):
+            reached.setdefault(sys._getframe(1).f_lineno, []).append(now)
+            err(ref, msg)
+        with mock.patch.object(config, "_err", watched):
+            for now in CASES:
+                place, changes, part = now
+                with self.subTest(place=place, part=part):
+                    text = self.refused(changes)
+                    self.assertTrue(text.startswith(f"crosscheck.toml [{place}]: "), text)
+                    self.assertIn(part, text)
+        twice = [[(place, part) for place, _changes, part in cases] for cases in reached.values() if len(cases) > 1]
+        self.assertEqual(twice, [], "these cases end in the same refusal")
+        # test_a_misspelled_key and test_a_missing_key reach the two other refusals of _known_keys
+        left = [line for line, function in refusals().items() if function in WHOLE and line not in reached]
+        self.assertEqual(len(left), 2, f"refusals of config.py without a case here: lines {left}")
+
+    def test_a_table_is_written_with_its_schema_and_nothing_else(self):
+        for table in ("", "part", "db.app.part", "app.part."):
+            with self.subTest(table):
+                self.assertTrue(self.refused({"entities.part.table": table}).startswith("crosscheck.toml [entities.part.table]: "))
+        self.assertIn("invalid identifier", self.refused({"entities.part.table": "app.Part"}))
+        self.assertEqual(self.load({"entities.part.table": "app.part2"}).entities["part"].table, "app.part2")
+
+    # -- keys
+    KEYS = {   # table -> (path in BASE, a misspelled key, some of its allowed keys, its required keys)
+        "source": ("source", "schema", "dsn_env, owner_dsn_env, schemas", ()),
+        "entities.part": ("entities.part", "keys", "table, key", ("table", "key")),
+        "hierarchies.has": ("hierarchies.has", "max_depht", "edge, node, parent, child, quantity, max_depth",
+                            ("edge", "node", "parent", "child", "quantity")),
+        "shapes[1]": ("shapes.1", "minimum", "id, target, path, class, min_exclusive", ("id", "target")),
+        "measures.on_hand": ("measures.on_hand", "where", "entity, column, agg, by, filter", ("entity", "column", "agg", "by")),
+        "cube": ("cube", "model_dir", "version, port, dsn_env", ()),
+        "verify": ("verify", "sweep", "sweep_k, seed, mutation_operators", ()),
+        "ontology": ("ontology", "class_colum", "iri, hierarchy, class_column", ()),
+        "ontology.defined[0]": ("ontology.defined.0", "cls", "name, kind, class", ("name", "kind")),
+        "gold[0] stock": ("gold.0", "zero_if_nul", "id, sql, key, cube_query, map, zero_if_null", ("sql", "key")),
+    }
+
+    def test_a_misspelled_key_is_answered_with_the_allowed_ones(self):
+        for place, (path, key, allowed, _required) in self.KEYS.items():
+            with self.subTest(place=place):
+                text = self.refused({f"{path}.{key}": 1})
+                self.assertTrue(text.startswith(f"crosscheck.toml [{place}]: unknown configuration key {key} (allowed: "), text)
+                self.assertIn(allowed, text)
+                self.assertNotIn("name, edge", text, "the name of a [table.<name>] entry is not a key")
+                self.assertTrue(text.endswith(")"), text)
+        text = self.refused({"verify.sweep": 1, "verify.sead": 7, "verify.SECRET": 1})
+        self.assertIn("[verify]: unknown configuration keys sead, sweep (allowed: ", text)
+
+    def test_a_missing_key_is_named(self):
+        for place, (path, _key, _allowed, required) in self.KEYS.items():
+            for key in required:
+                with self.subTest(place=place, key=key):
+                    self.assertEqual(self.refused({f"{path}.{key}": GONE}),
+                                     f"crosscheck.toml [{place}]: missing required key(s): {key}")
+        self.assertEqual(self.refused({"measures.on_hand": {}}),
+                         "crosscheck.toml [measures.on_hand]: missing required key(s): entity, column, agg, by")
+        self.assertEqual(self.refused({"gold.0.id": GONE}), "crosscheck.toml [gold[0] ?]: missing required key(s): id")
+
+    def test_an_unusual_key_is_not_repeated(self):
+        for key in (SECRET, "SECRET", "secret9"):
+            with self.subTest(key=key):
+                text = self.refused({"verify": {key: 1}})
+                self.assertIn("[verify]: unknown configuration key (allowed: ", text)
+                self.assertTrue(text.endswith(")"), text)
+                self.assertNotIn("secret9", text)
+
+    # -- outside the file
+    def test_refusals_of_a_loaded_configuration(self):
+        cfg = self.load({})
+        for call, wanted in ((lambda: config.load_data_rules(cfg), "crosscheck.toml [data_rules]: is not configured"),
+                             (lambda: config.with_universe(cfg, "other"), "crosscheck.toml [universes]: unknown universe 'other'")):
+            with self.assertRaises(StageError) as caught:
+                call()
+            self.assertTrue(str(caught.exception).startswith(wanted), str(caught.exception))
+            self.assertEqual(caught.exception.exit_code, EXIT_CONFIG)
+
+
+if __name__ == "__main__":
+    unittest.main()

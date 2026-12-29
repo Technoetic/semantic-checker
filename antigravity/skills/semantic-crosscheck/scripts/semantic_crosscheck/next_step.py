@@ -1,0 +1,686 @@
+"""After a gold query and Cube disagreed (verify's V1 and V2 checks): which configuration entry to look at first.
+
+A failed comparison says which gold columns differ and which side lacks rows. gold.map leads from a column to a Cube
+member, and naming.py from the member's cube to the entry of crosscheck.toml it is generated from. The step names that
+entry instead of the gold query that happened to notice, narrowed down by what the run already knows:
+
+  confirmed   an entry is not named when an authored gold query of the same run returned the right rows, compared values
+              of the member without a difference and compared so many that it would have shown this one (UNSEEN). A
+              measure is confirmed in parts: its definition (entity, column, agg, by, filters) also by another measure
+              with the same definition, date_column only by a query that filters by date, closure_join only by a query
+              through the closure. The copy of a node table at one end of the closure confirms nothing about the copy at
+              the other end, which holds other nodes (a node without children is no ancestor)
+  shared      the entry that explains the most differences comes first, and every entry is named once. When two gold
+              queries differ in the same member, its entry is named although a third query confirms it: that is likelier
+              than two wrong gold queries, and the third may ask for rows where the mistake does not show
+  key         when nothing that Cube looks up by the key of a node entity is found (V3 additive and pair checks) or
+              agrees (gold queries), the key comes before the entries that look it up. Two of them have to show it, two
+              measures or a measure and a hierarchy, and one that finds a row speaks for the key
+  tried       trials() repeats the first differing comparison of up to MAX_TRIED gold queries with one thing changed in
+              memory: columns moved into or out of zero_if_null, the members of two columns exchanged in map, one column
+              reading another member (the value of another measure, another depth or count of the closure), the two ends
+              of the closure exchanged. The change that removes the difference says what to look at
+  binary      a measure over a real or double precision column comes first when no trial explains its difference: both sides
+              can be right and still differ in the last digits (float_notes). So does the qty of a hierarchy whose quantity
+              the closure oracle could not read exactly
+
+A comparison cannot tell which side is wrong, so every sentence keeps the gold SQL as the other candidate. Nothing here
+changes a status. The text holds names from the configuration and counts, never a row value.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field, replace
+from itertools import combinations
+
+from . import compare, naming
+
+MAX_TRIED = 5       # gold queries whose first differing comparison trials() repeats
+MAX_EXCHANGED = 4   # differing columns of one gold query whose members are exchanged in pairs
+MAX_READ = 6        # other members tried for the columns of one gold query, each with a query of its own
+HELD = 3            # values a column has to hold before its agreement with another member says something
+NAMED = 3           # columns, gold queries or entries named in one sentence; the rest are counted
+UNSEEN = 0.05       # a query confirms an entry when the chance that its rows all miss the difference is below this
+ENDS = ("ancestor", "descendant")
+WALKED = ("min_depth", "max_depth", "path_count")
+WALK = (*WALKED, "pairs")   # closure members that depend on the edges alone
+ONCE = "tried on one comparison"
+RERUN = "then rerun build, cube and verify"
+ORACLE_KEYS = "smallint, integer, bigint, numeric, text, varchar, uuid, boolean, date, timestamp and timestamptz"   # closure_oracle
+
+
+def oracle_notes(cfg, h) -> dict[str, str]:
+    """{reason of v3:closure_oracle: what to do} for the two reasons that lie in the columns of the hierarchy and not in a
+    stage before verify. The reason alone does not say which column it is, nor whether the type or a value is behind it."""
+    table = cfg.entities[h.edge].table
+    return {"unsupported_key_type_or_collation":
+            f"hierarchies.{h.name}: the independent recomputation compares parent ({h.parent}) and child ({h.child}) of {table} "
+            f"only when both have the same type, one of {ORACLE_KEYS}, with a deterministic collation (not char(n), not a "
+            f"domain). Cast both, and the columns compared with them (the key of entities.{h.node}, by of its measures), to one "
+            "such type in views, use the views as the tables of the entities and read them in the gold SQL too",
+            "unsupported_quantity":
+            f"hierarchies.{h.name}: quantity ({h.quantity}) of {table} is real or double precision, or holds NaN or an "
+            "infinity, so the closure has no exact quantity to compare; cast it to numeric in a view, correct NaN and infinite "
+            f"values, use the view as the table of entities.{h.edge} and read it in the gold SQL too"}
+
+
+def float_notes(cfg, model: dict, res=None) -> dict[str, str]:
+    """{Cube member: what to do} for the measures whose value comes from a real or double precision column (cube_gen
+    records that type as meta.sxc_type), and for the qty of a hierarchy whose quantity the closure oracle of `res` could not
+    read exactly. There is no tolerance: numeric gives both sides the same digits."""
+    types = {f"{c.get('name')}.{x.get('name')}": (x.get("meta") or {}).get("sxc_type")
+             for c in model.get("cubes", []) for x in c.get("measures", [])}
+    members = {f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}": m for m in cfg.measures.values()}
+    notes = {member: f"measures.{m.name}: column {m.column} is {types[member]}, whose last digits differ between Cube and "
+                     "PostgreSQL and with the order of addition; cast it to numeric in a view, use the view as the table of "
+                     f"entities.{m.entity} and read it in the gold SQL too"
+             for member, m in members.items() if types.get(member)}
+    for h in cfg.hierarchies.values():
+        if any(c.id == f"v3:closure_oracle:{h.name}" and c.detail.get("reason") == "unsupported_quantity"
+               for c in (res.checks if res is not None else ())):
+            notes[f"{naming.cube_closure(h.name)}.qty"] = oracle_notes(cfg, h)["unsupported_quantity"]
+    return notes
+
+
+def float_step(note: str) -> str:
+    return f"{note}, {RERUN}. A difference that stays after that has another cause"
+
+
+# ---- one change tried in memory ----------------------------------------------------------------------
+class _Remembering:
+    """The run's Cube client with a memory: most trials only read the same rows differently."""
+
+    def __init__(self, client):
+        self.client, self.answers = client, {}
+
+    def load(self, query: dict):
+        key = json.dumps(query, sort_keys=True, default=str)
+        if key not in self.answers:
+            self.answers[key] = self.client.load(query)
+        return self.answers[key]
+
+
+def remember(differing: dict, gold_id: str, params: dict, result: dict) -> None:
+    """Keep the first binding of a gold query whose columns differ, and the first with rows on one side only for which
+    the gold SQL returned rows (without them no change could make rows agree)."""
+    if result.get("mismatched_columns"):
+        differing.setdefault(gold_id, {}).setdefault("columns", (params, sorted(result["mismatched_columns"])))
+    if result.get("gold_rows") and (result.get("missing_in_cube") or result.get("extra_in_cube")):
+        differing.setdefault(gold_id, {}).setdefault("rows", params)
+
+
+def trials(conn, client, cfg, kinds: dict, differing: dict) -> dict[str, dict]:
+    """What removed the difference of a gold query, per gold id: `zero_if_null` (columns), `exchanged` (two columns),
+    `reads` (a column and another member) or `ends` (a hierarchy). `differing` comes from remember(); a comparison that
+    cannot run says nothing."""
+    found: dict[str, dict] = {}
+    for gold in [g for g in cfg.gold if g.id in differing][:MAX_TRIED]:
+        cube, gold_rows, seen, what = _Remembering(client), {}, differing[gold.id], {}
+
+        def again(changed, params) -> dict:
+            r = compare.run_binding(conn, cube, cfg, changed, params, cache=gold_rows,
+                                    types=compare.gold_kinds(changed, kinds))
+            return {} if "error" in r else r
+
+        if "columns" in seen:
+            params, columns = seen["columns"]
+            moved = [c for c in gold.zero_if_null if c not in columns] + [c for c in columns if c not in gold.zero_if_null]
+            r = again(replace(gold, zero_if_null=moved), params)
+            what["zero_if_null"] = [c for c in columns if r and c not in r["mismatched_columns"]]
+            rest = [c for c in columns if r and c not in what["zero_if_null"]][:MAX_EXCHANGED]
+            for a, b in combinations(rest, 2):
+                r = again(replace(gold, map={**gold.map, a: gold.map[b], b: gold.map[a]}), params)
+                if r and not {a, b} & set(r["mismatched_columns"]):
+                    what["exchanged"] = [a, b]
+                    break
+            else:
+                what["reads"] = _other_member(cfg, gold, rest, lambda changed: again(changed, params))
+        for h in cfg.hierarchies if "rows" in seen else ():
+            changed = _other_ends(gold, h)
+            r = again(changed, seen["rows"]) if changed else {}
+            if r.get("matched_rows") and not r["missing_in_cube"] and not r["extra_in_cube"]:
+                what["ends"] = h
+        found[gold.id] = {k: v for k, v in what.items() if v}
+    return found
+
+
+def _alternatives(cfg, gold, column: str) -> list[str]:
+    """What a column may have been meant to read: another depth or count of the same closure, or the value of another
+    measure that the dimensions of the query join, a measure with the name of the column first."""
+    member, dimensions = gold.map[column], {d for d in gold.cube_query.get("dimensions", []) if isinstance(d, str)}
+    cube, _, name = member.partition(".")
+    if cube in {naming.cube_closure(h) for h in cfg.hierarchies}:
+        kind = next((k for k in (WALKED, naming.CLOSURE_MEASURES) if name in k), ())
+        return [f"{cube}.{other}" for other in kind if other != name]
+    values = [f"{naming.cube_measure(m)}.{naming.MEASURE_VALUE}" for m in sorted(cfg.measures, key=lambda m: m != column)]
+    if member not in values or any(d.startswith(f"{cube}.") for d in dimensions):   # the rows are those of the measure
+        return []
+    return [v for v in values if v != member and unjoined(cfg, {*dimensions, v}) is None]
+
+
+def _reading(gold, column: str, member: str):
+    """The gold query with one column that reads another member."""
+    old, query = gold.map[column], dict(gold.cube_query)
+    kept = [old] if any(m == old for c, m in gold.map.items() if c != column) else []
+    for role in ("dimensions", "measures"):
+        if old in query.get(role, []):
+            query[role] = list(dict.fromkeys(m for x in query[role] for m in ([*kept, member] if x == old else [x])))
+    return replace(gold, cube_query=query, map={**gold.map, column: member})
+
+
+def _other_member(cfg, gold, differing: list, again) -> list[str]:
+    """[column, member] when one column that reads this member removes the difference; [] when no such change was found.
+    A dimension decides how the rows are grouped, so one that agrees can be the wrong one as well."""
+    tried = 0
+    for column in [*differing, *[c for c in gold.map if c not in differing]] if differing else []:
+        for member in _alternatives(cfg, gold, column):
+            if tried == MAX_READ:
+                return []
+            tried += 1
+            r = again(_reading(gold, column, member))
+            wanted = [column] if column in differing else differing
+            if (r and not r["missing_in_cube"] and not r["extra_in_cube"] and not set(wanted) & set(r["mismatched_columns"])
+                    and all(r["value_rows"].get(c, 0) >= HELD for c in wanted)):
+                return [column, member]
+    return []
+
+
+def _other_ends(gold, h: str):
+    """The gold query asked from the other end of the closure of h, or None when it names no end of it."""
+    closure = naming.cube_closure(h)
+    ends = dict(zip([f"{closure}.{e}" for e in ENDS], [f"{closure}.{e}" for e in reversed(ENDS)]))
+    copies = {naming.cube_ancestor(h): naming.cube_descendant(h), naming.cube_descendant(h): naming.cube_ancestor(h)}
+
+    def other(text: str) -> str:
+        cube, dot, column = text.partition(".")
+        return ends.get(text) or (copies[cube] + dot + column if dot and cube in copies else text)
+
+    def walk(o):
+        if isinstance(o, dict):
+            return {other(k): walk(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        return other(o) if isinstance(o, str) else o
+
+    query = walk(gold.cube_query)
+    return None if query == gold.cube_query else replace(gold, cube_query=query,
+                                                         map={c: other(m) for c, m in gold.map.items()})
+
+
+# ---- what the checks saw -----------------------------------------------------------------------------
+@dataclass
+class _Seen:
+    """The V1 and V2 checks of one gold query, added up (V1 repeats a binding of V2, so it counts only without V2)."""
+    gold: object
+    ref: str                                      # gold[<position>] <id>, as the checks name it
+    members: set                                  # every Cube member the query uses
+    values: dict = field(default_factory=dict)    # member -> matched rows whose gold value holds something
+    authored: bool = False                        # authored gold SQL with at least one compared row
+    columns: dict = field(default_factory=dict)   # gold column -> matched rows that differ
+    rows: int = 0                                 # rows the gold SQL returned
+    missing: int = 0                              # keys only the gold SQL returned
+    extra: int = 0                                # keys only Cube returned
+    repeated: int = 0                             # keys that came more than once from Cube
+    repeated_gold: int = 0                        # the same for the gold SQL
+    whole: dict = field(default_factory=dict)     # gold column with values -> whether every one of them differs
+
+    @property
+    def rows_agree(self) -> bool:
+        return not (self.missing or self.extra or self.repeated or self.repeated_gold)
+
+    def uses(self, name: str) -> bool:
+        """Whether the query uses a member, or any member of a cube."""
+        return any(m == name or m.startswith(name + ".") for m in self.members)
+
+    def share(self, column: str) -> float:
+        """How much of what was compared differs: values of a column, or rows on one side only when column is ''."""
+        matched = max(self.rows - self.missing, 0)
+        if column:
+            return min(1.0, self.columns[column] / max(matched, 1))
+        return (self.missing + self.extra) / max(matched + self.missing + self.extra, 1)
+
+
+def _seen(cfg, res) -> list[_Seen]:
+    recorded = {g["id"]: g for g in (getattr(res, "evidence", None) or {}).get("gold", [])}
+    found = []
+    for i, g in enumerate(cfg.gold):
+        e = recorded.get(g.id, {})
+        v1 = [c.detail for c in res.checks if c.id == f"v1:{g.id}"]
+        v2 = [c.detail for c in res.checks if c.id.startswith(f"v2:{g.id}:")]
+        once = 1 - 1 / e["comparisons"] if v1 and v2 and e.get("comparisons", 0) > 1 else 1   # value_rows hold both
+        s = _Seen(g, f"gold[{i}] {g.id}", {*g.map.values(), *e.get("uses_only", [])},
+                  {m: n * once for m, n in e.get("value_rows", {}).items()},
+                  e.get("kind") == "authored" and e.get("nonempty_comparisons", 0) > 0)
+        for d in v2 or v1:
+            for column, n in d.get("mismatched_columns", {}).items():
+                s.columns[column] = s.columns.get(column, 0) + n
+            s.rows += d.get("rows_compared", d.get("gold_rows", 0))
+            s.missing += d.get("missing_in_cube", 0)
+            s.extra += d.get("extra_in_cube", 0)
+            s.repeated += d.get("duplicate_keys_cube", 0)
+            s.repeated_gold += d.get("duplicate_keys_gold", 0)
+        s.whole = {column: sum(d.get("mismatched_columns", {}).get(column, 0) for d in v1 + v2) >= e["value_rows"][member]
+                   for column, member in g.map.items() if e.get("value_rows", {}).get(member)}
+        found.append(s)
+    return found
+
+
+# ---- which entry explains it --------------------------------------------------------------------------
+@dataclass
+class _Cause:
+    """An entry that can explain differences: `parts` are the settings to compare (name -> what the entry says), `why`
+    is set when a trial or the other gold queries say more than the comparison does."""
+    entry: str
+    parts: dict
+    why: str = ""
+    differences: list = field(default_factory=list)   # (_Seen, gold column, or "" for rows on one side)
+
+
+def _definition(m) -> tuple:
+    return m.entity, m.column, m.agg, m.by, m.filter, m.filter_normalized
+
+
+class _Search:
+    def __init__(self, cfg, res, tried: dict, floats: dict):
+        self.cfg, self.tried, self.floats = cfg, tried, floats
+        self.seen, self.checks = _seen(cfg, res), res.checks
+        self.owners = {naming.cube_entity(e): ("entities", e) for e in cfg.entities}
+        self.owners.update({naming.cube_measure(m): ("measures", m) for m in cfg.measures})
+        self.dropped = {}   # hierarchy -> edges inside cycles that on_cycle = "report" left out
+        for h in cfg.hierarchies.values():
+            self.owners[naming.cube_closure(h.name)] = ("hierarchies", h.name)
+            self.owners[naming.cube_ancestor(h.name)] = self.owners[naming.cube_descendant(h.name)] = ("entities", h.node)
+            self.dropped[h.name] = sum(c.detail.get("dropped_cycle_edges", 0) for c in res.checks
+                                       if c.id == f"v3:closure_oracle:{h.name}")
+
+    # -- what other gold queries confirm against a difference in this share of the rows
+    def confirmed(self, share: float, member: str, also: str = "") -> bool:
+        """An authored gold query returned the right rows and compared enough values of the member without a difference
+        (in one of its columns: another one that reads the member can be meant to read something else); `also` names a
+        member or cube that query must use as well."""
+        return any(s.authored and s.rows_agree and (not also or s.uses(also))
+                   and any(m == member and c not in s.columns for c, m in s.gold.map.items())
+                   and (1 - share) ** s.values.get(member, 0) < UNSEEN for s in self.seen)
+
+    def defined(self, share: float, m) -> bool:
+        return any(self.confirmed(share, f"{naming.cube_measure(x.name)}.{naming.MEASURE_VALUE}")
+                   for x in self.cfg.measures.values() if _definition(x) == _definition(m))
+
+    def agrees(self, share: float, cube: str, column: str) -> bool:
+        """An authored gold query that uses this column of the cube (any column when it is "") returned the right rows,
+        enough of them for this difference to show, and no column of the cube differed."""
+        for s in self.seen:
+            differing = {s.gold.map[c].split(".", 1)[0] for c in s.columns if c in s.gold.map}
+            if (s.authored and s.rows_agree and s.uses(f"{cube}.{column}" if column else cube) and cube not in differing
+                    and (1 - share) ** s.rows < UNSEEN):
+                return True
+        return False
+
+    def readable(self, share: float, entity: str, member: str = "") -> bool:
+        """The entity reads the right table: a gold query agreed on its own cube or on a measure of it. `member` is the one
+        the difference was seen in; unless it is the key, only a query that uses the same column says something about it.
+        A copy of a node table at a closure end is confirmed by that copy as well, and the table by the copies at both
+        ends when most rows differ: only nodes outside the hierarchy are in neither."""
+        cube, _, column = member.partition(".")
+        column = "" if column in self.cfg.entities[entity].key else column
+        if self.agrees(share, naming.cube_entity(entity), column):
+            return True
+        for h in self.cfg.hierarchies.values():
+            ends = {naming.cube_ancestor(h.name), naming.cube_descendant(h.name)}
+            if h.node == entity and (cube in ends or share > 0.5) and all(
+                    self.agrees(share, end, column) for end in ({cube} if cube in ends else ends)):
+                return True
+        return not column and any(m.entity == entity and self.defined(share, m) for m in self.cfg.measures.values())
+
+    # -- the parts of an entry that can explain a difference; none when all of them are confirmed
+    def measure(self, s: _Seen, share: float, name: str) -> dict:
+        m, cube, parts = self.cfg.measures[name], naming.cube_measure(name), {}
+        value = f"{cube}.{naming.MEASURE_VALUE}"
+        if not self.defined(share, m):
+            parts = {"entity": f"entities.{m.entity}", "column": m.column, "agg": m.agg, "by": m.by}
+            filters = {"filter": m.filter, "filter_normalized": m.filter_normalized}
+            parts.update({k: ", ".join(v) for k, v in filters.items() if v} or {"filter": "none"})
+        date = f"{cube}.{naming.MEASURE_TS}"
+        if s.uses(date) and not self.confirmed(share, value, date):
+            parts["date_column"] = m.date_column
+        closures = [naming.cube_closure(h) for h in self.cfg.hierarchies if s.uses(naming.cube_closure(h))]
+        if m.closure_join and any(not self.confirmed(share, value, c) for c in closures):
+            parts["closure_join"] = m.closure_join
+        return parts
+
+    def hierarchy(self, s: _Seen, share: float, name: str, member: str = "") -> dict:
+        """For a closure member, or for the rows of a query through the closure when member is empty."""
+        h, closure = self.cfg.hierarchies[name], naming.cube_closure(name)
+        parts = {"edge": f"entities.{h.edge}", "parent": h.parent, "child": h.child}
+        if self.dropped[name]:
+            parts = {"on_cycle": f"{h.on_cycle}, {self.dropped[name]} edge(s) inside cycles left out", **parts}
+        if any(self.confirmed(share, m) for m in ([member] if member else [f"{closure}.{end}" for end in ENDS])):
+            return {}
+        if member == f"{closure}.qty":
+            walks = {c for c, m in s.gold.map.items() if m in {f"{closure}.{w}" for w in WALK}}
+            if s.rows_agree and not walks & set(s.columns):   # the same paths: another column, or other rows of the pairs
+                edge = {} if self.readable(share, h.edge) else {"edge": f"entities.{h.edge}"}
+                return {"quantity": h.quantity, **edge}
+            parts["quantity"] = h.quantity
+        return parts
+
+    def entity(self, share: float, name: str, member: str = "") -> dict:
+        e = self.cfg.entities[name]
+        return {} if self.readable(share, name, member) else {"table": e.table, "key": ", ".join(e.key)}
+
+    # -- a node entity whose key nothing finds
+    def seeker(self, node: str, cube: str, beside: set) -> tuple:
+        """What looks for the key of a node entity when a query reads this cube beside others: (measure, table, by) of a
+        measure that is joined to it, (hierarchy, edge, parent) for a closure end, () for every other cube."""
+        table, name = self.owners.get(cube, ("", ""))
+        if table == "measures":
+            m = self.cfg.measures[name]
+            return (name, m.entity, m.by) if m.node == node and not m.date_column and naming.cube_entity(node) in beside else ()
+        return next(((h.name, h.edge, h.parent) for h in self.cfg.hierarchies.values() if h.node == node
+                     and cube in (naming.cube_ancestor(h.name), naming.cube_descendant(h.name))), ())
+
+    def wrong_key(self, node: str) -> bool:
+        """Whether two seekers of this key find no row and none finds one. A V3 check says it without gold SQL. Gold queries
+        alone have to be two and to look by two columns, because one gold SQL, or the table of the measures, can be wrong
+        in every value."""
+        own, lost, golds, v3 = {naming.cube_entity(node)}, set(), set(), False
+        for c in self.checks:
+            d, cubes = c.detail, [m.split(".", 1)[0] for m in re.split("[:+]", c.id)[2:]]
+            if c.id.startswith("v3:additive:") and "orphan_rows" in d:
+                seeker = self.seeker(node, cubes[0], own & {cubes[1]}) or self.seeker(node, cubes[1], own)
+                if seeker and not d.get("no_value_joined"):
+                    return False
+                if seeker:
+                    lost.add(seeker)
+                    v3 = True
+            elif c.id.startswith("v3:pair:") and "alone_only_keys" in d and all(self.seeker(node, cube, own) for cube in cubes):
+                if d["answered_keys"] if "answered_keys" in d else not d.get("no_key_joined"):
+                    return False
+                lost.update(self.seeker(node, cube, own) for cube in cubes if "no_key_joined" in d)
+                v3 = True
+        for s in self.seen if len(self.cfg.entities[node].key) == 1 else ():
+            for column, differs in s.whole.items() if s.authored else ():
+                seeker = self.seeker(node, s.gold.map[column].split(".", 1)[0], {m.split(".", 1)[0] for m in s.members})
+                if seeker and not differs:
+                    return False
+                if seeker:
+                    lost.add(seeker)
+                    golds.add(s.gold.id)
+        return len(lost) > 1 and (v3 or len(golds) > 1 and len({seeker[1:] for seeker in lost}) > 1)
+
+    # -- candidates for one difference, the likeliest first
+    def _owned(self, s: _Seen, share: float, member: str, rows: bool) -> list[tuple[str, dict]]:
+        cube = member.split(".", 1)[0]
+        table, name = self.owners.get(cube, ("", ""))
+        if table == "measures":
+            entity = self.cfg.measures[name].entity
+            return [(f"measures.{name}", self.measure(s, share, name)), (f"entities.{entity}", self.entity(share, entity))]
+        if table == "hierarchies":
+            return [(f"hierarchies.{name}", self.hierarchy(s, share, name, "" if rows else member))]
+        return [(f"entities.{name}", self.entity(share, name, member))] if table == "entities" else []
+
+    def candidates(self, s: _Seen, column: str, share: float) -> dict[str, dict]:
+        """The entry behind the column's member, then what decides which rows the query returns or adds up: the cubes of
+        its dimensions, filters and time dimensions. Nothing is confirmed when share is 0."""
+        found = self._owned(s, share, s.gold.map[column], False) if column in s.gold.map else []
+        rows = s.members - set(s.gold.cube_query.get("measures", []))
+        order = {"measures": 0, "hierarchies": 1}   # a node table only adds columns to the rows of a closure
+        for member in sorted(rows, key=lambda m: (order.get(self.owners.get(m.split(".", 1)[0], ("",))[0], 2), m)):
+            found += self._owned(s, share, member, True)
+        out: dict[str, dict] = {}
+        for entry, parts in found:
+            if parts:
+                out.setdefault(entry, parts)
+        return out
+
+    def tried_causes(self, s: _Seen) -> dict[str, _Cause]:
+        """Difference -> cause, for the differences of a gold query that a trial explains."""
+        out, tried = {}, self.tried.get(s.gold.id, {})
+        if "ends" in tried:
+            h = self.cfg.hierarchies[tried["ends"]]
+            if self.hierarchy(s, s.share(""), h.name):
+                cause = _Cause(f"hierarchies.{h.name}", {"parent": h.parent, "child": h.child}, "swapped")
+            else:
+                cause = _Cause(s.ref, {"cube_query": h.name}, "ends")
+            out.update(dict.fromkeys(["", *s.columns], cause))
+        if "exchanged" in tried:
+            places = ["map", *self.exchangeable(s, tried["exchanged"])]
+            out.update(dict.fromkeys(tried["exchanged"], _Cause(s.ref, {"places": places}, "exchanged")))
+        if "reads" in tried:
+            column, member = tried["reads"]
+            places = ["map", "cube_query", *self.exchangeable(s, [column])]
+            cause = _Cause(s.ref, {"places": places, "column": column, "member": member}, "reads")
+            out.update(dict.fromkeys([column] if column in s.columns else ["", *s.columns], cause))
+        if "zero_if_null" in tried:
+            out.update(dict.fromkeys(tried["zero_if_null"], _Cause(s.ref, {}, "zero_if_null")))
+        return out
+
+    def exchangeable(self, s: _Seen, columns: list) -> list[str]:
+        """The measures behind columns that agree once they read another member: their entries can be the wrong side instead
+        of map, unless other gold queries confirm one of them."""
+        owners = [self.owners.get(s.gold.map[c].split(".", 1)[0], ("", "")) for c in columns]
+        if any(table != "measures" or (c in s.columns and self.defined(s.share(c), self.cfg.measures[name]))
+               for (table, name), c in zip(owners, columns)):
+            return []
+        return [f"measures.{name}" for _table, name in owners]
+
+    def causes(self) -> list[_Cause]:
+        """The fewest entries that explain every difference (greedy: the entry that explains the most comes first)."""
+        keys = {node: _Cause(f"entities.{node}.key", {}, "key") for node in self.cfg.entities if self.wrong_key(node)}
+        found: dict[tuple, _Cause] = {(cause.entry, "key"): cause for cause in keys.values()}
+        left: list[tuple] = []
+        for s in self.seen:
+            tried, cubes = self.tried_causes(s), {m.split(".", 1)[0] for m in s.members}
+            if s.repeated or s.repeated_gold:
+                found[s.ref, "repeated"] = _Cause(s.ref, {"key": ", ".join(s.gold.key)}, "repeated", [(s, "")])
+            for column in [*([""] if s.missing or s.extra else []), *s.columns]:
+                read = {s.gold.map[column].split(".", 1)[0]} if column in s.gold.map else cubes
+                key = next((cause for node, cause in keys.items() if any(self.seeker(node, cube, cubes) for cube in read)), None)
+                if key is not None:
+                    key.differences.append((s, column))
+                elif column in tried:
+                    cause = found.setdefault((tried[column].entry, tried[column].why), tried[column])
+                    cause.differences.append((s, column))
+                elif s.repeated and not s.repeated_gold:   # rows of other parameters, or cut finer: the rest follows from that
+                    found[s.ref, "repeated"].differences.append((s, column))
+                elif s.gold.map.get(column) in self.floats:
+                    note = self.floats[s.gold.map[column]]
+                    cause = _Cause(note.split(":")[0], {"note": note}, "binary")
+                    found.setdefault((cause.entry, cause.why), cause).differences.append((s, column))
+                else:
+                    left.append((s, column, self.candidates(s, column, s.share(column))))
+        for cause in found.values():   # an entry a trial points at explains whatever else it can
+            cause.differences += [(s, c) for s, c, entries in left if cause.entry in entries]
+            left = [d for d in left if cause.entry not in d[2]]
+        rest: dict[str, list] = {}   # member, or "" for rows -> differences whose every entry other queries confirm
+        for s, column in self.attach(found, self.explain(found, left, 1)):
+            member = s.gold.map.get(column, "")
+            entries = {e: p for e, p in self._owned(s, 0.0, member, False) if p} if member else self.candidates(s, column, 0.0)
+            rest.setdefault(member, []).append((s, column, entries))
+        unexplained = [d for same in rest.values() for d in self.explain(found, same, 2)]
+        for s, column in self.attach(found, unexplained):
+            found.setdefault((s.ref, "confirmed"), _Cause(s.ref, {}, "confirmed")).differences.append((s, column))
+        order = {"key": -2, "binary": -1, "repeated": 0, "": 2, "confirmed": 3}   # what a trial found comes in between
+        return sorted(found.values(), key=lambda c: (order.get(c.why, 1), -len(c.differences)))
+
+    def attach(self, found: dict, left: list) -> list:
+        """An entry that was found wrong explains a difference that is left all the same. Returns the others."""
+        others = []
+        for s, column, _entries in left:
+            behind = self.candidates(s, column, 0.0)
+            cause = next((c for c in found.values() if c.entry in behind), None)
+            if cause is not None:
+                cause.differences.append((s, column))
+            else:
+                others.append((s, column))
+        return others
+
+    @staticmethod
+    def explain(found: dict, left: list, queries: int) -> list:
+        """Adds the entry that explains the most differences to `found`, then the next one, as long as an entry explains
+        differences of that many gold queries. Returns what is left."""
+        while True:
+            votes: dict[str, list] = {}
+            for s, _c, entries in left:
+                for rank, entry in enumerate(entries):
+                    votes.setdefault(entry, []).append((rank, s.gold.id))
+            votes = {entry: v for entry, v in votes.items() if len({gold_id for _rank, gold_id in v}) >= queries}
+            if not votes:
+                return left
+            best = min(votes, key=lambda entry: (-len(votes[entry]), min(votes[entry])[0]))
+            mine = [(s, c, entries[best]) for s, c, entries in left if best in entries]
+            shared = [k for k in mine[0][2] if all(k in parts for _s, _c, parts in mine)]
+            cause = found.setdefault((best, ""), _Cause(best, {}))
+            cause.parts.update({k: v for _s, _c, p in mine for k, v in p.items() if k in shared or not shared})
+            cause.differences += [(s, c) for s, c, _p in mine]
+            left = [d for d in left if best not in d[2]]
+
+
+# ---- the sentence ------------------------------------------------------------------------------------
+def _join(items: list) -> str:
+    """'a', 'a and b', 'a, b and c' or 'a, b, c and 2 more'."""
+    items = list(dict.fromkeys(items))
+    if len(items) > NAMED:
+        items = [*items[:NAMED], f"{len(items) - NAMED} more"]
+    return " and ".join([", ".join(items[:-1]), items[-1]] if len(items) > 1 else items)
+
+
+def _differences(cause: _Cause, where: bool = True) -> str:
+    """'column on_hand differs in q03_stock', 'Cube lacks rows in q01_explosion and q02_where_used'."""
+    columns = list(dict.fromkeys(c for _s, c in cause.differences if c))
+    rows = [s for s, c in cause.differences if not c]
+    lacks, more = any(s.missing for s in rows), any(s.extra for s in rows)
+    said = ["Cube lacks rows and has extra ones" if lacks and more else "Cube lacks rows" if lacks else
+            "Cube has extra rows"] if lacks or more else []
+    if columns:
+        said.append(f"column {columns[0]} differs" if len(columns) == 1 else f"columns {_join(columns)} differ")
+    return (("a key came more than once" if cause.why == "repeated" else " and ".join(said))
+            + (f" in {_join([s.gold.id for s, _c in cause.differences])}" if where else ""))
+
+
+def _parts(parts: dict) -> str:
+    shown = [f"{name} ({value})" for name, value in parts.items()]
+    return " and ".join([", ".join(shown[:-1]), shown[-1]] if len(shown) > 1 else shown)
+
+
+def _gold_sentence(cause: _Cause) -> str:
+    """The step when the gold query's own entry is the likely place."""
+    ref, seen = cause.entry, cause.differences[0][0]
+    gold, columns = seen.gold, [c for _s, c in cause.differences if c]
+    it, agree = ("it", "agrees") if len(columns) == 1 else ("them", "agree")
+    said = _differences(cause, where=False)
+    if cause.why == "repeated":
+        unique = f"every column that makes a row unique in key (now {cause.parts['key']})"
+        if not seen.repeated_gold:   # Cube groups by its dimensions: rows of other parameters, or one dimension too many
+            filters = "filters" if gold.cube_query.get("filters") else "filters (none)"
+            return (f"{ref}: Cube returned a key more than once and the gold SQL did not, so those rows were not compared. "
+                    f"Compare the {filters}, then the dimensions of its cube_query and the members that map gives to key with the "
+                    f"WHERE and GROUP BY of the gold SQL first and correct the wrong side; if they agree, list {unique}, {RERUN}")
+        if not seen.repeated:
+            return (f"{ref}: the gold SQL returned a key more than once and Cube did not, so those rows were not compared. "
+                    f"Let the gold SQL return one row per key ({cause.parts['key']}): look at its joins, its WHERE and its "
+                    f"GROUP BY first; when these rows are meant, add the column that tells them apart to dimensions, map and key "
+                    f"instead, {RERUN}")
+        return (f"{ref}: the same key came more than once, so those rows were not compared. List {unique} or let the gold SQL "
+                f"return one row per key, {RERUN}")
+    if cause.why == "zero_if_null" and columns[0] in gold.zero_if_null:
+        return (f"{ref}: {said}, but {agree} without zero_if_null, which reads Cube's missing values as 0 ({ONCE}). Take "
+                f"{it} out of zero_if_null or let the gold SQL return 0 instead of NULL, {RERUN}")
+    if cause.why == "zero_if_null":
+        return (f"{ref}: {said}, but {agree} once Cube's missing values count as 0 ({ONCE}). Add {it} to zero_if_null or "
+                f"let the gold SQL return NULL instead of 0, {RERUN}")
+    if cause.why == "exchanged":
+        return (f"{ref}: {said}, but {agree} once their members are exchanged ({ONCE}). Compare "
+                f"{_join(cause.parts['places'])} with the gold SQL first, correct the wrong side, {RERUN}")
+    if cause.why == "reads":
+        column, member = cause.parts["column"], cause.parts["member"]
+        reader = "it" if columns == [column] else f"column {column}"
+        return (f"{ref}: {said}, but {agree} once {reader} reads {member} instead of {gold.map[column]} ({ONCE}). Compare "
+                f"{_join(cause.parts['places'])} with the gold SQL first, correct the wrong side, {RERUN}")
+    if cause.why == "ends":
+        return (f"{ref}: {said}, but the rows agree once ancestor and descendant are exchanged ({ONCE}), and other gold "
+                f"queries confirm hierarchies.{cause.parts['cube_query']}. Compare the closure end in cube_query and map "
+                f"with the gold SQL first, correct the wrong side, {RERUN}")
+    return (f"{ref}: {said}, while other comparisons of this run confirm the entries it uses. Compare its gold SQL with "
+            f"its cube_query and map first, correct the wrong side, {RERUN}")
+
+
+def _key_sentence(cfg, cause: _Cause) -> str:
+    """The step when nothing finds the key of a node entity: it is compared with the columns that look for it."""
+    name, seekers = cause.entry.split(".")[1], {}
+    for m in cfg.measures.values():
+        if m.node == name and not m.date_column:
+            seekers.setdefault((m.entity, m.by), f"measures.{m.name}.by ({m.by})")
+    ends = [f"hierarchies.{h.name}.{end} ({getattr(h, end)})" for h in cfg.hierarchies.values() if h.node == name
+            for end in ("parent", "child")]
+    said, then = "no row that Cube looks up by this key is found", ""
+    if cause.differences:
+        said = f"{_differences(cause)}, and nothing that Cube looks up by this key agrees"
+        then = f", then with the gold SQL of {cause.differences[0][0].gold.id}"
+    e = cfg.entities[name]
+    return (f"{cause.entry}: {said}. Compare {e.key[0]} of {e.table} with {_join([*seekers.values(), *ends])} first{then}, correct "
+            f"the wrong side, {RERUN}")
+
+
+def _restrictions(cause: _Cause) -> str:
+    """'the filters of gold[0]': what the gold query itself adds to the entry. Its filters and its period decide with the
+    entry which rows Cube returns, and the period decides what is added up as well."""
+    s = cause.differences[0][0]
+    rows = any(other is s and not column for other, column in cause.differences)
+    found = [name for name in ("filters", "timeDimensions")
+             if s.gold.cube_query.get(name) and (rows or name == "timeDimensions")]
+    return f"the {' and '.join(found)} of {s.ref.split()[0]}" if found and cause.why != "swapped" else ""
+
+
+def _entry_sentence(cfg, cause: _Cause) -> str:
+    entry, gold_id = cause.entry, cause.differences[0][0].gold.id
+    if cause.why == "binary":
+        return float_step(cause.parts["note"])
+    table, name = entry.split(".", 1)
+    said, compare_it, then = _differences(cause), "Compare", [_restrictions(cause)]
+    if cause.why == "swapped":
+        said += (f", but the rows agree once ancestor and descendant are exchanged ({ONCE}), so parent and child may be "
+                 "swapped")
+    if table == "measures" and "column" not in cause.parts:
+        compare_it = "Other gold queries confirm the rest of the entry: compare"
+    if table == "entities":
+        on_it = [f"measures.{m.name}" for m in cfg.measures.values() if m.entity == name
+                 and any(s.uses(naming.cube_measure(m.name)) for s, _c in cause.differences)]
+        then = [_join(on_it) if on_it else "", *then]
+    after = "".join(f", then {place}" for place in then if place)
+    return (f"{entry}: {said}; either {entry} or the gold SQL is wrong. {compare_it} its {_parts(cause.parts)}"
+            f"{after + ',' if after else ''} with the gold SQL of {gold_id} first, correct the wrong side, {RERUN}")
+
+
+def unjoined(cfg, members: set) -> tuple[str, str, str] | None:
+    """(measure entry, setting, other entry) when a query asks for a measure together with a cube it is not joined to,
+    which Cube answers with HTTP 400: closure_join joins a measure to a closure, node to an entity. A measure with
+    date_column is joined to neither, whatever they say; then date_column is the setting."""
+    cubes = {m.split(".", 1)[0] for m in members}
+    for m in cfg.measures.values():
+        if naming.cube_measure(m.name) not in cubes:
+            continue
+        for h in cfg.hierarchies:
+            if not m.closure_join and cubes & {naming.cube_closure(h), naming.cube_ancestor(h), naming.cube_descendant(h)}:
+                return f"measures.{m.name}", "date_column" if m.date_column else "closure_join", f"hierarchies.{h}"
+        for e in cfg.entities:
+            if naming.cube_entity(e) in cubes and (m.node != e or m.date_column):
+                return f"measures.{m.name}", "date_column" if m.date_column else "node", f"entities.{e}"
+    return None
+
+
+def after_differences(cfg, res, tried: dict | None = None, floats: dict | None = None) -> str:
+    """The next step when V1, V2 or V3 checks failed: at most two sentences, the entry to look at first; "" when no check of
+    the result holds a difference and the V3 checks show no wrong key. `floats` comes from float_notes()."""
+    causes = _Search(cfg, res, tried or {}, floats or {}).causes()
+    if not causes:
+        return ""
+    first = causes[0]
+    if first.why == "key":
+        text = _key_sentence(cfg, first)
+    else:
+        text = _gold_sentence(first) if first.entry.startswith("gold[") else _entry_sentence(cfg, first)
+    if len(causes) > 1:
+        others = [f"{c.entry} ({_differences(c)})" if c.differences else c.entry for c in causes[1:]]
+        text = f"{text}; also look at {_join(others)}"
+    return text

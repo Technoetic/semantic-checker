@@ -8,7 +8,7 @@ canon(v, kind), where kind is the Cube member type of the column (KINDS):
   string   text exactly as written: '1.10' != '1.1', '1e3' != '1000', 'true' stays text. A value that is not text
            (a gold column of another SQL type) takes its untyped form.
   number   exact decimals as trimmed strings: '2.500000' -> '2.5', '-0.0' -> '0', '1e3' -> '1000'
-  time     one fixed form for dates and timestamps, 'YYYY-MM-DDTHH:MM:SS.ffffff' in UTC: a date is its midnight, an
+  time     one fixed form for dates and timestamps, 'YYYY-MM-DDTHH:MM:SS.mmm' in UTC: a date is its midnight, an
            aware timestamp is converted to UTC, and ISO text such as Cube's '2026-01-05T10:30:00.000' is parsed (a
            naive text or timestamp is taken as UTC, which is how Cube renders the generated time members)
   boolean  booleans; the texts 'true'/'false' and 't'/'f' become booleans

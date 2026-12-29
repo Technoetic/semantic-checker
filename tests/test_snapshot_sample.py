@@ -304,7 +304,7 @@ def _demo_model():
 
 @unittest.skipUnless(pgfixture.available(), "set SXC_TEST_ADMIN_DSN to run PostgreSQL integration tests")
 class SnapshotPgTest(unittest.TestCase):
-    NAME = "sxc_snapshot_pg"
+    NAME = pgfixture.run_name("sxc_snapshot_pg")
 
     @classmethod
     def setUpClass(cls):

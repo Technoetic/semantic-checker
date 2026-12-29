@@ -29,8 +29,8 @@ class SearchExtensionsPgTest(unittest.TestCase):
             (self.root / (name + '.sql')).write_text(text, encoding='utf-8')
         values = dict(reference_sql=str(self.root / 'reference.sql'), candidate_sql=str(self.root / 'candidate.sql'),
                       scenario=None, seed=7, max_examples=16, max_shrink_steps=256, dsn_env='SXC_PG_DSN',
-                      replay=None, statement_timeout_ms=1000, constraints=None, witness_schema=None,
-                      shrink_strategy='structured', solver_timeout_ms=3000)
+                      replay=None, statement_timeout_ms=pgfixture.limit(1000), constraints=None, witness_schema=None,
+                      shrink_strategy='structured', solver_timeout_ms=3000)     # another value needs a witness schema
         values.update(changes)
         return SimpleNamespace(**values)
 
@@ -43,7 +43,7 @@ class SearchExtensionsPgTest(unittest.TestCase):
         profile.write_text(json.dumps({'version': 1, 'tables': {'items': {'primary_key': ['id']}},
                                       'checks': [{'table': 'items', 'column': 'qty', 'op': 'ge', 'value': '0'}]}), encoding='utf-8')
         args = self.args('SELECT count(*) AS n FROM items', 'SELECT count(qty) AS n FROM items',
-                         witness_schema=str(path), constraints=str(profile))
+                         witness_schema=str(path), constraints=str(profile), solver_timeout_ms=pgfixture.limit(3000))
         self.assertEqual(ce.run(None, args, self.root).status, 'fail')
         saved = self.root / 'counterexample/fixture.json'
         payload = json.loads(saved.read_text(encoding='utf-8'))
@@ -68,7 +68,7 @@ class SearchExtensionsPgTest(unittest.TestCase):
         conn = pgfixture.db.connect('SXC_PG_DSN')
         try:
             answer = ce.evaluate(conn, {'order': [['0.0005']]}, 'SELECT "select" AS n FROM "order"',
-                                 'SELECT 0.001::numeric AS n', 1000, schema=schema)
+                                 'SELECT 0.001::numeric AS n', pgfixture.limit(1000), schema=schema)
             self.assertTrue(answer['equal'])
         finally:
             conn.close()
@@ -85,7 +85,7 @@ class SearchExtensionsPgTest(unittest.TestCase):
                     tables = {'items': [[value]]}
                     constraints.validate_fixture(tables, schema)
                     answer = ce.evaluate(conn, tables, 'SELECT qty AS n FROM items',
-                                         "SELECT '" + value + "'::numeric AS n", 1000, schema=schema)
+                                         "SELECT '" + value + "'::numeric AS n", pgfixture.limit(1000), schema=schema)
                     self.assertTrue(answer['equal'])
         finally:
             conn.close()

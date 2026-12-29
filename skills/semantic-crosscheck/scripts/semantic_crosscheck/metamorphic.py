@@ -622,7 +622,7 @@ def run(cfg, args, out):
         raise StageError('counterexample: --metamorphic-sql checks one SQL file; do not combine it with '
                          '--reference-sql or --candidate-sql', EXIT_CONFIG)
     if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', args.dsn_env):
-        raise StageError('counterexample: invalid DSN environment variable name', EXIT_CONFIG)
+        raise StageError('counterexample: --dsn-env takes the name of an environment variable', EXIT_CONFIG)
     profile_path = getattr(args, 'constraints', None)
     profile = constraints.load(profile_path, ce.SCHEMA) if profile_path is not None else None
     sql, sql_sha = ce._read_sql(args.metamorphic_sql)

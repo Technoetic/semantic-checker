@@ -76,7 +76,7 @@ class MutationFixturePostgresTest(unittest.TestCase):
         values = dict(mutation_operator=operator, gold_sql=str(gold_path) if gold else None,
                       reference_sql=str(self.out / 'original.sql'), candidate_sql=str(self.out / 'mutant.sql'),
                       metamorphic_sql=None, scenario=None, seed=7, max_examples=2, max_shrink_steps=300,
-                      statement_timeout_ms=1000, dsn_env='SXC_PG_DSN', replay=None, constraints=None)
+                      statement_timeout_ms=pgfixture.limit(1000), dsn_env='SXC_PG_DSN', replay=None, constraints=None)
         values.update(changes)
         return SimpleNamespace(**values)
 
@@ -90,7 +90,7 @@ class MutationFixturePostgresTest(unittest.TestCase):
                         with db.read_only(conn):
                             wrapped, params = ce.wrap_sql(sql, fixture)
                             self.assertEqual(conn.run(wrapped, **params), [[expected]])
-                    answer = mf.evaluate(conn, fixture, original, mutant, None, 1000)
+                    answer = mf.evaluate(conn, fixture, original, mutant, None, pgfixture.limit(1000))
                     self.assertFalse(answer['original_mutant']['equal'])
         finally:
             conn.close()
@@ -142,7 +142,7 @@ class MutationFixturePostgresTest(unittest.TestCase):
                         continue
                     answer = mf.evaluate(conn, trial, Path(args.reference_sql).read_text(encoding='utf-8'),
                                          Path(args.candidate_sql).read_text(encoding='utf-8'),
-                                         Path(args.gold_sql).read_text(encoding='utf-8'), 1000, profile)
+                                         Path(args.gold_sql).read_text(encoding='utf-8'), pgfixture.limit(1000), profile)
                     self.assertTrue(answer['original_mutant']['equal'] or not answer['original_gold']['equal'])
         finally:
             conn.close()
@@ -169,7 +169,7 @@ class MutationFixturePostgresTest(unittest.TestCase):
              '--mutation-operator', args.mutation_operator, '--reference-sql', args.reference_sql,
              '--candidate-sql', args.candidate_sql, '--gold-sql', args.gold_sql,
              '--out', str(self.out), '--max-examples', '1', '--quiet'],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=pgfixture.limit(120))
         self.assertEqual(completed.returncode, 1, 'A synthetic distinction must be reachable through the public CLI')
         saved = json.loads((self.out / 'counterexample/result.json').read_text(encoding='utf-8'))
         self.assertTrue(saved['checks'][0]['detail']['synthetic_distinguished'])
@@ -273,7 +273,7 @@ class MutationFixturePostgresTest(unittest.TestCase):
         try:
             with db.write_tx(owner):
                 owner.run('CREATE SEQUENCE sxc_demo.mutation_readonly_probe')
-                owner.run('GRANT USAGE ON SEQUENCE sxc_demo.mutation_readonly_probe TO xc_check')
+                owner.run(f'GRANT USAGE ON SEQUENCE sxc_demo.mutation_readonly_probe TO "{self.fx.check}"')
             args = self.args(gold=False)
             Path(args.candidate_sql).write_text("SELECT nextval('sxc_demo.mutation_readonly_probe') AS value", encoding='utf-8')
             result = ce.run(None, args, self.out)

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import config, cube_install, cube_run
 from .result import StageError
+from .tool_versions import CI_JAVA, JENA_VERSION
 
 SCHEMA = "semantic-crosscheck/capability-coverage/v1"
 STATUSES = ("ci_integrated", "ci_unit_only", "supported", "not_measured", "unsupported")
@@ -31,7 +32,8 @@ PLATFORM_MATRIX: dict[str, dict[str, object]] = {
         "pg17_integration": "ci_integrated",
         "reason_hermit_jena": "ci_integrated",
         "cube_e2e_integration": "ci_integrated",
-        "notes": "Full CI integration target (Ubuntu x64, PG 17, Temurin Java 21, Jena 6.2.0, Node 22, Cube 1.8.47).",
+        "notes": f"Full CI integration target (Ubuntu x64, PG 17, Java {CI_JAVA}, Jena {JENA_VERSION}, Node 22, "
+                 "Cube 1.8.47).",
     },
     "linux-arm64-glibc": {
         "os": "linux",
@@ -171,7 +173,7 @@ def build_coverage_report(
         },
         "runtime_boundaries": {
             "java_11_itself": "not_measured",
-            "java_ci_tested": "Temurin 21",
+            "java_ci_tested": f"OpenJDK {CI_JAVA}",
             "node_min": cube_install.MIN_NODE,
             "python_min": "3.11",
             "postgresql_min": 17,

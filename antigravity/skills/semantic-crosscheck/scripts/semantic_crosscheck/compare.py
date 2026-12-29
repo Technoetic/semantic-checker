@@ -107,7 +107,7 @@ def gold_rows(conn, cfg, gold, params: dict, *, max_rows: int | None = None) -> 
     reserved = sorted(RESERVED_PARAMS & set(params))
     if reserved:
         raise ValueError(f"gold {gold.id}: parameter names {reserved} are reserved by pg8000; rename them")
-    sql = gold.sql_path(cfg).read_text(encoding="utf-8-sig")
+    sql = db.without_comments(gold.sql_path(cfg).read_text(encoding="utf-8-sig"))
     with db.read_only(conn, cfg.source.statement_timeout_ms):
         ps = conn.prepare(sql)
         try:
@@ -237,6 +237,9 @@ def compare_rows(
     value_rows counts, per gold column, the matched rows whose gold
     value holds something (has_value): rows can be compared while no value of a measure was seen, because a Cube NULL
     counts as 0 under zero_if_null and gold SQL usually coalesces. verify keeps it out of check details.
+    filled_rows counts, per gold column, the rows of either side that hold a value, matched or not, for verify's
+    gold_values check: a Cube value that is not NULL (before zero_if_null makes it 0; a 0 that Cube returns is a value)
+    or a gold value with has_value (a gold 0 alone may be a coalesced NULL). It stays out of check details as well.
 
     Optional v0.60.0 guards (leaving default wire keys unchanged when omitted):
     - ``gold_truncated`` / ``cube_truncated``: a truncated result never passes (``pass = False``, ``truncated = True``).
@@ -249,6 +252,8 @@ def compare_rows(
     cols = list(gold.map)
     zero = [c for c in gold.zero_if_null if c in gold.map]
     declared = 0
+    filled = {c: sum(1 for r in c_rows if r.get(c) is not None) + sum(1 for r in g_rows if has_value(r.get(c)))
+              for c in cols}
     cube = []
     for r in c_rows:
         r = dict(r)
@@ -294,6 +299,7 @@ def compare_rows(
         "empty": not g_rows and not c_rows,
         "declared_null_as_zero": declared,
         "value_rows": values,
+        "filled_rows": filled,
     }
     if g_dup or c_dup:
         both = len(g_dup & c_dup)

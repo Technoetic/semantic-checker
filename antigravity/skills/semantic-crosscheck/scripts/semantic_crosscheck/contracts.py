@@ -169,12 +169,15 @@ def _collect_source_and_verify_policies(cfg: Any, out: dict[str, str]) -> None:
     if src.data_revision_sql_file:
         rev_text = _read_sql_file_text(cfg.base_dir() / src.data_revision_sql_file, "data revision SQL")
         rev_digest = normalize_sql_digest(rev_text)
-    out["policy:source"] = _sha256_json({
+    source_policy = {
         "schemas": list(src.schemas),
         "output_schema": src.output_schema,
         "runtime_evidence": bool(src.runtime_evidence),
         "data_revision_sql_sha256": rev_digest,
-    })
+    }
+    if src.data_fingerprint != "require":      # the default is left out, so that locks written before v0.67.0 stay valid
+        source_policy["data_fingerprint"] = src.data_fingerprint
+    out["policy:source"] = _sha256_json(source_policy)
 
     ver = cfg.verify
     lineage_payload: Any = None
@@ -225,7 +228,10 @@ def _collect_source_and_verify_policies(cfg: Any, out: dict[str, str]) -> None:
 def _collect_entity_declarations(cfg: Any, out: dict[str, str]) -> None:
     for name in sorted(cfg.entities):
         ent = cfg.entities[name]
-        out[f"entity:{name}"] = _sha256_json({"table": ent.table, "key": list(ent.key)})
+        declared = {"table": ent.table, "key": list(ent.key)}
+        if ent.allow_empty:                 # only when set, so a lock written before the setting existed stays valid
+            declared["allow_empty"] = True
+        out[f"entity:{name}"] = _sha256_json(declared)
 
 
 def _collect_hierarchy_declarations(cfg: Any, out: dict[str, str]) -> None:

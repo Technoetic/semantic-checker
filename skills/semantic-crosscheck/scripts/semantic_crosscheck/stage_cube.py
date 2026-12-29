@@ -29,9 +29,9 @@ import http.client
 import re
 from pathlib import Path
 
-from . import cube_gen, cube_run, db, naming, pair_binding
+from . import cube_gen, cube_run, db, naming, origin, pair_binding
 from .cube_client import CubeError
-from .result import EXIT_CONFIG, Result, StageError, load_result, reset_append_log
+from .result import EXIT_CONFIG, Result, StageError, load_result
 
 LIST_CAP = 20
 _REF = re.compile(r"^(entities|measures|hierarchies)\.[a-z_][a-z0-9_]*$")
@@ -182,11 +182,38 @@ def _next_action(res: Result, cfg, cube_names: set[str], out: Path) -> str:
     return "fix the members of the failing [[gold]] entries (cube_query, map) in crosscheck.toml, then rerun `sxc.py cube`"
 
 
+class OtherFiles(StageError):
+    """Files in cube/model that the tool did not write (exit 2). The stage would delete them, or Cube would serve them."""
+
+    def __init__(self, names: list[str]):
+        shown = [n for n in names if re.fullmatch(r"[A-Za-z0-9_./-]{1,100}", n)][:origin.MAX_NAMED]
+        more = f" and {len(names) - len(shown)} more" if shown and len(names) > len(shown) else ""
+        super().__init__(f"cube/model in the output folder of this stage holds {len(names)} .yml or .yaml file(s) that the "
+                         "tool did not write, or that were changed since" + (": " if shown else "") + ", ".join(shown) + more
+                         + ". cube stopped and changed none of them.", EXIT_CONFIG)
+        self.detail = {"reason": "other_files", "files": len(names)}
+        self.next_action = ("choose another folder with --out, or move these files out of cube/model, and rerun this stage; a "
+                            "change of the model belongs in crosscheck.toml")
+
+
+def recorded_files(out: Path) -> dict:
+    """file name -> sha256 of the model files that the last result of this stage names; {} without such a result."""
+    try:
+        last = load_result(out, "cube") or {}
+        cubes = [name for c in last["checks"] if c["id"] == "cube:model" for name in c["detail"]["cube_names"]]
+        return {f"{name}.yml": last["origin"]["files"].get(f"cube/model/{name}.yml") for name in cubes}
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return {}
+
+
 def run(cfg, args, out: Path) -> Result:
     res = Result("cube")
     cube_dir = Path(out) / "cube"
     pair_binding.require_pairs(cfg, out, "cube")
     model, notes = generate(cfg)
+    others = cube_gen.other_files(cube_dir / "model", getattr(args, "_model_files", None))
+    if others:
+        raise OtherFiles(others)
     cube_gen.write_model(model, cube_dir / "model")
     everything, public = cube_gen.members(model), public_members(model)
     cube_names = {c["name"] for c in model["cubes"]}
@@ -200,7 +227,7 @@ def run(cfg, args, out: Path) -> Result:
         res.add(f"cube:gold_members:{g.id}", status, f"gold[{i}] {g.id}", **detail)
 
     log_path = cube_dir / "server.log"
-    reset_append_log(log_path)
+    cube_run.start_log(log_path)
     meta, answered = None, False
     with cube_run.serve(cfg, cube_dir, log_path) as client:
         # only what serve() recorded about the child it started; nothing is filled in when it is missing

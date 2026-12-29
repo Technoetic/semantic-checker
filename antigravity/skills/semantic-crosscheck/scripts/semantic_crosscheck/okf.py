@@ -14,8 +14,8 @@ import stat
 import sys
 import tempfile
 
-from . import config, knowledge_sources as sources, provenance
-from .result import Result, discard
+from . import config, knowledge_sources as sources, provenance, stops
+from .result import EXIT_CONFIG, Result, StageError, discard
 
 PROFILE = 'sxc-verification-contract-metadata/v1'
 SCHEMA = 'sxc-okf-profile/v1'
@@ -467,6 +467,28 @@ def _failure(res, issue):
     return res
 
 
+# The option behind a reason code that the stage gives itself, and what to do about it.
+_PLACES = {
+    'invalid_selection': ('--select', 'an id is no [[gold]] id of the configuration, or it is given twice'),
+    'destination_exists': ('--export', 'the directory exists already, and it is never overwritten'),
+    'unsupported_profile': ('--import-preview', 'the directory holds no bundle of the profile that this version writes'),
+    'trusted_inputs_changed': ('--import-preview', 'the bundle was exported from another state of the configuration'),
+    'configuration_changed': ('--config', 'the configuration changed while the stage ran'),
+}
+
+
+def _explain(res, stop):
+    """Name the option or the entry to look at beside the reason code, and the next step."""
+    check = res.checks[-1]
+    option, why = _PLACES.get(check.detail['reason'], ('', ''))
+    if option:
+        stop = stops.Stop(f"{option}: {why}. See {stops.document('okf')}, then rerun okf", {'option': option})
+    check.detail.update(stop.names)
+    check.config_ref = stop.ref
+    res.next_safe_action = stop.next_step
+    return res
+
+
 def _ensure_output(out):
     if not out.exists():
         out.mkdir(parents=True)
@@ -582,13 +604,18 @@ def cli(argv, parser, summary):
     res, out, cfg, cfg_sha, selected, bundle, args = _result(), None, None, None, [], None, None
     exit_code = None
     cleared_prior = False
+    command = stops.command(parser(), 'okf')
     cfg_hint = argv_option(argv, ('--config',))
     cand_out = Path(argv_option(argv, ('--out',))) if argv_option(argv, ('--out',)) else (
         Path(cfg_hint).parent / '.sxc' if cfg_hint else Path.cwd() / '.sxc')
     try:
         args = parser(audit_errors=True).parse_args(argv)
-        if not args.config or (args.export and not args.select) or (args.import_preview and args.select):
-            raise _Issue('invalid_arguments')
+        if not args.config:
+            raise StageError('okf: --config FILE is required', EXIT_CONFIG)
+        if args.export and not args.select:
+            raise StageError('okf: --export needs at least one --select GOLD_ID', EXIT_CONFIG)
+        if args.import_preview and args.select:
+            raise StageError('okf: --select goes with --export only', EXIT_CONFIG)
         path = _absolute(args.config)
         cfg_raw, _ = _read(path, MAX_TOTAL)
         cfg_sha = _sha(cfg_raw)
@@ -614,6 +641,8 @@ def cli(argv, parser, summary):
         discard(out, 'okf')
         cleared_prior = True
         res = run(cfg, args, out)
+        if res.status == 'error':
+            _explain(res, stops.stopped('okf', args, _Issue('run'), command, cfg=cfg))
     except BaseException as exc:
         if isinstance(exc, SystemExit):
             if exc.code and not cleared_prior:
@@ -624,6 +653,8 @@ def cli(argv, parser, summary):
             exit_code = 1
         else:
             res = _failure(res, exc if isinstance(exc, _Issue) else _Issue('invalid_arguments'))
+            _explain(res, stops.refused('okf', str(exc), command, argv) if args is None else
+                     stops.stopped('okf', args, exc, command, cfg=cfg))
             exit_code = 2
     path = None
     if out is not None:

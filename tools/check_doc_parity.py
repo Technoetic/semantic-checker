@@ -11,7 +11,11 @@ Adapted from ``shirudo-dev/shirudo`` (``.github/scripts/check-docs.sh`` and
    exists on disk, documented TLS/env-allowlist/limit/exit-code constants match
    live code (``db.py``, ``cube_run.py``, ``cube_client.py``, ``result.py``),
    and core security modules are backed by security tests.
-3. Fail-closed ``semantic-crosscheck/security-audit-report/v1`` validation:
+3. Release commands: the documents that explain how to check a published release
+   name the GitHub commands, and every such command carries the current tag.
+4. Workflow rights: the table in ``SECURITY.md`` lists the token rights of every
+   job as the files in ``.github/workflows`` set them.
+5. Fail-closed ``semantic-crosscheck/security-audit-report/v1`` validation:
    five-element finding contract, mandatory self-refutation, sibling-path
    variant hunt, bidirectional claim flags, and pairwise-disjoint three-state
    coverage matrix (``read_clean`` / ``not_read`` / ``out_of_scope``).
@@ -45,6 +49,9 @@ _FINDING_FIVE_ELEMENTS = (
     "broken_goal",
     "observed_result",
 )
+_VERSION_RE = re.compile(r'^VERSION\s*=\s*"([^"]+)"', re.M)
+_RELEASE_TAG_RE = re.compile(r"(gh release (?:verify-asset|verify|download)|(?:verify_release_bundle|release_notes)\.py --tag)"
+                             r" (v\d[^\s`]*)")
 _VALID_SEVERITIES = frozenset({"blocking", "major", "minor"})
 _VALID_STATUSES = frozenset({"open", "fixed"})
 _VALID_VERDICTS = frozenset({"PASS", "FAIL"})
@@ -280,6 +287,85 @@ def check_security_claims_parity(repo_root: Path) -> dict[str, Any]:
     }
 
 
+def check_release_commands(repo_root: Path) -> dict[str, Any]:
+    """Both GitHub commands stand in the two documents, and no command names the tag of another version."""
+    module = repo_root / "skills" / "semantic-crosscheck" / "scripts" / "semantic_crosscheck" / "__init__.py"
+    match = _VERSION_RE.search(module.read_text(encoding="utf-8"))
+    tag = f"v{match[1]}" if match else ""
+    missing: list[str] = []
+    stale: list[str] = []
+    for rel in ("SECURITY.md", "docs/paired-release.md", "README.md"):
+        path = repo_root / rel
+        text = " ".join(path.read_text(encoding="utf-8").split()) if path.is_file() else ""
+        found = _RELEASE_TAG_RE.findall(text)
+        stale.extend(f"{rel}: {command} {named}" for command, named in found if named != tag)
+        if rel != "README.md":
+            missing.extend(f"{rel}: {command} {tag}" for command in ("gh release verify", "gh release verify-asset")
+                           if (command, tag) not in found)
+    return {"ok": bool(tag) and not (missing or stale), "tag": tag, "missing_commands": missing, "other_tags": stale}
+
+
+_OTHER_SPELLING_RE = re.compile(r"""(?:^\s*\?\s*|[{,]\s*)["']?permissions["']?\s*(?::|$)""")
+
+
+def _workflow_rights(text: str) -> dict[str, dict[str, str] | None]:
+    """Job -> token rights of one workflow file. A job without rights of its own has those of the file; None when
+    neither sets any, or when the file writes them in a form this reader does not know."""
+    blocks: dict[str, dict[str, str] | None] = {}
+    jobs: list[str] = []
+    where = section = ""
+    inside, keys = -1, 0
+    for raw in text.splitlines():
+        line = raw.split(" #", 1)[0].rstrip()
+        if not line or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        key, _, value = line.strip().partition(":")
+        key, value = key.strip().strip("\"'"), value.strip()
+        if 0 <= inside < indent:
+            block = blocks[where]
+            if block is None or not re.fullmatch(r"[a-z-]+", key) or value not in ("read", "write", "none"):
+                blocks[where] = None
+            else:
+                block[key] = value
+            continue
+        inside = -1
+        if indent == 0:
+            section = key
+        elif section == "jobs" and indent == 2:
+            jobs.append(key)
+            keys = 0
+        elif section == "jobs" and jobs and not keys:
+            keys = indent                               # where the keys of this job stand
+        if key == "permissions" and (indent == 0 or (section == "jobs" and jobs and indent == keys)):
+            where = "" if indent == 0 else jobs[-1]
+            blocks[where] = {} if value in ("", "{}") else None
+            inside = indent if not value else -1
+        elif section != "jobs" or indent in (2, keys):  # not a step: there the word means something else
+            if _OTHER_SPELLING_RE.search(line):
+                blocks[jobs[-1] if jobs else ""] = None
+    return {job: blocks[job] if job in blocks else blocks.get("") for job in jobs}
+
+
+def check_workflow_rights(repo_root: Path) -> dict[str, Any]:
+    """The rows `| file | job | rights |` of SECURITY.md are exactly the rights the workflow files set."""
+    expected: set[str] = set()
+    unclear: list[str] = []
+    for path in sorted((repo_root / ".github" / "workflows").glob("*.y*ml")):
+        jobs = _workflow_rights(path.read_text(encoding="utf-8")) or {"no job found": None}
+        for job, rights in jobs.items():
+            if rights is None:
+                unclear.append(f"{path.name}: {job}")
+                continue
+            listed = ", ".join(f"`{name}: {value}`" for name, value in sorted(rights.items())) or "none"
+            expected.add(f"| `{path.name}` | `{job}` | {listed} |")
+    text = (repo_root / "SECURITY.md").read_text(encoding="utf-8")
+    documented = {line.strip() for line in text.splitlines() if re.match(r"\| `[^`]+\.ya?ml` \| ", line)}
+    return {"ok": bool(expected) and expected == documented and not unclear, "jobs": len(expected),
+            "missing_rows": sorted(expected - documented), "wrong_rows": sorted(documented - expected),
+            "jobs_without_rights": unclear}
+
+
 def _nonempty_str(val: Any) -> bool:
     return isinstance(val, str) and bool(val.strip())
 
@@ -405,6 +491,8 @@ def _loads_strict_json(raw: str) -> Any:
 def run_parity_gate(repo_root: Path, *, audit_report_path: Path | None = None) -> dict[str, Any]:
     cli_res = check_fenced_cli_flags(repo_root)
     sec_res = check_security_claims_parity(repo_root)
+    release_res = check_release_commands(repo_root)
+    rights_res = check_workflow_rights(repo_root)
     audit_res = None
     if audit_report_path is not None:
         try:
@@ -418,6 +506,8 @@ def run_parity_gate(repo_root: Path, *, audit_report_path: Path | None = None) -
     ok = (
         cli_res["ok"]
         and sec_res["ok"]
+        and release_res["ok"]
+        and rights_res["ok"]
         and (audit_res is None or (audit_res["ok"] and audit_res.get("verdict") == "PASS"))
     )
     return {
@@ -425,6 +515,8 @@ def run_parity_gate(repo_root: Path, *, audit_report_path: Path | None = None) -
         "status": "pass" if ok else "fail",
         "fenced_cli_parity": cli_res,
         "security_claims_parity": sec_res,
+        "release_commands": release_res,
+        "workflow_rights": rights_res,
         "audit_report": audit_res,
     }
 
@@ -457,11 +549,16 @@ def main(argv: list[str] | None = None) -> int:
     else:
         cli = report["fenced_cli_parity"]
         sec = report["security_claims_parity"]
+        release = report["release_commands"]
+        rights = report["workflow_rights"]
         print(
             f"[{report['status'].upper()}] fenced_cli(invocations={cli['invocations_checked']}, "
             f"phantom={len(cli['phantom_doc_flags'])}) "
             f"security(paths={sec['checked_paths']}, broken={len(sec['broken_security_paths'])}, "
-            f"missing_constants={len(sec['missing_constants'])})"
+            f"missing_constants={len(sec['missing_constants'])}) "
+            f"release(missing={len(release['missing_commands'])}, other_tags={len(release['other_tags'])}) "
+            f"workflow_rights(jobs={rights['jobs']}, missing_rows={len(rights['missing_rows'])}, "
+            f"wrong_rows={len(rights['wrong_rows'])}, unclear={len(rights['jobs_without_rights'])})"
         )
     return 0 if report["status"] == "pass" else 1
 

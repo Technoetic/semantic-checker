@@ -65,7 +65,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import cube_gen, cube_run, db, ident, naming
+from . import cube_gen, cube_run, db, evidence, ident, naming
 from .result import EXIT_CONFIG, StageError, check_status, reset_append_log
 
 OPERATORS = (
@@ -366,6 +366,8 @@ def selected(cfg) -> tuple[str, ...]:
     ref = "crosscheck.toml [verify.mutation_operators]"
     if not isinstance(sel, list) or not all(isinstance(s, str) for s in sel):
         raise StageError(f'{ref}: use "default" or a list of operator names', EXIT_CONFIG)
+    if not sel:
+        raise StageError(f"{ref}: {evidence.NO_OPERATORS}", EXIT_CONFIG)
     unknown = sorted(set(sel) - set(OPERATORS))
     if unknown:
         raise StageError(f"{ref}: unknown operator(s) {unknown} (one of {list(OPERATORS)})", EXIT_CONFIG)
@@ -481,7 +483,7 @@ def unrun_coverage(cfg, suite, reason):
 
 
 def run_mutants(cfg, out: Path, conn, model: dict, suite, closure: dict | None = None,
-                sampled_items=(), coverage: list | None = None) -> tuple[list[tuple], list[str]]:
+                sampled_items=(), coverage: list | None = None, progress=None) -> tuple[list[tuple], list[str]]:
     """Witness, serve and judge every selected mutant.
 
     suite(client) -> (status, item) runs the gold suite against one CubeClient and returns the first item that does
@@ -495,6 +497,8 @@ def run_mutants(cfg, out: Path, conn, model: dict, suite, closure: dict | None =
     sampled_items names the suite's V3 pair items that compare a sample of their keys (fewer than all): the detail of
     a mutant that survives such a suite gets sample_blind_possible = True and sampled_items, because the mutant may
     change only keys outside the samples. It is a marker only and never changes a status.
+
+    progress(number, count, check_id) is called before each selected mutant, also before one that needs no Cube.
     """
     out = Path(out)
     closure = closure_status(cfg, out) if closure is None else closure
@@ -517,8 +521,11 @@ def run_mutants(cfg, out: Path, conn, model: dict, suite, closure: dict | None =
                 row[name] = detail[name]
         coverage.append(row)
 
-    for t in _plan(cfg):
+    plan = _plan(cfg)
+    for number, t in enumerate(plan, 1):
         cid = f"v4:{t.operator}:{t.target}"
+        if progress is not None:
+            progress(number, len(plan), cid)
         built = closure.get(t.hierarchy) if t.hierarchy else "pass"
         if built != "pass":
             built = built or "missing"

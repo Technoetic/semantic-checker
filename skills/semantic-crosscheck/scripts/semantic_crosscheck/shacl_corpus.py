@@ -34,7 +34,7 @@ from types import SimpleNamespace
 import urllib.parse
 import warnings
 
-from . import config, owl, shacl_check, shapes
+from . import config, owl, shacl_check, shapes, tool_versions
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 from .runtime_provenance import _WindowsProbeJob, _available_pipe_chunk, _probe_env
 
@@ -47,14 +47,12 @@ MF = 'http://www.w3.org/2001/sw/DataAccess/tests/test-manifest#'
 SHT = 'http://www.w3.org/ns/shacl-test#'
 RDFS_CLASS = 'http://www.w3.org/2000/01/rdf-schema#Class'
 OWL_CLASS = 'http://www.w3.org/2002/07/owl#Class'
-# w3c/data-shapes at this commit (2026-12-19, pinned 2026-12-19 ahead of the Data
-# Shapes WG charter runs to 2027-06-30; the SHACL 1.0 core content is unchanged
-# from the previous pin 6c5ff04, so W3C_SUITE_SHA256 did not move, but the same
-# checkout carries the SHACL 1.2 lanes shacl12_corpus pins). The digest covers the sorted
-# suite-relative paths and bytes of every core manifest and graph file load_w3c_suite
+# w3c/data-shapes at the commit of tool_versions.py. The SHACL 1.0 core content is the one of the earlier pins, so
+# W3C_SUITE_SHA256 did not move; the same checkout carries the SHACL 1.2 lanes shacl12_corpus pins. The digest
+# covers the sorted suite-relative paths and bytes of every core manifest and graph file load_w3c_suite
 # reads; it alone decides "pinned", and only a pinned suite is recorded with this commit
 # (no commit label in the checkout is trusted).
-W3C_SUITE_COMMIT = '41980211ea54266a7d882ecd82844e99ba3d8bc4'
+W3C_SUITE_COMMIT = tool_versions.W3C_COMMIT
 W3C_SUITE_SHA256 = '27d212e662936162ed5707f57ab927e1a6a33e7e487844c71d2e0b704e53725b'
 W3C_TESTS = 'data-shapes-test-suite/tests/'
 W3C_CORE = W3C_TESTS + 'core/'

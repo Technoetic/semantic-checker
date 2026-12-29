@@ -25,7 +25,7 @@ Required stages: build, reason, cube, verify. The overall status passes only whe
 |---|---|---:|---:|---:|---:|---:|---|
 | doctor | not run (optional) | | | | | | |
 | demo | not run (optional) | | | | | | |
-| build | fail | 4 | 2 | 0 | 0 | 2 | <time> |
+| build | fail | 6 | 2 | 0 | 0 | 2 | <time> |
 | reason | not run (required) | | | | | | |
 | cube | not run (required) | | | | | | |
 | verify | not run (required) | | | | | | |
@@ -40,6 +40,12 @@ Required stages: build, reason, cube, verify. The overall status passes only whe
 
 - build: `fail` `shape:child_exists`, fix `shapes[0] child_exists`: violations=2 severity=violation kind=class view=sxc_out.v_shape_child_exists
 - build: `fail` `shape:open_le_total`, fix `shapes[3] open_le_total`: violations=3 severity=violation kind=sql view=sxc_out.v_shape_open_le_total trusted_sql=True
+
+## Warnings
+
+Rows violate these rules, which pass because of `severity = "warning"`.
+
+- build: `shape:stock_nonnegative`, see `shapes[2] stock_nonnegative`: violations=1
 
 ## Not proven
 

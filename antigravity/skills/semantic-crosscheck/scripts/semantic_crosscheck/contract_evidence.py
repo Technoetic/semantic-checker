@@ -20,6 +20,8 @@ STAGE = guarded.STAGE
 NOTE = ('Business contract evidence compares authored declarations only. Local hashes are not authenticity; '
         'reviewed is an assertion, not signed approval. Matching declarations do not prove SQL/business truth '
         'or a shared cross-engine snapshot.')
+PROTECTED = ('report: crosscheck.toml, the lock of --spec-lock or a file of [semantic_preflight] is missing or a link, or '
+             'report would write over it (--out)')
 _TIME = '%Y-%m-%dT%H:%M:%S%z'
 _GENERATOR_FILES = ('business_contracts.py', 'config.py', 'contract_evidence.py', 'naming.py',
                     'result.py', 'result_contract.py', 'semantic_preflight.py')
@@ -66,7 +68,7 @@ def protect_paths(paths, out):
             if source.resolve() in output.resolve().parents:
                 raise guarded._Invalid()
     except Exception:
-        raise StageError('report: invalid_or_protected_inputs', EXIT_CONFIG) from None
+        raise StageError(PROTECTED, EXIT_CONFIG) from None
 
 
 def preflight(cfg, out):
@@ -80,9 +82,9 @@ def preflight(cfg, out):
     try:
         current = config.load(cfg.path)
     except Exception:
-        raise StageError('report: invalid_or_protected_inputs', EXIT_CONFIG) from None
+        raise StageError(PROTECTED, EXIT_CONFIG) from None
     if current.semantic_preflight != cfg.semantic_preflight:
-        raise StageError('report: configuration_changed', EXIT_CONFIG)
+        raise StageError('report: crosscheck.toml changed while the stage ran', EXIT_CONFIG)
     if current.semantic_preflight is not None:
         protect_paths((cfg.path, *cfg.semantic_preflight.paths(cfg)), out)
 
@@ -98,7 +100,7 @@ def preflight_configuration(raw, path, out):
         document = tomllib.loads(raw.decode('utf-8-sig'))
     except (UnicodeError, tomllib.TOMLDecodeError):
         if b'semantic_preflight' in raw:
-            raise StageError('report: invalid_or_protected_inputs', EXIT_CONFIG) from None
+            raise StageError(PROTECTED, EXIT_CONFIG) from None
         return
     if 'semantic_preflight' in document:
         selection = config._semantic_preflight(document['semantic_preflight'])

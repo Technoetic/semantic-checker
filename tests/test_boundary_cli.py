@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pgfixture
 import sxc
+from consoletext import without_result_path
 from semantic_crosscheck import boundary_schema as boundary, db
 from semantic_crosscheck.result import StageError
 
@@ -38,8 +39,9 @@ class BoundaryCliTest(unittest.TestCase):
             except SystemExit as error:
                 code = error.code
         console = stdout.getvalue() + stderr.getvalue()
-        self.assertNotIn('private-', console)
-        self.assertNotIn(str(self.root), console)
+        shown = without_result_path(console, self.out, 'boundary-schema')
+        self.assertNotIn('private-', shown)
+        self.assertNotIn(str(self.root), shown)
         return code, console
 
     def test_standalone_parser_and_configuration_contract(self):
@@ -133,7 +135,7 @@ class BoundaryCliTest(unittest.TestCase):
         self.assertFalse(self.out.exists())
         self.spec = original
         parent = self.root / 'output-parent'
-        parent.symlink_to(self.root, target_is_directory=True)
+        pgfixture.symlink(self.root, parent, target_is_directory=True)
         self.out = parent / 'out'
         self.assertEqual(self.invoke()[0], 2)
         self.assertFalse((self.root / 'out').exists())

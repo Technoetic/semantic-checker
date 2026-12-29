@@ -13,7 +13,7 @@ from test_constraint_audit import AuditInputs
 class ConstraintAuditPgTest(AuditInputs):
     @classmethod
     def setUpClass(cls):
-        cls.database = 'sxc_test_eighth_constraint_audit'
+        cls.database = pgfixture.run_name('sxc_test_eighth_constraint_audit')
         conn = pgfixture._admin()
         try:
             conn.run('DROP DATABASE IF EXISTS "' + cls.database + '" WITH (FORCE)')

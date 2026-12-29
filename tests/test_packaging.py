@@ -22,7 +22,7 @@ from pathlib import Path
 import pgfixture
 
 import sxc
-from semantic_crosscheck import VERSION, config, cube_run
+from semantic_crosscheck import VERSION, config, cube_run, stops
 from semantic_crosscheck.result import EXIT_CONFIG, StageError
 
 ROOT = pgfixture.ROOT
@@ -306,7 +306,7 @@ class CommandDocumentTest(unittest.TestCase):
                 if "argument-hint" in fm:
                     scalar(fm["argument-hint"])
 
-    def test_commands_name_only_real_stages_and_cover_all_of_them(self):
+    def test_commands_name_only_real_stages_and_the_other_stages_have_their_page_in_docs(self):
         seen = set()
         for path in command_files():
             with self.subTest(command=path.name):
@@ -314,7 +314,10 @@ class CommandDocumentTest(unittest.TestCase):
                 self.assertTrue(stages, "no sxc.py stage named")
                 self.assertLessEqual(stages, set(sxc.STAGES))
                 seen |= stages
-        self.assertEqual(seen, set(sxc.STAGES))
+        for stage in sorted(set(sxc.STAGES) - seen):
+            with self.subTest(stage=stage):
+                self.assertEqual(stops.document(stage), f"docs/{stage}.md", "neither a command nor a page describes it")
+                self.assertIn(stage, STAGE_MENTION.findall(read(ROOT / "docs" / f"{stage}.md")))
 
     def test_command_lines_use_the_plugin_root_and_parse(self):
         for path in command_files():
@@ -519,7 +522,10 @@ class LicenseAndRequirementsTest(unittest.TestCase):
         package = adapter / "package.json"
         self.assertTrue(package.is_file(), "shacl-engine adapter package.json missing")
         deps = json.loads(read(package))["dependencies"]
-        self.assertEqual(deps["shacl-engine"], "1.1.6")
+        self.assertIn("shacl-engine", deps)
+        for name, version in deps.items():          # exact versions, whichever: a security update may raise them
+            with self.subTest(package=name):
+                self.assertRegex(version, r"^\d+\.\d+\.\d+$")
         lock = json.loads(read(adapter / "package-lock.json"))
         self.assertEqual(lock["packages"][""]["dependencies"], deps)
         rows = table_rows(read(THIRD_PARTY))
@@ -573,7 +579,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("actionlint_1.7.12_linux_amd64.tar.gz", workflow_jobs["hygiene"])
         self.assertIn("8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8", workflow_jobs["hygiene"])
         static = workflow_jobs["static"]
-        self.assertIn("-r requirements/core.txt", static)
+        self.assertIn("--require-hashes -r requirements/core.lock.txt", static)
         for pin in (
             "ruff==0.17.6",
             "ty==0.0.107",
@@ -589,7 +595,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn(pin, static)
         self.assertIn("sqruff lint --ignore-local-config --config .sqruff demo/gold", static)
         self.assertIn("zizmor --offline .github/workflows/tests.yml", static)
-        self.assertIn("pip_audit --no-deps --disable-pip", static)
+        self.assertIn("pip_audit --require-hashes --disable-pip", static)
         self.assertIn("cyclonedx-py", static)
         self.assertIn("npm", static)
         self.assertIn("sbom", static)

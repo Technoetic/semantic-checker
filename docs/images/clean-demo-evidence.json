@@ -1,0 +1,62 @@
+{
+  "title": "정상 데모 99건: 생성 계층 26건, 직접 작성 17건",
+  "row_name": "항목",
+  "note": "출처: demo/crosscheck.toml clean report EVIDENCE (CI 대조)",
+  "panels": [
+    {
+      "title": "근거 종류별 통과 99건 (파랑: 독립 근거)",
+      "highlight": [
+        "authored (gold SQL)",
+        "recomputed (폐포 검산)"
+      ],
+      "items": [
+        {
+          "label": "structural (환경·형식)",
+          "value": 43,
+          "text": "43건"
+        },
+        {
+          "label": "generated (생성 계층 간)",
+          "value": 26,
+          "text": "26건"
+        },
+        {
+          "label": "authored (gold SQL)",
+          "value": 17,
+          "text": "17건"
+        },
+        {
+          "label": "mutation (V4 변이)",
+          "value": 12,
+          "text": "12건"
+        },
+        {
+          "label": "recomputed (폐포 검산)",
+          "value": 1,
+          "text": "1건"
+        }
+      ]
+    },
+    {
+      "title": "V4 변이 14건 검출 출처 (9개 연산자 · 파랑: gold 검출)",
+      "highlight": "authored 검출",
+      "items": [
+        {
+          "label": "authored 검출",
+          "value": 9,
+          "text": "9건"
+        },
+        {
+          "label": "generated_only",
+          "value": 3,
+          "text": "3건"
+        },
+        {
+          "label": "동등 변이 (미구분)",
+          "value": 2,
+          "text": "2건"
+        }
+      ]
+    }
+  ]
+}

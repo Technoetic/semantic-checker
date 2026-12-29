@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pgfixture  # noqa: F401
 import sxc
+from consoletext import without_result_path
 from semantic_crosscheck import config, db, measure_oracle, plan_compare
 from semantic_crosscheck.result import Result, StageError
 from test_measure_oracle import CONFIG, document as measure_document
@@ -21,7 +22,7 @@ class BoundedDiagnosticsCliTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='private-bounded-cli-')
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()              # on macOS the folder is reached through a link
         self.spec = self.root / 'private-spec.json'
         self.cfg = self.root / 'private-config.toml'
         self.cfg.write_text(CONFIG, encoding='utf-8')
@@ -46,8 +47,12 @@ class BoundedDiagnosticsCliTest(unittest.TestCase):
             except SystemExit as error:
                 code = error.code
         console = stdout.getvalue() + stderr.getvalue()
-        self.assertNotIn('private-', console)
-        self.assertNotIn(str(self.root), console)
+        shown = console
+        for out in (self.out, self.root / '.sxc'):
+            for stage in ('plan-compare', 'measure-oracle'):
+                shown = without_result_path(shown, out, stage)
+        self.assertNotIn('private-', shown)
+        self.assertNotIn(str(self.root), shown)
         self.assertNotIn('postgresql://', console)
         self.assertNotIn('Traceback', console)
         return code, console

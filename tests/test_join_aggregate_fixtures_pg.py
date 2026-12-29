@@ -15,7 +15,7 @@ class JoinAggregateFixturesPostgresTest(unittest.TestCase):
         cls.fx = pgfixture.PgFixture('sxc_join_aggregate_' + str(os.getpid())).setup()
         conn = cls.fx.check_conn()
         try:
-            with db.read_only(conn, 1000):
+            with db.read_only(conn, pgfixture.limit(1000)):
                 version = int(conn.run('SHOW server_version_num')[0][0])
             if not 170000 <= version < 180000:
                 raise AssertionError('The join/aggregate bridge requires PostgreSQL 17')
@@ -35,7 +35,7 @@ class JoinAggregateFixturesPostgresTest(unittest.TestCase):
         try:
             for case in cases():
                 with self.subTest(case=case['id']):
-                    with db.read_only(conn, 1000):
+                    with db.read_only(conn, pgfixture.limit(1000)):
                         actual = bag(conn.run(case['sql']))
                     self.assertEqual(actual, expected_bag(case))
                     self.assertEqual(bag(evaluate(case)), expected_bag(case))
@@ -48,7 +48,7 @@ class JoinAggregateFixturesPostgresTest(unittest.TestCase):
             for case in cases():
                 for mutant in case.get('mutants', []):
                     with self.subTest(case=case['id'], mutant=mutant['operation']):
-                        with db.read_only(conn, 1000):
+                        with db.read_only(conn, pgfixture.limit(1000)):
                             correct = bag(conn.run(case['sql']))
                             wrong = bag(conn.run(mutant['sql']))
                         self.assertEqual(correct, expected_bag(case))

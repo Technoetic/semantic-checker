@@ -25,7 +25,7 @@ default.
   not set this variable; substitute the resolved path instead of requiring or exporting it.
 - The Python requirements are installed from the plugin root by absolute path:
   `python -m pip install -r "<plugin root>/requirements/reason.txt"`. When a package is missing, `doctor`
-  prints this command with the absolute paths filled in.
+  prints this command with the absolute paths filled in; run it as it is printed.
 - Do not copy the scripts into the user's project. If a file the stage needs is missing, report an
   incomplete installation and stop.
 
@@ -66,7 +66,7 @@ default.
 | `odcs` (since v0.56.0) | [xc-odcs.md](../../../commands/xc-odcs.md) | `sxc.py odcs --config crosscheck.toml --export datacontract.yaml` (optional `--require-full-coverage`) |
 | `decisions`, `claims`, `universes` (since v0.61.0) | [xc-verify.md](../../../commands/xc-verify.md) | `sxc.py decisions --config crosscheck.toml --decisions-md decisions.md`, `sxc.py claims --config crosscheck.toml --write-lock claims.lock`, `sxc.py universes --config crosscheck.toml --out-root universes` |
 | `census`, `impact` (since v0.61.0) | [xc-verify.md](../../../commands/xc-verify.md) | `sxc.py census --config crosscheck.toml --root .`, `sxc.py impact --config old.toml --config-new crosscheck.toml` |
-| `error-report`, `guardrail`, `constant-sensitivity` (since v0.61.0) | [xc-verify.md](../../../commands/xc-verify.md) | `sxc.py error-report --spec errors.json`, `sxc.py guardrail commit --config crosscheck.toml --receipt commit.json`, `sxc.py constant-sensitivity --config crosscheck.toml --cases 4` |
+| `error-report`, `guardrail`, `constant-sensitivity` (since v0.61.0) | [error-report.md](../../../docs/error-report.md), [guardrail.md](../../../docs/guardrail.md) | `sxc.py error-report --spec errors.json`, `sxc.py guardrail commit --config crosscheck.toml --receipt commit.json`, `sxc.py constant-sensitivity --config crosscheck.toml --cases 4` |
 | `report-audit` (since v0.62.0) | [xc-report.md](../../../commands/xc-report.md) | `sxc.py report-audit --config crosscheck.toml --out .sxc` |
 | `challenge`, `signature`, `pairs` (since v0.62.0) | [xc-verify.md](../../../commands/xc-verify.md) | `sxc.py challenge verify --config crosscheck.toml --out .sxc`, `sxc.py signature --config crosscheck.toml --catalog catalog.json --out .sxc`, `sxc.py pairs --config crosscheck.toml --out .sxc` |
 | `ossie` (since v0.63.0) | [xc-ossie.md](../../../commands/xc-ossie.md) | `sxc.py ossie --config crosscheck.toml --export ossie.yaml` (optional `--require-full-coverage`) |
@@ -93,7 +93,8 @@ answer. No reduction or minimality is supplied. See
 Both diagnostics are explicit opt-ins outside default report authority. They
 write independent counts-and-hashes results and do not certify business truth,
 global equivalence or shared source/Cube snapshots. `--quiet` prints only the
-summary line; `SXC_DEBUG` does not enable traceback output for either command.
+summary line; `SXC_DEBUG` does not enable traceback output for either command. When one
+of them stops, its `next:` line names the option or the variable to correct.
 
 `cube-replay`, `tlp` and `shacl-corpus` are optional standalone synthetic checks. They reject `--config`, ignore any
 working-directory configuration and preserve independent Result stages; their success does not change
@@ -141,7 +142,7 @@ fingerprint requires operational reruns after upgrade. See [schema and example](
 - Auxiliary tests use `SXC_CUBE_REPLAY_DSN` and `SXC_TLP_DSN` for dedicated synthetic test connections, and
   `expect` uses `SXC_EXPECT_DSN` for the user's dedicated fixture database.
   They never infer authorization to select operational DSNs. `SXC_JENA_HOME` selects an external Jena
-  distribution for `shacl-corpus`; the tested Jena 6.2.0 distribution needs a Java 21-compatible runtime.
+  distribution for `shacl-corpus`; the tested Jena 6.3.0 distribution needs a Java 21-compatible runtime.
   This optional engine does not change HermiT's Java 11 minimum. `SXC_W3C_SHACL_SUITE` names a W3C
   data-shapes checkout for `shacl-corpus --w3c-suite` (since 0.9.0); it is read only when that
   option is given, and an unpinned suite runs no engine unless the user asks for `--allow-unpinned-suite`

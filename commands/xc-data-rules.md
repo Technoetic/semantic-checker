@@ -44,7 +44,7 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" data-ru
 ## Results
 
 - `rule:<id>` passes when both evaluations agree, no authored example failed, and the rule found nothing or has
-  `severity = "warning"` (its count is still reported); it fails when they agree and a `violation` rule found rows.
+  `severity = "warning"` (a `WARN` line gives its count); it fails when they agree and a `violation` rule found rows.
 - `rule_xcheck:<id>` compares the two canonical output multisets; a difference leaves `rule:<id>` `not_run`
   (`paths_disagree`).
 - `rule_example:<id>` compares both evaluations with the authored `[[rule.example]]` rows. `common_mode` means both

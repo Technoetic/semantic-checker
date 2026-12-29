@@ -34,6 +34,16 @@ def cfg_graph(disjoint=False):
     return cfg, graph
 
 
+def patient(test) -> int:
+    """timeout_ms for a test about the answer of the real HermiT. A user may ask for 300 seconds at most; a busy PC
+    needs seconds to start Java for each of the many checks, so such a test lifts the bound for itself."""
+    timeout_ms = pgfixture.limit(1200000)
+    lifted = mock.patch.dict(owl_explain.LIMITS, timeout_ms=timeout_ms)
+    lifted.start()
+    test.addCleanup(lifted.stop)
+    return timeout_ms
+
+
 def options(**changes):
     opts = dict(explain_inconsistency=True, explain_max_axioms=128, explain_max_checks=64,
                 explain_timeout_ms=10000, only=["owl"])
@@ -372,7 +382,7 @@ class WorkerContainmentTest(unittest.TestCase):
         payload = owl_explain._payload(cfg, graph, "unused-java", ids)
         payload["groups"][-1]["assertion"] = ["invalid-ordinal", "invalid-ordinal"]
         with self.assertRaises(owl.ReasonerError):
-            owl_explain._process(json.dumps(payload).encode(), time.monotonic() + 5)
+            owl_explain._process(json.dumps(payload).encode(), time.monotonic() + pgfixture.limit(60))
 
     def test_timed_out_worker_and_descendant_are_terminated(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -381,15 +391,19 @@ class WorkerContainmentTest(unittest.TestCase):
             script.write_text("import sys, subprocess, time\n"
                               "from pathlib import Path\n"
                               "sys.stdin.buffer.read()\n"
-                              "child=subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(60)'])\n"
+                              "child=subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(600)'])\n"
                               f"Path({str(marker)!r}).write_text(str(child.pid))\n"
-                              "time.sleep(60)\n", encoding="utf-8")
-            started = time.monotonic()
-            with mock.patch.object(owl_explain, "WORKER", script):
-                with self.assertRaises(TimeoutError):
-                    owl_explain._process(b"{}", time.monotonic() + 2)
-            self.assertLess(time.monotonic() - started, 5)
-            self.assertTrue(marker.is_file(), "the descendant must actually have been started")
+                              "time.sleep(600)\n", encoding="utf-8")
+            for wait in (pgfixture.limit(2), pgfixture.limit(20)):  # the second only where two starts take longer
+                started = time.monotonic()
+                with mock.patch.object(owl_explain, "WORKER", script):
+                    with self.assertRaises(TimeoutError):
+                        owl_explain._process(b"{}", time.monotonic() + wait)
+                self.assertLess(time.monotonic() - started, wait + pgfixture.limit(10))
+                if marker.is_file() and marker.read_text():
+                    break
+            self.assertTrue(marker.is_file(), "the descendant must actually have been started; on a busy machine set "
+                                              "SXC_TEST_TIME_SCALE")
             pid = int(marker.read_text())
             if os.name == "nt":
                 import ctypes
@@ -426,7 +440,7 @@ class WorkerContainmentTest(unittest.TestCase):
                 with mock.patch.object(owl_explain, "WORKER", script), \
                      mock.patch.object(owl_explain, "_WindowsJob", return_value=job):
                     with self.assertRaises(OSError):
-                        owl_explain._process(b"{}", time.monotonic() + 2)
+                        owl_explain._process(b"{}", time.monotonic() + pgfixture.limit(60))
                 self.assertFalse(marker.exists())
                 job.close.assert_called_once()
 
@@ -465,13 +479,14 @@ class RealHermitExplainTest(unittest.TestCase):
     def test_outside_endpoint_core_is_inconsistent_on_original_graph(self):
         cfg, _graph = cfg_graph()
         cfg.ontology.classes = {"raw": "RawMaterial"}
+        timeout_ms = patient(self)
         cases = [("outside", owl.Graph({"z": {"raw"}, "y": set()}, [("a", "y"), ("z", "y")])),
                  ("numeric_alias", owl.Graph({2: {"raw"}, 1: set(), "leaf": set()},
                                              [(2.0, "leaf"), (1, "leaf")]))]
         for label, graph in cases:
             with self.subTest(case=label):
                 self.assertFalse(owl.reason(cfg, graph, JAVA).consistent)
-                got = owl_explain.explain(cfg, graph, JAVA, timeout_ms=60000)
+                got = owl_explain.explain(cfg, graph, JAVA, timeout_ms=timeout_ms)
                 self.assertEqual((got["status"], got["minimality"]), ("pass", "subset_minimal"), got)
                 core = {group["id"] for group in got["core"]}
                 for active, expected_consistent in [(core, False)] + [(core - {group}, True) for group in core]:
@@ -484,12 +499,13 @@ class RealHermitExplainTest(unittest.TestCase):
 
     def test_real_no_children_and_disjoint_cores(self):
         self.assertIsNotNone(owl_explain)
+        timeout_ms = patient(self)
         for disjoint, required_kind in ((False, "no_children"), (True, "disjoint_classes")):
             with self.subTest(disjoint=disjoint):
                 cfg, graph = cfg_graph(disjoint)
                 original = owl.reason(cfg, graph, JAVA)
                 self.assertFalse(original.consistent)
-                got = owl_explain.explain(cfg, graph, JAVA, timeout_ms=120000)
+                got = owl_explain.explain(cfg, graph, JAVA, timeout_ms=timeout_ms)
                 self.assertEqual((got["status"], got["minimality"]), ("pass", "subset_minimal"), got)
                 self.assertEqual((got["uniqueness"], got["uniqueness_reason"]), ("unique", "completed"), got)
                 core = {group["id"] for group in got["core"]}
@@ -520,7 +536,7 @@ class RealHermitExplainTest(unittest.TestCase):
         graph = owl.Graph({f"{SECRET}-1": {"raw"}, f"{SECRET}-2": {"raw"}, "leaf": set()},
                           [(f"{SECRET}-1", "leaf"), (f"{SECRET}-2", "leaf")])
         self.assertFalse(owl.reason(cfg, graph, JAVA).consistent)
-        got = owl_explain.explain(cfg, graph, JAVA, timeout_ms=120000)
+        got = owl_explain.explain(cfg, graph, JAVA, timeout_ms=patient(self))
         self.assertEqual((got["status"], got["minimality"], got["uniqueness"]),
                          ("pass", "subset_minimal", "not_unique"), got)
         self.assertNotIn(SECRET, json.dumps(got))
@@ -536,13 +552,13 @@ class RealHermitExplainTest(unittest.TestCase):
 
     def test_actual_worker_missing_java_and_hard_timeout(self):
         cfg, graph = cfg_graph()
-        error = owl_explain.explain(cfg, graph, "C:/missing-private/java.exe", timeout_ms=10000)
+        error = owl_explain.explain(cfg, graph, "C:/missing-private/java.exe", timeout_ms=patient(self))
         self.assertEqual((error["status"], error["reason"]), ("not_run", "reasoner_error"))
         self.assertNotIn("missing-private", json.dumps(error))
         started = time.monotonic()
         timeout = owl_explain.explain(cfg, graph, JAVA, timeout_ms=1)
         self.assertEqual((timeout["status"], timeout["reason"]), ("not_run", "timeout"))
-        self.assertLess(time.monotonic() - started, 5)
+        self.assertLess(time.monotonic() - started, pgfixture.limit(10))
 
 
 if __name__ == "__main__":

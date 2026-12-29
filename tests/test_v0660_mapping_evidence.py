@@ -11,6 +11,7 @@ import unittest
 
 import pgfixture  # import path for the canonical CLI
 import sxc
+from consoletext import without_result_path
 from semantic_crosscheck import mapping_evidence as evidence
 from semantic_crosscheck.result import StageError, load_result
 
@@ -212,7 +213,7 @@ class MappingEvidenceTest(unittest.TestCase):
             self.assertEqual(code, 0, text)
             receipt = load_result(out, "mapping_evidence")
             self.assertEqual(receipt["status"], "pass")
-            combined = json.dumps(receipt) + text
+            combined = json.dumps(receipt) + without_result_path(text, out, "mapping-evidence")
             for value in ("private-canary", "example-id", "target-A", "resolver-a", "origin-one", "synthetic label"):
                 self.assertNotIn(value, combined)
             self.assertIn("mapping_evidence:coverage:0001", combined)

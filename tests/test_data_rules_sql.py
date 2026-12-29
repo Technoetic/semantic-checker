@@ -339,7 +339,7 @@ def render_goldens() -> dict:
         snapshot.append(f"-- {st.label}\n{st.text};")
     for st in (dsql.type_plan_statement(APPENDIX_CFG, list(APPENDIX_CFG.entities)),
                dsql.lookup_statement(APPENDIX_CFG, APPENDIX.rule("odd_quantity"), 200001),
-               dsql.subjects_lookup_statement(APPENDIX_CFG, 200001), dsql.orphan_statement(APPENDIX_CFG)):
+               dsql.subjects_lookup_statement(APPENDIX_CFG, 200001)):
         snapshot.append(f"-- {st.label}: {param_kinds(st)}\n{st.text};")
     files["snapshot.sql"] = snapshot
     views = ["-- subjects view\n" + dsql.subjects_view_statement(APPENDIX_CFG, APPENDIX, TEXT_PLAN)]
@@ -1063,18 +1063,15 @@ class ViewTest(unittest.TestCase):
         with self.assertRaises(dsql.CompileError):
             dsql.subjects_view_query(CFG, no_subjects, TEXT_PLAN)
 
-    def test_marker_comment_drop_and_orphans(self):
-        view = data_rules.view_name(APPENDIX_CFG, "qty_over_limit")
+    def test_marker_comment_and_drop(self):
+        view, subjects = data_rules.view_name(APPENDIX_CFG, "qty_over_limit"), data_rules.subjects_view_name(APPENDIX_CFG)
         self.assertEqual(dsql.comment_statement(view), 'COMMENT ON VIEW "sxc_out"."v_rule_qty_over_limit" IS '
-                                                       "'semantic-crosscheck data rule view: rows are cross-checked "
-                                                       "only by sxc.py data-rules'")
-        self.assertEqual(dsql.drop_view_statement(data_rules.subjects_view_name(APPENDIX_CFG)),
-                         'DROP VIEW IF EXISTS "sxc_out"."v_rules_subjects"')
-        orphans = dsql.orphan_statement(APPENDIX_CFG)
-        self.assertEqual(orphans.params, {"p1": "sxc_out", "p2": dsql.VIEW_MARKER, "p3": "v_rule_",
-                                          "p4": "v_rules_subjects"})
-        self.assertIn("c.relkind = 'v'", orphans.text)
-        self.assertNotIn("LIKE", orphans.text)
+                                                       "'semantic-crosscheck data rule view: rule qty_over_limit, rows "
+                                                       "are cross-checked only by sxc.py data-rules'")
+        self.assertEqual(dsql.comment_statement(subjects), 'COMMENT ON VIEW "sxc_out"."v_rules_subjects" IS '
+                                                           "'semantic-crosscheck data rule view: subjects, rows are "
+                                                           "cross-checked only by sxc.py data-rules'")
+        self.assertEqual(dsql.drop_view_statement(subjects), 'DROP VIEW IF EXISTS "sxc_out"."v_rules_subjects"')
         self.assertNotIn("CASCADE", dsql.drop_view_statement(view))
 
     def test_lookups(self):
@@ -1107,7 +1104,6 @@ def every_statement() -> list:
         for entity, columns in dsql.export_columns(cfg, spec, plan, spec.rules).items():
             out.append((f"export {entity}", wire(dsql.export_statement(cfg, plan, entity, columns).text)))
         out.append(("type plan", wire(dsql.type_plan_statement(cfg, list(cfg.entities)).text)))
-        out.append(("orphans", wire(dsql.orphan_statement(cfg).text)))
         out.append(("subjects lookup", wire(dsql.subjects_lookup_statement(cfg, 3).text)))
         out.append(("comment", dsql.comment_statement(data_rules.view_name(cfg, spec.rules[0].id))))
         out.append(("drop", dsql.drop_view_statement(data_rules.subjects_view_name(cfg))))

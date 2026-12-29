@@ -1,6 +1,7 @@
 """v0.62.0 tests: openai-bsd Meta-Audit (report-audit T1-T4) and the 19-fold mutation harness.
 
-Pure Python, zero database/network/tool, never skipped.
+Pure Python, zero database/network/tool. Only the part with a symbolic link is skipped where links cannot be
+created.
 """
 
 from __future__ import annotations
@@ -9,14 +10,16 @@ import contextlib
 import importlib.util
 import io
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
 import pgfixture  # noqa: F401
 import sxc
-from semantic_crosscheck import config, report, report_audit
-from semantic_crosscheck.result import EXIT_CONFIG
+from semantic_crosscheck import config, evidence, report, report_audit
+from semantic_crosscheck.result import EXIT_CONFIG, inputs_fingerprint
+from test_report_evidence import ORDER, STAGE_CHECKS, recorded, run_report, write_pipeline, write_stage
 
 ROOT = pgfixture.ROOT
 
@@ -71,16 +74,6 @@ class MetaAuditTest(unittest.TestCase):
             cfg_path, out = report_audit.build_baseline(Path(tmp))
             report_path = out / "report.json"
             original = report_path.read_text(encoding="utf-8")
-            target = Path(tmp) / "real.json"
-            target.write_text(original, encoding="utf-8")
-            report_path.unlink()
-            report_path.symlink_to(target)
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                code = sxc.main(["report-audit", "--config", str(cfg_path), "--out", str(out), "--quiet"])
-            self.assertEqual(code, EXIT_CONFIG)
-            doc = json.loads((out / "report_audit" / "result.json").read_text(encoding="utf-8"))
-            self.assertNotIn(str(tmp), json.dumps(doc))
-            report_path.unlink()
             report_path.write_text('{"status": "pass", "status": "fail"}', encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 code = sxc.main(["report-audit", "--config", str(cfg_path), "--out", str(out), "--quiet"])
@@ -89,6 +82,16 @@ class MetaAuditTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 code = sxc.main(["report-audit", "--config", str(cfg_path), "--out", str(out), "--quiet"])
             self.assertEqual(code, EXIT_CONFIG)
+            # Last: where links cannot be created, only this part is skipped.
+            target = Path(tmp) / "real.json"
+            target.write_text(original, encoding="utf-8")
+            report_path.unlink()
+            pgfixture.symlink(target, report_path)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = sxc.main(["report-audit", "--config", str(cfg_path), "--out", str(out), "--quiet"])
+            self.assertEqual(code, EXIT_CONFIG)
+            doc = json.loads((out / "report_audit" / "result.json").read_text(encoding="utf-8"))
+            self.assertNotIn(str(tmp), json.dumps(doc))
 
     def test_default_report_outputs_unchanged_and_no_audit_section(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -114,6 +117,99 @@ class MetaAuditTest(unittest.TestCase):
             code = _tool().main(["--quiet"])
         self.assertEqual(code, 0)
         self.assertEqual(buf.getvalue().strip(), "19 of 19 mutations detected")
+
+
+class UntouchedReportTest(unittest.TestCase):
+    """v0.67.0: nothing is found in a report that nobody touched, also with a shorter verify.mutation_operators and with
+    doctor and demo results from before a change of crosscheck.toml. A changed line, and a stage of the verdict that ran
+    with other files, are still found."""
+
+    LEFT_OUT = ["closure_depth_shift", "dated_shift_one_day"]
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="sxc_t_meta_audit_"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        shutil.copytree(pgfixture.DEMO_CONFIG.parent / "gold", self.tmp / "gold")
+        self.config, self.out = self.tmp / "crosscheck.toml", self.tmp / "out"
+        shutil.copyfile(pgfixture.DEMO_CONFIG, self.config)
+
+    def report(self) -> str:
+        """Run report; the text of report.md."""
+        self.code, _console = run_report(self.out, config_file=self.config)
+        return (self.out / "report.md").read_text(encoding="utf-8")
+
+    def audit(self) -> tuple[int, list[str]]:
+        """Exit code and findings of report-audit."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = sxc.main(["report-audit", "--config", str(self.config), "--out", str(self.out)])
+        doc = json.loads((self.out / "report_audit" / "result.json").read_text(encoding="utf-8"))
+        return code, sorted(found for check in doc["checks"] for found in check["detail"]["finding_ids"])
+
+    def edit(self, old: str, new: str) -> None:
+        text = self.config.read_text(encoding="utf-8")
+        self.assertEqual(text.count(old), 1)
+        self.config.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+
+    def ran(self, stages, minute: int) -> None:
+        """The results of stages that ran with crosscheck.toml as it is now, from this minute on."""
+        inputs = inputs_fingerprint(config.load(self.config))
+        for i, stage in enumerate(stages):
+            write_stage(self.out, stage, STAGE_CHECKS[stage], minute + 2 * i, recorded() if stage == "verify" else None, inputs)
+
+    def split(self, left_out) -> dict:
+        return dict(recorded()["mutation"], operators_selected=len(evidence.MUTATION_OPERATORS) - len(left_out),
+                    operators_not_selected=left_out)
+
+    def test_a_shorter_operator_list(self):
+        line = "- report: " + evidence.operators_note(self.LEFT_OUT) + "\n"
+        for left_out in ([], self.LEFT_OUT):
+            with self.subTest(left_out=left_out):
+                write_pipeline(self.out, recorded(mutation=self.split(left_out)))
+                text = self.report()
+                self.assertEqual((self.code, text.count(line)), (0, 1 if left_out else 0))
+                self.assertEqual(self.audit(), (0, []))
+                changed = text.replace(line, "") if left_out else text.replace("## Not proven\n\n", "## Not proven\n\n" + line)
+                self.assertNotEqual(changed, text)
+                (self.out / "report.md").write_text(changed, encoding="utf-8", newline="\n")
+                self.assertEqual(self.audit(), (1, ["source_text:report.md"]))
+
+    def test_a_shorter_operator_list_without_a_current_verify(self):
+        for state in ("missing", "stale"):
+            with self.subTest(verify=state):
+                stages = [s for s in ORDER if s != "verify" or state == "stale"]
+                write_pipeline(self.out, recorded(mutation=self.split(self.LEFT_OUT)), stages=stages)
+                if state == "stale":
+                    write_stage(self.out, "build", STAGE_CHECKS["build"], 50)
+                text = self.report()
+                self.assertEqual((self.code, text.count("mutation_operators leaves out")), (1, 0))
+                self.assertEqual(self.audit(), (0, []))
+
+    def test_doctor_and_demo_results_from_before_a_change_of_the_configuration(self):
+        write_pipeline(self.out, recorded())
+        self.edit("[verify]\n", "# a remark\n[verify]\n")
+        self.report()
+        self.assertEqual((self.code, self.audit()), (1, (1, [f"source_text:{stage}.config" for stage in (
+            "build", "cube", "reason", "verify")])), "the stages of the verdict ran with another file")
+        self.ran(("build", "reason", "cube", "verify"), 20)
+        text = self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
+        (self.out / "report.md").write_text(text.replace("**PASS**", "**PASSED**"), encoding="utf-8", newline="\n")
+        self.assertEqual(self.audit(), (1, ["source_text:report.md"]))
+
+    def test_a_doctor_result_that_the_verdict_needs(self):
+        """verify.doctor_observation = "require": report counts an older doctor result as stale, so the audit names it,
+        and only it."""
+        self.edit("[verify]\n", '[verify]\ndoctor_observation = "require"\n')
+        self.ran(ORDER, 0)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
+        self.edit("[verify]\n", "# a remark\n[verify]\n")
+        self.ran(("build", "reason", "cube", "verify"), 20)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (1, (1, ["source_text:doctor.config"])))
+        self.ran(("doctor",), 40)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
 
 
 if __name__ == "__main__":

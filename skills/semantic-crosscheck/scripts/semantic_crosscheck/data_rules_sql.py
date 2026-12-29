@@ -64,7 +64,7 @@ from .data_rules import (AnyAtom, ColumnAtom, ColumnType, ExistsAtom, Quantified
 PARAM_TYPES = {"number": "numeric", "integer": "bigint", "text": "text", "boolean": "boolean"}   # kind -> SQL type
 MAX_PARAMS = 32767                   # bound values per statement (the wire protocol counts them in 16 bits)
 LIMIT_PARAM = "limit"
-VIEW_MARKER = "semantic-crosscheck data rule view: rows are cross-checked only by sxc.py data-rules"
+VIEW_MARKER = "semantic-crosscheck data rule view: rows are cross-checked only by sxc.py data-rules"   # until v0.66
 ORD = "ord"                          # the order column every lookup view adds
 EXAMPLE_PREFIX = "sxc_ex_"
 NUM_CAPTURE = r"^[0-9]+(\.[0-9]+)?$"   # text_quantity capture 1 (the amount X)
@@ -1033,27 +1033,21 @@ def subjects_view_statement(cfg, spec, plan: TypePlan) -> str:
     return f"CREATE OR REPLACE VIEW {view} AS\n{subjects_view_query(cfg, spec, plan)};"
 
 
+def view_marker(name: str) -> str:
+    """The comment on the generated view of this name (without its schema). It names the rule or the subjects, so a view
+    that somebody renamed is no longer build's own (marks.kind_of)."""
+    entry = f"rule {name[len(data_rules.VIEW_PREFIX):]}" if name.startswith(data_rules.VIEW_PREFIX) else "subjects"
+    return VIEW_MARKER.replace(": ", f": {entry}, ", 1)
+
+
 def comment_statement(view: str) -> str:
     """The marker comment on a generated view (view as schema.name): orphan cleanup drops only marked views."""
-    return f"COMMENT ON VIEW {ident.qualified(view)} IS '{VIEW_MARKER}'"
+    return f"COMMENT ON VIEW {ident.qualified(view)} IS '{view_marker(ident.split(view)[1])}'"
 
 
 def drop_view_statement(view: str) -> str:
     """DROP VIEW IF EXISTS for a generated view (schema.name); never CASCADE."""
     return f"DROP VIEW IF EXISTS {ident.qualified(view)}"
-
-
-def orphan_statement(cfg) -> Statement:
-    """Names of the views in the output schema that carry the exact marker comment and the v_rule_ prefix or the
-    subjects view's name: the candidates build drops when the rule file no longer generates them."""
-    return Statement(Sql(
-        "SELECT CAST(c.relname AS text) AS relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace ns ON "
-        "ns.oid = c.relnamespace JOIN pg_catalog.pg_description d ON d.objoid = c.oid AND d.classoid = "
-        "CAST('pg_catalog.pg_class' AS regclass) AND d.objsubid = 0 WHERE ns.nspname = ",
-        Param(ident.check(cfg.source.output_schema), "text"), " AND c.relkind = 'v' AND d.description = ",
-        Param(VIEW_MARKER, "text"), " AND (starts_with(CAST(c.relname AS text), ",
-        Param(data_rules.VIEW_PREFIX, "text"), ") OR CAST(c.relname AS text) = ",
-        Param(data_rules.SUBJECTS_VIEW, "text"), ") ORDER BY 1"), "orphan views")
 
 
 # ---- rules.sql ----------------------------------------------------------------------------------------

@@ -90,6 +90,7 @@ class RegistryRules(unittest.TestCase):
         (2, "report", "stage:verify", "structural"),
         (3, "build", "shape:no_negative_qty", "structural"),
         (3, "build", "closure:has_component", "structural"),
+        (3, "build", "node_key:part", "structural"),
         (3, "build", "rule_view:r1", "structural"),
         (3, "build", "rule_subjects:view", "structural"),
         (4, "build", "closure_apply:has_component", "generated"),

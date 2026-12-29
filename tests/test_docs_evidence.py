@@ -141,6 +141,10 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(codes["mutant split buckets"], list(evidence.MUTANT_BUCKETS))
         self.assertEqual(codes["V4 `reason` (require mode)"],
                          [d for d in evidence.DETECTIONS if d not in ("authored", "none")] + ["suite_incomplete"])
+        verify = read(PACKAGE / "stage_verify.py")
+        for reason in codes["`gold_values` `reason`"]:
+            with self.subTest(gold_values=reason):
+                self.assertIn(f'"reason": "{reason}"', verify)
         reasons = [*codes["report.json `mutation_reason`"], *codes["report.json `facets_reason`"]]
         source = read(PACKAGE / "evidence.py")
         for reason in reasons:
@@ -195,7 +199,8 @@ class LineTextTest(unittest.TestCase):
 
     def test_not_proven_lines(self):
         rows = table("Not proven lines")
-        self.assertEqual([r[0] for r in rows], ["N1", "R", "N2", "N3", "N4", "N4a", "N5", "N5a", "N5b", "N6", "N7"])
+        self.assertEqual([r[0] for r in rows], ["N1", "R", "N2", "N3", "N4", "N4a", "N5", "N5a", "N5b", "N6", "N7",
+                                                "G1", "G2"])
         for line, _when, text in rows:
             with self.subTest(line=line):
                 self.assertIn(template(ticked(text)[-1]), self.templates)
@@ -232,7 +237,7 @@ class LineTextTest(unittest.TestCase):
         for line in part.split("\n"):
             if line.startswith("| `") or line.startswith("| v"):
                 rows.append([c.strip() for c in line.strip().strip("|").split(" | ")])
-        self.assertEqual(len(rows), 7)
+        self.assertEqual(len(rows), 9)
         for check, text in rows:
             with self.subTest(check=check):
                 self.assertIn(template(ticked(text)[-1]), self.templates)
