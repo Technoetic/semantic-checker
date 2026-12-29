@@ -47,27 +47,49 @@ that it still catches what it should.
 
 - Python: change the version in `requirements/<name>.txt` and in the table of `THIRD_PARTY.md`, then run
   `python tools/lock_requirements.py update`. It needs uv in the version that the tool names and rewrites the lock
-  files `requirements/<name>.lock.txt`, from which CI installs with `pip install --require-hashes`.
+  files `requirements/<name>.lock.txt`, from which CI installs with `pip install --require-hashes`. The tests read the
+  versions from `requirements/`; `git grep -nF <old version>` finds the documents that name one. Two packages need more,
+  because what they support was counted with one version: after an update of `shacl` or `purrdf` run
+  `shacl-corpus --shacl12-suite` again and correct the version and the counts in
+  `tests/test_v0540_shacl12_semops_robot.py` and `docs/shacl-corpus.md`, for `purrdf` also `PINNED_VERSION` in
+  `purrdf_shacl.py` and its test.
 - npm: run `npm update <package> --package-lock-only --ignore-scripts` in the adapter folder, then
   `python tools/check_npm_advisories.py`. It compares the advisories known for both lock files with the reviewed
-  list `tools/npm-advisories.json`: write a reason for a new one and delete an entry that no longer applies. A
-  changed Cube lock file makes an installed adapter outdated, so run `sxc.py cube-install` before the Cube tests.
-  When `npm update` changes nothing because a parent package pins the old version, add the new version to `overrides` in
-  the `package.json` of the adapter, run the command again and write the reason into `THIRD_PARTY.md`.
+  list `tools/npm-advisories.json`: write a reason for a new one and delete an entry that no longer applies. When the
+  number of entries changes, change it in `THIRD_PARTY.md` ("Known npm advisories") too. A changed Cube lock file makes
+  an installed adapter outdated, so run `sxc.py cube-install` before the Cube tests. When `npm update` changes nothing
+  because a parent package pins the old version, add the new version to `overrides` in the `package.json` of the
+  adapter, run the command again and write the reason into `THIRD_PARTY.md`.
+- npm, a direct package (it stands under `dependencies` in the `package.json` of the adapter with an exact version, so
+  `npm update` leaves it alone): run
+  `npm install <package>@<version> --save-exact --package-lock-only --ignore-scripts`, then the comparison above, and
+  change its row in `THIRD_PARTY.md`.
+- Cube (`@cubejs-backend/*`) is an update of its own: the version also stands in `config.CUBE_VERSION`,
+  `native-sha256.json` (with new sizes and hashes), `overrides`, `THIRD_PARTY.md`, the tests and the documents.
 - PostgreSQL image: the integration job names `postgres:17` with a digest, so a new minor version arrives only with
   a commit. Take the digest under the heading `postgres:17` of `repos/postgres/remote/17.md` in the GitHub repository
   docker-library/repo-info and write the version and the date of the list into the comment above it.
 - `antigravity/` holds a copy of these files, and a required check compares both sides. Run
   `python tools/build_antigravity_package.py build` after every change and commit the result with it.
 - Dependabot opens security pull requests only. `.github/dependabot.yml` names each folder together with its copy,
-  so that one pull request changes both. Three cases need a hand edit on the branch of the pull request
-  (`gh pr checkout <number>`, edit, `python tools/build_antigravity_package.py build`, commit and push): it changed one
-  side only (the build command alone repairs that); it updates a package that `tools/npm-advisories.json` names (delete
-  or correct the entry); it updates a direct Python package (change its row in `THIRD_PARTY.md`).
+  so that one pull request changes both. These cases need a hand edit on the branch of the pull request
+  (`gh pr checkout <number>`, edit, `python tools/build_antigravity_package.py build`, commit and push):
+  - it changed one side only: the build command alone repairs that;
+  - it updates a direct package, Python or npm: change its row in `THIRD_PARTY.md`;
+  - it updates a package that `tools/npm-advisories.json` names: delete or correct the entry, and correct the number of
+    entries in `THIRD_PARTY.md`, "Known npm advisories";
+  - it updates a package that stands under `overrides` in the `package.json` of the Cube adapter: write the new version
+    there too;
+  - it updates `shacl` or `purrdf`: count again, as above.
+
+  A pull request for Cube is not completed this way; close it and make the update as described above.
 
 The Dependabot part was tested in a local clone on 2026-12-27, not on GitHub. The same npm update in both folders
 passed the package comparison and the leak scan. An update of the root folder alone failed the comparison and passed
-after the build command. Whether GitHub opens such a pull request has to be seen at the next security update.
+after the build command. On 2026-12-29 the versions of eight direct Python packages (not `shacl` and `purrdf`), of
+`express` and of `shacl-engine` were raised in a clone and one entry of the advisory list was removed, each alone and all
+together: with the edits named here the tests that need no database passed. Whether GitHub opens such a pull request has
+to be seen at the next security update.
 
 ## Before you push
 
