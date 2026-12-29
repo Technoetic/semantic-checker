@@ -94,6 +94,16 @@ def _grant_step(check) -> str:
             f"TABLE to it, then rerun{also}")
 
 
+def _members_step(problems: list[dict]) -> str:
+    """A time dimension that fails only by month needs another form, not another column."""
+    by_month = [problem["member"] for problem in problems if problem.get("only_by_month")]
+    if not by_month:
+        return NEXT["model:members"]
+    also = "" if len(by_month) == len(problems) else f"; for the others, {NEXT['model:members']}"
+    return (f"put the SQL of {names(by_month)} into brackets when it ends in AT TIME ZONE, because Cube writes a cast behind it; a column "
+            f"that is no date or timestamp needs a cast to timestamp, or another type than time{also}")
+
+
 def _coverage_step(detail: dict) -> str:
     if "mapped_files" in detail:
         return "correct first what the gold files above name, then rerun"
@@ -110,7 +120,7 @@ def next_step(check) -> str:
         return _compile_step(check.detail)
     if check.detail.get("sqlstate") == "57014" or (check.id.startswith("gold:") and check.detail.get("cube") == "timeout"):
         return "the query was stopped after statement_timeout_ms; raise it under [model]"
-    if (check.id == "model:members" or check.id.startswith("gold:")) and _grant_step(check):
+    if _grant_step(check):
         return _grant_step(check)
     if check.id.startswith("gold:"):
         step = _gold_step(check.id[5:], check.status, check.detail)
@@ -129,6 +139,8 @@ def next_step(check) -> str:
                 "rows wrongly")
     if check.id.startswith("model:join:"):
         return "correct the relationship or the sql of this join; until then a query across it multiplies measures"
+    if check.id == "model:members":
+        return _members_step(check.detail.get("problems", []))
     if "draft" in check.detail:
         return f"read {check.detail['draft']} line by line, correct it, then run check-model with it"
     return _coverage_step(check.detail) if check.id == "model:coverage" else NEXT.get(check.id, "")
@@ -245,7 +257,8 @@ def block(check) -> list[str]:
     for problem in detail.get("problems", []):
         code = f" [{problem['sqlstate']}]" if "sqlstate" in problem else ""
         where = f" ({problem['place']})" if "place" in problem else ""
-        lines.append(f"  {problem['member']}{where}{code}: {problem.get('message') or problem.get('cube') or problem['error']}")
+        only = " (only when it is asked by month; its SQL alone is accepted)" if problem.get("only_by_month") else ""
+        lines.append(f"  {problem['member']}{where}{code}: {problem.get('message') or problem.get('cube') or problem['error']}{only}")
     if detail.get("columns"):
         lines.append("  no gold value that can be told from NULL and 0 (with the decimals of the mapping): "
                      f"{', '.join(detail['columns'])}")

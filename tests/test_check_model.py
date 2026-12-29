@@ -457,6 +457,25 @@ dates = { "stock.counted_on" = ["2026-01-01", "2026-03-31"] }
             with self.subTest(agg=agg):
                 self.assertEqual(len(hints((10, 20, 30), (39, 42, 42.5), agg)[1]), 1)
 
+    def test_a_missing_period_does_not_show_that_rows_moved(self):
+        def hints(measure, gold, cube):
+            body = (f"[gold.a]\nmap = {{ d = 'stock.counted_on.day', n = 'stock.{measure}' }}\n"
+                    "dates = { 'stock.counted_on' = ['2026-01-01', '2026-01-31'] }\n")
+            total, lines = self.tally(body, ([(f"2026-01-{day:02}", value) for day, value in gold.items()],
+                                             [(f"2026-01-{day:02}T00:00:00.000", value) for day, value in cube.items()]))
+            return total.failed, len([line for line in lines if "another period" in line]), len(compare.key_suspects(total))
+        days = dict.fromkeys(range(1, 31), 10)
+        lost = {day: value for day, value in days.items() if day != 5}
+        for measure in ("mean", "on_hand"):                                      # one day of an average, a small day of a sum
+            with self.subTest(measure=measure):
+                self.assertEqual(hints(measure, {**days, 5: 1}, lost), (1, 0, 1))
+                self.assertEqual(hints(measure, lost, {**days, 5: 1}), (1, 0, 1))
+        few = {day: 1 if day in (5, 6, 7) else 100 for day in days}
+        self.assertEqual(hints("on_hand", few, {day: n for day, n in few.items() if n > 1}), (1, 1, 1))      # three days
+        moved = {**lost, 31: 10}                                                 # a day over midnight: one row on each side
+        self.assertEqual(hints("on_hand", days, moved), (1, 1, 1))
+        self.assertEqual(hints("mean", days, moved), (1, 0, 1))
+
     BODY = """[gold.a]
 map = { m = "stock.counted_on.month", item_id = "stock.item_id", on_hand = "stock.on_hand" }
 filter = { "orders.item_id" = "x" }
@@ -539,11 +558,19 @@ class Joins(unittest.TestCase):
         self.assertEqual(between(["visits", "vets"], "visits.vets", *longer), [])
 
     def test_the_joins_that_the_members_of_a_view_need(self):
-        members = [{**m, "joins": ["parts.stock"]} if m["name"] == "overview.on_hand" else m for m in FACTS["members"]]
-        members = mc.Members({**FACTS, "members": members})
-        entry = resolved(MAP.replace("stock.on_hand", "overview.on_hand"))
-        self.assertEqual(compare.view_joins(entry, members), (["parts.stock"], ["cubes/overview.yml"]))
-        self.assertEqual(compare.view_joins(resolved(MAP), members), ([], []))
+        def needed(joins, own=(), shortest=(), body=MAP.replace("stock.on_hand", "overview.on_hand")):
+            members = [{**m, "joins": joins, "sql_joins": own} if m["name"] == "overview.on_hand" else m for m in FACTS["members"]]
+            return compare.view_joins(resolved(body), mc.Members({**FACTS, "members": members}), shortest)
+        file = ["cubes/overview.yml"]
+        self.assertEqual(needed(["parts.stock"]), (["parts.stock"], file))
+        self.assertEqual(needed(["parts.stock"], body=MAP), ([], []))
+        # The file is named only for a join that is not on the shortest way and that the join_path brings.
+        self.assertEqual(needed(["parts.stock"], shortest=["parts.stock"]), (["parts.stock"], []))
+        self.assertEqual(needed(["stock.sites"], own=["stock.sites"]), (["stock.sites"], []))
+        longer = ["links.stock", "parts.links"]
+        self.assertEqual(needed(longer, shortest=["parts.stock"]), (longer, file))
+        self.assertEqual(needed([*longer, "stock.sites"], own=["stock.sites"], shortest=["parts.stock"]), ([*longer, "stock.sites"], file))
+        self.assertEqual(needed(["parts.stock", "stock.sites"], own=["stock.sites"], shortest=["parts.stock"])[1], [])
 
 
 class NextSteps(unittest.TestCase):
@@ -633,6 +660,24 @@ class CompileContext(unittest.TestCase):
         self.assertEqual(model_facts.needs_more("Cannot find module 'left-pad'"), {"reason": "needs_more_than_the_model_folder"})
         self.assertEqual(model_facts.needs_more("a.js Errors:\nCOMPILE_CONTEXTS is not defined"), {})
 
+    def test_jinja_that_reads_it(self):
+        """Cube says only "undefined value in <file>:<line>"; what stands in the Jinja tags of this line decides."""
+        def reason(line, source, name="sub\\t.yml"):
+            return model_facts.needs_more(f"undefined value in {name}:{line}", {"sub/t.yml": source.encode()}).get("reason")
+        read = "COMPILE_CONTEXT.securityContext.tenant"
+        for line, source in ((2, f"cubes:\nsql: x = '{{{{ {read} }}}}'"), (1, f"{{% set tenant = {read} %}}\n"),
+                             (2, f"cubes:\n{{%- if {read} == 't1' %}}\n{{% endif %}}"), (2, f"{{% set tenant =\n  {read} %}}\n"),
+                             (2, "{% if COMPILE_CONTEXT.a[\n'b'] %}\n{% endif %}")):
+            with self.subTest(source=source):
+                self.assertEqual(reason(line, source), "needs_compile_context")
+                self.assertEqual(reason(line, source, "sub/t.yml"), "needs_compile_context")
+        for line, source in ((1, "sql: '{{ nobody.x }}'"), (1, "sql: '{{ nobody.x }}' -- COMPILE_CONTEXT"), (1, "{{ COMPILE_CONTEXTS.a.b }}"),
+                             (1, f"{{{{ nobody.x }}}}\n{{{{ {read} }}}}"), (2, f"{{{{ {read} }}}}\n{{{{ nobody.x }}}}"),
+                             (1, f"{{# {{{{ {read} }}}} #}} {{{{ nobody.x }}}}"), (9, f"{{{{ {read} }}}}")):
+            with self.subTest(source=source):
+                self.assertIsNone(reason(line, source))
+        self.assertIsNone(reason(1, f"{{{{ {read} }}}}", "other.yml"))
+
 
 class NotProven(unittest.TestCase):
     def test_every_version_that_was_not_tried_is_named(self):
@@ -659,7 +704,30 @@ class MissingRights(unittest.TestCase):
         for side in ("gold", "cube"):
             self.assertIn("GRANT USAGE ON SCHEMA", self.step("gold:a", "error", side=side, case=1, sqlstate="42501"))
         self.assertIn("run a.sql by itself", self.step("gold:a", "error", side="gold", case=1, sqlstate="42703"))
-        self.assertIn("correct first what model:members", self.step("model:key:stock", "error", sqlstate="42501"))
+        # PostgreSQL prepares a statement without the right to read, so model:members can pass before a key or a join fails.
+        for name in ("model:key:stock", "model:join:items.stock"):
+            self.assertTrue(self.step(name, "error", sqlstate="42501").endswith("GRANT USAGE ON SCHEMA and SELECT ON TABLE to it, then rerun"))
+            self.assertIn("correct first what model:members", self.step(name, "error", sqlstate="42703"))
+
+    def test_a_time_dimension_that_fails_only_by_month_is_told_so(self):
+        def refuse(sql, _):
+            if "bad" in sql:
+                raise ValueError("secret")
+            return "s", [], None
+        usual = "compare the SQL of these members with the tables of the database"
+        month = member("stock.shift", type_="time", sql="bad", plain_sql="good")
+        both = member("stock.day", type_="time", sql="bad", plain_sql="bad")
+        other = member("stock.item", sql="bad")
+        for members, marked, start, end in (([month], 1, "put the SQL of stock.shift into brackets", "another type than time"),
+                                            ([month, other], 1, "put the SQL of stock.shift into brackets", f"for the others, {usual}"),
+                                            ([both, other], 0, usual, usual)):
+            res = Result("check-model")
+            model_facts.check_members(res, mock.Mock(prepare_statement=refuse), {"members": members}, lambda name: True, lambda name: "a.yml:1")
+            lines = "\n".join(model_report.block(res.checks[0]))
+            self.assertEqual((res.checks[0].status, lines.count("only when it is asked by month")), ("fail", marked))
+            step = model_report.next_step(res.checks[0])
+            self.assertTrue(step.startswith(start) and step.endswith(end), step)
+            self.assertNotIn("secret", lines)
 
     def test_nothing_compared_has_three_causes(self):
         def coverage(body):

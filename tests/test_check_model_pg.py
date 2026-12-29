@@ -118,6 +118,10 @@ class CheckModel(unittest.TestCase):
             code, checks, text = self.run_stage("--config", str(self.config))
             self.assertEqual((code, checks["model:members"][0], checks["gold:02_firm_open_by_month"][0]), (1, "fail", "error"), text)
             self.assertIn(f"orders.due_date (orders.js:8) [{state}]", text)
+            for words in ("(only when it is asked by month; its SQL alone is accepted)",
+                          "next: model:members: put the SQL of orders.due_date into brackets when it ends in AT TIME ZONE"):
+                self.assertEqual(words in text, state == "22007", text)
+            self.assertEqual("next: model:members: compare the SQL of these members" in text, state == "42703", text)
             self.assertIn("next: gold:02_firm_open_by_month: Cube could not answer; look first at the members that", text)
         for sql in ("`(${CUBE}.due_date::timestamp AT TIME ZONE 'UTC')`", "`due_date`"):
             self.change("model/orders.js", before, sql)
@@ -202,6 +206,31 @@ class CheckModel(unittest.TestCase):
         _, checks, text = self.run_stage("--config", str(self.config))
         self.assertIn("joins in this query: parts.stock\n", text)
         self.assertEqual(checks[first][1]["joins_without_rows"], ["parts.stock"])
+
+    def map_a_measure_that_reads_another_cube(self, cube):
+        """Gold file 1 against a measure of parts whose filter brings the join to stock, asked through `cube`."""
+        self.change("model/parts.yml", "        type: count\n\n  - name: stock", "        type: count\n      - name: main_parts\n"
+                    "        sql: part_id\n        type: count_distinct\n        filters:\n"
+                    "          - sql: \"{stock.location} = 'MAIN'\"\n\n  - name: stock")
+        self.change("model/views.yml", "[part_id, part_class]", "[part_id, part_class, main_parts]")
+        self.change("cube-check.toml", 'part_id = "part_overview.part_id", on_hand = "part_overview.on_hand"',
+                    f'part_id = "{cube}.part_id", on_hand = "{cube}.main_parts"')
+        self.change("cube-check.toml", "part_overview.part_class", f"{cube}.part_class")
+
+    def test_a_join_that_only_the_sql_of_a_member_brings_is_not_named(self):
+        """The guide says so; without that sentence the missing line reads as "no join"."""
+        self.map_a_measure_that_reads_another_cube("parts")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        status, detail = checks["gold:01_on_hand_by_part"]
+        self.assertEqual((status, detail["joins"]), ("fail", []), text)
+        self.assertNotIn("joins in this query", text)
+        self.assertIn("that only the SQL of a cube's member brings", (pgfixture.ROOT / "docs" / "check-model.md").read_text(encoding="utf-8"))
+
+    def test_a_join_of_the_sql_of_a_view_member_is_not_told_as_its_join_path(self):
+        self.map_a_measure_that_reads_another_cube("part_overview")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(checks["gold:01_on_hand_by_part"][1]["joins"], ["parts.stock"], text)
+        self.assertIn("joins in this query: parts.stock\n", text)
 
     def test_without_a_mapping_there_is_no_pass(self):
         code, checks, _ = self.run_stage("--model", str(self.root / "model"), "--gold", str(self.root / "reports"),
@@ -381,6 +410,19 @@ cube(`orders`, {""")
         self.assertIn("orders.gone (orders.js:17) [42703]", text)
         self.assertIn("model:members: compare the SQL of these members", text)
 
+    def test_jinja_that_reads_compile_context_is_not_called_wrong(self):
+        """Cube renders a YAML file as a whole, so nothing of the model can be checked; another undefined name stays a mistake."""
+        before = "sql_table: sxc_demo.stock"
+        for name, status, words in (("COMPILE_CONTEXT.securityContext.site", "error", "no mistake of the model"),
+                                    ("nobody.site", "fail", "repair the place that Cube names")):
+            after = f"sql: \"SELECT * FROM sxc_demo.stock WHERE location_id <> '{{{{ {name} }}}}'\""
+            self.change("model/parts.yml", before, after)
+            before = after
+            code, checks, text = self.run_stage("--config", str(self.config))
+            self.assertEqual((code, self.result["status"], checks["model:compile"][0]), (1, status, status), text)
+            self.assertIn("undefined value in parts.yml:30", text)
+            self.assertIn(words, self.result["next_safe_action"])
+
     def test_a_role_without_rights_is_sent_to_the_grant(self):
         def run(sql):
             admin = pgfixture._admin(self.fixture.name)
@@ -396,6 +438,14 @@ cube(`orders`, {""")
         self.assertNotIn("compare the SQL of these members", text)
         self.assertEqual(checks["model:coverage"], ("not_run", {"reason": "nothing_compared", "mapped_files": 2}))
         self.assertIn("next: model:coverage: correct first what the gold files above name", text)
+        # With the right on the schema and not on one table, model:members passes: nothing is executed there.
+        run(f'GRANT USAGE ON SCHEMA sxc_demo TO "{self.fixture.check}"')
+        run(f'REVOKE SELECT ON sxc_demo.stock FROM "{self.fixture.check}"')
+        self.addCleanup(run, f'GRANT SELECT ON sxc_demo.stock TO "{self.fixture.check}"')
+        code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
+        self.assertEqual((code, checks["model:members"][0], checks["model:key:stock"][0], checks["model:join:parts.stock"][0],
+                          checks["model:key:parts"][0]), (1, "pass", "error", "error", "pass"), text)
+        self.assertTrue(self.result["next_safe_action"].startswith("model:key:stock: the database role of this run may not read"), text)
 
     def test_the_draft_loads_and_is_no_pass(self):
         draft = self.root / "draft.toml"

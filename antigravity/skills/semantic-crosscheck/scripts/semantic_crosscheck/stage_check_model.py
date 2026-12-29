@@ -126,7 +126,7 @@ class Run:
             self._check_server()
             self.facts = model_facts.read_facts(self.runner, self.folder, self.extra_env)
             if "compile_error" in self.facts:
-                more = model_facts.needs_more(self.facts["compile_error"])
+                more = model_facts.needs_more(self.facts["compile_error"], self.files)
                 self.res.add("model:compile", "error" if more else "fail", "", cube=self.facts["compile_error"], **more)
             else:
                 self._check_compiled()
@@ -204,9 +204,8 @@ class Run:
         detail = tally.details()
         if tally.failed:
             cubes, joins = model_compare.cubes_of(entry, self.members), self.facts["joins"]
-            asked, views = model_compare.view_joins(entry, self.members)
+            asked, views = model_compare.view_joins(entry, self.members, model_compare.joins_between(cubes, joins))
             detail["joins"] = model_compare.joins_between(cubes, joins, asked)
-            views = views if detail["joins"] != model_compare.joins_between(cubes, joins) else []
             detail["joins_without_rows"] = [join for join in detail["joins"] if self.empty_joins.get(join)]
             detail["differences"] = model_compare.describe(tally, self.members, self._place, detail["joins"], views)
             detail["key_members"] = model_compare.key_suspects(tally)

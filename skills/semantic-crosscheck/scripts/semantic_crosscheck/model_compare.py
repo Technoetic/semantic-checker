@@ -518,11 +518,13 @@ def cubes_of(entry: GoldFile, members: Members) -> set[str]:
     return {members.origin(name).split(".")[0] for name in _used(entry)}
 
 
-def view_joins(entry: GoldFile, members: Members) -> tuple[list[str], list[str]]:
-    """The joins that the join_path of a view brings with the members that are used, and the files of these views."""
-    used = {name: members.by_name[name]["joins"] for name in _used(entry) if members.by_name[name].get("joins")}
-    return (sorted({join for joins in used.values() for join in joins}),
-            sorted({members.cubes[name.split(".")[0]]["file"] for name in used}))
+def view_joins(entry: GoldFile, members: Members, shortest: list[str] = ()) -> tuple[list[str], list[str]]:
+    """The joins that the members of a view bring, and the files of the views whose join_path chose one that is not in
+    `shortest`; a join that the SQL of the member brings by itself is no choice of the view."""
+    used = {name: members.by_name[name] for name in _used(entry) if members.by_name[name].get("joins")}
+    return (sorted({join for member in used.values() for join in member["joins"]}),
+            sorted({members.cubes[name.split(".")[0]]["file"] for name, member in used.items()
+                    if set(member["joins"]) - set(member.get("sql_joins", ())) - set(shortest)}))
 
 
 def joins_between(cubes: set[str], joins: list[dict], asked: list[str] = ()) -> list[str]:
@@ -603,14 +605,17 @@ def describe(tally: Tally, members: Members, place, joins: list[str], views: lis
     if others:
         lines.append(f"also used in this query: {', '.join(others)}")
     if tally.only_gold or tally.only_cube:
+        # A period that one side lacks shows that rows moved only by totals that add up, and one or two show nothing.
+        totals = [both for column, both in tally.totals.items() if members.by_name[entry.map[column].member]["agg"] in ADDITIVE]
+        told = (totals or not entry.measures) and (tally.only_gold and tally.only_cube or tally.only_gold + tally.only_cube >= 3)
         if not tally.rows and tally.gold_rows and tally.cube_rows and not (tally.repeated_gold or tally.repeated_cube):
             lines.append(f"looks like: the key holds another form of the value ({keys}: spaces, upper and lower case, "
                          "leading zeros, a date without its granularity such as .day, a moment in another time zone); no "
                          "key is in both results")
         elif tally.only_zero_rows():
             lines.append("looks like: only rows of zeros (set ignore_zero_rows = true when a missing row means 0)")
-        elif _by_period(entry) and not any(tally.differing.values()) and all(
-                _moved(*totals, bool(entry.dates)) for totals in tally.totals.values()):
+        elif told and _by_period(entry) and not any(tally.differing.values()) and all(
+                _moved(*both, bool(entry.dates)) for both in totals):
             tally.moved = True
             lines.append(f"looks like: {_other_period(entry)}")
     return lines

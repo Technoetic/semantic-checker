@@ -116,6 +116,10 @@ computes with floating-point numbers, set `decimals`. Cube hides a primary key; 
 A relationship that is wider than the data (`one_to_many` although every row has one partner) passes, and so do rows
 without a partner.
 
+A time dimension that PostgreSQL refuses only by month is marked in the output. Cube writes a cast behind its SQL, so an
+expression that ends in `AT TIME ZONE '...'` needs brackets around it; a column of type `time` holds no day and cannot
+be a time dimension.
+
 A failure names the member, the file and the line, and counts the rows:
 
 ```text
@@ -128,10 +132,14 @@ next: gold:01_on_hand_by_item: compare the definition of stock.on_hand with 01_o
 ```
 
 `looks like` is a hint, not a finding. It appears only when it fits at least 90 % of the differing rows and at least
-three of them. The tool never says which side is wrong, because it cannot know.
+three of them; for rows that moved into another period, one row on each side is enough when the totals of sums or counts
+agree. The tool never says which side is wrong, because it cannot know.
 
-`joins in this query` names the joins that Cube uses. For members of a view these are the joins of its `join_path`. When
-this is not the shortest way between the cubes, the line names the file of the view as well.
+`joins in this query` names the joins between the cubes of the members in `map`, `filter`, `dates` and `segments`. A join
+that only the SQL of a cube's member brings, such as the measure filter `{customers.region} = 'EU'`, is not named, and
+without other joins the line is missing: read the SQL of the measure for it. For members of a view the line names every
+join that they need. When its `join_path` is not the shortest way between the cubes, the line names the file of the view
+as well.
 
 The output (`.sxc/check-model/summary.md` for people, `result.json` for programs) holds names and counts and no row
 values. The stage writes to the folder `check-model` in `--out` and nowhere else. It refuses such a folder when it did
@@ -150,8 +158,12 @@ Exit codes: 0 every check passed, 1 something failed or was not compared, 2 conf
   `NOT PROVEN` line names these cases, and `summary.md` counts them.
 - **The model was asked without its surroundings.** `cube.js` and `cube.py`, access policies and the security context are
   not used, and pre-aggregations are switched off: every query reads the source tables. A stale or wrong
-  pre-aggregation is not found here. A cube that reads `COMPILE_CONTEXT` cannot be checked at all: its members, key and
-  joins end as `ERROR`, which says nothing against the model.
+  pre-aggregation is not found here. `COMPILE_CONTEXT` is empty here. A JavaScript or `{COMPILE_CONTEXT...}` part of
+  a member, a key or a join that reads it ends as `ERROR`, which says nothing against the model, and the other cubes are
+  checked. Jinja that reads a value in it (`{{ COMPILE_CONTEXT.securityContext.site }}`), or JavaScript that reads it at
+  the top of a file, stops the whole model as `ERROR`. Two forms of Jinja are not recognised: a name set from it and read
+  in another line ends as `FAIL`, and `{{ COMPILE_CONTEXT.site }}` or an `if` on `COMPILE_CONTEXT.securityContext` alone
+  is taken as empty without a message.
 - **`null_is_zero`, `ignore_zero_rows`, `decimals` and `where` hide differences on purpose.** Use them where the
   business meaning says that both forms are the same, and not to make a check pass.
 - Cubes of another data source, joins that do not carry the name of a cube, and hidden members are not checked by

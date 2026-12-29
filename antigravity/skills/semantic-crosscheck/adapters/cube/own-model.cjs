@@ -78,10 +78,11 @@ async function facts() {
     return dated.error ? alone : dated;
   };
 
-  // The joins that a member of a view brings into a query. The view's join_path decides them, not the shortest way.
+  // The joins that a member of a view brings into a query. The view's join_path decides them, not the shortest way, except
+  // for those that the SQL of the member brings by itself (sql_joins).
   const joinsOf = (kind, name) => {
     const found = attempt(() => (newQuery({ measures: [], dimensions: [], [`${kind}s`]: [name] }).join || {}).joins || []);
-    return found.error ? {} : { joins: found.map((join) => `${join.originalFrom}.${join.originalTo}`) };
+    return found.error ? [] : found.map((join) => `${join.originalFrom}.${join.originalTo}`);
   };
 
   // The rows of one cube and its primary key, as one side of a check.
@@ -117,7 +118,8 @@ async function facts() {
           members.push({ name: member.name, kind, public: false });
           continue;
         }
-        // A time dimension is asked for twice, as it is and as a period, because Cube adds casts to the second.
+        // A time dimension is asked for twice, as it is and as a period, because Cube adds casts to the second. The first
+        // alone tells whether only these casts fail.
         const period = member.type === 'time' ? [{ dimension: member.name, granularity: 'month' }] : [];
         const source = { dimension: () => sqlOf({ dimensions: [member.name], timeDimensions: period }),
           measure: () => measureSql(member.name, times),
@@ -125,7 +127,9 @@ async function facts() {
         const short = member.name.slice(config.name.length + 1);
         const alias = member.aliasMember || ((definition[`${kind}s`] || {})[short] || {}).aliasMember;
         members.push({ name: member.name, kind, public: true, type: member.type || null,
-          agg: member.aggType || null, alias: alias || null, ...(view ? joinsOf(kind, member.name) : {}), ...source });
+          agg: member.aggType || null, alias: alias || null, ...source,
+          ...(view ? { joins: joinsOf(kind, member.name), sql_joins: alias ? joinsOf(kind, alias) : [] } : {}),
+          ...(period.length ? { plain_sql: sqlOf({ dimensions: [member.name] }).sql } : {}) });
       }
     }
   }
