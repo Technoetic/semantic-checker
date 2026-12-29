@@ -164,7 +164,7 @@ python skills/semantic-crosscheck/scripts/sxc.py verify --config demo/crosscheck
 python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck.toml
 ```
 
-All seven end with exit code 0. Together they took <<DEMO-TIME>>. The last one, `report`, gives the verdict. It does not pass when a check that is needed did not run or a result is out of date.
+All seven end with exit code 0. Together they take about a minute (56 seconds on a GitHub Linux runner with 4 virtual cores). The last one, `report`, gives the verdict. It does not pass when a check that is needed did not run or a result is out of date.
 
 <!-- md-viz:start:stages -->
 <picture>
@@ -243,7 +243,16 @@ The complete list is [here](docs/limits.md) (in Korean); every stage also names 
 
 ## Does it help? What was measured
 
-<<MEASURED>>
+We measured whether an AI assistant finds more contradictions with this plugin. **It did not.** A made-up repository (28 cubes, 11 views, 44 reports) held 30 places that contradict its written definitions, and every session got the same request on a fresh copy.
+
+| Model | Without the plugin, 3 sessions | Plugin named in the request, 3 sessions | Wrong findings |
+|---|---|---|---|
+| Opus 5.6 | 30, 30, 30 of 30 | 30, 30, 30 of 30 | 0 |
+| Haiku 5.5 | 25, 26, 28 of 30 | 26, 27, 29 of 30 | 0 |
+
+Time and cost showed no clear difference either. In two more sessions the plugin was installed but not named, and no check was run: name it in your request.
+
+Its use lies in the repetition, not in the first search. `check-model` compares in the same way after every change of the model or a report, without an AI, and says the result with its exit code. With 14 mistakes planted one at a time in a made-up model every run failed, and 7 changes that keep the meaning all passed. The method and every session are in the [record of the comparison](docs/comparison-2026-12.md) (in Korean).
 
 <a id="requirements"></a>
 ## Requirements

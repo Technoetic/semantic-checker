@@ -126,7 +126,7 @@ next: gold:01_on_hand_by_part: compare the definition of part_overview.on_hand w
 
 설정 파일 `crosscheck.toml` 하나에 테이블, 부모·자식 관계, 지표, 데이터 규칙을 적습니다. gold SQL은 따로 씁니다. 이 도구는 설정 파일로 Cube 모델과 나머지 비교 대상을 만들고 서로 비교합니다. 만든 Cube 모델은 비교용이라 조인과 설명이 적습니다. 업무에서 쓰는 모델을 대신하지 않습니다.
 
-저장소에 든 가상 BOM 데이터로 먼저 해 봅니다. [빠른 시작](docs/quick-start.md)의 1단계와 2단계에서 Python 패키지, 버려도 되는 데이터베이스, 역할 두 개, Cube를 준비합니다. 역할은 PostgreSQL의 superuser로 만드는 것이 가장 간단합니다. superuser가 아니면 [docs/setup-roles.sql](docs/setup-roles.sql)의 첫머리에 적힌 권한이 필요합니다. 그다음 일곱 명령을 차례로 실행합니다. 일곱 명령이 끝나기까지 <<DEMO-TIME>> 걸렸습니다.
+저장소에 든 가상 BOM 데이터로 먼저 해 봅니다. [빠른 시작](docs/quick-start.md)의 1단계와 2단계에서 Python 패키지, 버려도 되는 데이터베이스, 역할 두 개, Cube를 준비합니다. 역할은 PostgreSQL의 superuser로 만드는 것이 가장 간단합니다. superuser가 아니면 [docs/setup-roles.sql](docs/setup-roles.sql)의 첫머리에 적힌 권한이 필요합니다. 그다음 일곱 명령을 차례로 실행합니다. 일곱 명령이 끝나기까지 1분쯤 걸립니다(가상 코어 4개인 GitHub 리눅스 실행기에서 56초).
 
 ```bash
 python skills/semantic-crosscheck/scripts/sxc.py demo --config demo/crosscheck.toml --variant clean
@@ -225,7 +225,16 @@ V1부터 V4까지는 `verify`가, V5는 `reason`이 실행합니다. 데이터 �
 
 ## 효과를 재 본 결과
 
-<<MEASURED: 플러그인이 있을 때와 없을 때의 비교. 좋은 수치와 나쁜 수치, 세션 수, 측정 기록의 링크>>
+AI 어시스턴트가 이 플러그인으로 어긋난 곳을 더 많이 찾는지 쟀습니다. **더 많이 찾는다는 결과는 나오지 않았습니다.** 가상 회사의 저장소(큐브 28개, 뷰 11개, 보고서 44개)에 정의와 어긋나는 곳 30개를 심고, 세션마다 새 사본에서 같은 부탁을 했습니다.
+
+| 모델 | 플러그인 없이 3회 | 이름을 대고 3회 | 틀린 지적 |
+|---|---|---|---|
+| Opus 5.6 | 30개 중 30, 30, 30 | 30, 30, 30 | 0건 |
+| Haiku 5.5 | 30개 중 25, 26, 28 | 26, 27, 29 | 0건 |
+
+시간과 비용에도 뚜렷한 차이가 없었습니다. 설치만 하고 이름을 대지 않은 2회에서는 검사를 한 번도 돌리지 않았으니, 쓰려면 부탁에 이름을 적습니다.
+
+이 도구의 쓸모는 한 번 찾는 데보다 같은 검사를 되풀이하는 데 있습니다. `check-model`은 모델이나 보고서가 바뀔 때마다 AI 없이 같은 방법으로 비교하고, 결과를 종료 코드로 알립니다. 가상 모델에 잘못 14개를 하나씩 심으면 모두 FAIL이었고, 뜻이 같은 변경 7개는 모두 PASS였습니다. 방법과 세션별 기록은 [플러그인이 있을 때와 없을 때의 비교](docs/comparison-2026-12.md)에 있습니다.
 
 <a id="requirements"></a>
 ## 필요한 것
