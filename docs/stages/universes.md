@@ -15,6 +15,9 @@ python skills/semantic-crosscheck/scripts/sxc.py universes --config crosscheck.t
 
 - `--out-root DIR` is required: the folder that holds one output directory for each universe, named like the universe.
 - `--config`, `--out` and `--quiet` work as in every stage.
+- To judge one universe, give `report` the `--universe ID` and the `--out` of its stages. Since v0.68.0 `report`,
+  `report-audit` and `challenge verify` accept a result of the pipeline only for the selection that it was made with, and
+  one made without `--universe` only without it.
 
 ## Reading the result
 

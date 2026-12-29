@@ -10,7 +10,8 @@ python skills/semantic-crosscheck/scripts/sxc.py impact --config old.toml --conf
 ```
 
 - `--config-new FILE` is required: the newer file; `--config` names the older one.
-- `--out`, `--quiet` and `--universe` work as in every stage.
+- `--out` and `--quiet` work as in every stage. `--universe ID` applies the options of this universe to both files; a
+  NOT PROVEN line says so when the newer file does not have it.
 - `report --blast-radius OLD.toml` puts the same comparison into the report.
 
 ## Reading the result

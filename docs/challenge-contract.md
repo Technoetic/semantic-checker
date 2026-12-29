@@ -14,6 +14,8 @@ python skills/semantic-crosscheck/scripts/sxc.py signature --config crosscheck.t
 
 `--catalog SNAPSHOT.json` names a snapshot of the observed result columns. `--config`, `--out`, `--quiet` and `--universe`
 work as in every stage. Neither stage opens a database, and neither counts for `report` on its own.
+Give `challenge verify` the `--universe` that the stages ran with: results of another selection fail
+`challenge:sources` (`stage_universe_mismatch`).
 
 ## The challenge
 
