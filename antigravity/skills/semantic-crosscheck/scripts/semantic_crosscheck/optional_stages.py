@@ -1028,6 +1028,8 @@ def run(args, argv, cli, diagnostic_inputs) -> int:
         if stage in ("morph-kgc", "odcs", "ossie", "pgvector-defaults"):
             key = stage.replace("-", "_")
             res.inputs = {key: res.inputs[key]}
+        if "universe" in inputs:      # `universes` looks for the selection here, in the result of every stage
+            res.inputs = {**res.inputs, "universe": inputs["universe"]}
         res = provenance.finish(None if diagnostic_mode else cfg, res, revision_start)
         res = origin.finish(None if diagnostic_mode else cfg, res, origin_start, out)
     except StageError as e:

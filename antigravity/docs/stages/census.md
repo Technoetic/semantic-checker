@@ -12,7 +12,8 @@ python skills/semantic-crosscheck/scripts/sxc.py census --config crosscheck.toml
 ```
 
 - `--root DIR` is required and must be a plain folder, not a link.
-- `--include-fixtures` puts tests, examples and fixtures into the main scan.
+- `--include-fixtures` puts tests, examples and fixtures into the main scan. Their names are then not compared:
+  `census:name_collision` looks at generated files only.
 - `exclude` in `[census]` of `crosscheck.toml` adds patterns.
 - `--config`, `--out`, `--quiet` and `--universe` work as in every stage.
 

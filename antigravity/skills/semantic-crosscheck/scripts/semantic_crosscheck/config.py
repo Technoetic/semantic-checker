@@ -803,7 +803,7 @@ def _gold_periods(cfg: Config, ref: str, gg: Gold) -> set:
     cut = set()
     for td in gg.cube_query.get("timeDimensions", []):
         _member(ref, td.get("dimension"))
-        if td.get("granularity"):
+        if "granularity" in td:
             if td["granularity"] not in periods.GRANULARITIES:
                 _err(ref, f"granularity must be one of {', '.join(periods.GRANULARITIES)}")
             cut.add(f"{td['dimension']}.{td['granularity']}")
