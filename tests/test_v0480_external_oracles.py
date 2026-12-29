@@ -159,12 +159,6 @@ class ElkTest(unittest.TestCase):
         got = elk.classify("/tmp/onto.ofn", exe=["elk"], runner=run)
         self.assertEqual(got["status"], "not_run")
 
-    def test_crosscheck_names_both_directions(self):
-        got = elk.crosscheck({("a", "b"), ("b", "c")}, {("a", "b")})
-        self.assertFalse(got["agree"])
-        self.assertEqual(got["elk_only"], [("b", "c")])
-        self.assertEqual(got["hermit_only"], [])
-
 
 class OntopTest(unittest.TestCase):
     def test_mapping_covers_entities_and_edges(self):
@@ -176,10 +170,9 @@ class OntopTest(unittest.TestCase):
                                          if not line.startswith("ex:")))
         for entity in ("part", "sales_order"):
             self.assertIn(f"mappingId\tentity-{entity}", text)
-        # bom_line and stock have multi-column keys: not mapped, reported apart.
+        # bom_line and stock have multi-column keys: not mapped, the stage reports them not_run.
         for entity in ("bom_line", "stock"):
             self.assertNotIn(f"mappingId\tentity-{entity}", text)
-        self.assertEqual(ontop.skipped_entities(demo_cfg()), ["bom_line", "stock"])
         self.assertIn("mappingId\tedge-has_component", text)
         self.assertIn("ex:part/{part_id} a ex:part .", text)
 
@@ -188,7 +181,6 @@ class OntopTest(unittest.TestCase):
         cfg.entities["wide"] = config.Entity(name="wide", table="sxc_demo.wide", key=["a", "b"])
         text = ontop.build_obda_mapping(cfg)
         self.assertNotIn("mappingId\tentity-wide", text)
-        self.assertIn("wide", ontop.skipped_entities(cfg))
 
     def test_answer_keys_decode_the_iri_template_suffix(self):
         cfg = demo_cfg()
@@ -343,11 +335,6 @@ class ShaclOrderTest(unittest.TestCase):
         rows = {"main": 10, "extra:1": 10}
         self.assertEqual([name for name, _ in shacl_order.order_groups(grouped, rows)],
                          ["extra:1", "main"])
-
-    def test_validation_order_without_counts_is_configuration_order(self):
-        planned = demo_cfg().shapes
-        self.assertEqual(shacl_order.validation_order(demo_cfg(), planned),
-                         [name for name, _ in shacl_check.groups(planned)])
 
 
 class ShaclEngineTest(unittest.TestCase):

@@ -189,7 +189,7 @@ V1부터 V4까지는 `verify`가, V5는 `reason`이 실행합니다. 데이터 �
 
 1. **통과는 업무 규칙이 옳다는 증명이 아닙니다.** 비교한 것에서 차이를 찾지 못했다는 뜻입니다. 확인하지 못한 것은 `NOT PROVEN` 줄에 나오므로 함께 읽습니다.
 2. **통과는 검사한 때의 데이터에만 해당합니다.** 그 뒤에 원본 행이 바뀌면 `report`는 통과로 세지 않습니다. 이때는 `build`부터 다시 실행합니다.
-3. **크기에 한도가 있습니다.** 계층 폐포를 다시 계산하는 검사는 관계 50,000줄, 항목 10,000개, 펼친 쌍 100,000개까지입니다. Cube의 답은 질의마다 50,000행까지입니다. 한도를 넘으면 통과가 아니라 미실행(`not_run`)이나 오류가 됩니다. <<SIZE: 이 한도를 바꾸는 설정과 실제로 재 본 크기>>
+3. **크기에 한도가 있습니다.** 계층 폐포를 다시 계산하는 검사는 관계 1,000,000줄, 항목 200,000개, 펼친 쌍 2,000,000개까지입니다. 이 한도는 설정 파일에서 바꿉니다. 넘을 계층이 있으면 `doctor`와 `build`가 먼저 알려 줍니다. Cube의 답은 질의마다 50,000행까지입니다. 한도를 넘으면 통과가 아니라 미실행(`not_run`)이나 오류가 됩니다. 관계 105,000줄인 가상 BOM으로 세 번 재 보니 전체 검사에 5~8분이 걸렸습니다.
 4. **만들 수 있는 지표의 종류가 정해져 있습니다.** `crosscheck.toml`로 만드는 지표는 합계, 개수, 최솟값, 최댓값입니다. `check-model`은 모델에 정의된 지표를 그대로 조회합니다. <<KINDS: v0.68.0에서 더해진 지표와 필터, 여전히 안 되는 것>>
 5. **아무도 쓰지 않는 데이터베이스 하나에서 검사합니다.** 검사는 데이터를 여러 번에 나누어 읽습니다. 그사이 데이터가 바뀌면 맞는 모델도 다르게 나올 수 있습니다.
 
@@ -271,7 +271,7 @@ Cube는 Windows x64, macOS arm64, Linux x64·arm64에서 실행됩니다. 패키
 | 결과 읽기 | [결과 읽기](docs/reference/results.md) · [실패한 실행](docs/reference/results.md#reading-a-failure) · [검사 ID 목록](docs/reference/check-ids.md) |
 | 통과가 증명하지 못하는 것 알기 | [검증 한계](docs/limits.md) |
 | 단계, 옵션, 종료 코드 찾기 | [단계·옵션·종료 코드](docs/reference/cli.md) |
-| 필요할 때만 쓰는 진단 고르기 | [선택 진단](docs/reference/cli.md#optional-diagnostic-contracts) · [업무 정의 사전 점검](docs/reference/cli.md#offline-business-definition-preflight) · <<CLI: 선택 단계마다 찾는 잘못과 필요한 것을 적은 표의 링크(cli.md의 앵커 optional-stages)>> |
+| 필요할 때만 쓰는 진단 고르기 | [선택 단계가 찾는 것과 필요한 것](docs/reference/cli.md#optional-stages) · [선택 진단](docs/reference/cli.md#optional-diagnostic-contracts) · [업무 정의 사전 점검](docs/reference/cli.md#offline-business-definition-preflight) |
 | 결과를 데이터 버전에 묶기 | [데이터 버전 추적](docs/data-versions.md) |
 | 두 SQL의 차이를 합성 데이터로 찾기 | [합성 반례](docs/data-versions.md#counterexamples) |
 | 오류 해결하기 | [문제 해결](docs/troubleshooting.md) |

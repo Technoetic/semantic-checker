@@ -100,10 +100,10 @@ def route(cfg) -> dict:
     {"profile": ..., "primary": "hermit" | "elk", "crosscheck": "hermit" | None,
     "elk_applicable": bool, "owlrl_applicable": bool, "reasons": [...]}.
     HermiT is never dropped: on an EL ontology ELK is the fast primary
-    and HermiT stays the oracle its answers are compared against
-    (elk.crosscheck); on an RL ontology HermiT stays the primary and
-    owlrl is the additional oracle (owlrl.compare_types); on a DL
-    ontology HermiT is the only reasoner.
+    and HermiT stays the oracle its answers are compared against; on an
+    RL ontology HermiT stays the primary and owlrl is the additional
+    oracle (owlrl.compare_types); on a DL ontology HermiT is the only
+    reasoner.
     """
     detected = detect_profile(cfg)
     if detected["elk_applicable"]:

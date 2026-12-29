@@ -1,6 +1,6 @@
 # semantic-crosscheck — Antigravity CLI 패키지
 
-이 폴더는 [semantic-crosscheck](https://github.com/Technoetic/semantic-crosscheck)를 Antigravity CLI(`agy`)에 설치하는 플러그인 패키지다. 공용 스킬 `semantic-crosscheck`와 명령 스킬 37개(`xc-*`), 엔진 스크립트, Cube 어댑터, 의존성 고정 파일, 데모·예제와 연결된 문서를 포함한다.
+이 폴더는 [semantic-crosscheck](https://github.com/Technoetic/semantic-crosscheck)를 Antigravity CLI(`agy`)에 설치하는 플러그인 패키지다. 공용 스킬 `semantic-crosscheck`와 명령 스킬 14개(`xc-*`), 엔진 스크립트, Cube 어댑터, 의존성 고정 파일, 데모·예제와 연결된 문서를 포함한다.
 
 설치(v0.67.0 태그 고정):
 
@@ -12,7 +12,7 @@ agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v0.67.
 
 ## English
 
-This folder is the Antigravity CLI (`agy`) plugin package of [semantic-crosscheck](https://github.com/Technoetic/semantic-crosscheck). It ships the shared `semantic-crosscheck` skill, 37 `xc-*` command skills, the Python engine scripts, the Cube and shacl-engine adapters, pinned requirement files, demo/example fixtures, and linked docs.
+This folder is the Antigravity CLI (`agy`) plugin package of [semantic-crosscheck](https://github.com/Technoetic/semantic-crosscheck). It ships the shared `semantic-crosscheck` skill, 14 `xc-*` command skills, the Python engine scripts, the Cube and shacl-engine adapters, pinned requirement files, demo/example fixtures, and linked docs.
 
 Install (pinned to the v0.67.0 tag):
 

@@ -1,0 +1,33 @@
+# What a change of the configuration affects (`impact`)
+
+`impact` compares two versions of `crosscheck.toml`. It names the stages whose results `report` no longer accepts, and the
+check ids and gold queries that the changed entries can concern. It finds no mistake in either file, opens no database and
+does not count for `report`.
+
+## Running it
+
+```text
+python skills/semantic-crosscheck/scripts/sxc.py impact --config old.toml --config-new crosscheck.toml
+```
+
+- `--config-new FILE` is required: the newer file; `--config` names the older one.
+- `--out`, `--quiet` and `--universe` work as in every stage.
+- `report --blast-radius OLD.toml` puts the same comparison into the report.
+
+## Reading the result
+
+`impact:config` holds the number of changed entries, `must_rerun` and `reusable` (stages), `check_id_prefixes` and
+`gold_ids`; `impact/blast_radius.json` holds the paths of the changed entries with digests, without their values. The console
+names the results that still count (`NOTE`) and the commands to run (`next:`).
+
+Since 0.68.0 `must_rerun` follows the rule by which `report` calls a result stale:
+
+| What differs | Stages to run again |
+|---|---|
+| the configuration file, also when only a comment changed | all that the new configuration requires |
+| only the text of a gold SQL file | `verify` |
+| only the contract or the plan of `[semantic_preflight]` | `semantic-preflight` |
+
+The check ids come from a fixed list and are those that such a change can concern; no check was run. The stages follow from
+the two configurations and the files they name. When both name the same gold file, a change of its text does not show here.
+Whether the data, the database or the plugin changed too, and whether the earlier results passed, only `report` says.

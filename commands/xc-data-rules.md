@@ -1,5 +1,5 @@
 ---
-description: "Evaluate the typed data rules of [data_rules] twice on one read-only snapshot (compiled PostgreSQL and an independent Python evaluation) and certify the lookup views build created"
+description: "Evaluate the rules of [data_rules] twice, in PostgreSQL and in Python, and compare the lookup views with them"
 argument-hint: "[--config crosscheck.toml] [--rule ID] [--out DIR] [--quiet]"
 ---
 

@@ -68,8 +68,10 @@ semantic-crosscheck/
   stages in `docs/reference/cli.md`: what it reads, which mistake of a user it can find, what it needs.
   `tests/test_optional_passes.py` checks both.
 - Every fix of a false pass comes with a test that fails without the fix.
-- Keep `docs/design.md`, `README.md`, the pages in `docs/`, `SKILL.md`, `commands/` and `references/` in step with
-  the code; `tests/test_packaging.py` and the docs tests check part of that.
+- Keep `docs/design.md`, `README.md`, the pages in `docs/` (also those of the stages without a command of their own, which
+  `commands/xc-dev.md` links), `SKILL.md`, `commands/` and `references/` in step with the code; `tests/test_packaging.py`
+  and the docs tests check part of that. A new stage gets a page below `docs/stages/` and a row in `commands/xc-dev.md`,
+  not a command.
 - Use synthetic data only (the demo vocabulary: part, bom_line, sales_order, stock).
 - Helpers of `tests/pgfixture.py` keep tests independent of the machine and of other runs: take a time limit from
   `pgfixture.limit(seconds)`, create a symbolic link with `pgfixture.symlink(target, link)`, and write databases and

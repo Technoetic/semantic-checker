@@ -8,6 +8,8 @@ Operation PASS means this scoped metadata operation completed. Runtime execution
 cross-layer correctness, bundle authenticity and import application are always
 `not_proven`. Hash integrity is not authenticated origin or business truth.
 
+## Running it
+
 ```text
 python skills/semantic-crosscheck/scripts/sxc.py okf --config crosscheck.toml --export contract-bundle --select q01_explosion --out .sxc
 python skills/semantic-crosscheck/scripts/sxc.py okf --config crosscheck.toml --import-preview contract-bundle --out .sxc

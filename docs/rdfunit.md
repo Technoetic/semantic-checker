@@ -7,6 +7,19 @@ Apache-2.0)은 스키마에서 Data Quality Test Pattern(DQTP)을 SPARQL
 가져오지 않는다. 이 문서는 `sxc.py rdfunit` 진단 단계가 DQTP
 아이디어를 SXC 방식으로 어떻게 다시 구현하는지를 적는다.
 
+## 실행하기 (Running it)
+
+```text
+python skills/semantic-crosscheck/scripts/sxc.py rdfunit --config crosscheck.toml --minimum 1
+```
+
+- `--minimum N`: 엔터티마다 있어야 하는 최소 행 수다. 기본값은 1이다.
+- `--out DIR`: 출력 폴더다. 기본값은 설정 파일 옆의 `.sxc`이고, 결과는 `<out>/rdfunit/result.json`이다.
+- `--universe ID`: 설정의 `[universes.<id>]` 선택 하나로 실행한다.
+- `--quiet`: 요약 한 줄만 출력한다.
+
+이 단계의 검사는 기본 `report` 판정에 들어가지 않는다.
+
 ## 왜 필요한가
 
 두 빈 레이어의 비교는 공허하게 통과한다(한계 (b)). `reason`과

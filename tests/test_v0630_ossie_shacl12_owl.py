@@ -1,6 +1,6 @@
-"""v0.63.0 Track 2 tests: Apache Ossie (OSI v0.1.1) export stage, SHACL 1.2 2026-12 WD
-tracking + SRL stratification + eyeleng adapter, OWL x SHACL OWA-vs-CWA hazard preflight,
-Why-Not provenance witness, and DDLCheck DDL evolution equivalence.
+"""v0.63.0 Track 2 tests: Apache Ossie (OSI v0.1.1) export stage, SHACL 1.2 draft cases and
+eyeleng adapter, OWL x SHACL OWA-vs-CWA hazard preflight, Why-Not provenance witness, and
+DDLCheck DDL evolution equivalence.
 
 Pure Python, zero database/network/external tools, never skipped.
 """
@@ -126,41 +126,16 @@ class OssieStageTest(unittest.TestCase):
 
 
 class Shacl12AndOntologyHazardsTest(unittest.TestCase):
-    def test_shacl12_2026_12_specs_srl_stratification_and_eyeleng_opt_in(self):
+    def test_shacl12_draft_cases_and_eyeleng_opt_in(self):
         # Original 4 draft cases, 4 engines, and suite pin stay untouched
         self.assertEqual(len(shacl12_corpus.CASES), 4)
         self.assertEqual(shacl12_corpus.ENGINES, ("pyshacl", "jena", "shacl-engine", "semops"))
         self.assertEqual(len(shacl12_corpus.SHACL12_SUITE_SHA256), 64)
 
-        spec_ids = {s["id"] for s in shacl12_corpus.WD_2026_12_SPECS}
-        self.assertEqual(spec_ids, {"shacl12-profiling", "sparql12-rl"})
-        self.assertEqual(len(shacl12_corpus.DRAFT_2026_12_CASES), 2)
-
-        # Stratifiable rule set
-        strat_ok = shacl12_corpus.check_srl_stratification([
-            {"head": "reach", "pos_body": ["edge"], "neg_body": []},
-            {"head": "reach", "pos_body": ["edge", "reach"], "neg_body": []},
-            {"head": "leaf", "pos_body": ["node"], "neg_body": ["reach"]},
-        ])
-        self.assertTrue(strat_ok["stratifiable"])
-        self.assertEqual(strat_ok["status"], "stratifiable")
-        self.assertEqual(strat_ok["negative_cycle_count"], 0)
-
-        # Unstratifiable negative cycle (p depends negatively on q, q depends positively on p)
-        strat_bad = shacl12_corpus.check_srl_stratification([
-            {"head": "SECRET_P", "pos_body": [], "neg_body": ["SECRET_Q"]},
-            {"head": "SECRET_Q", "pos_body": ["SECRET_P"], "neg_body": []},
-        ])
-        self.assertFalse(strat_bad["stratifiable"])
-        self.assertEqual(strat_bad["status"], "unstratifiable_negative_cycle")
-        self.assertGreater(strat_bad["negative_cycle_count"], 0)
-        self.assertNotIn("SECRET_", json.dumps(strat_bad))
-
         # CLI parser accepts --include-eyeleng and fail-closes to not_run when absent
         parsed = sxc.parser().parse_args(["shacl-corpus", "--shacl12", "--include-eyeleng"])
         self.assertTrue(parsed.include_eyeleng)
         with mock.patch.object(shacl12_corpus, "eyeleng_executable", return_value=None):
-            self.assertFalse(shacl12_corpus.eyeleng_available())
             got = shacl12_corpus._eyeleng_validate(shacl12_corpus.CASES[0], 5000)
             self.assertEqual((got["status"], got["reason"]), ("not_run", "eyeleng_unavailable"))
 

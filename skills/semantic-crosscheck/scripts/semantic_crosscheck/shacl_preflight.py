@@ -1,9 +1,7 @@
-"""Offline SHACL static satisfiability, subsumption and update-impact preflight (v0.55.0).
+"""Offline SHACL static satisfiability and subsumption preflight (v0.55.0).
 
-Conceptually informed by:
-  - Paolo Pareti et al., "SHACL2FOL: Satisfiability and Containment for SHACL"
-    (arXiv:2406.08018, Apache-2.0);
-  - "SHACL Validation under Graph Updates" (arXiv:2508.00137, 2025).
+Conceptually informed by Paolo Pareti et al., "SHACL2FOL: Satisfiability and
+Containment for SHACL" (arXiv:2406.08018, Apache-2.0).
 
 Original pure-stdlib implementation requiring neither rdflib nor an external
 theorem prover. Analyzes configured `[[shapes]]` entries offline before any
@@ -14,9 +12,6 @@ database or validator execution:
      `(entity, column)`.
   3. Contradictory property-pair inequality cycles (`shapes.pair_form`).
   4. Exact duplicate shape declarations on the same `(entity, column)`.
-  5. Update-regression impact analysis (`affected_shapes_for_update`) returning
-     the minimal set of shape IDs whose evaluation can change when specific
-     columns of an entity are modified.
 
 Never emits row values, raw SQL text or filesystem paths: only shape IDs,
 counts, booleans and closed-enum labels.
@@ -24,7 +19,6 @@ counts, booleans and closed-enum labels.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from decimal import Decimal
 from typing import Any
 
@@ -274,63 +268,6 @@ def analyze_shapes(cfg) -> dict[str, Any]:
         "pair_cycles": pair_cycles,
         "subsumed": subsumed,
         "duplicates": duplicates,
-    }
-
-
-def affected_shapes_for_update(cfg, entity: str, columns: Iterable[str]) -> dict[str, Any]:
-    """Compute incremental SHACL re-validation scope for a column update (arXiv:2508.00137).
-
-    Returns shape IDs whose validation outcome can depend on modifying `columns`
-    of `entity` (direct path match, property-pair column match, referenced
-    `class_` key modification, or opaque `sql_violation` on the same entity).
-    Never echoes column names or raw SQL.
-    """
-    all_shapes = list(getattr(cfg, "shapes", ()) or ())
-    col_set = {c.strip() for c in columns if isinstance(c, str) and c.strip()}
-    ent_obj = cfg.entities.get(entity) if hasattr(cfg, "entities") and isinstance(cfg.entities, dict) else None
-    ent_keys = set(getattr(ent_obj, "key", ()) or ()) if ent_obj is not None else set()
-    key_modified = bool(col_set & ent_keys) or not col_set
-
-    affected: list[str] = []
-    unaffected: list[str] = []
-    conservative_sql: list[str] = []
-
-    for shape in all_shapes:
-        hit = False
-        if shape.target == entity:
-            if not col_set:
-                hit = True
-            elif shape.path and shape.path in col_set:
-                hit = True
-            else:
-                form = shapes.pair_form(shape)
-                if form is not None:
-                    if form[0] in col_set or form[2] in col_set:
-                        hit = True
-                elif shape.sql_violation:
-                    # Opaque custom SQL predicate on the updated entity: conservatively affected.
-                    hit = True
-                    conservative_sql.append(shape.id)
-        if not hit and shape.class_ == entity and key_modified:
-            # Referential sh:class depends on the referenced entity's key column set.
-            hit = True
-
-        if hit:
-            affected.append(shape.id)
-        else:
-            unaffected.append(shape.id)
-
-    total = len(all_shapes)
-    ratio = round(len(affected) / total, 6) if total > 0 else 0.0
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "total_shapes": total,
-        "affected_count": len(affected),
-        "unaffected_count": len(unaffected),
-        "conservative_sql_count": len(conservative_sql),
-        "impact_ratio": ratio,
-        "affected_shape_ids": sorted(affected),
-        "unaffected_shape_ids": sorted(unaffected),
     }
 
 

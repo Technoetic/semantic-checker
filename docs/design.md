@@ -42,6 +42,9 @@ python skills/semantic-crosscheck/scripts/sxc.py --version
 | `contracts` | since 0.52.0, optional diagnostic: specification-lock snapshot, drift check and controlled gold-path move | `--snapshot FILE [--force]`, `--check FILE`, `--move FILE --gold-id ID --to-sql PATH` | `contracts/result.json` |
 | `self-audit` | since 0.52.0 (extended in 0.55.0, 0.57.0, 0.60.0), optional diagnostic: offline negative-control falsification, AST assert check, SQL anti-cheat, seam check, SHACL static preflight, generational revisit diff, and control-balance / representation-provenance / query-provenance audits | `--falsify`, `--forbid-optimize`, `--sql-anti-cheat`, `--allowlist FILE`, `--allowlist-sha256 HEX`, `--seam-check`, `--shacl-preflight`, `--revisit-before FILE`, `--revisit-after FILE`, `--fail-on-regression`, `--fail-on-coverage-loss`, `--control-balance FILE`, `--representation-audit FILE`, `--query-provenance FILE` | `self_audit/result.json` |
 
+This table holds the pipeline and the optional stages that this document describes. [The reference](reference/cli.md) has
+a row for every stage, in the three groups of `sxc.py --help`.
+
 Common options:
 
 - `--config PATH` names the operational configuration. When supplied to an operational stage, the file must
@@ -54,8 +57,8 @@ Common options:
   `tlp`) reject `--config` with exit 2 and never load a configuration from the working directory. `expect` needs
   the operational configuration like `build`, but connects only to its fixture database.
 - `--universe ID` runs a stage for one `[universes.<id>]` table of the configuration. Without a configuration, and in
-  every stage that does not apply it (the sixteen above, `okf`, `measure-oracle`, `semantic-preflight`), it is a usage
-  error (exit 2); it was ignored there before.
+  every stage that does not apply it (the sixteen above, `check-model`, `measure-oracle`, `okf`, `semantic-preflight`), it
+  is a usage error (exit 2); it was ignored there before.
 - `--out DIR` is the output directory. Default: `.sxc` next to the configuration, or `./.sxc` in the current
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone
   synthetic stage). `sxc.py` makes a relative path absolute before a stage uses it, so `--out ../x` is the same folder in
@@ -427,6 +430,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | Stage | Check id | Passes when | Other outcomes |
 |---|---|---|---|
 | any | `stage` | never passes | `error`: the stage stopped before its own checks (`message` for exit 2 or 3, `reason=interrupted`, or `exception` and `sqlstate`) |
+| any | `diagnostic:output` | never passes | `error` (`output_unavailable`): a stage outside the pipeline could not write its result safely. The path is not shown, and completed checks do not become a pass |
 | measure-oracle | `measure_oracle` | A separately authored bounded SUM/COUNT matches an explicit Cube query globally, by one group/period, or for global related-row eligibility | `fail` on a value mismatch; `not_run` for unsupported types or exhausted bounds; sanitized `error` for invalid/stale inputs or execution failure. Optional diagnostic only: empty coverage and separate raw/Cube snapshots remain disclosed, and a pass adds no default report authority. |
 | any | `data_revision:stable` | build/reason/cube/verify configured start/end source and Cube revision hashes agree | `fail` on change; `error` when a probe cannot run; omitted and explicitly unbound without a probe |
 | report | `data_revision:current` | error check only | `error` when the configured current revision cannot be read; missing or changed stage evidence is also stale |
@@ -596,7 +600,7 @@ Execution failure, changed inputs and connection cleanup failure are errors.
 Neither check adds default report authority, global equivalence or a minimality
 claim. See [the exact diagnostic contract](plan-compare.md).
 
-The standalone CLI can additionally emit `diagnostic:output` as an error when an output cannot be written safely. It does not expose the path or turn completed checks into a passing stage. Repair case ordinals and six worker gates are composed dynamically; the catalogue test resolves their format-prefix concatenation.
+Repair case ordinals and six worker gates are composed dynamically; the catalogue test resolves their format-prefix concatenation.
 
 ## 7. Verification semantics
 
@@ -1470,6 +1474,15 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   are current again when a file gets its old bytes back. `report` marks build, reason and cube stale when the
   configuration changed since they ran, and verify when the configuration or a gold file changed
   (`reason=stale`, `why=inputs_changed`); a result without a fingerprint cannot be shown to be current.
+- Engine: the same inputs hold `engine_sha256`. Since 0.68.0 `engine_files.py` reads from the code which files it
+  covers. The search starts at `sxc.py` and follows every import of the package, at any depth, also one inside a
+  function or through the table of stages, and adds the programs, adapter files and data files that a reached module
+  names in quotes. An import whose target cannot be read makes every file count. Left out are the version number in
+  `__init__.py` and `optional_stages.py`, the command line of all other stages: `sxc.py` loads it only when the command
+  line does not start with a stage of the pipeline. A stage outside the pipeline that reads the configuration records
+  the hash of its own files. `tests/test_engine_files.py` changes files on both sides, and
+  `tests/test_engine_files_pg.py` compares the derived files with those that real runs of the pipeline load. The
+  table for users is in [config.md](../skills/semantic-crosscheck/references/config.md#what-the-engine-fingerprint-covers).
 
 ### What a result belongs to
 
@@ -2012,9 +2025,7 @@ application; no upstream code/runtime or performance claim is incorporated.
 The diagnostic is not in the default PIPELINE and cannot replace its operational
 checks. Since v0.21.0 paired explicit sidecars opt report into current preflight
 evidence; see the following section. Existing defaults and core dependency
-pins are unchanged. Adding Python engine files changes the current engine
-fingerprint, so operational stages must be rerun after upgrading even though the
-default stage order is preserved.
+pins are unchanged.
 
 ## v0.21.0 explicit evidence and separate diagnostics
 
@@ -2127,8 +2138,8 @@ ODCS lint and disclosure of information loss are separate checks.
 
 The revisit diagnostic keeps raw regressions separate from changes in
 `counted_as`. `--fail-on-coverage-loss` gates on required stages only. It needs
-comparable reports. A stale optional stage is an exclusion. See the
-[command](../commands/xc-self-audit.md) for handling legacy reports.
+comparable reports. A stale optional stage is an exclusion. See
+[`self-audit`](stages/self-audit.md) for handling legacy reports.
 
 When either side contains duplicate canonical keys, `key_cardinality` counts
 `gold_only`, `cube_only`, `one_to_one`, `one_to_many`, `many_to_one` and

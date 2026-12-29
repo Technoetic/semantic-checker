@@ -3,11 +3,14 @@
 Since v0.61.0, `error-report` compares pairs of numbers from a file, offline and without a configuration: the worst
 difference between `expected` and `actual` against the differences that repeating the same calculation shows anyway.
 
+## Running it
+
 ```text
 python skills/semantic-crosscheck/scripts/sxc.py error-report --spec examples/error-report/errors.json
 ```
 
-The [example file](../examples/error-report/errors.json):
+`--spec FILE` is required, and `--config` is rejected. `--out DIR` names the output directory (default: `.sxc` in the
+working directory); `--quiet` prints only the summary line. The [example file](../examples/error-report/errors.json):
 
 ```json
 {

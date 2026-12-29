@@ -1,6 +1,6 @@
 ---
 name: xc-report
-description: "Summarise every stage result into report.md and report.json, with failed checks, missing or stale stages, not_proven items and the overall exit code Arguments: [--config crosscheck.toml] [--out DIR] [--require-doctor] [--permitted-assumptions LIST] [--epistemic-audit] [--spec-lock FILE] [--quiet]"
+description: "Write the verdict over all stages, with failed checks, stale results and what is not proven Arguments: [--config crosscheck.toml] [--out DIR] [--require-doctor] [--permitted-assumptions LIST] [--epistemic-audit] [--spec-lock FILE] [--quiet]"
 disable-model-invocation: true
 ---
 
@@ -147,9 +147,11 @@ stages it depends on and passed.
   wrote to.
 - Editing `crosscheck.toml` or a gold SQL file after a run makes the stages that read it stale
   (`why=inputs_changed`): every result records a fingerprint of those files, taken before the stage ran.
-- Engine/probe changes also invalidate dependent evidence. Without a configured data-revision probe the report
-  still says that the data revision is unbound: the content is compared at the start and the end of every stage, not
-  within one snapshot shared by PostgreSQL and Cube.
+- An update of the plugin does the same (`after` "verification engine") when it changes a file that the pipeline uses:
+  [what counts](../semantic-crosscheck/references/config.md#what-the-engine-fingerprint-covers).
+- A changed data revision or runtime does it too, when a probe for it is configured. Without a data-revision probe the
+  report still says that the data revision is unbound: the content is compared at the start and the end of every stage,
+  not within one snapshot shared by PostgreSQL and Cube.
 
 ## Explicit business-contract evidence (v0.21.0)
 

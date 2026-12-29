@@ -382,10 +382,11 @@ class StageError(Exception):
         self.exit_code = exit_code
 
 
-def inputs_fingerprint(cfg, *, lineage_snapshot=None) -> dict:
-    """SHA-256 of the configuration file and of the gold SQL files (in gold order). report compares a stage's recorded
-    fingerprint with the current files, so editing crosscheck.toml or a gold query without rerunning makes the
-    earlier results stale instead of letting them pass."""
+def inputs_fingerprint(cfg, *, lineage_snapshot=None, module=None) -> dict:
+    """SHA-256 of the configuration file, of the gold SQL files (in gold order) and of the engine. report compares a
+    stage's recorded fingerprint with the current files, so editing crosscheck.toml or a gold query without rerunning
+    makes the earlier results stale instead of letting them pass. `module` is the module of an optional stage, whose own
+    result then names its own files; whatever compares results of the pipeline leaves it out."""
     import hashlib
     from .provenance import engine_fingerprint, revision_query_fingerprint
 
@@ -404,7 +405,7 @@ def inputs_fingerprint(cfg, *, lineage_snapshot=None) -> dict:
         gold.update(b"\0sxc-gold-lineage-v1\0")
         gold.update(b"missing" if raw is None else b"present\0" + raw)
     return {"config_sha256": config, "gold_sha256": gold.hexdigest(),
-            "engine_sha256": engine_fingerprint(), "revision_query_sha256": revision_query_fingerprint(cfg)}
+            "engine_sha256": engine_fingerprint(module), "revision_query_sha256": revision_query_fingerprint(cfg)}
 
 
 def discard(out_dir: str | Path, stage: str) -> None:

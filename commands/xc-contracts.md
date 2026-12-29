@@ -1,5 +1,5 @@
 ---
-description: "Pin crosscheck.toml and gold SQL specifications with SHA-256 digests and fail closed on silent drift"
+description: "Pin crosscheck.toml and the gold SQL with SHA-256 digests and stop on silent changes"
 argument-hint: "--snapshot FILE [--force] | --check FILE | --move FILE --gold-id ID --to-sql PATH [--config crosscheck.toml] [--out DIR] [--quiet]"
 ---
 

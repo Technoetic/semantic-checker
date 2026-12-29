@@ -14,6 +14,9 @@ parser through libpg_query and the optional pglast binding. It does not infer an
 expectation from business prose, a semantic-preflight contract, a plan, Gold SQL,
 or a database. An author must explicitly write and review the expectation.
 
+## Running it
+
+Run it only when the user names the SQL file and a separately written expectation.
 Install the optional dependency, then run from the repository root:
 
 ```sh
@@ -22,6 +25,12 @@ python skills/semantic-crosscheck/scripts/sxc.py sql-structure \
   --sql examples/sql-structure/half-open.sql \
   --expect examples/sql-structure/half-open.expect.json --out .sxc
 ```
+
+An assistant neither installs the dependency on its own nor rewrites or generates
+SQL to make the comparison pass. It reports only the status, fixed IDs, counts and
+hashes, and does not repeat SQL, local paths, identifiers, literals or parser
+exceptions in a message or to an external service. `--config` is rejected;
+`--quiet` prints only the summary line.
 
 The matching fixture exits 0. Replacing `half-open.sql` with
 `inclusive-between.sql` exits 1 and fails the fixed `predicates` check. SQL

@@ -1,5 +1,5 @@
 ---
-description: "Compare Cube with the gold SQL: V1 strict compare, V2 strata sweep, V3 query shapes and V4 mutation tests"
+description: "Compare Cube with the gold SQL: strict compare, parameter sweep, query shapes and planted model errors"
 argument-hint: "[--config crosscheck.toml] [--only v1,v2,v3,v4] [--gold ID] [--require-gold-observation] [--check-deployed] [--out DIR] [--quiet]"
 ---
 

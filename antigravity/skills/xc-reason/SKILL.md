@@ -1,6 +1,6 @@
 ---
 name: xc-reason
-description: "Cross-check the SHACL shapes (pySHACL) against the SQL violation views and the OWL ontology (HermiT) against the SQL closure and class definitions Arguments: [--config crosscheck.toml] [--only shacl,owl] [--synthetic-witnesses] [--explain-inconsistency] [--explain-max-axioms 128] [--explain-max-checks 64] [--explain-timeout-ms 10000] [--explain-max-explanations 1] [--explain-max-search-nodes 256] [--shacl-gold] [--elk] [--oops] [--astrea] [--jena] [--jena-home DIR] [--owlrl] [--out DIR] [--quiet]"
+description: "Compare the SQL results with SHACL validation (pySHACL) and OWL reasoning (HermiT) Arguments: [--config crosscheck.toml] [--only shacl,owl] [--synthetic-witnesses] [--explain-inconsistency] [--explain-max-axioms 128] [--explain-max-checks 64] [--explain-timeout-ms 10000] [--explain-max-explanations 1] [--explain-max-search-nodes 256] [--shacl-gold] [--elk] [--oops] [--astrea] [--jena] [--jena-home DIR] [--owlrl] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 

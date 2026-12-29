@@ -1,6 +1,6 @@
 ---
 name: xc-measure-oracle
-description: "Compare one Cube measure against a bounded raw SUM/COUNT, by group and time window or global related-row eligibility Arguments: --spec FILE [--config FILE] [--out DIR] [--quiet]"
+description: "Recompute one SUM or COUNT from the raw rows and compare it with the Cube measure Arguments: --spec FILE [--config FILE] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 

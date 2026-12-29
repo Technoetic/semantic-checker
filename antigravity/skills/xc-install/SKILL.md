@@ -1,6 +1,6 @@
 ---
 name: xc-install
-description: "Install the pinned Cube adapter once per user (npm ci --ignore-scripts from the committed lockfile plus a SHA-256-verified native module) Arguments: [--home DIR] [--native-file PATH] [--force] [--out DIR] [--quiet]"
+description: "Install the pinned Cube adapter once per user Arguments: [--home DIR] [--native-file PATH] [--force] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 

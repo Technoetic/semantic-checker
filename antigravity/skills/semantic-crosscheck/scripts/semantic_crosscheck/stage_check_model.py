@@ -105,7 +105,7 @@ class Run:
         self.gold_bytes = self._read_gold()
         res.inputs = {"check_model": {
             "model_sha256": model_facts.digest(self.files), "gold_sha256": model_facts.digest(self.gold_bytes),
-            "engine_sha256": provenance.engine_fingerprint()}}
+            "engine_sha256": provenance.engine_fingerprint("stage_check_model")}}
 
     def _read_gold(self) -> dict[str, bytes]:
         return {path.name: path.read_bytes() for path in self.gold.values()}

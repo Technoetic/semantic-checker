@@ -18,10 +18,10 @@ as a subprocess, exactly like HermiT. The adapter:
     edges as triples on the OWL edge property). The mapping is Ontop's
     native ``.obda`` format as the real 5.5.0 parser accepts it: prefix
     declarations without angle brackets and no comment lines anywhere (the
-    parser rejects ``#`` lines); multi-column-key entities are reported by
-    ``skipped_entities`` instead of being commented into the file.
-    ``ontop mapping to-r2rml --force`` converts it to the R2RML standard
-    when a standard mapping is wanted;
+    parser rejects ``#`` lines). An entity with a key of several columns has
+    no single IRI template variable: it is left out, and stage_ontop reports
+    it ``not_run``. ``ontop mapping to-r2rml --force`` converts the mapping
+    to the R2RML standard when a standard mapping is wanted;
   - generates the membership SPARQL for one entity (``sparql_membership``);
   - runs ``ontop query`` with the mapping, a minimal ontology file, the
     SPARQL file and a CSV output file (``run_query``). The real CLI exits 0
@@ -66,10 +66,6 @@ _QUOTED = re.compile(r"\"[^\"]*\"?|(?<!\w)'[^']*'?|`[^`]*`?")
 _PLAIN = re.compile(r"(?:[A-Za-z]+(?:['-][A-Za-z]+)*|jdbc\.[a-z]+|\.obda|TCP/IP)[.,:;!?]*")
 
 
-class OntopUnavailable(Exception):
-    """No Ontop executable is configured."""
-
-
 def executable(env=None) -> str | None:
     """The ``ontop`` command: ``SXC_ONTOP`` (an absolute path or a command
     name) when set, else ``ontop`` on PATH. Lookups never search the current
@@ -79,13 +75,6 @@ def executable(env=None) -> str | None:
     if configured:
         return configured if os.path.isabs(configured) and os.path.isfile(configured) else procutil.which(configured)
     return procutil.which("ontop")
-
-
-def skipped_entities(cfg) -> list[str]:
-    """Entities the mapping cannot address: multi-column keys have no single
-    IRI template variable. The stage reports them not_run; the .obda format
-    has no comment syntax to record them in the mapping itself."""
-    return [entity.name for entity in cfg.entities.values() if len(entity.key) != 1]
 
 
 def build_obda_mapping(cfg) -> str:

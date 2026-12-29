@@ -1,6 +1,6 @@
 ---
 name: xc-check-model
-description: "Check a Cube model that already exists: does it compile, do its members, primary keys and joins fit the database, and do its measures agree with your own SQL Arguments: [--model FOLDER] [--gold FOLDER] [--config FILE] [--init] [--structure-only] [--out DIR] [--quiet]"
+description: "Check an existing Cube model: does it compile, do its keys and joins hold, do its measures agree with your SQL Arguments: [--model FOLDER] [--gold FOLDER] [--config FILE] [--init] [--structure-only] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 

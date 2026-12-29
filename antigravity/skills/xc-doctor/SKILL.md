@@ -1,6 +1,6 @@
 ---
 name: xc-doctor
-description: "Check Python, pg8000, the PostgreSQL 17 connection, check-role privileges and the optional reason and Cube components before any other stage Arguments: [--config crosscheck.toml] [--require core,reason,cube] [--coverage] [--maturity] [--out DIR] [--quiet]"
+description: "Check Python, PostgreSQL 17, the rights of the check role, Java, Node.js and the Cube adapter Arguments: [--config crosscheck.toml] [--require core,reason,cube] [--coverage] [--maturity] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 

@@ -1,5 +1,5 @@
 ---
-description: "Generate the Cube data model from crosscheck.toml, start Cube on 127.0.0.1 with read-only database sessions and check its metadata"
+description: "Generate the Cube model from crosscheck.toml, start Cube on 127.0.0.1 and check its metadata"
 argument-hint: "[--config crosscheck.toml] [--out DIR] [--quiet]"
 ---
 

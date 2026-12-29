@@ -55,7 +55,7 @@ class AntigravityPackageTest(unittest.TestCase):
         command_names = sorted(p.stem for p in (ROOT / "commands").glob("*.md"))
         skill_dirs = sorted(p.name for p in (AGY_DIR / "skills").iterdir() if p.is_dir())
         self.assertEqual(skill_dirs, sorted(["semantic-crosscheck", *command_names]))
-        self.assertTrue((AGY_DIR / "skills" / "semantic-crosscheck" / "references" / "optional-stages.md").is_file())
+        self.assertNotIn("skills/semantic-crosscheck/references/optional-stages.md", self.pkg.files)   # nothing is split off
         for name in skill_dirs:
             skill_md = AGY_DIR / "skills" / name / "SKILL.md"
             text = skill_md.read_text(encoding="utf-8")

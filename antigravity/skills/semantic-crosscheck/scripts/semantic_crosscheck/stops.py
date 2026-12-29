@@ -26,6 +26,9 @@ SHARED = (*FROM_CONFIG, "--out", "--quiet")
 PATHS = {"FILE", "DIR", "PATH", "OLD_TOML", "SNAPSHOT.json"}   # the metavars of options that take a path
 NOT_READ = {"--out", "--export", "--snapshot", "--write-lock", "--receipt", "--decisions-md", "--home",   # written to,
             "--to-sql"}                                                       # or looked for beside crosscheck.toml
+PAGES = {"cube-install": "commands/xc-install.md", "challenge": "docs/challenge-contract.md",   # the pages that are not
+         "signature": "docs/challenge-contract.md", "report-audit": "docs/report-meta-audit.md",   # named like the stage
+         "pairs": "docs/pair-source-binding.md"}
 _OPTION = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 _TABLE = re.compile(r"\[[a-z_]+(?:\.[a-z_]+)*\]")
 _VARIABLE = re.compile(r"\bSXC_[A-Z0-9_]+")
@@ -41,9 +44,9 @@ class Stop:
 
 
 def document(stage: str) -> str:
-    """The document that describes the stage, relative to the plugin."""
-    return next((name for name in (f"commands/xc-{stage}.md", f"docs/{stage}.md") if (ROOT / name).is_file()),
-                "docs/reference/cli.md")
+    """The page that describes the stage, relative to the plugin: its command, or its page below docs/."""
+    names = (PAGES.get(stage, ""), f"commands/xc-{stage}.md", f"docs/{stage}.md", f"docs/stages/{stage}.md")
+    return next((name for name in names if name and (ROOT / name).is_file()), "docs/reference/cli.md")
 
 
 def command(cli, stage: str):

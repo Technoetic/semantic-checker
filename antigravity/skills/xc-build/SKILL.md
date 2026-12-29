@@ -1,6 +1,6 @@
 ---
 name: xc-build
-description: "Build the shape violation views, the hierarchy closures and, when configured, the data rule views in the output schema and write build.sql, shapes.ttl and fk_review.sql for review Arguments: [--config crosscheck.toml] [--hierarchy NAME | --clean[=views]] [--out DIR] [--quiet]"
+description: "Build the violation views and hierarchy closures in the output schema and write the SQL for review Arguments: [--config crosscheck.toml] [--hierarchy NAME | --clean[=views]] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 

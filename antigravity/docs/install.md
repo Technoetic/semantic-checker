@@ -53,21 +53,21 @@ git clone --branch v0.67.0 --depth 1 https://github.com/Technoetic/semantic-cros
 /plugin install semantic-crosscheck@semantic-crosscheck
 ```
 
-명령의 이름은 `/xc-<단계>`입니다. 두 가지만 다릅니다. `/xc-install`은 `cube-install` 단계를, `/xc-preflight`는 `semantic-preflight` 단계를 실행합니다. Claude Code에서는 앞에 플러그인 이름을 붙입니다(예: `/semantic-crosscheck:xc-doctor`). 문서에서는 줄여 씁니다. 단계의 역할과 옵션은 [단계·옵션·종료 코드](reference/cli.md)에 있습니다.
+명령의 이름은 `/xc-<단계>`입니다. 하나만 다릅니다. `/xc-install`은 `cube-install` 단계를 실행합니다. Claude Code에서는 앞에 플러그인 이름을 붙입니다(예: `/semantic-crosscheck:xc-doctor`). 문서에서는 줄여 씁니다. 단계의 역할과 옵션은 [단계·옵션·종료 코드](reference/cli.md)에 있습니다.
 
 <details>
-<summary>추가되는 37개 /xc-* 명령 목록 전체 보기</summary>
+<summary>추가되는 14개 /xc-* 명령 목록 전체 보기</summary>
 
 - **핵심 파이프라인:** [`/xc-doctor`](../skills/xc-doctor/SKILL.md) · [`/xc-demo`](../skills/xc-demo/SKILL.md) · [`/xc-build`](../skills/xc-build/SKILL.md) · [`/xc-reason`](../skills/xc-reason/SKILL.md) · [`/xc-cube`](../skills/xc-cube/SKILL.md) · [`/xc-verify`](../skills/xc-verify/SKILL.md) · [`/xc-report`](../skills/xc-report/SKILL.md) · [`/xc-install`](../skills/xc-install/SKILL.md)
 - **이미 있는 Cube 모델 검사:** [`/xc-check-model`](../skills/xc-check-model/SKILL.md)
-- **선택 단계·진단:** [`/xc-expect`](../skills/xc-expect/SKILL.md) · [`/xc-data-rules`](../skills/xc-data-rules/SKILL.md) · [`/xc-counterexample`](../skills/xc-counterexample/SKILL.md) · [`/xc-cube-replay`](../skills/xc-cube-replay/SKILL.md) · [`/xc-tlp`](../skills/xc-tlp/SKILL.md) · [`/xc-shacl-corpus`](../skills/xc-shacl-corpus/SKILL.md) · [`/xc-shacl-repair`](../skills/xc-shacl-repair/SKILL.md) · [`/xc-grain`](../skills/xc-grain/SKILL.md) · [`/xc-boundary-schema`](../skills/xc-boundary-schema/SKILL.md) · [`/xc-preflight`](../skills/xc-preflight/SKILL.md) · [`/xc-sql-structure`](../skills/xc-sql-structure/SKILL.md) · [`/xc-okf`](../skills/xc-okf/SKILL.md) · [`/xc-knowledge-evolution`](../skills/xc-knowledge-evolution/SKILL.md) · [`/xc-ontop`](../skills/xc-ontop/SKILL.md) · [`/xc-robot`](../skills/xc-robot/SKILL.md) · [`/xc-rdfunit`](../skills/xc-rdfunit/SKILL.md) · [`/xc-contracts`](../skills/xc-contracts/SKILL.md) · [`/xc-self-audit`](../skills/xc-self-audit/SKILL.md) · [`/xc-morph-kgc`](../skills/xc-morph-kgc/SKILL.md) · [`/xc-odcs`](../skills/xc-odcs/SKILL.md) · [`/xc-ossie`](../skills/xc-ossie/SKILL.md) · [`/xc-pgvector-defaults`](../skills/xc-pgvector-defaults/SKILL.md) · [`/xc-oracle-ledger`](../skills/xc-oracle-ledger/SKILL.md) · [`/xc-shacl12-profile`](../skills/xc-shacl12-profile/SKILL.md) · [`/xc-sssom`](../skills/xc-sssom/SKILL.md) · [`/xc-mapping-evidence`](../skills/xc-mapping-evidence/SKILL.md)
-- **선택 독립 검산·계획 비교:** [`/xc-measure-oracle`](../skills/xc-measure-oracle/SKILL.md) · [`/xc-plan-compare`](../skills/xc-plan-compare/SKILL.md). 두 진단은 기본 `report` 판정에 포함되지 않습니다.
+- **선택 단계:** [`/xc-expect`](../skills/xc-expect/SKILL.md) · [`/xc-measure-oracle`](../skills/xc-measure-oracle/SKILL.md) · [`/xc-data-rules`](../skills/xc-data-rules/SKILL.md) · [`/xc-contracts`](../skills/xc-contracts/SKILL.md)
+- **나머지 단계:** [`/xc-dev`](../skills/xc-dev/SKILL.md)
 
 </details>
 
-명령 없이 `sxc.py`로만 실행하는 단계는 `census`·`challenge`·`claims`·`constant-sensitivity`·`decisions`·`error-report`·`guardrail`·`impact`·`pairs`·`report-audit`·`signature`·`universes`입니다. 선택 진단의 옵션은 [단계·옵션·종료 코드 참조의 선택 진단 절](reference/cli.md#optional-diagnostic-contracts)에 있습니다.
+나머지 단계는 `/xc-dev` 뒤에 단계 이름과 옵션을 붙여 실행합니다. 예: `/xc-dev grain --config crosscheck.toml --spec contract.json`. 단계의 목록과 설명 문서는 [xc-dev](../skills/xc-dev/SKILL.md)에 있습니다.
 
-<<COMMANDS: v0.68.0의 명령 14개 목록(위 목록과 '두 가지만 다릅니다' 문단을 바꿈), 나머지 단계를 실행하는 명령, 옛 명령을 쓰던 사람이 할 일>>
+**v0.67.0 이하에서 쓰던 명령.** 24개가 없어졌지만 단계는 그대로 있습니다. 없어진 명령의 이름에서 `/xc-`를 뗀 것이 단계 이름입니다. `/xc-dev` 뒤에 그 이름을 씁니다. `preflight`만 다릅니다. 단계 이름은 `semantic-preflight`입니다.
 
 <a id="codex"></a>
 ## Codex
@@ -90,7 +90,7 @@ Windows PowerShell이 실행 정책 때문에 `codex.ps1`을 거부하면 두 �
 agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v0.67.0/antigravity
 ```
 
-공용 스킬 `semantic-crosscheck`와 37개 `/xc-*` 명령 스킬, Python 엔진, Cube 1.8.47 어댑터, 고정 `requirements/`, `demo/`, `examples/`가 함께 설치됩니다. 설치 확인, 한계, 갱신은 [Antigravity CLI 사용 안내](antigravity.md)에 있습니다.
+공용 스킬 `semantic-crosscheck`와 14개 `/xc-*` 명령 스킬, Python 엔진, Cube 1.8.47 어댑터, 고정 `requirements/`, `demo/`, `examples/`가 함께 설치됩니다. 설치 확인, 한계, 갱신은 [Antigravity CLI 사용 안내](antigravity.md)에 있습니다.
 
 <a id="plugin-setup"></a>
 ## 플러그인 설치 후 준비

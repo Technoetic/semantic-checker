@@ -1,5 +1,5 @@
 ---
-description: "Check Python, pg8000, the PostgreSQL 17 connection, check-role privileges and the optional reason and Cube components before any other stage"
+description: "Check Python, PostgreSQL 17, the rights of the check role, Java, Node.js and the Cube adapter"
 argument-hint: "[--config crosscheck.toml] [--require core,reason,cube] [--coverage] [--maturity] [--out DIR] [--quiet]"
 ---
 

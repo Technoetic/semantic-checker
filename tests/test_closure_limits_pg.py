@@ -99,7 +99,7 @@ class LimitsPgTest(unittest.TestCase):
                 verifier.closure_oracles(self.conn)
                 check, = verifier.res.checks
                 self.assertEqual((check.status, check.detail["reason"]), ("not_run", "budget_exceeded"))
-                step = stage_verify._next_action(verifier.res, cfg, {}, verifier.obstacles)
+                step = stage_verify._next_action(verifier.res, cfg, {}, obstacles=verifier.obstacles)
                 named = dict(re.findall(r"verify\.(closure_max_[a-z]+) = (\d+)", step))
                 self.assertEqual(list(named), [key], step)
                 self.assertIn(f"because the hierarchy has {n} {closure_limits.COUNTED[key]} (limit {n - 1})", step)

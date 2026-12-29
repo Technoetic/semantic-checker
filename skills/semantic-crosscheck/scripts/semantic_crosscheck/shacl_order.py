@@ -28,8 +28,6 @@ What this module does, in SXC's own terms:
 
 The module is pure: it takes group names, row counts and shape counts and
 returns an order. shacl_check.run applies it; nothing else needs to know.
-The shacl_check import is lazy (inside validation_order) so this module
-never creates an import cycle with shacl_check.
 """
 
 def estimate_cost(rows: int, shape_count: int) -> tuple[int, int]:
@@ -46,13 +44,3 @@ def order_groups(grouped, rows: dict) -> list:
     no row count are treated as costless and come first, so a missing count
     can never push a group behind an expensive one by accident."""
     return sorted(grouped, key=lambda item: estimate_cost(rows.get(item[0], 0), len(item[1])))
-
-
-def validation_order(cfg, planned) -> list[str]:
-    """The value-group labels of ``planned`` shapes in validation order, when
-    row counts are unknown: every group costs the same, so the order is the
-    configuration order shacl_check.groups already produces. This is the
-    degenerate case of order_groups, kept so callers can ask for an order
-    before any row is counted."""
-    from . import shacl_check
-    return [name for name, _members in shacl_check.groups(planned)]

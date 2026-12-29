@@ -7,16 +7,30 @@ A pass means those two observed plans returned the same answer for that
 fixture. It does not establish which answer is correct, general query
 correctness, SQL equivalence, or operational V1-V5 coverage.
 
+## Running it
+
+Run it only when somebody asks for it explicitly.
+
 ```console
 python skills/semantic-crosscheck/scripts/sxc.py plan-compare --spec examples/plan-compare/integer-index.json --out /tmp/sxc-plan-compare
 ```
 
-Set `SXC_TEST_ADMIN_DSN` to an explicitly chosen, dedicated PostgreSQL test
+Set `SXC_TEST_ADMIN_DSN` to an explicitly chosen, dedicated and disposable PostgreSQL test
 environment. `--dsn-env NAME` selects another environment variable; it never
 falls back to a company or operational configuration. The stage accepts no
-`crosscheck.toml`. The optional `--statement-timeout-ms` defaults to 1000 ms,
+`crosscheck.toml` and rejects `--config`. The optional `--statement-timeout-ms` defaults to 1000 ms,
+`--out DIR` to `.sxc` in the working directory,
 and `--quiet` prints only the summary line. DSNs come from environment
 variables only. Use a test account that can create temporary tables.
+
+- `--prepared-cache` (since 0.55.0) adds the check `plan_compare.prepared_cache` (EPSC): `force_generic_plan` against
+  `force_custom_plan` over protocol-level prepared execution, with `EXPLAIN (GENERIC_PLAN, FORMAT JSON)` for the
+  fingerprint of the generic plan.
+- `--raw-metadata` (since 0.55.0) adds the check `plan_compare.raw_metadata` (Radar): the indexed and analyzed table
+  against a raw copy without indexes and without `ANALYZE`.
+
+Unlike `plan_compare.consistency`, these two checks record `plan_diverged` in their detail instead of `not_run` when
+both plans have the same shape.
 
 ## Closed version 1 spec
 

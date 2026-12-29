@@ -1,6 +1,6 @@
 ---
 name: xc-demo
-description: "Load the synthetic parts, BOM, orders and stock demo into a throw-away database with the loader role (clean or dirty variant) Arguments: [--config sxc-demo/crosscheck.toml] [--variant clean|dirty] [--seed N] [--scale N] [--out DIR] [--quiet]"
+description: "Load the synthetic demo data into a throw-away database Arguments: [--config sxc-demo/crosscheck.toml] [--variant clean|dirty] [--seed N] [--scale N] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 

@@ -74,10 +74,6 @@ snapshot between independent SQL/Cube sessions and depends on the owner's revisi
 Without a probe, existing verdicts remain compatible and the data revision is explicitly `unbound` /
 `not_proven`; `report` still compares the content of the source data (next section). Engine and probe-file
 fingerprints also participate in evidence freshness.
-The engine fingerprint covers plugin Python/CLI sources, adapter source/lock inputs, Python version
-and direct Python package-version metadata. By itself it does not identify the actual PostgreSQL,
-Node.js or Java executable version, or establish an authenticated/tamper-proof evidence chain. Results produced
-before this fingerprint existed must be rerun; compatibility applies to new runs without a revision probe.
 
 ### What a pass belongs to (`data_fingerprint`)
 
@@ -116,6 +112,27 @@ names, the stage keeps its own status and `report` says `data_unverified`: raise
 database behind `cube.dsn_env`. A view whose columns depend on `now()` or `random()` differs at every reading: use
 `"disclose"` for it. Without the DSN variable `report` judges the saved results alone and says so. The result files are
 not signed: a received result folder is no evidence, so run the stages yourself.
+
+### What the engine fingerprint covers
+
+Every result records `engine_sha256`. `report` does not count a stage whose value is not the one of the installed
+plugin (`why=inputs_changed`, `after` "verification engine"): rerun it. Until 0.67 the value covered all code, so
+every update made every stored result stale. Since 0.68.0 it covers what can change the outcome of the pipeline
+(`doctor`, `demo`, `build`, `reason`, `cube`, `verify`, `report`, `cube-install`):
+
+| Covered | Not covered |
+|---|---|
+| `scripts/sxc.py`, and every module that it or another covered module imports, also inside a function (`compare.py`, `cube_run.py`, `spanner_cg.py`) | modules that only other stages load (`robot.py`, `stage_check_model.py`), and the options and texts of those stages (`optional_stages.py`) |
+| the programs, adapter files and data files that these modules name (`_owl_explain_worker.py`, `adapters/cube/server.js` with its `package.json` and `package-lock.json`) | the version number of the plugin |
+| the versions of `python`, `pg8000`, `owlready2`, `pyshacl` and `rdflib` | documents, commands, the skill, `requirements/` |
+
+So an update that changes nothing on the left leaves stored results valid, and one changed character there makes them
+stale, a comment too. The plugin reads the files from its own code; an import whose target cannot be read there makes
+every file count. A stage outside the pipeline that reads the configuration records a value of its own, over its module
+and what that imports. The first `report` after an update to 0.68.0 finds the results of an earlier version stale.
+
+By itself this value does not identify the actual PostgreSQL, Node.js or Java executable version, or establish an
+authenticated/tamper-proof evidence chain.
 
 ### Actual runtime binding (opt-in)
 

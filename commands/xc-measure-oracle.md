@@ -1,5 +1,5 @@
 ---
-description: "Compare one Cube measure against a bounded raw SUM/COUNT, by group and time window or global related-row eligibility"
+description: "Recompute one SUM or COUNT from the raw rows and compare it with the Cube measure"
 argument-hint: "--spec FILE [--config FILE] [--out DIR] [--quiet]"
 ---
 
