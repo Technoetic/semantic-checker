@@ -136,9 +136,9 @@ gold SQL and `crosscheck.toml` avoid them too.
 - **Dates arrive as text, and a `DateStyle` that is not ISO changes it.** When the database or the role sets
   `DateStyle` to `German`, `SQL` or `Postgres`, a min or max over a `date` or `timestamp` column can fail on correct
   data, and the next step names the measure. PostgreSQL is installed with an ISO style; `SHOW DateStyle` tells. Add
-  `?options=-c%20DateStyle%3DISO` to the DSN (`SXC_PG_DSN`): it holds for the stages and for Cube. Day and month then
-  have the order of the server's configuration file, so write dates in gold SQL as `'2026-09-03'`, or name the order
-  in the option too (`-c%20DateStyle%3DISO%2CDMY`).
+  `?options=-c%20DateStyle%3DISO` to the DSN (`SXC_PG_DSN`, and the one of `cube.dsn_env` if you use it): it holds for
+  the stages and for Cube. Day and month then have the order of the server's configuration file, so write dates in
+  gold SQL as `'2026-09-03'`, or name the order in the option too (`-c%20DateStyle%3DISO%2CDMY`).
 
 ## PostgreSQL 17
 
