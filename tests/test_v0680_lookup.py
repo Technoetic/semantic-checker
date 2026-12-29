@@ -338,6 +338,32 @@ class Mutants(unittest.TestCase):
                 self.assertIn("IS DISTINCT FROM", mutant.witness_sql)
         self.assertEqual(json.dumps(self.model), self.before)
 
+    def test_a_divisor_of_0_that_only_the_mutant_reads(self):
+        """A filter can be there to leave the rows with the divisor 0 out. The mutant without it gives them no value, for the witness and
+        for Cube, instead of a division by zero. The model keeps its division, which has to stop at such a row, and so does every
+        mutant that reads the rows of the model."""
+        divided = ENTRY + 'column = "run_time"\nagg = "sum"\ndivisor = "unit.minutes"\n'
+        only, dated = 'filter = { "unit.unit_code" = ["MIN"] }\n', 'date_column = "posted_on"\n'
+        cfg = load({"f": divided + only, "n": divided + 'filter_not = { "unit.unit_code" = ["LUMP"] }\n', "d": divided + only + dated,
+                    "r": divided + 'filter_range = { "unit.minutes" = { min_exclusive = 0 } }\n', "a": divided.replace('"sum"', '"avg"') + only,
+                    "z": divided + 'filter_normalized = { "unit.unit_code" = ["MIN"] }\n', "c": 'agg = "combine"\nterms = { f = 1, r = 1 }\n',
+                    "q": 'agg = "ratio"\nnumerator = "f"\ndenominator = "r"\nscale = 1\n', "plain": COUNT + 'filter = { "customer.customer_type" = ["new"] }\n'})
+        model = model_of(cfg)
+        before, seen = json.dumps(model), {}
+        for mutant in mutate.operators(cfg, model):
+            if mutant.operator in ("measure_filter_drop", "measure_normalization_drop", "measure_filter_not_drop", "measure_range_drop",
+                                   "measure_range_edge", "measure_part_filter_drop", "measure_agg_to_max", "measure_term_sign"):
+                name = mutant.target.partition(".")[0]
+                sql = next(c for c in mutant.model["cubes"] if c["name"] == f"m_{name}")["sql"]
+                seen.setdefault((mutant.operator, name), []).append((sql.count(' / t."unit__minutes"::numeric'), sql.count(' / NULLIF(t."unit__minutes"::numeric, 0)')))
+        self.assertEqual(seen, {**{("measure_filter_drop", name): [(0, 1)] for name in "fda"}, ("measure_filter_drop", "plain"): [(0, 0)],
+                                ("measure_normalization_drop", "z"): [(0, 1)], ("measure_filter_not_drop", "n"): [(0, 1)],
+                                ("measure_range_drop", "r"): [(0, 1)], ("measure_range_edge", "r"): [(0, 1)],
+                                ("measure_part_filter_drop", "c"): [(0, 2)] * 2, ("measure_part_filter_drop", "q"): [(0, 2)] * 2,
+                                ("measure_term_sign", "c"): [(2, 0)] * 2, **{("measure_agg_to_max", name): [(1, 0)] for name in "fndrz"},
+                                ("measure_agg_to_max", "c"): [(2, 0)], ("measure_agg_to_max", "plain"): [(0, 0)]})
+        self.assertEqual(json.dumps(model), before)
+
     def test_a_combine_with_one_term_keeps_it(self):
         self.assertEqual(self.targets("measure_term_drop"), {f"{name}.{part}" for name, parts in (
             ("all_hours", ("run_time", "setup_hours")), ("all_hours_by_day", ("run_by_day", "setup_by_day"))) for part in parts})

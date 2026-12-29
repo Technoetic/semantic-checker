@@ -1251,7 +1251,9 @@ day of a key when the rows are dated, and in total, and counts the values that d
 part in 10^9 on, so that the order of floating point numbers and the digits of a division are no difference. The filters
 of an `avg` and a `count_distinct` use the same witness with `measure_filter_drop` and `measure_normalization_drop`,
 whose facets there are `m_<m>.value[filter]` and `m_<m>.value[filter_normalized]`; `measure_agg_to_max` also applies to
-`combine`. No operator reads another column or another lookup, because which one could be meant is not known: a not_proven line names the
+`combine`. A filter can be there to leave out the rows whose `divisor` is 0. Its mutant reads them, so it divides by
+`NULLIF(<divisor>, 0)`: such a row has no value in it, and a filter that keeps only such rows out is equivalent on this data.
+The served model keeps the plain division, which ends the query. No operator reads another column or another lookup, because which one could be meant is not known: a not_proven line names the
 `avg` and `count_distinct` measures, for which only a gold query shows a wrong column.
 
 `closure_join_swap` counts which measure row each end of a pair joins, not the two values: Cube aggregates a

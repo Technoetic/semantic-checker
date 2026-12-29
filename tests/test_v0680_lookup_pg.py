@@ -4,6 +4,7 @@
                 generated SQL: the two sides of the expectations agree with each other)
   RightTest     30 measures with lookups: what build counts, every gold query, every total, group and pair of V3; and the whole
                 pipeline with every mutant of a filter, a factor or a divisor over a lookup and a report that passes
+  DivisorTest   a unit with the factor 0 that a filter leaves out: verify and its mutants pass; without that filter the query stops
   MistakeTest   ten wrong entries, each side by side with the right ones, and gold SQL with the wrong key: the next step names
                 the measure and the lookup behind it, and never a right entry alone
   ChangeTest    rows that change. After a PASS a factor, a customer or the setup row is another one: the report is not_run. What
@@ -185,6 +186,66 @@ class RightTest(ShopTest):
         report = (self.folder / "out" / "report.md").read_text(encoding="utf-8")
         self.assertIn("lookup:order:customer", report)
         self.assertIn("Rows hold a key that the looked-up table does not have.", report)
+
+
+@unittest.skipUnless(READY, "needs SXC_TEST_ADMIN_DSN, node on PATH and an installed Cube adapter (SXC_CUBE_HOME)")
+class DivisorTest(ShopTest):
+    """Entries in a unit whose factor is 0, left out with a filter as build asks for: the same configuration has to pass verify, whose
+    mutants lack that filter."""
+    fixture = "sxc_t_lookup_divisor"
+    DIVIDED = world._ENTRY + 'column = "run_time"\nagg = "sum"\ndivisor = "unit.minutes"\n'
+    MEASURES = {   # the last word: what the filter leaves out beside the unit with the factor 0
+        "in_range": DIVIDED + 'filter_range = { "unit.minutes" = { min_exclusive = 0 } }\n',                 # nothing
+        "not_lump": DIVIDED + 'filter_not = { "unit.unit_code" = ["LUMP"] }\n',                               # nothing
+        "any_case": DIVIDED + 'filter_normalized = { "unit.unit_code" = ["MIN", "HOUR", "DAY"] }\n',          # nothing
+        "hourly": DIVIDED + 'filter = { "unit.unit_code" = ["MIN", "HOUR"] }\n',                              # entries in days
+        "avg_hourly": DIVIDED.replace('"sum"', '"avg"') + 'filter = { "unit.unit_code" = ["MIN", "HOUR"] }\n',  # entries in days
+        "hour_share": 'agg = "ratio"\nnumerator = "hourly"\ndenominator = "in_range"\nscale = 100\n',
+    }
+    SQL = """SELECT w.work_center_no, round(sum(e.run_time / nullif(f.minutes, 0)::numeric), 4) AS in_range,
+       round(sum(e.run_time / nullif(f.minutes, 0)::numeric), 4) AS not_lump, round(sum(e.run_time / nullif(f.minutes, 0)::numeric), 4) AS any_case,
+       round(sum(e.run_time / f.minutes::numeric) FILTER (WHERE f.unit_code IN ('MIN', 'HOUR')), 4) AS hourly,
+       round(avg(e.run_time / f.minutes::numeric) FILTER (WHERE f.unit_code IN ('MIN', 'HOUR')), 4) AS avg_hourly,
+       round(100 * sum(e.run_time / f.minutes::numeric) FILTER (WHERE f.unit_code IN ('MIN', 'HOUR'))
+             / nullif(sum(e.run_time / nullif(f.minutes, 0)::numeric), 0), 4) AS hour_share
+FROM shop.work_center w LEFT JOIN shop.capacity_entry e USING (work_center_no) LEFT JOIN shop.time_factor f ON f.unit_code = e.cap_unit_code
+GROUP BY w.work_center_no
+"""
+    CHANGE = """mutation_operators = ["measure_filter_drop", "measure_normalization_drop", "measure_filter_not_drop", "measure_range_drop",
+                      "measure_range_edge", "measure_part_filter_drop"]
+"""
+
+    def test_a_filter_that_leaves_out_the_divisor_0(self):
+        gold = {"times": world._shown("times", "work_center.work_center_no", {name: name for name in self.MEASURES}, decimals=dict.fromkeys(self.MEASURES, 4))}
+        self.write(self.MEASURES, gold, rest=CUBE, files={"times": self.SQL}, verify=self.CHANGE)
+        self.fx.as_owner("INSERT INTO shop.time_factor VALUES ('LUMP', 0, 0)",
+                         "INSERT INTO shop.capacity_entry SELECT 1000 + n, 'W' || 1 + n % 4, 'RUN', 'LUMP', 30 * n FROM generate_series(1, 9) n")
+        build = self.stage("build")
+        self.assertEqual({status for status, _detail in self.details(build, "factor:").values()}, {"pass"})
+        self.stage("cube")
+        verify = self.stage("verify")
+        self.assertEqual({i: (status, d["detection"]) for i, (status, d) in self.details(verify, "v4:").items()},
+                         {f"v4:{change}": ("pass", "authored") for change in ("measure_filter_drop:hourly", "measure_filter_drop:avg_hourly",
+                                                                              "measure_part_filter_drop:hour_share.numerator")})
+        self.assertEqual({line for line in verify["not_proven"] if line.endswith(" equivalent on this data")}, {
+            f"v4:{change} equivalent on this data" for change in (
+                "measure_normalization_drop:any_case", "measure_filter_not_drop:not_lump.unit.unit_code", "measure_range_drop:in_range.unit.minutes",
+                "measure_range_edge:in_range.unit.minutes.min_exclusive", "measure_part_filter_drop:hour_share.denominator")})
+        self.assertEqual(self.stage("report")["status"], "pass")
+
+    def test_a_divisor_0_among_the_rows_of_the_measure_still_stops(self):
+        """The neighbour: without a filter build names the rows, and V3 and every mutant stop instead of leaving them out in silence."""
+        self.write({"bare": self.DIVIDED + 'filter = { "unit.unit_code" = ["MIN", "ZERO"] }\n'}, {}, rest=CUBE, verify='mutation_operators = ["measure_filter_drop"]\n')
+        self.fx.as_owner("INSERT INTO shop.time_factor VALUES ('ZERO', 0, 0)", "INSERT INTO shop.capacity_entry VALUES (2000, 'W1', 'RUN', 'ZERO', 30)")
+        try:
+            build = self.stage("build", code=1)
+            self.assertEqual(self.details(build, "factor:")["factor:bare"][1]["no_divisor"], 1)
+            self.stage("cube")
+            verify = self.stage("verify", code=1)
+        finally:
+            self.fx.as_owner("DELETE FROM shop.time_factor WHERE unit_code = 'ZERO'", "DELETE FROM shop.capacity_entry WHERE entry_no = 2000")
+        self.assertEqual(self.details(verify, "v3:total:")["v3:total:m_bare.value"][0], "error")
+        self.assertIn("factor:bare", verify["next_safe_action"])
 
 
 _NEW, _TIME = world.MEASURES["new_orders"], world.MEASURES["run_time"]

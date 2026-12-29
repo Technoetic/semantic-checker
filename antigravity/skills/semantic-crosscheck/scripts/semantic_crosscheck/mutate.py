@@ -43,6 +43,9 @@ key when the rows are dated, and in total, and counts the values that differ.
   measure_divisor_drop           the value of a row without its divisor
   dated_days_in_utc              the days of a measure with a timezone are days in UTC
 
+A row that only the mutant of a filter reads can have the divisor 0. It has no value there, in the witness and in Cube: a filter that keeps
+nothing but such rows out is equivalent on this data (without it Cube refuses the query, so nobody overlooks that it is missing).
+
 No operator exchanges a column for another one: which one could be meant is not known here (column_note).
 
 For undated measures, filter witnesses count the bidirectional bag difference of generated key/value rows.
@@ -257,6 +260,17 @@ def _end_swap(cfg, model: dict, h) -> Mutant:
 
 
 # ---- measure operators ---------------------------------------------------------------------------
+def _divisor_or_null(mutated: dict, m) -> dict:
+    """The mutated model, in which a row of m with the divisor 0 has no value. The filter that the mutant lacks can be there to
+    leave such rows out, as build asks for: neither its witness nor Cube may stop at a division by zero then."""
+    cube, types = _cube(mutated, naming.cube_measure(m.name)), mutated.get("types", {})
+    for t in m.sources:
+        if t.divisor in types.get(t.entity, {}):
+            divisor = cube_gen.exact(cube_gen.ref(t.divisor), types[t.entity][t.divisor])
+            cube["sql"] = cube["sql"].replace(f" / {divisor}", f" / NULLIF({divisor}, 0)")
+    return mutated
+
+
 def _rewrite_where(model: dict, m, m2) -> dict:
     """Replace the WHERE clause of m's cube SQL by the one generated for m2 (exactly one occurrence)."""
     cube = naming.cube_measure(m.name)
@@ -269,7 +283,7 @@ def _rewrite_where(model: dict, m, m2) -> dict:
         if len(pattern.findall(sql)) != 1:
             raise MutationError(f"{cube}.sql (WHERE clause of measures.{m.name})")
         c["sql"] = pattern.sub(lambda _m: new, sql)
-    return _mutated(model, patch)
+    return _divisor_or_null(_mutated(model, patch), m)
 
 
 def _filter_witness(cfg, m, m2, original: dict, changed: dict) -> str:
@@ -513,8 +527,8 @@ _KIND_OPS = {
     "measure_distinct_to_count": lambda cfg, model, m, _name: _again(cfg, model, m, dataclasses.replace(m, agg="count")),
     "measure_parts_swap": _parts_swap,
     "measure_scale_drop": lambda cfg, model, m, _name: _again(cfg, model, m, dataclasses.replace(m, scale=Decimal(1))),
-    "measure_part_filter_drop": lambda cfg, model, m, name: _again(cfg, model, m, _with_parts(
-        m, lambda p: dataclasses.replace(p, measure=_bare(p.measure)) if _is_part(p, name) else p)),
+    "measure_part_filter_drop": lambda cfg, model, m, name: _divisor_or_null(_again(cfg, model, m, _with_parts(
+        m, lambda p: dataclasses.replace(p, measure=_bare(p.measure)) if _is_part(p, name) else p)), m),
     "measure_term_drop": lambda cfg, model, m, name: _again(cfg, model, m, _with_parts(
         m, lambda p: None if _is_part(p, name) else p)),
     "measure_term_sign": lambda cfg, model, m, name: _again(cfg, model, m, _flipped(m, name)),
@@ -525,7 +539,7 @@ _KIND_OPS = {
     "measure_range_edge": lambda cfg, model, m, name: _rewrite_where(model, m, _range_edge(m, name)),
     "measure_factor_drop": lambda cfg, model, m, _name: _again(cfg, model, m, dataclasses.replace(m, factor="")),
     "measure_divisor_drop": lambda cfg, model, m, _name: _again(cfg, model, m, dataclasses.replace(m, divisor="")),
-    "dated_days_in_utc": lambda cfg, model, m, _name: _again(cfg, model, m, _utc(m)),
+    "dated_days_in_utc": lambda cfg, model, m, _name: _divisor_or_null(_again(cfg, model, m, _utc(m)), m),   # filter_range has other bounds
 }
 
 
