@@ -152,6 +152,15 @@ class ParameterNameTest(unittest.TestCase):
         self.assertNotIn('param_sets_without', result)
         self.assertIn(':until, which the entry does not declare. Correct the name in the gold SQL', action)
 
+    def test_an_array_slice_is_left_to_the_server(self):
+        """The driver reads [1:2] as the parameter :2, but no name in the entry could help, and 2 is a number of the SQL."""
+        for text in ('(ARRAY[1,2])[1:2]', '(ARRAY[1,2])[:2]', 'a[1:2x]'):
+            conn, result = self.run_sql(f'SELECT {text} WHERE a = :part_class')
+            self.assertTrue(result['pass'], 'the check of the names does not stop it')
+            self.assertNotEqual(conn.calls, [])
+        self.assertEqual(self.run_sql('SELECT (ARRAY[1,2])[1:2] WHERE a = :part_clas')[1]['parameter'], 'part_clas')
+        self.assertEqual(self.run_sql('SELECT 1 WHERE a = :part_class2 OR b = :부품2')[1]['parameter'], 'part_class2')
+
     def test_casts_strings_comments_and_unused_parameters_are_no_mistake(self):
         for sql in ('SELECT a::text, b :: date WHERE c = :part_class', "SELECT ':part_clas', E'\\':part_clas', $$ :part_clas $$",
                     'SELECT 1 -- :part_clas\n/* :part_clas */', 'SELECT 1 AS ":part_clas"', 'SELECT 1'):

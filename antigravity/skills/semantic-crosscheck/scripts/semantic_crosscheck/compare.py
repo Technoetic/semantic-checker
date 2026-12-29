@@ -44,11 +44,14 @@ class UnboundParameter(ValueError):
 
 class _Declared(dict):
     """The binding of a gold query for the driver's own reading of its SQL, which asks for every parameter by name. A text
-    behind a colon that is no plain name (`:'x'`) can be a value, so it is left to the general error of the driver."""
+    behind a colon that is no plain name (`:'x'`) can be a value, so it is left to the general error of the driver. A number
+    (`[1:2]`, a slice, which the driver reads as `:2`) is no name that an entry could declare: the server refuses the text."""
 
     def __missing__(self, name):
-        if re.fullmatch(r"\w+", str(name)):
+        if re.fullmatch(r"[^\W\d]\w*", str(name)):
             raise UnboundParameter(name)
+        if re.fullmatch(r"\d\w*", str(name)):
+            return None
         raise KeyError(name)
 
 
