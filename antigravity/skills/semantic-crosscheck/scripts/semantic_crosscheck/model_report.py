@@ -85,6 +85,8 @@ def next_step(check) -> str:
         return _gold_step(check.id[5:], check.status, check.detail)
     if check.detail.get("reason") == "interrupted":
         return "run it again"
+    if check.detail.get("reason") == "connection_lost":
+        return "check the server, then rerun check-model"
     if check.id.startswith(("model:key:", "model:join:")) and (check.status == "error" or "cube" in check.detail):
         return "this check could not run; correct first what model:members or this message names, then rerun"
     if check.id.startswith("model:key:"):

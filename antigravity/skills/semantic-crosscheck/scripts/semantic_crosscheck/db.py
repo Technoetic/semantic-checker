@@ -87,6 +87,36 @@ class NoPassword(Exception):
     """The server asks for a password and neither the DSN nor PGPASSWORD has one."""
 
 
+LOST: list[str] = []         # the variables whose connection ended while a stage used it: stops.run() empties and reads it
+_CALLS = ("run", "prepare_statement", "execute_named", "close_prepared_statement", "close")   # those that reach the server
+
+
+def _ended(e: Exception) -> bool:
+    """Whether the server or the network ended the connection. pg8000 calls that "network error", or lets the OSError of
+    the socket through; its other errors without a SQLSTATE are about the call."""
+    return isinstance(e, OSError) or (type(e).__name__ == "InterfaceError" and e.args == ("network error",))
+
+
+def _watch(conn, env_name: str) -> None:
+    """Note in LOST that this connection ended. The error goes on as it is, with the variable on it, and a stage may catch
+    it. Where only closing fails, the stage has had all its answers: that is no entry in LOST."""
+    def watched(name, call):
+        def noted(*args, **kwargs):
+            try:
+                return call(*args, **kwargs)
+            except Exception as e:
+                if _ended(e):
+                    setattr(e, "connection_of", env_name)
+                    if name != "close":
+                        LOST.append(env_name)
+                raise
+        return noted
+
+    for name in _CALLS:
+        if hasattr(conn, name):
+            setattr(conn, name, watched(name, getattr(conn, name)))
+
+
 def _decode(part: str | None) -> str | None:
     if part is None:
         return None
@@ -312,6 +342,7 @@ def connect(env_name: str, require_pg17: bool = True):
         raise StageError(f"cannot connect to {redact(dsn)} ({env_name}): {why}", EXIT_ENV) from cause
     setattr(conn, "opened_by_connect", True)
     _limit_reads(conn, CONNECT_TIMEOUT_S)
+    _watch(conn, env_name)
     if "application_name" not in kwargs:
         conn.run(f"SET application_name = '{APPLICATION_NAME}'")
     if require_pg17:

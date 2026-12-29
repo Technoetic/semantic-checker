@@ -64,5 +64,6 @@
 | `cube`의 종료 코드 2와 `cube/model`의 파일 이름 | 결과 폴더의 `cube/model/`에 도구가 쓰지 않았거나 그 뒤에 고친 `.yml`·`.yaml` 파일이 있습니다. `cube`는 모델 파일을 하나도 바꾸지 않았습니다. 그 파일을 옮기거나 `--out`으로 다른 폴더를 정합니다. |
 | SHACL이나 OWL 검사가 `not_run`(`resource_limit`) | 제한을 넘었습니다. 입력 크기와 `verify.shacl_max_rows`·`verify.owl_max_individuals`를 검토하고 `reason`을 다시 실행합니다. |
 | Cube를 쓰는 단계의 종료 코드 3과 정리된 오류 | Cube가 시작하지 못했습니다. `cube/server.log`를 확인합니다. 오류 전문이 필요하면 `SXC_CUBE_DEBUG=1`로 로컬에서 다시 실행합니다. |
+| `The connection to the database of SXC_PG_DSN was lost while the stage ran`과 종료 코드 3 | 실행하는 동안 DB 연결이 끊겼습니다. 그 실행은 판정을 남기지 않습니다. 서버가 켜져 있는지 확인하고 `next:` 줄에 나온 단계를 다시 실행합니다. 변수 이름은 그 단계가 쓰는 것으로 나옵니다. 0.67.0까지는 예외 종류만 나왔습니다. |
 | 종료 코드 1과 예외 종류·위치 | 예상하지 못한 예외입니다. 로컬에서 `SXC_DEBUG=1`로 traceback을 확인합니다. |
 | 예외 종류 대신 `reason=diagnostic_error` 같은 사유 코드 | `SXC_DEBUG`를 읽지 않는 단계입니다. 고정된 사유 코드만 출력합니다([환경 변수](install.md#environment-variables)). |

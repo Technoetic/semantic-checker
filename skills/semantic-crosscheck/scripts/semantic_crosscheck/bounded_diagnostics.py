@@ -296,7 +296,7 @@ def cli(argv, summary, ensure_out):
         _validate(module, args, out, captures, paths)
         ready = True
         try:
-            result = module.run(cfg, args, out)
+            result = stops.run(stage, args, module.run, cfg, args, out)
             if not isinstance(result, Result) or result.stage != STAGES[stage]:
                 raise _Invalid()
         except StageError as error:

@@ -97,6 +97,14 @@ stands word for word in the engine's code (`stops.py`). Since 0.68.0 a refusal o
 --config-new`, `report --blast-radius`) names the option, the file without its folder and the key, and leaves out every value of
 the file (`config.load_other`).
 
+A connection to the database that ends while the stage runs is such a stop in every stage since 0.68.0 (`stops.run()`):
+exit 3, `reason=connection_lost` beside a `message` with the variable of the connection, and the check of the server as
+the next step; the optional diagnostics keep their fixed reason and name the variable. The stop also replaces the checks
+of a stage that caught the error and went on, since they say nothing about the data. A connection that ends after the last
+answer is no such stop, unless closing it raises an error that the stage lets through (`grain`, `plan-compare` and
+`cube-replay` make a cleanup check of it). Neither is one that ends in a reading of the source data before or after the
+stage: that gives a NOT PROVEN line. An error with a SQLSTATE is an answer of the server and is told as before.
+
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
 result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did
 not pass with its `config_ref` and a short detail, a `WARN` line for every passed check of a rule with
@@ -114,10 +122,10 @@ Exit codes:
 | 0 | the stage status is `pass` | every check passed |
 | 1 | a check failed, errored or did not run | a `fail`, `error` or `not_run` check; a run narrowed by `--only`, `--gold`, `--hierarchy` or `--rule`; `build --clean`; `report` with a missing or stale required stage; Ctrl-C; an unexpected exception |
 | 2 | configuration or usage error | a malformed `crosscheck.toml` entry, an explicit `--config` that does not exist, no `./crosscheck.toml` for a stage that needs one, an unknown `--require`, `--only`, `--gold`, `--rule` or `verify.mutation_operators` value, an empty `verify.mutation_operators` list, `data-rules` without a `[data_rules]` table, an invalid data rule file or a data rule whose constants or example values do not suit the column types, `--scale` below 1, a missing prerequisite result (`run sxc.py <stage> first`), `build/shapes.ttl` older than the shapes in the configuration, a configured table or column that does not exist, a measure whose aggregate or join PostgreSQL does not have for the types of its columns (since v0.67.0, asked with `EXPLAIN` before build changes anything), demo tables with other columns than the demo defines, a `--native-file` that does not exist, a `--home` directory that is neither empty nor an adapter install, `expect` with cases but without `--allow-fixture-database`, with a `--dsn-env` that is not a variable name, or with a fixture DSN that equals, or names the same host, port and database as, an operational DSN variable set in this environment (another name for the same server is not detected) |
-| 3 | environment missing | a DSN variable that is not set or holds a malformed DSN, an unsupported `sslmode` or DSN parameter, an unreadable `sslrootcert`, a failed connection, PostgreSQL older than 17, pg8000 or the reason packages missing, Java missing (`reason`), Node.js missing or older than 22, the Cube adapter missing, incomplete or stale, Cube not starting, the check role unable to read a source table or to create in the output schema (`build`), an unsupported platform or a glibc too old (`cube-install`), Python older than 3.11 |
+| 3 | environment missing | a DSN variable that is not set or holds a malformed DSN, an unsupported `sslmode` or DSN parameter, an unreadable `sslrootcert`, a failed connection, a connection that is lost while the stage runs (since 0.68.0), PostgreSQL older than 17, pg8000 or the reason packages missing, Java missing (`reason`), Node.js missing or older than 22, the Cube adapter missing, incomplete or stale, Cube not starting, the check role unable to read a source table or to create in the output schema (`build`), an unsupported platform or a glibc too old (`cube-install`), Python older than 3.11 |
 
 `doctor` reports a missing DSN, a failed connection and an old server as failing checks (exit 1) instead of
-exit 3, so one run lists everything to fix.
+exit 3, so one run lists everything to fix. A connection that is lost while it reads the database ends it with exit 3.
 
 ## 2. Result contract (`result.py`)
 
@@ -431,7 +439,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 
 | Stage | Check id | Passes when | Other outcomes |
 |---|---|---|---|
-| any | `stage` | never passes | `error`: the stage stopped before its own checks (`message` for exit 2 or 3, `reason=interrupted`, or `exception` and `sqlstate`) |
+| any | `stage` | never passes | `error`: the stage stopped before its own checks (`message` for exit 2 or 3, `reason=interrupted`, or `exception` and `sqlstate`), or lost its connection to the database (since 0.68.0, exit 3 and `reason=connection_lost`) |
 | any | `diagnostic:output` | never passes | `error` (`output_unavailable`): a stage outside the pipeline could not write its result safely. The path is not shown, and completed checks do not become a pass |
 | measure-oracle | `measure_oracle` | A separately authored bounded SUM/COUNT matches an explicit Cube query globally, by one group/period, or for global related-row eligibility | `fail` on a value mismatch; `not_run` for unsupported types or exhausted bounds; sanitized `error` for invalid/stale inputs or execution failure. Optional diagnostic only: empty coverage and separate raw/Cube snapshots remain disclosed, and a pass adds no default report authority. |
 | any | `data_revision:stable` | build/reason/cube/verify configured start/end source and Cube revision hashes agree | `fail` on change; `error` when a probe cannot run; omitted and explicitly unbound without a probe |
@@ -451,7 +459,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | counterexample | `counterexample:metamorphic:oracle` | `--metamorphic-sql --scenario bom_exhaustive` only: every admissible case of the whole bounded enumeration (1,743 structures under 2 label placements) agrees exactly with the independent closure-oracle fold (qty only) | `fail` at the first disagreeing case (replay fixture saved); `not_run` when a case was not compared (`enumeration_incomplete`, e.g. `size_bound`), the run stopped at another check's failure, in a replay (`replay_covers_one_case`) or with no admissible case |
 | counterexample | `counterexample:metamorphic:shape` | error check only | `error` when the SQL answer is not closure-shaped (`reason`: missing or duplicate columns, duplicate pair, NULL, non-text id, non-exact qty) |
 | cube-replay | `cube_replay:comparison` | actual original Cube answers equal independent gold SQL, and actual named-mutant answers differ on the same frozen synthetic fixture | `fail` when either comparison condition is false; `not_run` for an unsupported operator; errors do not count as mutation detections |
-| cube-replay | `cube_replay:runtime` | error or unavailable-runtime check only | `not_run` when Cube does not start or the database stops answering during the run; `error` for runtime execution failure, since 0.67.0 with `cube_timeout` when Cube did not answer within `--statement-timeout-ms`. Since 0.67.0 a DSN variable that is not set, a database that cannot be used and a missing Cube adapter or Node.js end the stage before anything is created: exit 3 and a `stage` check that names what is missing, as in the other stages (exit 1 and `cube_replay:runtime` before) |
+| cube-replay | `cube_replay:runtime` | error or unavailable-runtime check only | `not_run` when Cube does not start; `error` for runtime execution failure, since 0.67.0 with `cube_timeout` when Cube did not answer within `--statement-timeout-ms`. Since 0.67.0 a DSN variable that is not set, a database that cannot be used and a missing Cube adapter or Node.js end the stage before anything is created: exit 3 and a `stage` check that names what is missing, as in the other stages (exit 1 and `cube_replay:runtime` before). Since 0.68.0 a connection that is lost during the run ends it with exit 3 too, and the next step says that the schemas of the run can still be in the database |
 | cube-replay | `cube_replay:cleanup` | only this invocation's recorded schemas were removed | `error` for schema ownership changes, schema cleanup or connection cleanup failure |
 | cube-replay | `cube_replay:artifact` | error check only | `error` when the bound successful replay fixture could not be written |
 | cube-replay | `cube_replay:inputs` | error check only | `error` when replay file bytes change during execution; no successful fixture is retained |
@@ -933,8 +941,8 @@ by a concurrent `build`, is `witness_changed`, not a failure. Only asked keys pr
 missing from an alone answer are classified, one label per key and measure whose alone answer left the key out (an
 absence): `absent_no_facts` (no row in either read and an empty together value), `witness_value_mismatch` (no row
 but a non-empty together value), `absent_with_facts` (a row in both reads) and undecided (`witness_type`: a failed
-cast, SQLSTATE class 22; `witness_error`: another failed statement, a failed savepoint command or second-read
-transaction, or a lost connection; `witness_changed`: the two reads disagree; `not_witnessed`: no configuration
+cast, SQLSTATE class 22; `witness_error`: another failed statement, or a failed savepoint command or second-read
+transaction; `witness_changed`: the two reads disagree; `not_witnessed`: no configuration
 measure backs the member). An asked key missing from the together answer is labelled once, per key
 (`together_absent`): a fact-table witness cannot tell why the together query left it out. The empty together value
 is NULL for every aggregate, since count is re-aggregated as a sum of per-key counts (`cube_gen.measure_cube`);
@@ -953,7 +961,8 @@ dropped a filter is not seen here). Its `not_proven` line says that the witness 
 same filters, not that the data is complete or the filters right (common mode); that keys an alone answer holds are
 not witnessed; that the NULL key group is outside it; and that the two reads bracket the per-query Cube snapshots
 without sharing them, so a change undone between the reads is not seen. Whatever the witness's own work raises
-(`compare.expected_errors()`, a lost connection included) stays in the witness as `witness_error`: the pair test's
+(`compare.expected_errors()`) stays in the witness as `witness_error`, except a lost connection, which stops `verify`
+since 0.68.0: the pair test's
 status, reason, counts, D95 bound and V4 baseline are those of the option-off run, a failure to end the key-read
 transaction after a failed witness savepoint is the witness's, and the chunked `elapsed_ms` leaves the witness reads
 out. The witness does not restore D95 (a later decision). The unfiltered path at or below the cap gets no witness,
@@ -1529,7 +1538,7 @@ is judged by the first difference, in this order:
 
 | `after` | `why` | When |
 |---|---|---|
-| `database` | `database_unreachable` | the DSN variable is set, but no connection is possible |
+| `database` | `database_unreachable` | the DSN variable is set, but no connection is possible (one that is lost during the comparison stops `report` with exit 3 since 0.68.0) |
 | `database` | `database_changed` | another `database_sha256` |
 | `generated files` | `generated_files_changed` | a file that the stage wrote or served differs or is missing, or `cube/model/` has one more |
 | `generated tables` | `generated_tables_changed` | a closure table or generated view differs from the one the stage recorded (build, reason, verify) |
@@ -1839,9 +1848,9 @@ child or quantity (`null_bom_value`), a quantity outside `numeric(18,6)` (`inval
 transformed fixture leaves the type domain or the profile (`type_domain`, `integrity_profile`), exceeds the row
 bound (`size_bound`), needs an expected value exact arithmetic cannot represent (`inexact_arithmetic`), or
 compares no pair (`no_pairs`); never `pass` without a compared pair. A relation `not_run` in every case gives the
-check reason `no_admissible_generated_examples` (no case was checked) or `vacuous_for_every_case`. Database,
-driver and connection errors are `counterexample:query` errors; any other exception propagates to `stage`
-(error). The search stops at the first case that
+check reason `no_admissible_generated_examples` (no case was checked) or `vacuous_for_every_case`. Database
+and driver errors are `counterexample:query` errors; a lost connection (since 0.68.0) stops the stage with exit 3, and any
+other exception propagates to `stage` (error). The search stops at the first case that
 violates any relation and saves the original rows, the failed relations and every transform specification in
 `fixture.json` (format `sxc-synthetic-metamorphic`); replay recomputes the transforms and refuses a file whose
 recorded ones differ. Results carry counts, the seed and transform hashes. These relations cannot see errors

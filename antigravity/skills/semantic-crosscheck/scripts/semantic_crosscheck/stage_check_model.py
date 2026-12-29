@@ -14,7 +14,7 @@ import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import cube_run, db, model_compare, model_config, model_draft, model_facts, model_report, provenance
+from . import cube_run, db, model_compare, model_config, model_draft, model_facts, model_report, provenance, stops
 from .compare import expected_errors
 from .model_config import DEFAULT_CONFIG, GoldFile, Members, ModelConfig, refuse
 from .result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, Result, StageError, _is_linked, discard, discard_own_verdict
@@ -376,9 +376,12 @@ def cli(args, ensure_out, crash_note) -> int:
         run = Run(cfg, copy, res, args.structure_only, config_file if args.init else None)
         if config_file.is_file():
             res.inputs["check_model"]["config_sha256"] = hashlib.sha256(config_file.read_bytes()).hexdigest()
-        run.check()
+        stops.run(STAGE, args, run.check)
     except StageError as e:
-        res.add("stage", "error", "", message=str(e))
+        if getattr(e, "detail", {}).get("reason") == "connection_lost":   # the checks around it say nothing about the model
+            res.checks.clear()
+            res.not_proven.clear()
+        res.add("stage", "error", "", message=str(e), **getattr(e, "detail", {}))
         code = e.exit_code
     except KeyboardInterrupt:
         res.add("stage", "error", "", reason="interrupted")

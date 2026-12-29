@@ -188,7 +188,7 @@ stages on a quiet copy of the database before you change the configuration or th
   measure cube with the configuration and rerun `cube`. `not_run` (`witness_incomplete`): `undecided_keys`
   keys stayed undecided, missing from the together answer (`together_absent`, counted per key) or with an
   absence (counted per key and measure an alone answer left out) that a failed cast (`witness_type`),
-  another failed statement or a lost connection (`witness_error`) or a change between the two reads
+  another failed statement (`witness_error`) or a change between the two reads
   (`witness_changed`) left open. `not_run` (`pair_error`): the witnessed pair test itself is an `error`.
   A pass means only that every key Cube left out of an alone answer has no qualifying row under the same
   filters, not that the data is complete; keys an alone answer holds are not witnessed.
@@ -243,7 +243,8 @@ stages on a quiet copy of the database before you change the configuration or th
   still missing, that is a defect in semantic-crosscheck, not in your data: reinstall the plugin, and report it if it
   stays.
 - Exit code 2: no cube result or model, an unknown `--only` or `--gold` value, or an unknown mutation
-  operator. Exit code 3: Cube could not start; see [/xc-cube](xc-cube.md).
+  operator. Exit code 3: Cube could not start; see [/xc-cube](xc-cube.md). Or the connection
+  to the database was lost while the stage ran (since v0.68.0): check the server, then rerun `verify`.
 
 V4 uses `verify.mutant_max_items` (positive integer, default 10000) per mutant. Without an earlier non-pass,
 budget exhaustion is `not_run` (`suite_budget`). Optional `all` observation retains an earlier non-pass and

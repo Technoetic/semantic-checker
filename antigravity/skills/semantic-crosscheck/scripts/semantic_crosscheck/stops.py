@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import FunctionType
 
+from . import db
 from .config import TABLES
 from .console import expand
 from .result import EXIT_ENV, StageError
@@ -193,6 +194,30 @@ def _database(stage: str, args, command, cfg, *, only_unset: bool = False) -> St
         return None
     return Stop(f"{name}: its database could not be used. Check that the server runs, that it is PostgreSQL 17 or later and "
                 f"that the role may log in, then rerun {stage}", names)
+
+
+def run(stage: str, args, work, *given):
+    """work(*given), the work of a stage. When a connection to its database ended meanwhile, that is the stop, also where the
+    stage caught the error and went on: what it says without its database proves nothing."""
+    db.LOST.clear()
+    result, variable = None, ""
+    try:
+        result = work(*given)
+    except Exception as e:
+        variable = getattr(e, "connection_of", "")
+        if not (db.LOST or variable):
+            raise
+    variable = db.LOST[0] if db.LOST else variable
+    if not variable:
+        return result
+    name = shown_variable(variable) if hasattr(args, "dsn_env") else variable
+    lost = StageError(f"The connection to the database of {name} was lost while the stage ran", EXIT_ENV)
+    lost.detail = {"reason": "connection_lost"}
+    lost.names = {"variable": name} if name == variable else {"option": "--dsn-env"}
+    lost.next_action = f"check the server, then rerun {stage}"
+    if any(c.detail.get("reason") == "owned_schema_cleanup_failed" for c in getattr(result, "checks", ())):   # cube-replay
+        lost.next_action += "; the schemas sxc_replay_... of this run can still be in that database"
+    raise lost
 
 
 def _no_universe(stage: str, args, cfg) -> Stop | None:

@@ -493,14 +493,14 @@ def run(args, argv, cli) -> int:
             cfg, inputs = recorded_inputs(cfg, cfg_file, before, args, **scope)
         if stage == "build" and args.clean:     # reads no source table, so no data revision is taken around it
             from semantic_crosscheck import stage_build
-            res = stage_build.clean(cfg, args, out)
+            res = stops.run("build --clean", args, stage_build.clean, cfg, args, out)
             res.inputs = inputs
             print(_summary(res, res.write(out), args.quiet))
             return res.exit_code()
         revision_start = provenance.begin(cfg, result_name)
         origin_start = origin.begin(cfg, result_name, out)
         mod = importlib.import_module(f"semantic_crosscheck.{PIPELINE[stage]}")
-        res = mod.run(cfg, args, out)
+        res = stops.run(stage, args, mod.run, cfg, args, out)
         rules_sha = res.inputs.get("data_rules_sha256")      # build says which data rules its views are
         res.inputs = inputs
         if rules_sha is not None:
