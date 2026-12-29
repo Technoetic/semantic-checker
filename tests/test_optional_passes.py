@@ -141,8 +141,9 @@ def passing(case: OptionalCase):
                                  "--plan", preflight / "plan.json"), 0
     yield "sql-structure", ("--sql", EXAMPLES / "sql-structure/half-open.sql",
                             "--expect", EXAMPLES / "sql-structure/half-open.expect.json"), 0
-    yield "contracts", (*cfg, "--snapshot", case.tmp / "lock.json"), 0
-    yield "contracts", (*cfg, "--check", case.tmp / "lock.json"), 0
+    whole = 0 if importlib.util.find_spec("pyoxigraph") else 1               # without it contracts:graph_digest is not_run
+    yield "contracts", (*cfg, "--snapshot", case.tmp / "lock.json"), whole
+    yield "contracts", (*cfg, "--check", case.tmp / "lock.json"), whole
     yield "contracts", (*cfg, "--move", case.tmp / "lock.json", "--gold-id", "q03_stock", "--to-sql", "gold/q03_stock.sql"), 0
     yield "knowledge-evolution", (), 0
     yield "knowledge-evolution", ("--history",), 0
