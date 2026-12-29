@@ -50,7 +50,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import sxc  # noqa: E402
-from semantic_crosscheck import (closure_oracle, config, console, db, marks, node_keys, origin, report, shapes,  # noqa: E402
+from semantic_crosscheck import (closure_limits, closure_oracle, config, console, db, marks, node_keys, origin, report, shapes,  # noqa: E402
                                  stage_build)
 from semantic_crosscheck.result import inputs_fingerprint  # noqa: E402
 
@@ -142,6 +142,8 @@ class RecordingConnection:
             return [[0]]                                   # closure table equals the recomputation
         if sql == closure_oracle.KEY_SQL:
             return [[column, "text", True] for column in (params["parent"], params["child"])]
+        if sql == closure_limits.DECLARED_SQL:
+            return [[params["parent"], "numeric(12,4)", "numeric(12,4)"]]     # the quantity of the lines
         if text.startswith('SELECT (SELECT count(*) FROM "sxc_demo"."bom_line"),'):
             return [[7, 7]]                                # lines and nodes of the hierarchy
         if text.startswith("WITH below AS ("):
