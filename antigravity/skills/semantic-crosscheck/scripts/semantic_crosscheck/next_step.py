@@ -403,11 +403,13 @@ class _Search:
     # -- a node entity whose key nothing finds
     def seeker(self, node: str, cube: str, beside: set) -> tuple:
         """What looks for the key of a node entity when a query reads this cube beside others: (measure, table, by) of a
-        measure that is joined to it, (hierarchy, edge, parent) for a closure end, () for every other cube."""
+        measure that is joined to it, with table and by of each part for a combine or ratio, (hierarchy, edge, parent) for a
+        closure end, () for every other cube."""
         table, name = self.owners.get(cube, ("", ""))
         if table == "measures":
             m = self.cfg.measures[name]
-            return (name, m.entity, m.by) if m.node == node and not m.date_column and naming.cube_entity(node) in beside else ()
+            looks = [x for pair in dict.fromkeys((t.entity, t.by) for t in m.sources) for x in pair]
+            return (name, *looks) if m.node == node and not m.dated and naming.cube_entity(node) in beside else ()
         return next(((h.name, h.edge, h.parent) for h in self.cfg.hierarchies.values() if h.node == node
                      and cube in (naming.cube_ancestor(h.name), naming.cube_descendant(h.name))), ())
 
@@ -652,7 +654,7 @@ def _key_sentence(cfg, cause: _Cause) -> str:
     """The step when nothing finds the key of a node entity: it is compared with the columns that look for it."""
     name, seekers = cause.entry.split(".")[1], {}
     for m in cfg.measures.values():
-        if m.node == name and not m.date_column:
+        if m.node == name and not m.date_column and not m.parts:     # a combine or ratio has no by; its parts are in the list
             seekers.setdefault((m.entity, m.by), f"measures.{m.name}.by ({m.by})")
     ends = [f"hierarchies.{h.name}.{end} ({getattr(h, end)})" for h in cfg.hierarchies.values() if h.node == name
             for end in ("parent", "child")]

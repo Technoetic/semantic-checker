@@ -374,7 +374,8 @@ def _composed_total_sql(cfg, m, types: dict) -> str:
         table = ident.qualified(cfg.entity(t.entity, f"measures.{t.name}").table)
         totals.append(f"(SELECT {call} FROM {table} t WHERE {cube_gen.where_sql(t)}) AS p{i}")
         names.append(f"p{i}")
-        sides.setdefault(part.role, []).append(f"COALESCE(p{i}, 0){'::numeric' if m.agg == 'ratio' else ''} * {part.factor:f}")
+        cast = "::numeric" if m.agg == "ratio" else cube_gen.widened(t, t.agg, types[t.entity], part.factor)
+        sides.setdefault(part.role, []).append(f"COALESCE(p{i}, 0){cast} * {part.factor:f}")
     source = f"(SELECT {', '.join(totals)}) parts"
     if m.agg == "combine":
         return f"SELECT CASE WHEN COALESCE({', '.join(names)}) IS NOT NULL THEN {' + '.join(sides['term'])} END FROM {source}"
@@ -388,7 +389,7 @@ def _rows_of(cfg, m, role: str, types: dict) -> str:
         [(m, "sum" if role == "numerator" else "count", Decimal(1))]
     rows = []
     for t, agg, factor in parts:
-        value = cube_gen.times(cube_gen.amount(t, agg, types[t.entity], m.agg != "combine", True), factor)
+        value = cube_gen.amount(t, agg, types[t.entity], m.agg != "combine", True, factor)
         table = ident.qualified(cfg.entity(t.entity, f"measures.{t.name}").table)
         rows.append(f"SELECT t.{ident.quote(t.by)} AS {naming.MEASURE_KEY}, {value} AS v FROM {table} t WHERE {cube_gen.where_sql(t)}")
     return " UNION ALL ".join(rows)

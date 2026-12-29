@@ -10,7 +10,7 @@
 
 | 단계 | 검사 ID | 통과 조건 |
 |---|---|---|
-| doctor | `python`, `pg8000`, `dsn`, `connect`, `pg_version`, `privileges:temporary` | 필수 환경·PostgreSQL 버전·임시 테이블 권한 충족 |
+| doctor | `python`, `pg8000`, `dsn`, `connect`, `pg_version`, `privileges:temporary` | 필수 환경·PostgreSQL 버전·임시 테이블 권한 충족. 0.68.0부터 규칙·계층·데이터 규칙 뷰가 없는 설정에서는 `privileges:temporary`와 `output_schema`가 권한이 없어도 통과하고(`needed=False`) NOT PROVEN 줄이 남음 |
 | doctor | `privileges:select:<entity>`, `privileges:no_write:<entity>`, `output_schema` | 원본 조회 가능, 원본 쓰기·소유·스키마 생성 불가, 출력 스키마 사용 가능. `no_write`는 0.67.0부터 `SET ROLE`이나 `ADMIN OPTION`으로 쓸 수 있는 역할, 파티션·상속 표, 뷰 아래의 표, 구체화된 뷰의 `MAINTAIN`(`REFRESH`), `SECURITY DEFINER` 함수, 슈퍼유저·`CREATEROLE`·데이터베이스 소유자까지 확인 |
 | doctor | `privileges:no_write_gold:<gold>` | 0.67.0부터, 엔터티에 없는 표를 읽는 gold 질의에만 나옴: 그 표에도 같은 조건 |
 | doctor | `privileges:no_write_shape:<shape>` | 0.67.0부터, `sql_violation`이 엔터티에 없는 표를 읽는 규칙에만 나옴: 그 표에도 같은 조건 |
@@ -76,7 +76,7 @@
 | decisions | `decisions:options`, `decisions:selected`, `decisions:covered`, `decisions:digest`, `decisions:log` | 0.61.0부터: ASTRA `[decisions.<id>]`의 선택 가능 옵션·비배제 선택·미참조 결정 공시·이유 해시(`reason_sha256`). 결과에 이유 원문은 없고 `--decisions-md` 별도 파일에만 기록 |
 | claims | `claims:shape`, `claims:quote`, `claims:artifact`, `claims:lock` | 0.61.0부터: ASTRA `[[prior_insights]]`/`[[findings]]`의 DOI/URL/artifact 중 정확히 하나, 고정 로컬 소스의 원문 구절 바이트 일치(`ambiguous_quote`는 needs_confirmation), claims lock의 artifact SHA-256 일치. 네트워크 호출 없음 |
 | universes | `universes:derivation`, `universes:stale` | 0.61.0부터: ASTRA `[universes]` `derived_from` 상속·순환·배제 옵션·누락 결정 검증, `--out-root` 결과의 `selection_sha256`/`delta_sha256` 불일치 시 `universe_base_changed` stale |
-| census | `census:scan`, `census:name_collision`, `census:reference_scope`, `census:output` | 0.61.0부터: SpannerCG 스캔 경계 — 픽스처·생성물 기본 제외 버킷, 작성 이름과 픽스처 이름 충돌(fail), 픽스처 전용 관계 참조 공시. 결과 파일에는 경로를 기록하지 않음. 0.68.0부터 설정 파일 자신의 이름은 세지 않고, 겹친 gold 파일·gold ID와 상대 파일의 경로(`--root` 기준)를 화면에 보여 줌 |
+| census | `census:scan`, `census:name_collision`, `census:reference_scope`, `census:output` | 0.61.0부터: SpannerCG 스캔 경계 — 픽스처·생성물 기본 제외 버킷, 작성 이름과 픽스처 이름 충돌(fail), 픽스처 전용 관계 참조 공시. 결과 파일에는 경로를 기록하지 않음. 0.68.0부터 설정 파일 자신의 이름은 세지 않고(프로젝트가 예제·테스트 폴더에 있어도 설정이 쓰는 gold·규칙·DDL 파일은 자기 자신과 겹치지 않음), 겹친 gold 파일·gold ID와 상대 파일의 경로(`--root` 기준)를 화면에 보여 줌. `--include-fixtures`를 쓰면 테스트·예제 폴더의 이름은 비교하지 않으며 화면에 그렇게 표시함 |
 | impact | `impact:config`, `impact:output` | 0.61.0부터: `--config` 대 `--config-new` 변경 엔트리 → 다시 돌릴 단계·검사 ID 접두·gold ID (`report --blast-radius`도 동일). 0.68.0부터 다시 돌릴 단계는 `report`가 오래된 결과로 보는 기준 그대로이므로, 설정 파일이 주석 한 줄만 달라져도 필요한 단계 전부, gold SQL만 달라지면 `verify`. `[semantic_preflight]`가 있으면 그 단계도 들어가며, 계약·계획 파일만 달라져도 다시 돌려야 함 |
 | error-report | `error_report:worst_case`, `error_report:self_drift`, `error_report:verdict` | 0.61.0부터: FlashProve `L∞` 최악 오차·분위수와 자기 기준선(self-drift) 이중 보고; 기준선 초과 시 fail, 기준선 없으면 `undetermined_no_baseline`. 0.67.0부터 거부한 입력은 파일 안의 위치(`pairs[1].key` 등)와 어긴 규칙을 알려 주고 값은 출력하지 않으며, 숫자는 반올림하지 않고 파일에 적힌 그대로 비교 |
 | oracle-ledger | `oracle_ledger:schema`, `oracle_ledger:verdict`, `oracle_ledger:engine_failures` | 0.64.0부터: 오라클 실행 기록(strict v1 JSON) 감사. 최종 상태는 선언이 아니라 마지막 시도에서 유도되며 품질 게이트 실패는 `accepted`를 `findings`로 강등, `engine_failure`는 findings·거부와 분리해 별도 검사로 실패. `doctor --maturity`는 `maturity:stable`/`maturity:beta`/`maturity:experimental` 단계 성숙도 레지스트리를 보고 |

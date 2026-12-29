@@ -836,7 +836,8 @@ def render_md(ev: dict) -> list[str]:
     rows, rules = ev.get("expected_rows", {}), ev.get("rules_without_independent_evidence", [])
     if rows.get("gold"):
         lines.append(f"- Gold queries with authored expected rows: {len(rows['authored'])} of {rows['gold']} (separate "
-                     "stage: `expect`). Only such rows can show a mistake that the gold SQL shares with crosscheck.toml.")
+                     "stage: `expect`). A mistake that the gold SQL shares with crosscheck.toml passes the pipeline: "
+                     "such rows can show it, and for one SUM or COUNT `measure-oracle` can.")
     if rules:
         lines.append(f"- Rules without independent evidence: {len(rules)} ({_md(_cut(rules, MAX_RULES))}). Every check of a "
                      "rule reads the same entry, so a rule that is too weak or missing passes.")

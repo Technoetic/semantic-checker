@@ -133,9 +133,9 @@ class UntouchedReportTest(unittest.TestCase):
         self.config, self.out = self.tmp / "crosscheck.toml", self.tmp / "out"
         shutil.copyfile(pgfixture.DEMO_CONFIG, self.config)
 
-    def report(self) -> str:
+    def report(self, *options) -> str:
         """Run report; the text of report.md."""
-        self.code, _console = run_report(self.out, config_file=self.config)
+        self.code, _console = run_report(self.out, *options, config_file=self.config)
         return (self.out / "report.md").read_text(encoding="utf-8")
 
     def audit(self) -> tuple[int, list[str]]:
@@ -196,6 +196,20 @@ class UntouchedReportTest(unittest.TestCase):
         (self.out / "report.md").write_text(text.replace("**PASS**", "**PASSED**"), encoding="utf-8", newline="\n")
         self.assertEqual(self.audit(), (1, ["source_text:report.md"]))
 
+    def test_a_changed_gold_file_concerns_verify_alone(self):
+        """report judges only verify by the text of the gold SQL, so the audit names verify alone; when verify and report ran
+        again, as the next step says, nothing is left to find."""
+        self.ran(ORDER, 0)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
+        gold = self.tmp / "gold" / "q01_explosion.sql"
+        gold.write_text("-- a remark\n" + gold.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        self.report()
+        self.assertEqual((self.code, self.audit()), (1, (1, ["source_text:verify.gold"])))
+        self.ran(("verify",), 20)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
+
     def test_a_doctor_result_that_the_verdict_needs(self):
         """verify.doctor_observation = "require": report counts an older doctor result as stale, so the audit names it,
         and only it."""
@@ -210,6 +224,49 @@ class UntouchedReportTest(unittest.TestCase):
         self.ran(("doctor",), 40)
         self.report()
         self.assertEqual((self.code, self.audit()), (0, (0, [])))
+        shutil.rmtree(self.out / "doctor")
+        self.report()
+        self.assertEqual((self.code, self.audit()), (1, (0, [])), "report asks for the missing result, and nobody touched it")
+
+    def test_a_doctor_result_that_the_option_asks_for(self):
+        """report --require-doctor: the result of the stage report says that the option was given. Nothing is found in an
+        untouched folder, with and without a doctor result, and a changed list of required stages is found either way."""
+        for stages in (ORDER, [stage for stage in ORDER if stage != "doctor"]):
+            shutil.rmtree(self.out, True)
+            self.ran(stages, 0)
+            for options in (["--require-doctor"], []):
+                with self.subTest(doctor="doctor" in stages, options=options):
+                    self.report(*options)
+                    self.assertEqual(self.code, 1 if options and "doctor" not in stages else 0)
+                    self.assertEqual(self.audit(), (0, []))
+                    path = self.out / "report.json"
+                    view = json.loads(path.read_text(encoding="utf-8"))
+                    self.assertEqual("doctor" in view["required"], bool(options))
+                    view["required"] = [s for s in view["required"] if s != "doctor"] if options else ["doctor", *view["required"]]
+                    path.write_text(json.dumps(view), encoding="utf-8")
+                    self.assertEqual(self.audit(), (1, ["root:required"]))
+        self.ran(ORDER, 0)
+        self.edit("[verify]\n", "# a remark\n[verify]\n")
+        self.ran(("build", "reason", "cube", "verify"), 20)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
+        self.report("--require-doctor")
+        self.assertEqual((self.code, self.audit()), (1, (1, ["source_text:doctor.config"])))
+
+    def test_only_a_valid_result_of_report_says_that_the_option_was_given(self):
+        self.ran(ORDER, 0)
+        self.report("--require-doctor")
+        result = self.out / "report" / "result.json"
+        whole = result.read_text(encoding="utf-8")
+        for text in (None, "{}", whole.replace('"report"', '"verify"', 1), whole.replace('"stage:doctor"', '"stage:other"')):
+            with self.subTest(text=(text or "")[:20]):
+                result.unlink(missing_ok=True)
+                if text is not None:
+                    self.assertNotEqual(text, whole)
+                    result.write_text(text, encoding="utf-8", newline="\n")
+                self.assertIn("root:required", self.audit()[1])
+        result.write_text(whole, encoding="utf-8", newline="\n")
+        self.assertEqual(self.audit(), (0, []))
 
 
 if __name__ == "__main__":

@@ -22,8 +22,15 @@ from unittest import mock
 import pgfixture
 import sxc
 from semantic_crosscheck import config, cube_install, cube_run, doctor
+from semantic_crosscheck.result import Result
 
 DB_NAME = "sxc_f_first_doctor"
+TABLES = ('version = 1\n[source]\nschemas = ["sxc_demo"]\n[entities.part]\ntable = "sxc_demo.part"\nkey = ["part_id"]\n'
+          '[entities.stock]\ntable = "sxc_demo.stock"\nkey = ["part_id", "location_id"]\n')
+MEASURE = '[measures.on_hand]\nentity = "stock"\ncolumn = "qty"\nagg = "sum"\nby = "part_id"\nnode = "part"\n'
+SHAPE = '[[shapes]]\nid = "qty_not_negative"\ntarget = "stock"\npath = "qty"\nmin_inclusive = 0\n'
+NOT_NEEDED = ("the check role lacks {}, which does not matter as long as the configuration has no [[shapes]], no [hierarchies] and "
+              "no data rule views, because build makes nothing in the database then")
 
 
 def must_not_run(argv, **_kw):
@@ -166,6 +173,52 @@ class PrivilegeFindings(unittest.TestCase):
         self.assertIn("grant the check role USAGE", doctor.select_hint(self.cfg, "stock", self.row(can_select=False)))
 
 
+class NeededByBuildOnly(unittest.TestCase):
+    """Temporary tables and the output schema are for the views and tables that build makes: a configuration without an entry
+    for one does not miss them, and every other configuration still fails without them."""
+    IDS = ("privileges:temporary", "output_schema")
+
+    def doctor(self, entries: str | None, temporary: bool, schema: bool) -> tuple[dict, dict, list]:
+        """(status and detail by check, hints, not_proven) for a role with or without the two rights."""
+        cfg = config.loads((TABLES + entries).encode("utf-8"), pgfixture.DEMO_CONFIG) if entries is not None else None
+        res, hints = Result("doctor"), {}
+        row = {"schema_exists": schema, "can_create": schema, "can_use": schema, "may_create_schema": False}
+        with mock.patch.object(doctor.db, "scalar", return_value=temporary), mock.patch.object(doctor.db, "rows", return_value=[row]):
+            doctor._temporary(None, cfg, "source.dsn_env", res, hints)
+            if cfg is not None:
+                doctor._output_schema(None, cfg, res, hints)
+            doctor._not_needed(res)
+        return {c.id: (c.status, c.detail) for c in res.checks}, hints, res.not_proven
+
+    def test_a_configuration_for_which_build_makes_nothing(self):
+        for entries in (MEASURE, "", '[data_rules]\nfile = "rules.toml"\nviews = false\n' + MEASURE):
+            with self.subTest(entries=entries):
+                checks, hints, lines = self.doctor(entries, False, False)
+                self.assertEqual({cid: checks[cid][0] for cid in self.IDS}, dict.fromkeys(self.IDS, "pass"))
+                self.assertEqual((checks[self.IDS[0]][1], checks[self.IDS[1]][1]), (
+                    {"temporary": False, "needed": False},
+                    {"exists": False, "create": False, "usage": False, "may_create_schema": False, "needed": False}))
+                self.assertEqual((hints, lines), ({}, [" and ".join(self.IDS) + ": " + NOT_NEEDED.format("these rights")]))
+        _checks, _hints, lines = self.doctor(MEASURE, True, False)
+        self.assertEqual(lines, ["output_schema: " + NOT_NEEDED.format("this right")])
+
+    def test_rights_that_are_there_are_told_as_before(self):
+        for entries in (MEASURE, MEASURE + SHAPE):
+            checks, hints, lines = self.doctor(entries, True, True)
+            self.assertEqual((checks, hints, lines), ({
+                "privileges:temporary": ("pass", {"temporary": True}),
+                "output_schema": ("pass", {"exists": True, "create": True, "usage": True, "may_create_schema": False})}, {}, []))
+
+    def test_every_other_configuration_still_fails_without_them(self):
+        hierarchy = '[hierarchies.above]\nedge = "stock"\nnode = "part"\nparent = "part_id"\nchild = "location_id"\nquantity = "qty"\n'
+        for entries in (SHAPE, hierarchy, '[data_rules]\nfile = "rules.toml"\n', MEASURE + SHAPE, None):
+            with self.subTest(entries=entries):
+                checks, hints, lines = self.doctor(entries, False, False)
+                self.assertEqual({status for status, _detail in checks.values()}, {"fail"})
+                self.assertEqual((set(hints), lines), (set(checks), []))
+                self.assertFalse(any("needed" in detail for _status, detail in checks.values()))
+
+
 @unittest.skipUnless(pgfixture.available(), "set SXC_TEST_ADMIN_DSN to run PostgreSQL integration tests")
 class NoWriteIntegration(TempDirTest):
     @classmethod
@@ -191,10 +244,10 @@ class NoWriteIntegration(TempDirTest):
         self.admin(apply)
         self.addCleanup(self.admin, *restore)
 
-    def run_doctor(self) -> tuple[int, dict, dict]:
+    def run_doctor(self, path: Path = pgfixture.DEMO_CONFIG, stage: str = "doctor") -> tuple[int, dict, dict]:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            code = sxc.main(["doctor", "--config", str(pgfixture.DEMO_CONFIG), "--out", str(self.tmp)])
-        saved = json.loads((self.tmp / "doctor" / "result.json").read_text(encoding="utf-8"))
+            code = sxc.main([stage, "--config", str(path), "--out", str(self.tmp)])
+        saved = json.loads((self.tmp / stage / "result.json").read_text(encoding="utf-8"))
         return code, {c["id"]: c for c in saved["checks"]}, saved
 
     def test_the_prepared_check_role_passes(self):
@@ -285,6 +338,21 @@ class NoWriteIntegration(TempDirTest):
         code, checks, saved = self.run_doctor()
         self.assertEqual((code, checks["privileges:temporary"]["status"]), (1, "fail"))
         self.assertIn("GRANT TEMPORARY ON DATABASE", saved["next_safe_action"])
+
+    def test_measures_alone_need_neither_the_output_schema_nor_temporary_tables(self):
+        """doctor and build pass with a role that may create nothing at all; with one shape both say what is missing."""
+        self.change(f'REVOKE TEMPORARY ON DATABASE "{self.fx.name}" FROM PUBLIC',
+                    f'GRANT TEMPORARY ON DATABASE "{self.fx.name}" TO PUBLIC')
+        self.change(f'ALTER SCHEMA sxc_out OWNER TO "{self.fx.owner}"', f'ALTER SCHEMA sxc_out OWNER TO "{self.fx.check}"')
+        path = self.tmp / "crosscheck.toml"
+        for entries, codes in ((MEASURE, (0, 0)), (MEASURE + SHAPE, (1, 3))):
+            with self.subTest(entries=entries):
+                path.write_text(TABLES + entries, encoding="utf-8", newline="\n")
+                code, checks, saved = self.run_doctor(path)
+                self.assertEqual((code, {checks[cid]["status"] for cid in NeededByBuildOnly.IDS}),
+                                 (codes[0], {"fail" if code else "pass"}), saved)
+                code, _checks, saved = self.run_doctor(path, "build")
+                self.assertEqual(code, codes[1], saved)
 
     def test_a_missing_demo_table_asks_for_the_demo_stage(self):
         self.change("ALTER TABLE sxc_demo.stock RENAME TO stock_parked", "ALTER TABLE sxc_demo.stock_parked RENAME TO stock")

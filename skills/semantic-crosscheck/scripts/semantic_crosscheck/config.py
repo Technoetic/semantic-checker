@@ -53,6 +53,10 @@ _IRI = re.compile(r"https?://(?:(?!\)\()[^\s\x00-\x1f\x7f<>\"{}|\\^`])+[#/]")   
 _ZONE = re.compile(r"[A-Za-z][A-Za-z0-9_+\-/]{0,60}")
 _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _PLAIN_KEY = re.compile(r"[a-z_]{1,40}")   # an unknown key of this form is repeated in the message; a pasted secret is not
+# What to do about a name in the database that this file cannot hold. For the name of an entry a view is no way out.
+_COLUMN_VIEW = "make a view that gives the column such a name (or holds the calculated value) and name the view as the table of the entity"
+_TABLE_VIEW = ("Schemas and tables are named in lower case with letters, digits and underscores: make a view with such a name, in a "
+               "schema with such a name, and name the view as the table of the entity")
 
 
 def _err(ref: str, msg: str):
@@ -109,13 +113,17 @@ def _id(ref: str, name, made: str = "") -> None:
     _name(ref, name)
 
 
-def _name(ref: str, value, check=ident.check):
+def _name(ref: str, value, check=ident.check, way_out: str = ""):
     """What ident.check or ident.split makes of the name of a schema, table, column or parameter, refused with the entry in
-    which it stands."""
+    which it stands. `way_out` says what to do about a name in the database that is written otherwise, or a calculated value."""
     try:
         return check(value)
     except ident.IdentError as e:
-        _err(ref, str(e))
+        _err(ref, f"{e}. {way_out}" if way_out and isinstance(value, str) and value.strip() else str(e))
+
+
+def _column(ref: str, value):
+    return _name(ref, value, way_out=f"Columns are named in lower case with letters, digits and underscores: {_COLUMN_VIEW}")
 
 
 def _known_keys(table: dict, allowed: tuple[str, ...], ref: str, required: tuple[str, ...] = ()):
@@ -606,7 +614,7 @@ def _filter_values(ref: str, flt: dict, key: str):
     if not isinstance(flt, dict):
         _err(ref, f"{key} must be a table of columns, such as {key} = {{ status = [\"OPEN\"] }}")
     for col, vals in flt.items():
-        _name(f"{ref}.{key}", col)
+        _column(f"{ref}.{key}", col)
         if not isinstance(vals, list) or not vals:
             _err(ref, f"{key} {col!r} needs a non-empty list of values")
         flags = sum(isinstance(v, bool) for v in vals)
@@ -642,7 +650,7 @@ def _filter_range(ref: str, ranges) -> dict:
         _err(ref, "filter_range must be a table of columns, such as filter_range = { amount = { min_exclusive = 0 } }")
     checked = {}
     for col, bounds in ranges.items():
-        _name(f"{ref}.filter_range", col)
+        _column(f"{ref}.filter_range", col)
         place = f"{ref}.filter_range.{col}"
         _known_keys(bounds, BOUNDS, place)
         found = {name: _bound(f"{place}.{name}", bounds[name]) for name in BOUNDS if name in bounds}
@@ -701,9 +709,10 @@ def _measure(cfg: Config, name: str, table: dict) -> Measure:
     keys = tuple(f.name for f in fields(Measure) if f.name != "name" and not f.metadata.get("derived"))
     agg = table.get("agg") if isinstance(table, dict) else ""
     composed = isinstance(agg, str) and agg in COMPOSED
-    _known_keys(table, keys, ref, COMPOSED[agg] if composed else ("entity", "column", "agg", "by"))
-    if not composed and agg not in AGGS:
+    _known_keys(table, keys, ref)
+    if "agg" in table and not composed and agg not in AGGS:      # before the missing keys: agg decides which ones are required
         _err(ref, f"agg must be one of {', '.join((*AGGS, *COMPOSED))}")
+    _known_keys(table, keys, ref, COMPOSED[agg] if composed else ("entity", "column", "agg", "by"))
     own = {key: kind for kind in COMPOSED for key in COMPOSED[kind]} | {"scale": "ratio"}
     for key in table:
         if own.get(key, agg) != agg:
@@ -725,7 +734,7 @@ def _measure(cfg: Config, name: str, table: dict) -> Measure:
         return mm
     cfg.entity(mm.entity, ref)
     for c in [mm.column, mm.by] + ([mm.date_column] if mm.date_column else []):
-        _name(ref, c)
+        _column(ref, c)
     for key in ("filter", "filter_normalized", "filter_not"):
         _filter_values(ref, getattr(mm, key), key)
     if set(mm.filter) & set(mm.filter_normalized):
@@ -1050,7 +1059,7 @@ def _config(raw: dict, p: Path) -> Config:
     if not isinstance(src.schemas, list) or not src.schemas:
         _err("source.schemas", "list the source schemas")
     for s in src.schemas:
-        _name("source.schemas", s)
+        _name("source.schemas", s, way_out=_TABLE_VIEW)
     _name("source.output_schema", src.output_schema)
     if src.output_schema in src.schemas:
         _err("source.output_schema", "the output schema must differ from the source schemas")
@@ -1064,11 +1073,11 @@ def _config(raw: dict, p: Path) -> Config:
             _err(ref, "key is required")
         if type(e.get("allow_empty", False)) is not bool:
             _err(f"{ref}.allow_empty", "must be true or false")
-        schema, _t = _name(ref, e["table"], ident.split)
+        schema, _t = _name(ref, e["table"], ident.split, _TABLE_VIEW)
         if schema not in src.schemas:
             _err(ref, f"table schema {schema!r} is not listed in source.schemas")
         for k in e["key"]:
-            _name(ref, k)
+            _column(ref, k)
         entities[name] = Entity(name, e["table"], list(e["key"]), e.get("allow_empty", False))
 
     _check_keys(raw.get("cube", {}), Cube, "cube")
@@ -1168,7 +1177,7 @@ def _config(raw: dict, p: Path) -> Config:
         if type(hh.allow_empty) is not bool:
             _err(f"{ref}.allow_empty", "must be true or false")
         for c in (hh.parent, hh.child):
-            _name(ref, c)
+            _column(ref, c)
         if hh.parent == hh.child:
             _err(ref, f"parent and child are the same column {hh.parent!r}: name the column of the item above as parent and the "
                       "column of the item below it as child")
@@ -1177,7 +1186,7 @@ def _config(raw: dict, p: Path) -> Config:
                 ident.check(hh.quantity)
             except ident.IdentError:
                 _err(f"{ref}.quantity", "must be the name of a column (lower-case letters, digits and _); leave the key out "
-                                        "when every line counts as 1")
+                                        f"when every line counts as 1. If the column has another name, {_COLUMN_VIEW}")
         if hh.on_cycle not in ("error", "report"):
             _err(ref, "on_cycle must be error or report")
         _int(f"{ref}.max_depth", hh.max_depth, 1, 64)
@@ -1196,7 +1205,7 @@ def _config(raw: dict, p: Path) -> Config:
         seen.add(sh.id)
         cfg.entity(sh.target, ref)
         if sh.path:
-            _name(ref, sh.path)
+            _column(ref, sh.path)
         for b in ("min_exclusive", "min_inclusive", "max_inclusive"):
             if getattr(sh, b) is not None:
                 if not sh.path:
@@ -1231,7 +1240,7 @@ def _config(raw: dict, p: Path) -> Config:
             _err("ontology.hierarchy", f"unknown hierarchy {ont.hierarchy!r}")
         _iri("ontology.iri", ont.iri)
         if ont.class_column:
-            _name("ontology.class_column", ont.class_column)
+            _column("ontology.class_column", ont.class_column)
         for cname in ont.classes.values():
             if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", cname):
                 _err("ontology.classes", f"bad OWL class name {cname!r}")
@@ -1304,7 +1313,7 @@ def _config(raw: dict, p: Path) -> Config:
             if pp.values_of:
                 ent, col = (pp.values_of.split(".") + [""])[:2]
                 cfg.entity(ent, f"{ref} params.{pname}")
-                _name(f"{ref} params.{pname}", col)
+                _column(f"{ref} params.{pname}", col)
             gg.params[pname] = pp
         if len(gg.params) > 1:
             _err(ref, "sweep one parameter per gold query; use param_sets for several")

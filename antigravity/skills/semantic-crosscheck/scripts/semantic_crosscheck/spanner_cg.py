@@ -45,6 +45,7 @@ CENSUS_BUCKETS = (
     "over_limit",
     "config_exclude",
 )
+_DDL_TABLE = "the table of the DDL"
 CENSUS_FILE_LIMIT = 256 * 1024
 CENSUS_MAX_FILES = 50000
 _CACHE_DIRS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".cache"})
@@ -141,30 +142,33 @@ def _authored_artifacts(cfg) -> list[tuple[str, Path]]:
 
 
 def _authored_names(cfg, ddl_relations) -> dict:
-    """Name in small letters -> where the project has it. The configuration is not in the list: it is named on the command
-    line, and a copy of it in a folder of tests is ordinary."""
+    """Name in small letters -> (where the project has it, how the next step calls it). The configuration is not in the
+    list: it is named on the command line, and a copy of it in a folder of tests is ordinary."""
     names = {}
     for label, path in _authored_artifacts(cfg):
         kind, _, gold_id = label.partition(":")
         if kind == "gold":
-            names.setdefault(_stem(path.name).lower(), next(g.sql for g in cfg.gold if g.id == gold_id))
-            names.setdefault(gold_id.lower(), "gold id")
+            names.setdefault(_stem(path.name).lower(), (next(g.sql for g in cfg.gold if g.id == gold_id), "the gold query"))
+            names.setdefault(gold_id.lower(), ("gold id", "the gold query"))
         elif kind != "config":
-            names.setdefault(_stem(path.name).lower(), "[data_rules] file" if kind == "data_rules" else "DDL of [verify.gold_lineage]")
+            names.setdefault(_stem(path.name).lower(), ("[data_rules] file", "the rule file") if kind == "data_rules" else
+                             ("DDL of [verify.gold_lineage]", "the DDL file"))
     for relation in ddl_relations:
-        names.setdefault(relation, "table in the DDL of [verify.gold_lineage]")
+        names.setdefault(relation, ("table in the DDL of [verify.gold_lineage]", _DDL_TABLE))
     return names
 
 
 def _collision_notes(res: Result, collisions, authored_names, fixture_names) -> None:
     """The files behind the names, for the console only: a result file holds no path."""
     shown = 5
-    lines = [f"NOTE  {name} ({authored_names[name]}): {console.listed(sorted(fixture_names[name]), 3)}" for name in collisions[:shown]]
+    lines = [f"NOTE  {name} ({authored_names[name][0]}): {console.listed(sorted(fixture_names[name]), 3)}" for name in collisions[:shown]]
     if len(collisions) > shown:
         lines.append(f"NOTE  {len(collisions) - shown} more name(s) in the list `collisions` of the result file")
     setattr(res, "_note_lines", ["".join(c if c.isprintable() else "?" for c in line) for line in lines])
-    res.next_safe_action = ("rename the gold query or the other file, so that a search by name cannot take the test or generated "
-                            "file for the gold query, then rerun `sxc.py census`")
+    ours = list(dict.fromkeys(authored_names[name][1] for name in collisions))
+    ways = [kind for kind in ours if kind != _DDL_TABLE] + ["the other file"]        # a table keeps the name it has in the database
+    res.next_safe_action = (f"rename {' or '.join(ways)}, so that a search by name cannot take the test or generated file for "
+                            f"{' or '.join(ours)}, then rerun `sxc.py census`")
 
 
 def _stem(name: str) -> str:
@@ -250,7 +254,7 @@ def run_census(cfg, args, out) -> Result:
                 bucket = _bucket(rel_parts, size, Path(out) if out is not None else None, root, exclude, include_fixtures)
             counts[bucket] += 1
             stem = _stem(name).lower()
-            if bucket in ("fixture_default", "generated") or (
+            if bucket in ("fixture_default", "generated") or (bucket != "authored" and    # a file is no second file of itself
                     not include_fixtures and any(p in ("tests", "examples", "fixtures") for p in rel_parts[:-1])):
                 fixture_names.setdefault(stem, []).append("/".join(rel_parts))
                 if name.lower().endswith(".sql"):
@@ -279,8 +283,12 @@ def run_census(cfg, args, out) -> Result:
                               "generated names; excluded files must not be auto-selected for name resolution")
         _collision_notes(res, collisions, authored_names, fixture_names)
     else:
-        res.not_proven.append("census: a pass says only that no gold query shares its name with a file in a test, example or "
-                              "generated folder. It reads no data and does not check what a query returns")
+        folders = "a generated folder" if include_fixtures else "a test, example or generated folder"
+        res.not_proven.append(f"census: a pass says only that no gold query shares its name with a file in {folders}. "
+                              "It reads no data and does not check what a query returns")
+    if include_fixtures:
+        res.not_proven.append("census: with --include-fixtures the files of test and example folders were listed like the others, and "
+                              "neither their names nor the tables they create were compared with the gold queries")
     if not complete:
         res.not_proven.append(f"census: the scan ended after {CENSUS_MAX_FILES} files, so the names of the others were not "
                               "compared. Name a smaller folder with --root")
@@ -367,7 +375,7 @@ def config_entries(cfg) -> dict:
         put("ontology.defined", [(d.name, d.kind, d.cls) for d in ont.defined])
     for g in sorted(cfg.gold, key=lambda x: x.id):
         try:
-            sql_sha = _sha_text(g.sql_path(cfg).read_text(encoding="utf-8"))
+            sql_sha = hashlib.sha256(g.sql_path(cfg).read_bytes()).hexdigest()        # the bytes, as report compares them
         except OSError:
             sql_sha = "missing"
         put(f"gold.{g.id}.sql", sql_sha)
@@ -410,20 +418,31 @@ def rerun_stages(old_cfg, new_cfg) -> tuple[list[str], list[str]]:
 
     The second list is what report.staleness says of such results, so `impact` cannot call a stage reusable that report
     then refuses. Neither a database nor the output folder is looked at."""
-    from . import contract_evidence, report
+    from . import astra_spec, contract_evidence, report
     now = time.strftime(report._TIME)
-    made_with = inputs_fingerprint(old_cfg)
+    made_with = astra_spec.with_selection(inputs_fingerprint(old_cfg), old_cfg)
     needed = report.required_stages(new_cfg)
     results = {s: {"inputs": made_with, "started_at": now, "finished_at": now} for s in needed if s in report.PIPELINE}
-    stale = set(report.staleness(results, inputs_fingerprint(new_cfg), require_doctor="doctor" in needed))
+    stale = set(report.staleness(results, astra_spec.with_selection(inputs_fingerprint(new_cfg), new_cfg),
+                                 require_doctor="doctor" in needed))
     if contract_evidence.STAGE in needed and not _same_declarations(old_cfg, new_cfg):
         stale.add(contract_evidence.STAGE)
     return needed, [s for s in needed if s in stale]
 
 
+def _one_universe(old_cfg, new_cfg) -> tuple:
+    """Both configurations with the selection of --universe, which sxc.py applied to one of them only. One that does not have
+    this universe stays as it is, so results of the other do not count for it."""
+    from . import config
+    uid = (old_cfg.universe or new_cfg.universe).get("id")
+    return tuple(cfg if cfg.universe or uid not in cfg.universes else config.with_universe(cfg, uid)[0]
+                 for cfg in (old_cfg, new_cfg))
+
+
 def impact_report(old_cfg, new_cfg, stages=None) -> dict:
     """Diff two configurations by closed path address and map the changes to the checks they can concern. `stages` is
     (needed, to run again) when report already knows it from the results in front of it; see rerun_stages."""
+    old_cfg, new_cfg = _one_universe(old_cfg, new_cfg)
     needed, rerun = stages or rerun_stages(old_cfg, new_cfg)
     old = config_entries(old_cfg)
     new = config_entries(new_cfg)
@@ -537,35 +556,59 @@ def run_impact(cfg, args, out) -> Result:
     return res
 
 
+def _compared_files(cfg):
+    """(kind, name, path) of the files beside the configuration that decide whether a result still counts."""
+    yield from (("gold files", f"gold {g.id}", g.sql_path(cfg)) for g in cfg.gold)
+    if cfg.verify.gold_lineage is not None:
+        yield "DDL", "DDL of [verify.gold_lineage]", cfg.base_dir() / cfg.verify.gold_lineage["ddl"]
+    if cfg.source.data_revision_sql_file:
+        yield "data revision query", "data revision query", cfg.base_dir() / cfg.source.data_revision_sql_file
+    if cfg.semantic_preflight is not None:
+        for name, path in zip(("contract", "plan"), cfg.semantic_preflight.paths(cfg)):
+            yield "contract or plan", f"{name} of [semantic_preflight]", path
+
+
 def _same_files(old_cfg, new_cfg) -> list[str]:
     """What both configurations read from one and the same file, of the files that decide whether a result still counts."""
-    def files(cfg):
-        yield from (("gold files", g.sql_path(cfg)) for g in cfg.gold)
-        if cfg.source.data_revision_sql_file:
-            yield "data revision query", cfg.base_dir() / cfg.source.data_revision_sql_file
-        if cfg.semantic_preflight is not None:
-            yield from (("contract or plan", path) for path in cfg.semantic_preflight.paths(cfg))
-    old = {(kind, path.resolve()) for kind, path in files(old_cfg)}
-    return list(dict.fromkeys(kind for kind, path in files(new_cfg) if (kind, path.resolve()) in old))
+    old = {(kind, path.resolve()) for kind, _name, path in _compared_files(old_cfg)}
+    return list(dict.fromkeys(kind for kind, _name, path in _compared_files(new_cfg) if (kind, path.resolve()) in old))
+
+
+def _other_files(old_cfg, new_cfg) -> list[str]:
+    """Which of these files differ or are missing without a changed entry. A changed gold file has one."""
+    def contents(cfg):
+        return {name: path.read_bytes() if path.is_file() else None
+                for kind, name, path in _compared_files(cfg) if kind != "gold files"}
+    old, new = contents(old_cfg), contents(new_cfg)
+    return [f"{name} {'is missing' if None in (old[name], new[name]) else 'differs'}"
+            for name in new if name in old and (old[name] is None or old[name] != new[name])]
 
 
 def _impact_notes(res: Result, old_cfg, new_cfg, report: dict) -> None:
     """The answer in words for the console, and what it does not cover."""
     from . import contract_evidence
     rerun = report["must_rerun_stages"]
+    uid = old_cfg.universe.get("id")
+    also_new = uid is not None and uid in new_cfg.universes
     setattr(res, "_note_lines", ["NOTE  results that still count with the new configuration: "
                                  + (", ".join(report["reusable_stages"]) or "none")])
     if rerun:
         names = [f"`sxc.py {'semantic-preflight --contract FILE --plan FILE' if s == contract_evidence.STAGE else s}`" for s in rerun]
-        res.next_safe_action = "run " + " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) + " with the new configuration"
+        res.next_safe_action = ("run " + " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) + " with the new configuration"
+                                + (f" and --universe {uid}" if also_new else ""))
     res.not_proven.append("impact: the stages follow from the two configuration files and the files they name alone. Whether the "
                           "data, the database or the plugin changed too, and whether the earlier results passed, only "
                           "`sxc.py report` says")
     res.not_proven.append("impact: the check ids are those that such a change can concern, from a fixed list; no check was run")
-    if rerun and not report["changed_count"]:
-        place = " or in the contract or plan" if contract_evidence.STAGE in rerun else ""
-        res.not_proven.append(f"impact: the files differ, but in no entry that is compared here, for example only in a comment{place}. "
+    if uid is not None:
+        res.not_proven.append(f"impact: both configurations were compared with the options of --universe {uid}" if also_new else
+                              f"impact: the new configuration has no universe {uid}, so its entries were compared as the file has "
+                              f"them, and no result of a run with --universe {uid} counts for it")
+    if not report["changed_count"] and Path(old_cfg.path).read_bytes() != Path(new_cfg.path).read_bytes():
+        res.not_proven.append("impact: the files differ, but in no entry that is compared here, for example only in a comment. "
                               "report compares the whole file, so the stages have to run again all the same")
+    for what in _other_files(old_cfg, new_cfg):
+        res.not_proven.append(f"impact: the {what}. No changed entry shows that, but report compares this file too")
     same = _same_files(old_cfg, new_cfg)
     if same:
         res.not_proven.append(f"impact: both configurations read the same {' and the same '.join(same)}, so a change of "

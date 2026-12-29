@@ -35,6 +35,15 @@ def members(mapped: dict) -> dict[str, str]:
     return {column: split(member)[0] for column, member in mapped.items()}
 
 
+def later_day(day: _dt.date, days: int) -> str:
+    """The day so many days (fewer than 31) after or, with a minus, before this one, as PostgreSQL reads it. Its calendar goes on
+    where that of Python ends, and tables use both ends: 9999-12-31 for "still valid" and 0001-01-01 for "always valid"."""
+    number, last = day.toordinal() + days, _dt.date.max.toordinal()
+    if number > last:
+        return f"10000-01-{number - last:02d}"
+    return _dt.date.fromordinal(number).isoformat() if number > 0 else f"0001-12-{31 + number:02d} BC"
+
+
 def zone(name: str) -> _dt.tzinfo:
     """The time zone of this name; LookupError when Python has no data about it."""
     try:

@@ -127,8 +127,10 @@ it can be right, so do not change it only because it is named.
 - A check with the id `stage` means that the stage stopped before its own checks; its detail says why.
 - NOT PROVEN lines (`not_proven`) say what the passing checks do not show. They change no status.
 - **What a PASS does not mean.** It holds for the data of this run and for the checks that ran. A mistake that the gold SQL
-  shares with `crosscheck.toml` passes every stage except `expect`. A passing `shacl:<id>` means that SHACL and SQL agree on
-  the violating rows, not that there are none (that is `shape:<id>` in `build`).
+  shares with `crosscheck.toml` passes every stage of the pipeline. Only something that a person wrote independently of
+  both can show it, for example the rows of `expect` or, for one SUM or COUNT, the definition of `measure-oracle`. A
+  passing `shacl:<id>` means that SHACL and SQL agree on the violating rows, not that there are none (that is
+  `shape:<id>` in `build`).
 - **V4.** A passing `v4:<operator>:<target>` means that a replayed check failed against the changed model (`killed_by`);
   it can be a V3 check between generated layers. Only `detection = authored` means that a gold item did;
   `generated_only` means that every replayed gold item passed against it, so never call such a kill a gold detection. A
@@ -145,6 +147,8 @@ it can be right, so do not change it only because it is named.
 - `report` prints EVIDENCE lines after the NOT PROVEN lines (checks by kind of evidence, elements that no gold SQL
   covers). Show them with the verdict; they never change it. `verify.gold_observation = "require"` turns these gaps into
   statuses.
+- With a `[semantic_preflight]` table `report` also requires `semantic-preflight`, run for the same configuration with the
+  contract and the plan that the table names.
 - SQL and Cube read in separate sessions without a common snapshot: do not load data during a run. With
   `source.data_revision_sql_file` the owner of the data binds results to a revision, which has to advance with every
   change and is never used again ([references/config.md](references/config.md)).
@@ -167,8 +171,9 @@ it can be right, so do not change it only because it is named.
 
 ## Single stages
 
-These run on their own, only when the user's question needs them. Their results do not count for `report`, replace none of
-the checks V1 to V5 and remove no NOT PROVEN line.
+These run on their own, only when the user's question needs them. Their results count for `report` only when the table
+`[semantic_preflight]` or an option of `report` includes one. They replace none of the checks V1 to V5 and remove no NOT
+PROVEN line.
 
 - `check-model`: compare an existing Cube model with the data and the user's SQL
   ([xc-check-model](../xc-check-model/SKILL.md)).

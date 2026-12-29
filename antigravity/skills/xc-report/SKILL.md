@@ -54,6 +54,11 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" report --config
   `cube` after `build`; `verify` after `build` and `cube`. A stage that depends on a stale one is stale
   too. A cube result whose `cube:meta` recorded another Cube version or SQL planner than this plugin pins
   (`why=cube_runtime_changed`), or neither (`why=cube_runtime_missing`), is stale as well.
+- **Another universe** (since v0.68.0): a result counts only for the `--universe ID` that its stage ran with, because
+  the options of a universe give other values under the same `crosscheck.toml`. Give `report` and `report-audit` the
+  same `--universe ID` as the stages, or none when they had none; other results are stale (`why=universe_changed`).
+  With the option, a NOT PROVEN line says that `crosscheck.toml` without it was not judged: do not report such a pass
+  as a pass of the configuration itself.
 - **Changed since the check** (since v0.67.0): `build`, `reason`, `cube` and `verify` record the database, the
   source data and the generated tables, views and files they worked on (`origin`). A stage for which one of them
   differs now is stale. `why` gives the reason and `names` the entries, files or variable it is about; see
@@ -121,9 +126,10 @@ stages it depends on and passed.
    (`authored`) or an independent recomputation (`recomputed`). Never call a mutant "killed by generated checks
    only" (`generated_only`) a gold detection: only `detection = authored` means a gold item failed against it. If
    the lines say "not judged" or "observation not recorded", say so; do not fill in numbers. Say how many gold queries
-   have authored expected rows: only those rows, compared by [/xc-expect](../xc-expect/SKILL.md), can show a mistake that the gold
-   SQL shares with `crosscheck.toml`. Name the rules without independent evidence and ask the user whether they are
-   strict enough, because no check can tell. The lines change no verdict.
+   have authored expected rows. A mistake that the gold SQL shares with `crosscheck.toml` passes every stage of the
+   pipeline: those rows, compared by [/xc-expect](../xc-expect/SKILL.md), can show it, and for one SUM or COUNT
+   [/xc-measure-oracle](../xc-measure-oracle/SKILL.md) can. Name the rules without independent evidence and ask the user whether
+   they are strict enough, because no check can tell. The lines change no verdict.
 6. Use counts and ids only. Never paste row values (keys, names, quantities) into the report, a
    message, an issue or a commit.
 

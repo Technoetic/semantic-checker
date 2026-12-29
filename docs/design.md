@@ -180,7 +180,9 @@ exit 3, so one run lists everything to fix. A connection that is lost while it r
 - **doctor checks the check role's privileges** with a configuration: `privileges:select:<entity>` (USAGE on the
   schema, SELECT on the table), `privileges:no_write:<entity>` (no INSERT or UPDATE on any column, no DELETE,
   TRUNCATE or TRIGGER; not the owner of the table or of its schema, nor a member of either owner's role; no
-  CREATE on the schema), `privileges:temporary` (temporary tables for the closure) and `output_schema`.
+  CREATE on the schema), `privileges:temporary` (temporary tables for the closure) and `output_schema`. Only `build`
+  needs the last two, for shapes, hierarchies and data rule views. Since v0.68.0 they pass without the right when the
+  configuration has none of these (detail `needed` false), and one `not_proven` line says so.
   Since v0.67.0 the `no_write` checks also follow the ways that lead to a table from elsewhere
   (`write_access.py`, catalogs only):
   - roles that the session can switch to (`SET ROLE`, also where the membership does not inherit) or give itself
@@ -350,7 +352,8 @@ and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 
 ## 5. Generated objects (names from `naming.py`)
 
-PostgreSQL, in the output schema:
+PostgreSQL, in the output schema (since 0.68.0 a configuration without shapes, hierarchies and data rule views neither
+needs nor creates that schema, see `marks.made_by_build`):
 - `<h>_closure(ancestor, descendant, min_depth, max_depth, path_count, qty)`: one row per pair; `qty` is the
   sum over all paths of the product of the edge quantities; edges are (parent, child) pairs with the summed
   quantity of their lines. Built level by level (no path enumeration); applied with MERGE. Sums leave out what is
@@ -506,12 +509,12 @@ pipeline.
 | doctor | `dsn` | the check-role DSN variable (`source.dsn_env`, or `SXC_PG_DSN` without a configuration) is set | `fail`; the database checks after it are `not_run` (`no_dsn`) |
 | doctor | `connect` | a connection opens | `fail` (`reason` `bad_dsn` (since v0.67.0 with `parameter`), `no_password` (since v0.67.0), `rejected` with SQLSTATE, or `unreachable`; later checks `not_run`, `no_connection`); `not_run` (`no_pg8000`) |
 | doctor | `pg_version` | server_version_num >= 170000 | `fail` |
-| doctor | `privileges:temporary` | the check role may create temporary tables in the database | `fail` |
+| doctor | `privileges:temporary` | the check role may create temporary tables in the database; since v0.68.0 it also passes without that right (detail `needed` false, one `not_proven` line) when the configuration has no shape, no hierarchy and no data rule views | `fail` |
 | doctor | `privileges:select:<entity>` | USAGE on the schema and SELECT on the table | `fail` (a missing table gets a load hint, not a grant hint) |
 | doctor | `privileges:no_write:<entity>` | no write privilege, no ownership or owner membership of the table or its schema, no CREATE on the schema; since v0.67.0 also no MAINTAIN on a materialized view, none for a role that the session can switch to or give itself, on a related table or through a SECURITY DEFINER function, and no attribute above grants (section 3) | `fail` (detail `held`, `member_of_owner`, `schema_owner`, `schema_create`; since v0.67.0 also `role_attributes`, `by_set_role`, `related_tables`, `definer_functions`, each only when it is a finding); `not_run` (`table_missing`) |
 | doctor | `privileges:no_write_gold:<gold>` | since v0.67.0, only for a gold query that reads a table no entity names: the same for these tables | `fail` (detail `tables`, `held` and the same findings); a query that PostgreSQL cannot prepare has a `not_proven` line instead |
 | doctor | `privileges:no_write_shape:<shape>` | since v0.67.0, only for a shape whose `sql_violation` reads a table no entity names: the same for these tables | `fail` (detail `tables`, `held` and the same findings); a condition that PostgreSQL cannot prepare has a `not_proven` line instead |
-| doctor | `output_schema` | the output schema exists with CREATE and USAGE, or the role may create it | `fail` |
+| doctor | `output_schema` | the output schema exists with CREATE and USAGE, or the role may create it; without a shape, a hierarchy and data rule views as `privileges:temporary` | `fail` |
 | doctor | `database` | never passes | `error`: a catalog query failed (exception type, SQLSTATE) |
 | doctor | `maturity:<level>` | since v0.64.0, opt-in `--maturity`: stage maturity registry listing (`stable`/`beta`/`experimental` stage names) | descriptive pass only; a label states interface stability, not a quality grade |
 | doctor | `reason:owlready2`, `reason:pyshacl`, `reason:java` | with `--require reason`: the packages import; Java 11 or later (`SXC_JAVA` or `java` on `PATH`) | `fail`; without `--require reason` a missing component is a `not_proven` line instead of a check |
@@ -519,8 +522,8 @@ pipeline.
 | demo | `demo:rows:<table>` | the table holds exactly the generated rows (for `sales_order`: the valid orders) | `fail` |
 | demo | `demo:copy_on_error` | `COPY ... ON_ERROR ignore` skipped exactly the malformed rows (0 clean, 2 dirty) | `fail` |
 | demo | `demo:load` | never passes | `error`: the load was rolled back (SQLSTATE) |
-| build | `source:rows` | since v0.67.0: the relation of every entity holds at least one row, as the check role sees it (`EXISTS`, never a count; detail `entities`); a relation without a row whose entity has `allow_empty = true` passes, is named under `accepted_empty` and listed in `not_proven`. Since 0.68.0 a row of the edge table of every hierarchy also has both ends, unless that table is empty or the hierarchy has `allow_empty = true`. Runs before the output schema is touched and only when there is a shape, a hierarchy or a rule view to build | `not_run` (`empty_source`; the detail `empty` names the entities and hierarchies, the rest is still built); `error` (SQLSTATE) |
-| build | `node_key:<entity>` | since v0.67.0, for every entity that is the `node` of a hierarchy or of a measure: no row whose key has a NULL (detail `null_keys`) and no key that more than one row has (`duplicate_keys`). Cube joins closures and measures to the node table by this key as one row per key. One read-only scan per entity before the output schema is touched, and only when there is a shape, a hierarchy or a rule view to build | `fail` (`reason` `null_keys` or `duplicate_keys`; the rest is still built); `error` (SQLSTATE) |
+| build | `source:rows` | since v0.67.0: the relation of every entity holds at least one row, as the check role sees it (`EXISTS`, never a count; detail `entities`); a relation without a row whose entity has `allow_empty = true` passes, is named under `accepted_empty` and listed in `not_proven`. Since 0.68.0 a row of the edge table of every hierarchy also has both ends, unless that table is empty or the hierarchy has `allow_empty = true`. Runs before the output schema is touched and only when the configuration has a shape, a hierarchy, a rule view or (since 0.68.0) a measure | `not_run` (`empty_source`; the detail `empty` names the entities and hierarchies, the rest is still built); `error` (SQLSTATE) |
+| build | `node_key:<entity>` | since v0.67.0, for every entity that is the `node` of a hierarchy or of a measure: no row whose key has a NULL (detail `null_keys`) and no key that more than one row has (`duplicate_keys`). Cube joins closures and measures to the node table by this key as one row per key. One read-only scan per entity before the output schema is touched. Since 0.68.0 a configuration with measures alone has it too: build then passes on this check and `source:rows`, with a `not_proven` line that nothing was made in the database | `fail` (`reason` `null_keys` or `duplicate_keys`; the rest is still built); `error` (SQLSTATE) |
 | build | `shape:<id>` | no violations (a `warning` shape passes; its count is in the detail and in a `WARN` line) | `fail` (`no_key_found` when the table of the shape's class entity has rows and no row of the target finds its key: `next_safe_action` then names `entities.<class>.key` as well); `error` (SQLSTATE; the view is dropped, the other views still build) |
 | build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth`; since 0.67.0 a `not_proven` line says when the edge table has rows and none of them has both ends (`edges` 0), because the hierarchy is then empty (since 0.68.0 `source:rows` is `not_run` then) | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
@@ -2378,7 +2381,9 @@ digest for existing configurations.
   `used_on`, `root`, `cone`, `dominator`, `count_mismatch`) with counts and logical ids only;
   `ext-project` blocks generated or fixture artifacts misclassified as trusted authored inputs.
   Input hashes are compared for the stages that `report` requires (`build`, `cube`, `verify`, and `reason` and `doctor`
-  when they are required), not for an optional `reason`, `doctor` or `demo` result.
+  when they are required), not for an optional `reason`, `doctor` or `demo` result; the hash of the gold SQL (since
+  0.68.0) for `verify` alone. Whether `report` ran with `--require-doctor` is read from the check `stage:doctor` in the
+  validated `report/result.json` (since 0.68.0), never from the view.
   Symlinked, duplicate-key or non-finite view files are refused with exit 2; any finding exits 1.
   `tools/report_mutation_check.py` plants 19 single-field mutations and asserts 19/19 detection and
   minimality.

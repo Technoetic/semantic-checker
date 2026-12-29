@@ -6,8 +6,9 @@ measure filters, dates of ``[[gold.expect]]``), writes a deterministic plan of
 synthetic values on both sides of each one (``plan.json``) and looks for the same
 constant in the gold SQL:
 
-  in gold SQL     a gold query compares the same column with the same value.
-                  An independent query does that, so it is a note and no
+  in gold SQL     a gold query compares a column of the same name with the
+                  same value; which table it is of is not looked at. An
+                  independent query does that, so it is a note and no
                   failure (check ``alter:in_gold:<target>``, pass)
   not looked at   no gold query was found to do so; named in ``not_proven``
 
@@ -29,7 +30,7 @@ import json
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from . import console, mutation_fixtures, naming, origin
+from . import console, mutation_fixtures, naming, origin, periods
 from .result import EXIT_CONFIG, Result, StageError
 
 ALTERED_KINDS = mutation_fixtures.ALTERED_CONSTANT_KINDS
@@ -89,7 +90,7 @@ def extract_constants(cfg) -> list[dict]:
                 else:
                     day = v.date() if isinstance(v, datetime.datetime) else v
                     out.append({"kind": "date_window_shift", "value": day.isoformat(),
-                                "mutated": (day + datetime.timedelta(days=1)).isoformat(), **place})
+                                "mutated": periods.later_day(day, 1), **place})
         factors = {f"terms.{part}": abs(factor) for part, factor in m.terms.items()}
         readers = [g.id for g in cfg.gold if naming.member(naming.cube_measure(name), naming.MEASURE_VALUE) in g.map.values()]
         for setting, v in {**factors, **({"scale": m.scale} if m.agg == "ratio" else {})}.items():
@@ -105,7 +106,7 @@ def extract_constants(cfg) -> list[dict]:
                     base = value.isoformat()
                     out.append({"kind": "date_window_shift", "config_ref": f"gold[{g.id}].expect.params.{pname}",
                                 "target": f"{g.id}.param.{pname}", "value": base,
-                                "mutated": (value + datetime.timedelta(days=1)).isoformat(), "column_ref": ""})
+                                "mutated": periods.later_day(value, 1), "column_ref": ""})
     # de-duplicate identical (kind, config_ref, value) constants and order deterministically
     unique = {(c["kind"], c["config_ref"], c["value"]): c for c in out}
     return [unique[k] for k in sorted(unique)]
@@ -114,7 +115,7 @@ def extract_constants(cfg) -> list[dict]:
 def _straddling_cases(constant: dict, cases: int) -> list[dict]:
     if constant["kind"] in ("date_window_shift",):
         base = datetime.date.fromisoformat(constant["value"])
-        values = [(base + datetime.timedelta(days=offset)).isoformat() for offset in (-1, 0, 1, 2)]
+        values = [periods.later_day(base, offset) for offset in (-1, 0, 1, 2)]
     else:
         base = Decimal(constant["value"])
         mutated = Decimal(constant["mutated"])
@@ -229,11 +230,14 @@ def in_gold(toks: list, constant: dict) -> bool:
 def sensitivity_plan(cfg, cases: int) -> dict:
     constants = extract_constants(cfg)
     gold = {}
-    for g in cfg.gold:
+    for i, g in enumerate(cfg.gold):
         try:
             gold[g.id] = _values(g.sql_path(cfg).read_text(encoding="utf-8"))
         except OSError:
             gold[g.id] = []
+        except UnicodeDecodeError:
+            why = "the SQL file is not valid UTF-8, save it as UTF-8"      # stops.py prints a text that stands in the code
+            raise StageError(f"crosscheck.toml [gold[{i}] {g.id}]: {why}", EXIT_CONFIG) from None
     entries = []
     for constant in constants:
         stub = mutation_fixtures.generate_altered(constant["kind"], 7, 0)
@@ -299,7 +303,8 @@ def run_constant_sensitivity(cfg, args, out) -> Result:
             constant_count=len(entries), case_count=sum(len(e["cases"]) for e in entries), kind_counts=kinds, cases_per_constant=cases)
     if both:
         res.not_proven.append(f"constant-sensitivity: {console.listed(both)} also stand(s) in gold SQL. An independent query does "
-                              "that, but it does not follow the configuration: when the rule changes, change both")
+                              "that, but it does not follow the configuration: when the rule changes, change the query too, "
+                              "unless its column belongs to another table (only names and values are compared)")
         res.not_proven.append("constant-sensitivity: a pass says only that a constant was found in both places. The stage changes no "
                               "constant and runs no query; whether gold SQL and Cube agree is checked by `sxc.py verify`")
     else:

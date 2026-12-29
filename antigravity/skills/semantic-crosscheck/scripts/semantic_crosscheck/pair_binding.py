@@ -26,6 +26,7 @@ import stat
 import tempfile
 from pathlib import Path
 
+from . import astra_spec
 from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 SOURCE_FORMAT = "sxc-source-id/v1"
@@ -58,13 +59,15 @@ def _valid_sha(value) -> bool:
 def source_id_from_inputs(inputs: dict, extra: dict | None = None) -> str:
     keys = ("config_sha256", "gold_sha256", "engine_sha256", "revision_query_sha256")
     payload = {k: str(inputs.get(k, "")) for k in keys}
+    if inputs.get("universe"):               # only with --universe: an id without one stays the id of earlier versions
+        payload["universe"] = {k: inputs["universe"][k] for k in ("selection_sha256", "delta_sha256")}
     if extra:
         payload["extra"] = extra
     return _sha_text(payload)
 
 
 def source_id(cfg, extra: dict | None = None) -> str:
-    return source_id_from_inputs(inputs_fingerprint(cfg), extra)
+    return source_id_from_inputs(astra_spec.with_selection(inputs_fingerprint(cfg), cfg), extra)
 
 
 def _pair_enabled(cfg) -> bool:

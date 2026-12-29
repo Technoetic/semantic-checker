@@ -23,18 +23,24 @@ Four checks report closed finding enums with counts and at most 50 logical ids:
   targets and ranges, gold/config input hashes, completeness of stage rows.
 - `meta_audit:T4_numbers`: root required/status/next-safe-action, used marks, counts, staleness.
 
+Since v0.68.0 all four checks are `not_run` (`other_universe`) when `report` ran with another `--universe` than this
+stage, or only one of the two had the option. The next step names the option to use.
+
 Since v0.67.0 a stage result records the database, source data and generated objects it belongs to
 ([design](design.md#what-a-result-belongs-to)). When `report` compared them with the database, the audit reads the
 database again, so the DSN variable must be set. Without it the audit checks the rest and says so in a NOT PROVEN line;
 when the report's own verdict rests on that comparison, all four checks are `not_run` (`database_not_contacted`).
 After a change of the database between the two runs the audit reports findings: run `report` again first.
 
-A report that nobody touched has no finding. `source_text:<stage>.config` and `source_text:<stage>.gold` name a stage
-that ran with another `crosscheck.toml` or other gold SQL than the current files. They are given for the stages that
-`report` judges by these files: `build`, `cube` and `verify`, `reason` when `report` requires it, and `doctor` with
-`verify.doctor_observation = "require"`. An older `reason` result does not count when `report` does not require it, and
-`report` takes an older `doctor` or `demo` result as current, so a change of `crosscheck.toml` after them is no finding;
-their status, counts and failing checks in the view are compared like those of every other stage.
+A report that nobody touched has no finding. `source_text:<stage>.config` names a stage that ran with another
+`crosscheck.toml` than the current file, `source_text:verify.gold` a `verify` result of other gold SQL. They are given
+for the stages that `report` judges by these files: the first for `build`, `cube` and `verify`, `reason` when `report`
+requires it, and `doctor` with `verify.doctor_observation = "require"` or `report --require-doctor`, the second for
+`verify` alone. An older `reason` result does not count when `report` does not require it, and `report` takes an older
+`doctor` or `demo` result as current, so a change of `crosscheck.toml` after them is no finding; their status, counts and
+failing checks in the view are compared like those of every other stage. Since v0.68.0 the audit reads in
+`report/result.json`, never in `report.json`, whether `--require-doctor` was given; without a valid file only the
+setting counts.
 
 Findings: `drop_edge`, `add_edge`, `edge_flag`, `ext_drop`, `ext_add`, `ext_project`, `rename`,
 `flag_mismatch`, `kind_relabel`, `source_text`, `link_target`, `range`, `drop_stage`, `used_off`,
