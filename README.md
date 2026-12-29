@@ -462,7 +462,7 @@ python skills/semantic-crosscheck/scripts/sxc.py counterexample --mutation-opera
 
 두 번째 명령의 차이 검출은 정상적인 `fail`/exit 1입니다. 같은 입력에 `--replay .sxc/counterexample/fixture.json`을 추가하면 재현합니다. 일반 검증 파이프라인의 최종 판정과 구분해서 읽습니다.
 
-- **데이터 버전과 실행 환경 바인딩:** `[source]`의 `data_revision_sql_file`을 지정하면 검증 시작·종료와 보고서에서 실제 DB 버전을 조회해 해시로 연결합니다(데이터 소유자가 관련 변경과 같은 트랜잭션에서 갱신하고 과거 값을 재사용하지 않아야 함). 버전·엔진·조회 파일이 달라지면 기존 PASS를 재사용하지 않으며, 미설정 시 데이터 버전은 미확인으로 표시되고 원본 행만 견줍니다(SQL과 Cube의 여러 세션에 공통 스냅샷을 제공하지는 않음). `[source]`에 `runtime_evidence = true`를 지정하면 실제 PostgreSQL 버전·의미 설정, Node·Java 버전, 사용한 HermiT와 Cube 설치 파일의 해시도 연결합니다(기본값 꺼짐, 전체 실행 환경이 설치돼 있어야 함).
+- **데이터 버전과 실행 환경 바인딩:** `[source]`의 `data_revision_sql_file`을 지정하면 검증 시작·종료와 보고서에서 실제 DB 버전을 조회해 해시로 연결합니다(데이터 소유자가 관련 변경과 같은 트랜잭션에서 갱신하고 과거 값을 재사용하지 않아야 함). 버전·엔진·조회 파일이 달라지면 기존 PASS를 재사용하지 않으며, 미설정 시 데이터 버전은 미확인으로 표시되고 원본 행은 이 설정 없이도 견줍니다(SQL과 Cube의 여러 세션에 공통 스냅샷을 제공하지는 않음). `[source]`에 `runtime_evidence = true`를 지정하면 실제 PostgreSQL 버전·의미 설정, Node·Java 버전, 사용한 HermiT와 Cube 설치 파일의 해시도 연결합니다(기본값 꺼짐, 전체 실행 환경이 설치돼 있어야 함).
 
 </details>
 

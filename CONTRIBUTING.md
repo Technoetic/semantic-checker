@@ -86,10 +86,11 @@ that it still catches what it should.
 
 The Dependabot part was tested in a local clone on 2026-12-27, not on GitHub. The same npm update in both folders
 passed the package comparison and the leak scan. An update of the root folder alone failed the comparison and passed
-after the build command. On 2026-12-29 the versions of eight direct Python packages (not `shacl` and `purrdf`), of
-`express` and of `shacl-engine` were raised in a clone and one entry of the advisory list was removed, each alone and all
-together: with the edits named here the tests that need no database passed. Whether GitHub opens such a pull request has
-to be seen at the next security update.
+after the build command. On 2026-12-29 eleven changes were made in a clone, first one at a time and then all together: a
+higher version for each direct Python package except `shacl` and `purrdf`, for `express` and for `shacl-engine`, and one
+entry less in the advisory list. The versions were made up and not installed. With the edits named here the tests that
+read them passed each time, and with all changes together every test that needs no database. Whether GitHub opens such a
+pull request has to be seen at the next security update.
 
 ## Before you push
 
