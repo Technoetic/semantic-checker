@@ -59,7 +59,7 @@ EXCLUDED_DOC_FOLDERS = frozenset({"releases", "images"})
 # Pages for users to which README.md of the repository leads. No skill or command has to link them.
 USER_PAGES = tuple(f"docs/{name}.md" for name in (
     "install", "quick-start", "check-model", "concepts", "limits", "data-versions", "troubleshooting", "security-model", "evidence",
-    "reference/check-ids",
+    "comparison-2026-12", "reference/check-ids",
 ))
 VERSION_RE = re.compile(r'^VERSION\s*=\s*"([^"]+)"', re.M)
 FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
