@@ -404,7 +404,7 @@ class RefusalTest(unittest.TestCase):
                 self.assertNotIn("secret9", text)
 
     # -- types: the key is told with what it must hold. The value is not repeated, it can be anything
-    WRONG = {"a string": (5, True, ["SECRET"], {"SECRET": 1}), "a string of the form schema.table": (5, ["SECRET"], "part", "a.b.c"),
+    WRONG = {"a string": (5, True, ["SECRET"], {"SECRET": 1}), "a string of the form schema.table": (5, ["SECRET"], "", "part", "a.b.c", "app.part."),
              "a list of strings": (5, True, "SECRET", [5], [["SECRET"]]),
              "a table of lists": (5, True, "SECRET", ["SECRET"]), "a table of strings": (5, True, "SECRET", ["SECRET"], {"raw": 5}),
              "a string or a list of strings": (5, True, [5], [["SECRET"]], {"SECRET": 1}), "a list": (5, True),

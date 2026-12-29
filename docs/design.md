@@ -11,9 +11,9 @@ checks that they agree with each other and with hand-written "gold" SQL:
 | Ontology | OWL 2 classes and axioms checked with HermiT (through owlready2) | `reason` |
 | Semantic layer | Cube Core data model (YAML) served on 127.0.0.1 | `cube` |
 
-Disagreement between two layers is a defect in one of them; the harness reports which check failed and
-which `crosscheck.toml` entry to fix. Everything is generated: the agent edits the configuration, never
-the generated SQL or YAML. This document is the contract the stages, the command documents and the tests
+Disagreement between two layers is a defect in one of them; the harness reports which check failed, the
+`crosscheck.toml` entry it belongs to and what to correct first. Everything is generated: the agent edits the
+configuration, never the generated SQL or YAML. This document is the contract the stages, the command documents and the tests
 follow; the configuration keys are in `skills/semantic-crosscheck/references/config.md`.
 
 ## 1. Stages and command line
@@ -329,7 +329,7 @@ and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 | `fixture_relations` | `relations(sql) -> [(schema, table), ...] \| None`: the relations of one query that none of its WITH items covers, read from the text with PostgreSQL's rules (`None`: not one readable SELECT); `refuse(option, path, sql, tables)` raises `OutsideFixture` (exit 2) unless the query reads only `tables` and has no parameter |
 | `naming` | every generated name: closure/cycles tables, shape views, cube and member names, RDF IRIs, OWL property names |
 | `marks` | the comment that build puts on every table and view it creates: `planned(cfg, kind, name, *definition)`, `check(conn, cfg, objects)` (raises `ForeignObjects`, exit 2, for objects without it), `in_schema(conn, cfg)`, `kind_of(cfg, obj)`, `dependencies(conn, cfg)` |
-| `write_access` | what doctor's `no_write` checks follow: `role_attributes(conn, version)`, `to_tables(conn, version, {key: OIDs}) -> {key: Access}`, `gold_tables(conn, cfg) -> (OIDs per gold query, SQLSTATE per query that cannot be prepared)`, `writes(body)`, `findings(attributes, access)`, `hint(place, found)` |
+| `write_access` | what doctor's `no_write` checks follow: `role_attributes(conn, version)`, `to_tables(conn, version, {key: OIDs}) -> {key: Access}`, `gold_tables(conn, cfg) -> (OIDs per gold query, SQLSTATE per query that cannot be prepared)`, `shape_tables(conn, cfg)` (the same per `sql_violation`), `writes(body)`, `findings(attributes, access)`, `hint(place, found)` |
 | `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock; the temporary tables are always written as `pg_temp.<name>` |
 | `closure_oracle` | `run(conn, cfg, h, *, limits=None) -> (status, detail)`: the independent re-calculation of section 7; `Limits`, `limits_of(cfg)`, `KEYS` (limit to key of `[verify]`), `key_types(conn, table, h)`, `common_type(ends)`, `expected_quantities(edges)` |
 | `closure_limits` | whether verify can re-calculate a closure, said before verify runs: `ahead(conn, cfg, hierarchies, built) -> (WARN texts, step)` for doctor (`built=False`) and build, `next_step(conn, cfg, h, detail)` for verify, `count(conn, cfg, h, built)`, `enough(key, counted)` |
@@ -397,8 +397,10 @@ comment of v0.66 and earlier counts under every name of a rule view until the ne
   objects stay and are counted. Its only check is `build:clean`, and `build/shapes.ttl` and `build/fk_review.sql` are
   removed, so `reason` stops (exit 2) and `report` cannot pass before the next build. When one object cannot be dropped
   (another relation reads it, or another role owns it), nothing is.
-- A person works on `build/fk_review.sql` before applying it. Build replaces or deletes the file only while it consists
-  of nothing but the text that `fk_review_sql` writes (`shapes.is_fk_review`); otherwise it stays, with a NOTE line.
+- A person works on `build/fk_review.sql` before applying it. Build replaces or deletes the file only while every line is
+  as a build wrote it (`shapes.is_fk_review`): the file carries the SHA-256 of its other lines. A file of v0.66.0 or
+  earlier has no digest; it is build's own while it holds only proposals with the generated names, and those of a shape
+  that the configuration still has are the ones build would write. Otherwise the file stays, with a NOTE line.
 
 Cube (see `cube_gen.py` for the exact model):
 - Cube serves every model file in `cube/model/`, and the stage writes that folder anew. Before its first change it asks
@@ -519,7 +521,7 @@ pipeline.
 | demo | `demo:load` | never passes | `error`: the load was rolled back (SQLSTATE) |
 | build | `source:rows` | since v0.67.0: the relation of every entity holds at least one row, as the check role sees it (`EXISTS`, never a count; detail `entities`); a relation without a row whose entity has `allow_empty = true` passes, is named under `accepted_empty` and listed in `not_proven`. Since 0.68.0 a row of the edge table of every hierarchy also has both ends, unless that table is empty or the hierarchy has `allow_empty = true`. Runs before the output schema is touched and only when there is a shape, a hierarchy or a rule view to build | `not_run` (`empty_source`; the detail `empty` names the entities and hierarchies, the rest is still built); `error` (SQLSTATE) |
 | build | `node_key:<entity>` | since v0.67.0, for every entity that is the `node` of a hierarchy or of a measure: no row whose key has a NULL (detail `null_keys`) and no key that more than one row has (`duplicate_keys`). Cube joins closures and measures to the node table by this key as one row per key. One read-only scan per entity before the output schema is touched, and only when there is a shape, a hierarchy or a rule view to build | `fail` (`reason` `null_keys` or `duplicate_keys`; the rest is still built); `error` (SQLSTATE) |
-| build | `shape:<id>` | no violations (a `warning` shape passes; its count is in the detail and in a `WARN` line) | `fail` (`no_key_found` when no row of the target finds the key of the shape's class entity: `next_safe_action` then names `entities.<class>.key` as well); `error` (SQLSTATE; the view is dropped, the other views still build) |
+| build | `shape:<id>` | no violations (a `warning` shape passes; its count is in the detail and in a `WARN` line) | `fail` (`no_key_found` when the table of the shape's class entity has rows and no row of the target finds its key: `next_safe_action` then names `entities.<class>.key` as well); `error` (SQLSTATE; the view is dropped, the other views still build) |
 | build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth`; since 0.67.0 a `not_proven` line says when the edge table has rows and none of them has both ends (`edges` 0), because the hierarchy is then empty (since 0.68.0 `source:rows` is `not_run` then) | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
 | build | `build:clean` | never passes; the only check of `build --clean[=views]` (detail `scope`, `views`, `tables`, `unmarked_left`, `objects`) | `not_run` (`cleaned`: the marked objects are gone); `error` (`dependent_objects`, `not_owner`, `database_error` with the SQLSTATE: everything was rolled back) |
@@ -1531,8 +1533,9 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   stage without a result is `stage:<name>` `not_run` (`reason=missing`). `reason` can compare a shape with a `class` or
   a bound and without an `sql_violation`, and with `verify.shacl_pairs = true` also a property pair
   (`shapes.only_in_sql` lists the others). Before 0.67.0 any shape counted, so a configuration whose only rules are
-  `sql_violation` predicates could not pass. Without a `reason` result the report itself says in a `not_proven` line per
-  shape that it is checked only in SQL.
+  `sql_violation` predicates could not pass. When `reason` can compare nothing (`shapes.reason_compares`), `build` names
+  `cube` as the next stage, `reason` says that `report` does not ask for it, and the report itself says in a `not_proven`
+  line per shape that it is checked only in SQL; a result of `reason` has that line too.
 - **Staleness.** Dependencies: `build` after `demo`; `reason` and `cube` after `build`; `verify` after `build`
   and `cube`. A stage that started before a dependency finished its latest run is stale (`why=newer`), so is a
   stage that depends on a stale one (`stale_dependency`) and one whose run times cannot be read
@@ -1545,7 +1548,8 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   cube result without `cube:meta` (the stage stopped before Cube answered) is left to its own error.
 - **Optional stages** (`doctor` unless required by `doctor_observation = "require"` or `--require-doctor`, and
   `demo`): when optional, a present result that passed, failed or errored is mirrored (a failing doctor or demo
-  fails the report); one that is `not_run` or stale gets only a `not_proven` line, and a missing `doctor` adds
+  fails the report); one that is `not_run` gets only a `not_proven` line. Their recorded inputs are not compared,
+  so a result of an earlier version or configuration counts like a current one. A missing `doctor` adds
   the `not_proven` line that the check role's privileges were not verified. When `doctor` is required, a missing,
   `not_run`, configless or stale `doctor` (`config_sha256` or `engine_sha256` mismatch) counts as `not_run` and
   prevents `report` from passing.
@@ -1604,7 +1608,7 @@ result's `origin`:
 | `database_sha256`, `database_form` | SHA-256 over the system identifier of the server (`pg_control_system()`), the oid of the database and the output schema (`control`). Where the check role may not execute that function, or the service does not offer it: over the name and the oid of the database and the output schema (`catalog`) |
 | `source` | `mode` (`source.data_fingerprint`), `status` (`stable`, `changed`, `unavailable`), `reason`, `relations` with `rows` and `sha256` per relation, `changed` (names of the entries whose data changed while the stage ran); `names`, `unreadable` and `unexplained` only when they say something |
 | `generated` | `rows` and `sha256` of every closure table (`closure:<h>`), `sha256` of the definition of every generated view (`view:shape:<id>`, `view:rule:<id>`, `view:rules_subjects`). build records them when it ends, reason and verify when they start; cube has no such key |
-| `files` | `sha256` of the files in `build/` (build) and of `cube/model.json` and everything below `cube/model/` (cube when it ends, verify when it starts, which is what Cube serves); reason has no such key |
+| `files` | `sha256` of the files in `build/` (build; without `fk_review.sql`, which no stage reads and a person edits) and of `cube/model.json` and everything below `cube/model/` (cube when it ends, verify when it starts, which is what Cube serves); reason has no such key |
 
 - **Digest of a relation.** SHA-256 over the relation's name, the names and types of the columns that count, the number
   of rows and `sum(hashtextextended(ROW(columns)::text, 0))`, read with fixed session settings. The order of the rows
@@ -1635,7 +1639,7 @@ is judged by the first difference, in this order:
 |---|---|---|
 | `database` | `database_unreachable` | the DSN variable is set, but no connection is possible (one that is lost during the comparison stops `report` with exit 3 since 0.68.0) |
 | `database` | `database_changed` | another `database_sha256` |
-| `generated files` | `generated_files_changed` | a file that the stage wrote or served differs or is missing, or `cube/model/` has one more |
+| `generated files` | `generated_files_changed` | a file that the stage wrote or served differs or is missing, or `cube/model/` has one more. The `.yml` and `.yaml` files among them at which `cube` would stop are listed under `move_out`, and the next step of `report` begins with moving them out |
 | `generated tables` | `generated_tables_changed` | a closure table or generated view differs from the one the stage recorded (build, reason, verify) |
 | `source data` | `data_changed` | a digest differs, or the data changed while the stage ran |
 | any | `data_unverified` | a value could not be read then or now, or a passing result does not record it |
@@ -2347,8 +2351,8 @@ digest for existing configurations.
   `flag_mismatch`, `kind_relabel`, `source_text`, `link_target`, `range`, `drop_stage`, `used_off`,
   `used_on`, `root`, `cone`, `dominator`, `count_mismatch`) with counts and logical ids only;
   `ext-project` blocks generated or fixture artifacts misclassified as trusted authored inputs.
-  Input hashes are compared for the stages whose currency `report` judges by them (`build`, `reason`, `cube`,
-  `verify`, and `doctor` when it is required), not for an optional `doctor` or `demo` result.
+  Input hashes are compared for the stages that `report` requires (`build`, `cube`, `verify`, and `reason` and `doctor`
+  when they are required), not for an optional `reason`, `doctor` or `demo` result.
   Symlinked, duplicate-key or non-finite view files are refused with exit 2; any finding exits 1.
   `tools/report_mutation_check.py` plants 19 single-field mutations and asserts 19/19 detection and
   minimality.

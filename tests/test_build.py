@@ -145,10 +145,11 @@ class BuildCleanTest(_BuildCase):
         """build replaces fk_review.sql only while it is as a build wrote it (all edits: test_shapes_unit.py)."""
         out, written, other = self.tmp / "review", shapes.fk_review_sql(self.cfg), copy.deepcopy(self.cfg)
         other.shapes[0].id = "line_part"
-        path, left = out / "build" / "fk_review.sql", "build/fk_review.sql was not written by build or was changed since"
+        path, left = out / "build" / "fk_review.sql", "build/fk_review.sql was not written by build, was changed since, or comes"
         edits = fk_review_edits(written)
         for name, text, stays in (("no file", None, False), ("of another configuration", shapes.fk_review_sql(other), False),
                                   ("of v0.66.0", FK_REVIEW_V066, False), ("with other line ends", written.replace("\n", "\r\n"), False),
+                                  ("of v0.66.0 for another table", FK_REVIEW_V066.replace('"bom_line"', '"old_line"'), True),
                                   *((edit, edits[edit], True) for edit in ("another name for the constraint", "another column",
                                                                            "a remark behind the comment")),
                                   ("with a remark", written + "-- agreed\n", True), ("of the user", "-- written by me\n", True)):

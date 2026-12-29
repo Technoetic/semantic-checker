@@ -6,9 +6,9 @@ description: "Use when verifying an ontology plus semantic layer built on Postgr
 # semantic-crosscheck
 
 semantic-crosscheck looks for places where a PostgreSQL database, the semantic layer above it and SQL that a person wrote
-(gold SQL) do not say the same. It computes the same thing in two ways, compares the answers and names the configuration
-entry behind a difference (`config_ref`). A difference is a defect on one of the two sides; agreement alone does not show
-that a business rule is right.
+(gold SQL) do not say the same. It computes the same thing in two ways and compares the answers. For a difference it names
+the configuration entry of the check (`config_ref`) and what to correct first (`next:`). A difference is a defect on one of
+the two sides; agreement alone does not show that a business rule is right.
 
 ## Which way fits
 
@@ -79,8 +79,9 @@ Before the first run:
    Cube YAML, `model.json`, the closure tables and the views `v_shape_*`, `v_rule_*` and `v_rules_subjects` are written
    again on every run. An added or edited `.yml` or `.yaml` file in `cube/model/` stops `cube` (exit 2, `other_files`): move
    it out of that folder, and never delete it without asking the user. A `build/fk_review.sql` that a person has worked on
-   is kept. Fix the configuration entry named in `config_ref` (for data rules, the rule in the rule file), the gold SQL or
-   the source data. Never change gold SQL or a rule only to make a check pass: ask the user which side is right.
+   is kept; copy one from v0.66.0 or before first, because `build` misses some changes in it. When a check fails, correct
+   what `next_safe_action` names: the configuration entry (for data rules, the rule in the rule file), the gold SQL or the
+   source data. Never change gold SQL or a rule only to make a check pass: ask the user which side is right.
 2. **A pass means only what the checks prove.** Show the NOT PROVEN lines with every verdict: empty or sampled strata, equivalent
    mutants, shapes compared only in SQL, defined classes without members, comparisons of empty sets (`empty: true`),
    sampled or chunked pair tests, components that are not installed. A `not_run` check is not a pass, and neither is a
@@ -116,7 +117,9 @@ Before the first run:
 
 `result.json` has `status`, `checks` (id, status, `config_ref`, `detail` with counts), `not_proven` and
 `next_safe_action`. The worst check decides the status: any `error`, then any `fail`, then any `not_run`; `pass` needs all
-of them.
+of them. Start from `next_safe_action`: it says what to correct first. Then rerun the stage and the stages after it.
+`config_ref` is the entry that a check belongs to. For `v1:` and `v2:` that is the gold query that noticed the difference;
+it can be right, so do not change it only because it is named.
 
 - `fail`: the two sides disagree. `not_run`: a check could not run or was left out; its detail gives the reason
   (`closure_not_passed`, `excluded_by_only`, `excluded_by_gold`, `excluded_by_option`, `suite_incomplete`, `missing`,

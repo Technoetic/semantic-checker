@@ -27,7 +27,8 @@ stage and no new runtime dependency; PostgreSQL 17 and Cube 1.8.47 are unchanged
   because their rule is gone.
 - **`cube` replaces only the model files that it wrote.** Another or an edited `.yml` or `.yaml` file in
   `cube/model/` of the output folder stops it with exit 2 before it changes a model file. A `build/fk_review.sql`
-  that somebody has worked on stays.
+  that somebody has worked on stays. A file from v0.66.0 or before has no digest, so `build` misses some changes
+  in it, for example a proposal that was taken out: copy such a file before the first build.
 - **More mistakes are found before anything is compared.** `build` checks that the key column of a node table holds one
   row per node (`node_key:<entity>`), that the columns of the measures exist, and that PostgreSQL has the aggregate
   and the join of every measure for the types of its columns: a sum over text or an integer `by` with a text key ends
@@ -38,17 +39,21 @@ stage and no new runtime dependency; PostgreSQL 17 and Cube 1.8.47 are unchanged
   worked](skills/semantic-crosscheck/references/config.md)). Rows that break a rule with `severity = "warning"` are
   printed as `WARN` lines, also in `report`.
 - **A failed comparison names the entry to look at first.** The next step names the measure, hierarchy or shape of
-  `crosscheck.toml`, its filters and the period of the gold query, instead of the gold query alone. The key of a node
+  `crosscheck.toml`, its filters and the period of the gold query, instead of the gold query alone. `report.md` says
+  `see`, not `fix`, before a gold query that noticed a difference, because that query can be right. The key of a node
   entity comes first when nothing that Cube looks up by it is found. For a measure over a `real` or `double precision`
   column it names the column and its type, because the last digits can differ on correct data; there is no tolerance.
   A stage that stops names the option, the table of `crosscheck.toml`, the file or the variable, and the wrong key
-  before the list of the keys that are allowed.
+  before the list of the keys that are allowed; only a name with a capital letter, or with another character that needs
+  quotation marks in SQL, is still refused without its entry. When the check role may not read a table that only an
+  `sql_violation` names, `build` says which rights to grant instead of sending you to `doctor`, which passes.
 - **Correct data that failed before.** `v3:total` compares the total of a `min` or `max` over a date or timestamp
   column as a time; it failed whenever the time was not midnight. A materialized view can be the table of an entity;
   `cube` stopped with "not found or not readable" although `doctor` and `build` had passed. `report` requires
   `reason` only when there is an `[ontology]` or a shape with a SHACL form; a configuration whose only shapes are
   `sql_violation` rules could not pass. `report-audit` has no finding for a `doctor` or `demo` result from before a
-  change of `crosscheck.toml`, because `report` takes these results as current.
+  change of `crosscheck.toml`, because `report` takes these results as current, nor for an older `reason` result
+  that `report` does not require.
 - **`doctor` follows more ways from the check role to a write:** `SET ROLE`, `ADMIN OPTION`, partitions, inheritance,
   the tables under a configured view, `MAINTAIN` on a materialized view, `SECURITY DEFINER` functions, ownership of the
   database, `CREATEROLE`, and the tables that only gold SQL or the `sql_violation` of a shape reads

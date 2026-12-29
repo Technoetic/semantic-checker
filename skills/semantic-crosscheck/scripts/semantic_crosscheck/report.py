@@ -20,7 +20,7 @@ never ran, or ran before the data it checked was reloaded, would answer that que
   - doctor and demo are optional: a stage that did not run is not required, but a result that is present and failed
     still fails the report (a broken privilege model or a failed load is real). An optional stage without a
     decisive result (not_run, or stale) is listed as not proven and does not count.
-  - The report lists the checks that did not pass with the crosscheck.toml entry to fix, every not_proven line and
+  - The report lists the checks that did not pass with the crosscheck.toml entry of each, every not_proven line and
     every next_safe_action, and names the trusted code: `sql_violation` predicates and gold SQL run as written.
   - Rules with severity = "warning" pass although rows violate them, so each gets a WARN line, an entry of report.json
     `warnings` and a line under `## Warnings`; the status does not change.
@@ -632,7 +632,10 @@ def render_md(summary: dict) -> str:
     lines += ["", "## Checks that did not pass", ""]
     failing = [(stage, f) for stage, s in summary["stages"].items() for f in s["failing"]]
     for stage, f in failing:
-        fix = f", fix `{_md(f['config_ref'])}`" if f["config_ref"] else ""
+        # config_ref is the entry of the check. A gold query that noticed a difference, a measure whose mutant survived
+        # and the entry of a check that did not run can all be right.
+        word = "see" if f["status"] == "not_run" or stage == "verify" and f["status"] == "fail" else "fix"
+        fix = f", {word} `{_md(f['config_ref'])}`" if f["config_ref"] else ""
         brief = f": {_md(f['detail'])}" if f["detail"] else ""
         lines.append(f"- {stage}: `{f['status']}` `{_md(f['id'])}`{fix}{brief}")
     if not failing:

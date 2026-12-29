@@ -378,8 +378,28 @@ class FkReviewSqlTest(unittest.TestCase):
         self.assertFalse(shapes.is_fk_review(text[:start], two), "a file of this version")
         self.assertTrue(shapes.is_fk_review(FK_REVIEW_V066, two), "a file of v0.66.0")
         document = " ".join((pgfixture.ROOT / "commands" / "xc-build.md").read_text(encoding="utf-8").split())
-        self.assertIn("a file from v0.66.0 or before, which has no digest", document)
+        self.assertIn("a file without a digest: one from v0.66.0 or before, or one from which somebody took out both comment "
+                      "lines", document)
         self.assertIn("copy it to another folder before the first build", document)
+
+    def test_a_file_without_both_comment_lines_is_one_without_a_digest(self):
+        """It is the text that v0.66.0 wrote, so commands/xc-build.md asks to leave these two lines in."""
+        two = demo_config()
+        two.shapes.append(dataclasses.replace(two.shapes[0], id="line_part"))
+        text = shapes.fk_review_sql(two)
+        edit, digest = (next(x for x in text.splitlines(keepends=True) if x.startswith(start))
+                        for start in ("-- You can edit this file", "-- SHA-256 of the other lines: "))
+        proposal = next(m[0] for m in shapes._FK_PROPOSAL.finditer(text) if m[1] == "line_part")
+        bare = text.replace(edit, "").replace(digest, "")
+        for name, changed, own in (("both lines out", bare, True), ("and a proposal", bare.replace(proposal, ""), True),
+                                   ("only the digest out", text.replace(digest, ""), False),
+                                   ("only the other line out", text.replace(edit, ""), False),
+                                   ("both lines in, a proposal out", text.replace(proposal, ""), False),
+                                   ("both lines out, a statement changed", bare.replace("sxc_fk_line_part", "fk_line"), False),
+                                   ("both lines out, a remark added", bare + "-- agreed\n", False)):
+            with self.subTest(name):
+                self.assertNotEqual(changed, text)
+                self.assertEqual(shapes.is_fk_review(changed, two), own)
 
     def test_an_untouched_file_of_another_configuration_is_builds_own(self):
         """The shape was renamed or dropped, or a second one was added, since the file was written."""

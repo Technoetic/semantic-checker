@@ -1124,6 +1124,17 @@ q = "m_q.value"
         self.assertTrue(self.can_change("src.goldonly", "DELETE FROM src.goldonly WHERE id < 3"))
         self.assert_found({"no_write_gold:g": {"held": "DELETE"}}, "the 1 table(s) that only gold query g reads")
 
+    def test_a_membership_that_gives_the_right_to_a_table_without_an_entity(self):
+        """The check role inherits the right and cannot switch to its role: REVOKE on the table changes nothing then."""
+        self.grant("GRANT DELETE ON src.goldonly TO {writer}", "GRANT {writer} TO {check} WITH INHERIT TRUE, SET FALSE",
+                   undo=("REVOKE {writer} FROM {check}", "REVOKE DELETE ON src.goldonly FROM {writer}"))
+        self.assertTrue(self.can_change("src.goldonly", "DELETE FROM src.goldonly WHERE id < 3"))
+        for name, entries in (("no_write_gold:g", {}), ("no_write_shape:limits", {"gold": {}, "shapes": {"limits": self.LIMITS}})):
+            with self.subTest(name):
+                _code, failed, _console, result = self.doctor(**entries)
+                self.assertEqual(failed, {name: {"tables": 1, "held": "DELETE"}})
+                self.assertIn("on them (or its membership in a role that has these rights)", result["next_safe_action"])
+
     def test_a_table_under_a_view_that_only_gold_sql_reads(self):
         self.grant("GRANT USAGE ON SCHEMA hid TO {check}", "GRANT UPDATE ON hid.gold_base TO {check}",
                    undo=("REVOKE ALL ON hid.gold_base FROM {check}", "REVOKE ALL ON SCHEMA hid FROM {check}"))

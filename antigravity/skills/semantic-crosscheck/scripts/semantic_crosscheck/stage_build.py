@@ -502,6 +502,11 @@ def error_hint(cfg, c) -> str:
         made = [c.detail["view"]] if "view" in c.detail else [naming.closure_table(cfg, name), naming.cycles_table(cfg, name)]
         return (f"a type named {' or '.join(ident.split(m)[1] for m in made)} exists in output schema "
                 f"{cfg.source.output_schema}, and no table or view can have the name of a type: drop or rename that type")
+    if code == "42501" and c.id.startswith("shape:") and "sql" in c.detail.get("kind", "").split("+"):
+        return (f"the check role may not read a table that the sql_violation of [{c.config_ref}] names, or may not use its "
+                "schema or a function in it, or it does not own the view that an earlier build made. Doctor looks for "
+                "SELECT only at the tables of the entities: grant the check role USAGE on the schema and SELECT on every "
+                "such table")
     if code == "42501":
         needs = ("TEMPORARY on the database for the closure's temporary tables, " if c.id.startswith("closure:") else "")
         return (f"the check role lacks a privilege the build needs ({needs}SELECT on the source tables or CREATE on the "
@@ -584,7 +589,8 @@ def write_files(cfg, res: Result, out: Path, executed: list[str], ttl: str | Non
     (d / "build.sql").write_text(BUILD_SQL_HEADER + "\n" + "\n\n".join(executed) + "\n", encoding="utf-8", newline="\n")
     for name, text in (("shapes.ttl", ttl), ("fk_review.sql", fk_sql or None)):
         if name == "fk_review.sql" and not _own_fk_review(cfg, d / name):
-            note(res, "build/fk_review.sql was not written by build or was changed since, so it stays as it is"
+            note(res, "build/fk_review.sql was not written by build, was changed since, or comes from v0.66.0 or before and "
+                      "proposes other keys than this configuration, so it stays as it is"
                       + (": move it away and rerun build to get the foreign keys of this configuration" if text else ""))
         elif text is None:
             (d / name).unlink(missing_ok=True)
