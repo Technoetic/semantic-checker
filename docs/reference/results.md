@@ -32,7 +32,7 @@ flowchart TD
 
 판정 우선순위는 **error → fail → not_run → 모두 pass**입니다. 자원 제한을 넘긴 SHACL·OWL도 `reason=resource_limit`과 명시적 `not_run`을 남깁니다. `--only`·`--gold`·`--hierarchy`·`--rule`로 좁힌 실행을 전체 검증의 완료 근거로 사용하지 않습니다.
 
-`report`는 `build`·`cube`·`verify`를 요구합니다. 설정에 `[ontology]`가 있거나 `reason`이 SHACL로 비교할 수 있는 `[[shapes]]` 항목이 있으면 `reason`도 필요합니다. `[ontology]` 없이 모든 항목이 SHACL로 나타낼 수 없는 `sql_violation`이면 비교할 것이 없으므로 요구하지 않고(0.67.0부터), 그 규칙은 SQL로만 검사했다고 `not_proven`에 적습니다. 의존 단계보다 먼저 실행한 결과는 오래된 것으로 처리합니다: `build`는 `demo` 뒤, `reason`·`cube`는 `build` 뒤, `verify`는 `build`·`cube` 뒤에 실행합니다. 검사를 마치지 못하고 멈춘 단계는 `why=stopped`로 알리고, 그 단계가 알려 준 할 일을 `next:` 줄에 적습니다(0.68.0부터). 선택 단계인 `doctor`·`demo`도 실행 결과가 실패이면 보고서를 실패시킵니다.
+`report`는 `build`·`cube`·`verify`를 요구합니다. 설정에 `[ontology]`가 있거나 `reason`이 SHACL로 비교할 수 있는 `[[shapes]]` 항목이 있으면 `reason`도 필요합니다. `[ontology]` 없이 모든 항목이 SHACL로 나타낼 수 없는 `sql_violation`이면 비교할 것이 없으므로 요구하지 않고(0.67.0부터), 그 규칙은 SQL로만 검사했다고 `not_proven`에 적습니다. 의존 단계보다 먼저 실행한 결과는 오래된 것으로 처리합니다: `build`는 `demo` 뒤, `reason`·`cube`는 `build` 뒤, `verify`는 `build`·`cube` 뒤에 실행합니다. 검사를 마치지 못하고 멈춘 단계는 `why=stopped`로 알리고, 그 단계에서 먼저 할 일을 `next:` 줄에 적습니다(0.68.0부터). 선택 단계인 `doctor`·`demo`도 실행 결과가 실패이면 보고서를 실패시킵니다.
 
 > [!IMPORTANT]
 > 설정과 gold SQL의 fingerprint가 바뀌면 관련 결과는 `why=inputs_changed`로 오래된 상태가 됩니다. fingerprint는 파일의 모든 바이트로 계산하므로 주석이나 줄 끝 문자(CRLF·LF)만 바뀌어도 해당합니다. 파일을 이전 내용으로 되돌리면 다시 실행하지 않아도 그 결과가 유효합니다. 데이터 버전은 선택 설정 [`source.data_revision_sql_file`](../../skills/semantic-crosscheck/references/config.md#source)로 연결할 수 있지만, **PostgreSQL·Cube의 모든 세션이 하나의 MVCC snapshot을 공유하지는 않습니다.** 한 번의 검증 동안 입력 데이터를 안정적으로 유지해야 합니다.

@@ -86,7 +86,7 @@ STALE_WHY = {
     "stale_dependency": "{stage} depends on {dep}, which is stale",
     "no_timestamp": "{stage} or {dep} has no readable run time, so {stage} cannot be shown to be current",
     "inputs_changed": "{stage} ran with a different {dep} than the current files",
-    "stopped": "{stage} stopped before it finished, and {stage}/result.json says why",
+    "stopped": "{stage} stopped before it finished, see {stage}/result.json",
     "data_revision_missing": "{stage} has no stable evidence for the configured data revision",
     "data_revision_changed": "{stage} checked a different data revision",
     "data_revision_unavailable": "{stage} cannot be bound to a readable current data revision",
@@ -207,6 +207,17 @@ def cube_runtime_staleness(r: dict, current: dict) -> str | None:
 def stopped(r: dict) -> bool:
     """Whether the stage stopped: sxc.py then records one check `stage` and no inputs, which says nothing about the files."""
     return not r.get("inputs") and any(c.get("id") == "stage" and c.get("status") == "error" for c in _checks(r))
+
+
+def _stop_step(stage: str, r: dict) -> str:
+    """What to do about a stage that stopped. Ctrl+C and an unexpected error leave no message in its result that says it."""
+    detail = next((c.get("detail") or {} for c in _checks(r) if c.get("id") == "stage"), {})
+    if detail.get("reason") == "interrupted":
+        return f"{stage} was interrupted before it finished: rerun {stage}"
+    if "exception" in detail:
+        return f"{stage} ended with an unexpected error ({detail['exception']}): rerun {stage} with SXC_DEBUG=1 to see where"
+    hint = r.get("next_safe_action") or f"correct that, then rerun {stage}"
+    return f"{stage} stopped, and {stage}/result.json says why: {hint.replace('this stage', stage)}"
 
 
 def staleness(results: dict, current_inputs: dict | None = None, current_provenance: dict | None = None,
@@ -370,13 +381,12 @@ def _next_action(results: dict, counted: dict, required: list[str], stale: dict)
                 return ('Run `sxc.py semantic-preflight --config FILE --contract CONFIGURED_CONTRACT '
                         '--plan CONFIGURED_PLAN` with the configured files, then rerun report.')
             if stale.get(stage, {}).get("why") == "stopped":
-                hint = results[stage].get("next_safe_action") or f"correct that, then rerun {stage}"
-                return f"{stage} stopped, and {stage}/result.json says why: {hint}"
+                return _stop_step(stage, results[stage])
             return _rerun_action(todo, results)
         status = counted.get(stage)
         if status not in (None, "pass"):
             hint = results[stage].get("next_safe_action") or f"fix its failing checks and rerun `sxc.py {stage}`"
-            return f"fix {stage} first ({status}): {hint}"
+            return f"fix {stage} first ({status}): {hint.replace('this stage', stage)}"
     return ("every required stage ran after the stages it depends on and passed; rerun the pipeline after changing "
             "crosscheck.toml or the source data")
 

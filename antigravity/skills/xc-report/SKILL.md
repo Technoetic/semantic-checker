@@ -148,7 +148,8 @@ stages it depends on and passed.
 - Editing `crosscheck.toml` or a gold SQL file after a run makes the stages that read it stale
   (`why=inputs_changed`): every result records a fingerprint of those files, taken before the stage ran.
 - `why=stopped` (since v0.68.0): the last run of that stage stopped before its checks. It does not mean that a file
-  changed. The stage's `result.json` holds the message, and the `next:` line repeats what the stage said to do.
+  changed. The stage's `result.json` holds the message, and the `next:` line repeats what the stage said to do. After
+  Ctrl+C or an unexpected error there is no such message, and the line only says how to run that stage again.
 - Exit code 3 (since v0.68.0): the connection to the database was lost while `report` compared the results with it, and no
   report was written. Check the server, then rerun `report`.
 - An update of the plugin does the same (`after` "verification engine") when it changes a file that the pipeline uses:
