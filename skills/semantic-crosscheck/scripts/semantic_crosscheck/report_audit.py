@@ -534,8 +534,9 @@ def _derive(cfg, out: Path, view: dict) -> dict:
     not_proven.extend(origin.notes(results, found, stale, say_not_contacted=repeated))
     if getattr(cfg, "data_rules", None) is not None:
         not_proven.append(DATA_RULES_NOTE)
-    if "reason" not in results and "reason" not in required:
-        not_proven.extend(shapes.only_in_sql_notes(cfg))
+    if "reason" not in required:
+        named = stages["reason"]["not_proven"] if "reason" in stages else []
+        not_proven.extend(n for n in shapes.only_in_sql_notes(cfg) if n not in named)
     for stage in _order(required):
         if stage not in results:
             if stage == "doctor":

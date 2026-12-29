@@ -268,6 +268,27 @@ class ReportVerdict(unittest.TestCase):
         (self.tmp / "report.json").write_text(json.dumps(view), encoding="utf-8")
         self.assertEqual(self.findings(path), ["flag_mismatch:reason.counted_as"])
 
+    def test_a_rule_that_is_newer_than_the_result_of_reason_is_named(self):
+        """The old result of reason names the rules of then, so report.md had no line for a rule that came later."""
+        def line(rule: str) -> str:
+            return f"shacl:{rule}: no SHACL form (sql_violation); checked only in SQL (shape:{rule} in build)"
+
+        path = self.tmp / "crosscheck.toml"
+        late = self.DATES.replace('"dates"', '"late"').replace("t.made_on", "t.made_on - 1")
+        for name, tables, named in (("one more rule", self.DATES + late, ("dates", "late")), ("renamed", late, ("late",)),
+                                    ("the same rules", self.DATES, ("dates",))):
+            with self.subTest(name):
+                path.write_text(self.ITEMS + tables, encoding="utf-8", newline="\n")
+                cfg = config.load(path)
+                pipeline(self.tmp, ("build", "cube", "verify"), inputs=inputs_fingerprint(cfg))
+                write_result(self.tmp, "reason", checks=(), start=2, finish=3, not_proven=[line("dates")],
+                             inputs=dict(inputs_fingerprint(cfg), config_sha256="0" * 64))
+                res = self.run_report(cfg)
+                text = (self.tmp / "report.md").read_text(encoding="utf-8")
+                self.assertEqual((res.status, self.findings(path)), ("pass", []))
+                for rule in named:
+                    self.assertEqual((rule, text.count(line(rule)), res.not_proven.count(line(rule))), (rule, 1, 1))
+
     def findings(self, path: Path) -> list[str]:
         """What report-audit finds in the report of this configuration."""
         with contextlib.redirect_stdout(io.StringIO()):
