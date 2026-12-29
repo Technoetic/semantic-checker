@@ -233,15 +233,32 @@ class Exports(StageTest):
         self.assertNotIn("TRANSFER", text)
         self.assertNotIn("excludedValueColumns", bindings["sales"])
 
-    def test_ossie_exports_them_as_metrics_of_metrics(self):
+    def test_ossie_describes_what_cannot_be_a_metric(self):
+        """A metric of OSI has one expression and no place for a filter: a measure with a filter would become another number, and a
+        combine or ratio is made of measures that can have filters. Both are described with their columns or parts."""
         target = self.folder / "model.yaml"
-        code, _said, result = self.stage("ossie", "--export", target)
+        code, said, result = self.stage("ossie", "--export", target)
         self.assertEqual((code, self.unsupported(result)), (0, []))
         text = target.read_text(encoding="utf-8")
-        self.assertIn('"numerator": "profit"', text.replace("numerator: profit", '"numerator": "profit"'))
         self.assertNotIn("TRANSFER", text)
+        model = json.loads(text.partition("semantic_model:\n")[2])[0]
+        metrics = {m["name"]: m["expression"]["dialects"][0]["expression"] for m in model["metrics"]}
+        described = {m["measure"]: m for m in json.loads(model["custom_extensions"][0]["data"])["measures_without_metric"]}
+        self.assertEqual(set(metrics), {"loss", "avg_price", "last_order", "first_waste", "weight", "price_by_day", "customers_by_day",
+                                        "waste_by_day"})
+        self.assertEqual(set(described), set(bakery.MEASURES) - set(metrics))
+        self.assertEqual(metrics["avg_price"], "AVG(CASE WHEN order_line.product_id IS NOT NULL THEN order_line.unit_price END)")
+        self.assertEqual(metrics["customers_by_day"],
+                         "COUNT(DISTINCT CASE WHEN order_line.product_id IS NOT NULL THEN order_line.customer_id END)")
+        self.assertEqual(described["margin_pct"], {"measure": "margin_pct", "aggregation": "ratio", "node": "product", "closure_join": "",
+                                                   "filter_values_omitted": False, "numerator": "profit", "denominator": "revenue",
+                                                   "scale": "100"})
+        self.assertEqual(described["profit"]["terms"], {"revenue": "1", "cost": "-1", "loss": "-1"})
+        self.assertEqual((described["paid_lines"]["excluded_value_columns"], described["paid_lines"]["range_columns"]),
+                         (["entry_type"], ["amount"]))
+        self.assertIn("because without their filter they would give another number and combine and ratio are made of other measures: ", said)
         coverage = next(c for c in result["checks"] if c["id"] == "ossie:coverage")["detail"]
-        self.assertEqual((coverage["complete"], coverage["metrics"]), (True, len(bakery.MEASURES)))
+        self.assertEqual((coverage["complete"], coverage["metrics"]), (True, len(metrics)))
 
     def test_ossie_lists_a_measure_with_any_filter_as_partial(self):
         """The file leaves the values of filters out, so nobody may take such a metric for the whole measure."""
@@ -286,19 +303,24 @@ class Signature(StageTest):
 
 
 class Constants(StageTest):
-    def test_the_new_constants_are_in_the_plan(self):
-        code, _said, result = self.stage("constant-sensitivity")
-        found = {c["id"].split(":", 2)[2]: (c["id"].split(":")[1], c["detail"]["kind"], c["detail"].get("gold_ids"))
-                 for c in result["checks"] if c["id"].startswith("alter:")}
-        self.assertEqual(code, 1)
-        self.assertEqual({name for name in found if not name.startswith(("month", "week", "window", "running"))},
-                         {"paid_lines.filter_range.amount.min_exclusive", "mid_price_lines.filter_range.unit_price.min_inclusive",
-                          "mid_price_lines.filter_range.unit_price.max_exclusive", "january_waste.filter_range.wasted_on.min_inclusive",
-                          "january_waste.filter_range.wasted_on.max_inclusive", "january_sales.filter_range.ordered_at.min_inclusive",
-                          "january_sales.filter_range.ordered_at.max_inclusive", "margin_pct.scale", "margin_by_day.scale"})
-        self.assertEqual(found["margin_pct.scale"], ("hardcoded_constant", "ratio_scale", ["margin", "margin_class"]))
-        self.assertEqual(found["margin_by_day.scale"], ("hardcoded_constant", "ratio_scale", ["month_margin"]))
-        self.assertEqual(found["january_sales.filter_range.ordered_at.max_inclusive"][:2], ("sensitive", "date_window_shift"))
+    def test_the_new_constants_are_looked_for_in_gold_sql(self):
+        code, said, result = self.stage("constant-sensitivity")
+        found = {c["id"].split(":", 2)[2]: c["detail"]["gold_ids"] for c in result["checks"] if c["id"].startswith("alter:in_gold:")}
+        planned = {(e["target"], e["kind"]) for e in json.loads(
+            (self.out / "constant_sensitivity" / "plan.json").read_text(encoding="utf-8"))["constants"]}
+        self.assertEqual(code, 0)
+        self.assertEqual({(name, kind) for name, kind in planned if not name.startswith(("month", "week", "window", "running"))},
+                         {("paid_lines.filter_range.amount.min_exclusive", "filter_scale"),
+                          ("mid_price_lines.filter_range.unit_price.min_inclusive", "filter_scale"),
+                          ("mid_price_lines.filter_range.unit_price.max_exclusive", "filter_scale"),
+                          ("january_waste.filter_range.wasted_on.min_inclusive", "date_window_shift"),
+                          ("january_waste.filter_range.wasted_on.max_inclusive", "date_window_shift"),
+                          ("january_sales.filter_range.ordered_at.min_inclusive", "date_window_shift"),
+                          ("january_sales.filter_range.ordered_at.max_inclusive", "date_window_shift"),
+                          ("margin_pct.scale", "ratio_scale"), ("margin_by_day.scale", "ratio_scale")})
+        self.assertEqual((found["margin_pct.scale"], found["margin_by_day.scale"]), (["margin", "margin_class"], ["month_margin"]))
+        self.assertEqual(found["paid_lines.filter_range.amount.min_exclusive"], ["lines", "lines_class"])
+        self.assertNotIn("100", said)                      # the constants themselves are not shown
 
 
 class Refusals(StageTest):

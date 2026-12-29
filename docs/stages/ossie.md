@@ -21,9 +21,10 @@ python skills/semantic-crosscheck/scripts/sxc.py ossie --config crosscheck.toml 
 ## What becomes part of the document
 
 A measure without a filter becomes a metric with its complete SQL. A measure with a filter does not: its filter values are
-never written, and without them the metric would give another number. The console names such measures, and
-`custom_extensions` (vendor `COMMON`) lists their columns. In the demo this concerns all four measures. A relationship is
-left out and named when the key of its target has several columns.
+never written, and without them the metric would give another number. Nor does a `combine` or `ratio` measure (since
+0.68.0), which is made of other measures. The console names such measures, and `custom_extensions` (vendor `COMMON`) lists
+their columns, or their parts with the factors. In the demo this concerns all four measures, each with a filter. A
+relationship is left out and named when the key of its target has several columns.
 
 `ossie:schema` compares the document with the rules of the official schema (`core-spec/osi-schema.json`, tag
 `osi-0.1.1-rc1`); a document that breaks one is not written. Only version `0.1.1` was tested, and no converter read the

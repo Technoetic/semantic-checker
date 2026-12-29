@@ -1,9 +1,11 @@
 # Constants that gold SQL repeats (`constant-sensitivity`)
 
-`constant-sensitivity` collects the constants that `crosscheck.toml` owns (bounds of shapes, integer filter values of
-measures, dates in the parameters of `[[gold.expect]]`) and looks for the same constant written into a gold SQL file. A gold
-query that was written independently does repeat it, so this is a note and no failure; but such a query does not follow when
-the configuration changes: change both. It opens no database and does not count for `report`.
+`constant-sensitivity` collects the constants that `crosscheck.toml` owns and looks for the same constant written into a gold
+SQL file. The constants are the bounds of shapes, the integers in `filter` of a measure, the dates in the parameters of
+`[[gold.expect]]` and, since 0.68.0, the integers in `filter_not`, the numbers and days of `filter_range`, the factors in
+`terms` and the `scale` of a ratio. A gold query that was written independently does repeat it, so this is a note and no
+failure; but such a query does not follow when the configuration changes: change both. It opens no database and does not
+count for `report`.
 
 ## Running it
 
@@ -17,7 +19,8 @@ python skills/semantic-crosscheck/scripts/sxc.py constant-sensitivity --config c
 ## Reading the result
 
 - `alter:in_gold:<target>` passes and names the gold queries in `gold_ids`: they compare the same column with the same value,
-  or write the same date.
+  or write the same date. No column names a factor or a scale: there it is a query that reads the measure and writes the
+  same number anywhere.
 - `constant_sensitivity:plan` passes when at least one constant was found in gold SQL. It is `not_run` when there was nothing
   to look at: `no_constant_in_gold` (no gold query writes such a constant) or `no_mutable_constants` (the configuration holds
   none).

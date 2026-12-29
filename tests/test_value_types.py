@@ -166,6 +166,20 @@ class FloatMeasureTest(unittest.TestCase):
                 self.assertEqual(said, before)
                 self.assertNotIn("double precision", said)
 
+    def test_a_term_of_a_combine_brings_its_type_along(self):
+        """The sum of a combine is as inexact as its terms. A ratio is calculated in numeric, whatever its columns are."""
+        cfg = demo_cfg()
+        cfg.measures["free"] = config.Measure(name="free", agg="combine", terms={"firm_open": Decimal(-1), "on_hand": Decimal(1)})
+        cfg.measures["cover"] = config.Measure(name="cover", agg="ratio", numerator="on_hand", denominator="firm_open", scale=Decimal(1))
+        config.check_measures(cfg)
+        stock = [(c, "real" if c == "qty" else t) for c, t in DEMO_COLUMNS["sxc_demo.stock"]]
+        with mock.patch.dict(DEMO_COLUMNS, {"sxc_demo.stock": stock}):
+            notes = next_step.float_notes(cfg, demo_model(cfg))
+        self.assertEqual({m: notes[m] for m in ("m_on_hand.value", "m_free.value")},
+                         dict.fromkeys(("m_on_hand.value", "m_free.value"), self.NOTE.format("real")))
+        self.assertNotIn("m_cover.value", notes)
+        self.assertNotIn("m_firm_open.value", notes)
+
     def test_the_model_of_other_columns_does_not_change(self):
         meta = [m.get("meta") for c in demo_model(demo_cfg())["cubes"] for m in c["measures"] if m.get("meta")]
         self.assertEqual(meta, [{"sxc_kind": "number"}] * 4)

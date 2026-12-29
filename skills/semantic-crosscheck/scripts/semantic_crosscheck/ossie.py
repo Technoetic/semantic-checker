@@ -17,7 +17,8 @@ Export rules (metadata only, never row values, filter values, or credentials):
   - ``version`` is pinned to ``"0.1.1"`` (Apache Ossie / OSI v0.1.1);
   - a metric states the SQL of its measure completely. A measure with a filter
     is not a metric: without the filter, whose values are never written, it
-    would give another number. ``custom_extensions`` describes it instead;
+    would give another number. Nor is a ``combine`` or ``ratio`` measure, which
+    is made of other measures. ``custom_extensions`` describes both instead;
   - data without a place in the schema is JSON text in ``custom_extensions`` of
     the vendor COMMON: the kind of a relationship, the declaration of a measure
     and ``loss_disclosure``;
@@ -391,9 +392,12 @@ def run(cfg, args, out) -> Result:
     ]
     if audited["measures_without_metric"]:
         names = audited["measures_without_metric"]
+        measures = [cfg.measures[name] for name in names]
+        why = [text for text, found in (("without their filter they would give another number", map(_filtered, measures)),
+                                        ("combine and ratio are made of other measures", (m.parts for m in measures))) if any(found)]
         res.not_proven.insert(0, f"ossie: {len(names)} of {len(cfg.measures)} measures are not metrics of the export, because "
-                                 f"without their filter they would give another number: {console.listed(names)}. "
-                                 "custom_extensions names their columns.")
+                                 f"{' and '.join(why)}: {console.listed(names)}. custom_extensions names their columns"
+                                 f"{' and parts' if any(m.parts for m in measures) else ''}.")
     if audited["omitted_relationships"]:
         res.not_proven.append("ossie: these relationships are not in the export, because the key of their target has several "
                               f"columns: {console.listed(audited['omitted_relationships'])}.")

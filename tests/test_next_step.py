@@ -23,7 +23,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import compare, console, cube_run, next_step, report, stage_verify
+from semantic_crosscheck import compare, config, console, cube_run, next_step, report, stage_verify
 from semantic_crosscheck.result import Result
 from test_report_evidence import recorded, run_report, write_pipeline
 from test_verify_evidence import VerifyRun
@@ -481,13 +481,58 @@ class NextStepTest(VerifyRun):
         self.cfg.measures["firm_open"].closure_join = "ancestor"
         self.assertIn("check the members, filters and parameters of gold[1] q02_where_used", self.step(status="error"))
 
+    def unjoined(self, members):
+        found = next_step.unjoined(self.cfg, members)
+        return found and (found[0].name, *found[1:])
+
+    def made(self, agg, **settings):
+        """A measure `made` of other measures, in the query of q03_stock, which reads the entity part, and in that of
+        q02_where_used, which reads the closure."""
+        self.cfg.measures["made"] = config.Measure(name="made", agg=agg, **settings)
+        config.check_measures(self.cfg)
+
+    def test_a_measure_made_of_others_names_the_part_that_has_the_setting(self):
+        """A combine or ratio has no date_column and no node of its own: a step that asks for one there is refused."""
+        dated = self.cfg.measures["firm_open_dated"]
+        self.cfg.measures["all_open_dated"] = replace(dated, name="all_open_dated")
+        self.made("combine", terms={"firm_open_dated": 1, "all_open_dated": -1})
+        q03 = self.gold_of("q03_stock")
+        q03.map["made"] = "m_made.value"
+        q03.cube_query["measures"] = ["m_on_hand.value", "m_made.value"]
+        self.refusing("q03_stock")
+        self.assertEqual(self.step(status="error"),
+                         "Cube rejected the query of v1:q03_stock (HTTP 400): measures.made is made of measures.firm_open_dated, which "
+                         "has a date_column, and such a measure is never joined to entities.part. Use a measure without date_column in "
+                         "this query (gold[2] q03_stock), then rerun build, cube and verify")
+        for m in (self.cfg.measures["firm_open"], self.cfg.measures["on_hand"]):
+            m.node = "stock"
+        self.made("combine", terms={"on_hand": 1, "firm_open": -1})
+        q03.cube_query["measures"], q03.map["on_hand"] = ["m_made.value"], "m_made.value"
+        self.assertEqual(self.step(status="error"),
+                         "Cube rejected the query of v1:q03_stock (HTTP 400): measures.made has no node that joins it to "
+                         "entities.part. Add node to measures.on_hand or take its member out of gold[2] q03_stock, then rerun build, "
+                         "cube and verify")
+
+    def test_a_quotient_is_not_told_to_join_the_closure(self):
+        """closure_join is refused for it, so the step must not ask for one."""
+        self.cfg.measures["on_hand"].closure_join = self.cfg.measures["firm_open"].closure_join = ""
+        self.made("ratio", numerator="on_hand", denominator="firm_open")
+        q02 = self.gold_of("q02_where_used")
+        q02.cube_query["measures"] = ["m_made.value" if m == "m_firm_open.value" else m for m in q02.cube_query["measures"]]
+        q02.map["firm_open"] = "m_made.value"
+        self.refusing("q02_where_used")
+        self.assertEqual(self.step(status="error"),
+                         "Cube rejected the query of v1:q02_where_used (HTTP 400): measures.made has agg = \"ratio\", whose values of "
+                         "several keys do not add up, so it is never joined to hierarchies.has_component. Take its member out of "
+                         "gold[1] q02_where_used, or ask there for sum and count measures, then rerun build, cube and verify")
+
     def test_a_measure_joins_an_entity_only_through_node(self):
         members = {"part.part_id", "m_on_hand.value"}
-        self.assertIsNone(next_step.unjoined(self.cfg, members))
-        self.assertIsNone(next_step.unjoined(self.cfg, {"m_firm_open_dated.key", "m_firm_open_dated.value"}))
+        self.assertIsNone(self.unjoined(members))
+        self.assertIsNone(self.unjoined({"m_firm_open_dated.key", "m_firm_open_dated.value"}))
         for node in (None, "stock"):
             self.cfg.measures["on_hand"].node = node
-            self.assertEqual(next_step.unjoined(self.cfg, members), ("measures.on_hand", "node", "entities.part"))
+            self.assertEqual(self.unjoined(members), ("on_hand", "node", "entities.part"))
 
     def refusing(self, *gold_ids):
         """Cube answers the queries of these gold queries with HTTP 400."""
@@ -501,8 +546,7 @@ class NextStepTest(VerifyRun):
         for node in ("part", None):
             self.cfg.measures["firm_open_dated"].node = node
             for cube, other in (("part.part_class", "entities.part"), (f"{CLOSURE}.ancestor", "hierarchies.has_component")):
-                self.assertEqual(next_step.unjoined(self.cfg, {cube, "m_firm_open_dated.value"}),
-                                 ("measures.firm_open_dated", "date_column", other))
+                self.assertEqual(self.unjoined({cube, "m_firm_open_dated.value"}), ("firm_open_dated", "date_column", other))
         g = self.gold_of("q03_stock")
         g.cube_query["measures"], g.map["consigned"] = ["m_on_hand.value", "m_firm_open_dated.value"], "m_firm_open_dated.value"
         self.refusing("q03_stock")

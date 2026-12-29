@@ -753,6 +753,7 @@ class ModelFolderTest(unittest.TestCase):
         listed = [{"name": name} for name in stage_cube.public_members(model)]
         client = SimpleNamespace(meta=lambda: {"cubes": [{"dimensions": listed}]}, runtime={})
         with (mock.patch.object(stage_cube, "generate", return_value=(model, [])), mock.patch.dict(os.environ),
+              mock.patch.object(stage_cube.measure_checks, "run"),          # reads the database, like generate
               mock.patch.object(cube_run, "serve", return_value=contextlib.nullcontext(client))):
             os.environ.pop("SXC_PG_DSN", None)
             code, console = console_of(["cube", "--config", str(DEMO), "--out", str(self.out)])
