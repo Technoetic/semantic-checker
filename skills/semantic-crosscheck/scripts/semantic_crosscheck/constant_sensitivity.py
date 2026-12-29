@@ -30,7 +30,7 @@ import json
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from . import console, mutation_fixtures, naming, origin
+from . import console, mutation_fixtures, naming, origin, periods
 from .result import EXIT_CONFIG, Result, StageError
 
 ALTERED_KINDS = mutation_fixtures.ALTERED_CONSTANT_KINDS
@@ -90,7 +90,7 @@ def extract_constants(cfg) -> list[dict]:
                 else:
                     day = v.date() if isinstance(v, datetime.datetime) else v
                     out.append({"kind": "date_window_shift", "value": day.isoformat(),
-                                "mutated": (day + datetime.timedelta(days=1)).isoformat(), **place})
+                                "mutated": periods.later_day(day, 1), **place})
         factors = {f"terms.{part}": abs(factor) for part, factor in m.terms.items()}
         readers = [g.id for g in cfg.gold if naming.member(naming.cube_measure(name), naming.MEASURE_VALUE) in g.map.values()]
         for setting, v in {**factors, **({"scale": m.scale} if m.agg == "ratio" else {})}.items():
@@ -106,7 +106,7 @@ def extract_constants(cfg) -> list[dict]:
                     base = value.isoformat()
                     out.append({"kind": "date_window_shift", "config_ref": f"gold[{g.id}].expect.params.{pname}",
                                 "target": f"{g.id}.param.{pname}", "value": base,
-                                "mutated": (value + datetime.timedelta(days=1)).isoformat(), "column_ref": ""})
+                                "mutated": periods.later_day(value, 1), "column_ref": ""})
     # de-duplicate identical (kind, config_ref, value) constants and order deterministically
     unique = {(c["kind"], c["config_ref"], c["value"]): c for c in out}
     return [unique[k] for k in sorted(unique)]
@@ -115,7 +115,7 @@ def extract_constants(cfg) -> list[dict]:
 def _straddling_cases(constant: dict, cases: int) -> list[dict]:
     if constant["kind"] in ("date_window_shift",):
         base = datetime.date.fromisoformat(constant["value"])
-        values = [(base + datetime.timedelta(days=offset)).isoformat() for offset in (-1, 0, 1, 2)]
+        values = [periods.later_day(base, offset) for offset in (-1, 0, 1, 2)]
     else:
         base = Decimal(constant["value"])
         mutated = Decimal(constant["mutated"])
