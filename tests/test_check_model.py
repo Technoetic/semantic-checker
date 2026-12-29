@@ -877,6 +877,21 @@ class OutputFolder(unittest.TestCase):
         self.assertEqual(self.run_stage()[0], 3)
         self.assertEqual({p.read_text(encoding="utf-8") for p in mine}, {"mine\n"})
 
+    def test_a_folder_without_a_mapping_file_is_told_so(self):
+        with contextlib.chdir(self.root):
+            code, text = self.run_stage(model=None)
+            self.assertEqual(code, 2, text)
+            self.assertIn("no cube-check.toml in this folder", text)
+            self.assertNotIn("no model", text)
+            code, text = self.run_stage("--config", "other.toml", model=None)
+            self.assertEqual(code, 2, text)
+            self.assertIn("--config other.toml: no such file", text)
+            self.assertEqual(self.run_stage("--structure-only")[0], 3)        # goes on to the connection
+            self.write("cube-check.toml", "version = 1\n")
+            code, text = self.run_stage(model=None)
+            self.assertEqual(code, 2, text)
+            self.assertIn('no model: write path = "..." under [model] in cube-check.toml', text)
+
     def test_a_refused_command_leaves_no_earlier_verdict(self):
         self.assertEqual(self.run_stage()[0], 3)
         with self.assertRaises(SystemExit):

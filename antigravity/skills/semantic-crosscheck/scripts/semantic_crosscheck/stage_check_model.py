@@ -44,6 +44,9 @@ def configuration(args) -> ModelConfig:
     cfg = model_config.load(path) if path.is_file() else ModelConfig()
     cfg.model = Path(args.model) if args.model else cfg.model
     cfg.gold = Path(args.gold) if args.gold else cfg.gold
+    if cfg.model is None and not path.is_file():
+        raise StageError(f"no {DEFAULT_CONFIG} in this folder: change to its folder, give --config FILE or --model FOLDER, or let "
+                         "--model FOLDER --gold FOLDER --init write a draft", EXIT_CONFIG)
     if cfg.model is None:
         raise StageError(f"no model: write path = \"...\" under [model] in {DEFAULT_CONFIG}, or give --model FOLDER",
                          EXIT_CONFIG)
