@@ -49,7 +49,7 @@ def _type_lines(measures: list, types: dict) -> list[str]:
     def moment(m, column: str) -> bool:
         return types[m.entity].get(column) == cube_gen.TIMESTAMPTZ and not m.timezone
 
-    floats = [m for m in measures if m.agg == "sum" and any(types[m.entity].get(c) in FLOATS for c in (m.column, m.factor, m.divisor))]
+    floats = [m for m in measures if m.agg == "sum" and not m.divisor and any(types[m.entity].get(c) in FLOATS for c in (m.column, m.factor))]
     days = [m for m in measures if moment(m, m.date_column) or any(
         moment(m, column) and isinstance(value, datetime.date)
         for column, bounds in m.filter_range.items() for value in bounds.values())]

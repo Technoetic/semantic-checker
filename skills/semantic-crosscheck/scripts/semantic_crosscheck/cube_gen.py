@@ -222,8 +222,9 @@ def value_kind(m, cols: dict) -> str:
 
 def value_meta(m, cols: dict) -> dict:
     """What verify reads about a measure value: its comparison kind and, only for a value that comes from a real or double
-    precision column, that type (for the next step after a difference), with the column when it is the factor or the divisor."""
-    read = [c for c in (m.column, m.factor, m.divisor) if cols.get(c) in FLOAT_TYPES] if m.agg not in ("count", "count_distinct") else []
+    precision column, that type (for the next step after a difference), with the column when it is the factor. A value with a
+    divisor is compared to a number of decimals."""
+    read = [c for c in (m.column, m.factor) if cols.get(c) in FLOAT_TYPES] if m.agg not in ("count", "count_distinct") and not m.divisor else []
     source = {"sxc_type": cols[read[0]], **({"sxc_column": read[0]} if read[0] != m.column else {})} if read else {}
     return {"sxc_kind": value_kind(m, cols), **source}
 
