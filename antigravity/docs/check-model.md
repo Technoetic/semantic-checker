@@ -64,7 +64,7 @@ cases    = [{ year = 2026 }]
 | `dsn_env` | name of the environment variable with the connection string | `"SXC_PG_DSN"` |
 | `timezone` | time zone of every Cube query | `"UTC"` |
 | `null_is_zero`, `ignore_zero_rows` | see above; an entry can override both | `false` |
-| `max_cases` | how many parameter values are asked from the model for one file | `20` |
+| `max_cases` | how many values of a parameter without `cases` are asked for one file, and as many again that only the table has | `20` |
 | `statement_timeout_ms`, `max_rows` | limits of one query; a result that reaches `max_rows` is an error, never a pass | `60000`, `50000` |
 | `env` | names of the environment variables that the model reads; no other variable of your shell is passed on | none |
 
@@ -85,7 +85,11 @@ cases    = [{ year = 2026 }]
 | `skip` | a reason; the file is deliberately not compared |
 
 Without `cases`, a file with exactly one parameter that is the whole value of one `filter` entry is compared for the
-values that this dimension has in the model. The output says so, because a value that the model lost is then never asked.
+values of this dimension: those that the model has, and those that only the table behind it has. So a model that lost all
+rows of a class fails, although it does not know the class any more. PostgreSQL names the table, also behind a subquery
+and behind a view of the database. It cannot when the dimension is an expression such as `UPPER(...)`, when the cube puts
+rows together with `UNION`, or when the role may not read the table. Then, and when the dimension has `max_rows` values or
+more, `model:cases` ends as `NOT_RUN`: write the values into `cases`.
 
 A value in `cases` goes to the gold SQL. Cube gets it only through `filter` or `dates`: with `cases = [{ year = 2026 }]`
 alone, Cube counts all years. When a file differs, the output names the parameters that Cube did not get.
@@ -110,6 +114,7 @@ computes with floating-point numbers, set `decimals`. Cube hides a primary key; 
 | `model:join:<from>.<to>` | no row has more partners than `one_to_one`, `one_to_many` or `many_to_one` allows |
 | `gold:<file>` | the gold SQL and Cube return the same rows for every case |
 | `model:values` | every mapped measure had at least one gold value other than NULL and 0 that its `decimals` can tell from 0 |
+| `model:cases` | the table behind the dimension gave values too, for every parameter without `cases` (printed only when it did not) |
 | `model:coverage` | at least one gold file was compared |
 | `model:unchanged` | the model files and the gold files were the same before and after |
 
@@ -151,20 +156,23 @@ Exit codes: 0 every check passed, 1 something failed or was not compared, 2 conf
 
 - **The gold SQL is the measure.** When the SQL and the model contain the same mistake, they agree.
 - **Only mapped measures were compared**, with these dimensions, filters and cases. The `NOT PROVEN` lines name the
-  measures, columns and files that were left out. A measure can be right by item and wrong in a query with another cube.
+  measures, columns and files that were left out; they do not name the dimensions and joins that no comparison used. A
+  measure can be right by item and wrong in a query with another cube.
+- **A report with `LIMIT` cannot be compared.** The mapping has no order and no limit, so the first ten rows of a gold
+  file stand against all rows of Cube. Compare the file without its `LIMIT`, or give it `skip`.
 - **Only the data of this moment were compared.** A status or a location that no row has yet cannot show a wrong filter.
   The data can change between the two queries; when that happens during a failing check, the stage says `data_changed`.
 - **A case without values compared nothing.** When a parameter is misspelled, both sides can agree on no rows. A
   `NOT PROVEN` line names these cases, and `summary.md` counts them.
-- **The model was asked without its surroundings.** `cube.js` and `cube.py`, access policies and the security context are
-  not used, and pre-aggregations are switched off: every query reads the source tables. A stale or wrong
-  pre-aggregation is not found here. `COMPILE_CONTEXT` is empty here. What reads it ends as
-  `ERROR`, which says nothing against the model. In the table or the SQL of a cube, in the filter of a measure and in a
-  join, only this part stays unchecked. In the SQL of a dimension, a measure, a segment or a key it stops the whole
-  model, and so do Jinja that reads a value in it (`{{ COMPILE_CONTEXT.securityContext.site }}`) and JavaScript that
-  reads it at the top of a file. Two forms of Jinja are not recognised: a name set from it and read in another line ends
-  as `FAIL`, and `{{ COMPILE_CONTEXT.site }}` or an `if` on `COMPILE_CONTEXT.securityContext` alone is taken as empty
-  without a message.
+- **The model was asked without its surroundings.** Cube 1.8.47 answers, whatever version you run. `cube.js` and
+  `cube.py`, access policies and the security context are not used, and pre-aggregations are switched off: every query
+  reads the source tables. A stale or wrong pre-aggregation is not found here. `COMPILE_CONTEXT` is empty here. What
+  reads it ends as `ERROR`, which says nothing against the model. In the table or the SQL of a cube, in the filter of
+  a measure and in a join, only this part stays unchecked. In the SQL of a dimension, a measure, a segment or a key it
+  stops the whole model, and so do Jinja that reads a value in it (`{{ COMPILE_CONTEXT.securityContext.site }}`) and
+  JavaScript that reads it at the top of a file. Two forms of Jinja are not recognised: a name set from it and read in
+  another line ends as `FAIL`, and `{{ COMPILE_CONTEXT.site }}` or an `if` on `COMPILE_CONTEXT.securityContext` alone
+  is taken as empty without a message.
 - **`null_is_zero`, `ignore_zero_rows`, `decimals` and `where` hide differences on purpose.** Use them where the
   business meaning says that both forms are the same, and not to make a check pass.
 - Cubes of another data source, joins that do not carry the name of a cube, and hidden members are not checked by

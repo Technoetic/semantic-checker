@@ -6,7 +6,7 @@ All notable changes to this project are recorded here. The format follows
 with 0, a minor version can add checks, refuse input that it accepted before and change printed texts, so a run that
 passed can fail after an update; the entry says so.
 
-## [0.68.0] - 2026-12-29
+## [0.68.0] - 2026-12-30
 
 A team that already has a Cube model can have it checked now, more kinds of measures and larger hierarchies fit into
 the generated pipeline, and there is less to read and fewer commands. No new runtime dependency; PostgreSQL 17 (13 for
@@ -18,7 +18,8 @@ the generated pipeline, and there is less to read and fewer commands. No new run
   `cube-check.toml` maps. A difference names the measure with file and line, and what it looks like: rows left out,
   rows multiplied by a join, a unit, another period. No `crosscheck.toml`, hierarchy or ontology is needed. The stage
   never writes to the database and never changes the model. `--init` drafts the mapping from names, `--structure-only`
-  needs no mapping. [Guide](docs/check-model.md), [example](examples/check-model/), command `/xc-check-model`.
+  needs no mapping. The values of a parameter come from the model and from the table behind it, so that a model that lost
+  a whole class of rows does not pass. [Guide](docs/check-model.md), [example](examples/check-model/), command `/xc-check-model`.
 - **More kinds of measures.** `agg` also takes `avg`, `count_distinct`, `combine` (sums and differences of other
   measures) and `ratio` (with `scale`). New settings: `filter_not`, `filter_range`, `true` and `false` in `filter`,
   `timezone` for the days of a `timestamp with time zone`, and in `[[gold]]` `decimals` and days, weeks, months,

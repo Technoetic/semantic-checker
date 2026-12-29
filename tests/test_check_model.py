@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "skills" / "semantic-crosscheck" / "scripts"))
 import sxc  # noqa: E402
 from semantic_crosscheck import model_compare as compare  # noqa: E402
 from semantic_crosscheck import model_config as mc  # noqa: E402
-from semantic_crosscheck import model_draft, model_facts, model_report, stage_check_model  # noqa: E402
+from semantic_crosscheck import model_draft, model_facts, model_report, model_values, stage_check_model  # noqa: E402
 from semantic_crosscheck.cube_client import CubeError  # noqa: E402
 from semantic_crosscheck.result import Result, StageError  # noqa: E402
 
@@ -600,6 +600,13 @@ class NextSteps(unittest.TestCase):
         asked = self.step("gold:a", "error", side="cube", case=1, error="CubeError", broken_members=["stock.on_hand"])
         self.assertIn("look first at the members that model:members names, then rerun with SXC_CUBE_DEBUG=1", asked)
 
+    def test_rows_that_the_model_lost_are_told_first(self):
+        lost = {"values_that_the_model_lost": 1, "lost_rows": {"cube": "parts", "file": "p.yml", "table": "s.part"}}
+        first = "the cube parts leaves out rows of the table s.part; compare its sql or sql_table (p.yml) with a.sql"
+        self.assertEqual(self.step("gold:a", "fail", failed=1, key_members=["parts.id"], only_zero_rows=True, **lost), first)
+        self.assertEqual(self.step("gold:a", "fail", failed=3, members=["parts.n"], **lost),
+                         f"{first}; then compare the definition of parts.n with a.sql; one of the two is wrong")
+
     def test_a_query_of_cube_that_took_too_long_is_told_as_on_the_other_side(self):
         def cube(e, **more):
             return self.step("gold:a", "error", side="cube", **more, **compare.cube_error(mock.Mock(errors=[]), e))
@@ -687,6 +694,16 @@ class NotProven(unittest.TestCase):
         self.assertEqual(lines(17), [])
         for server in (13, 16, 18, 19):
             self.assertEqual(lines(server), [f"this stage is tested with PostgreSQL 17 only; the server has version {server}"])
+
+    def test_the_values_of_a_parameter_that_nobody_asked_for(self):
+        def lines(**more):
+            values = model_values.Values(**{"parameter": "c", "member": "a.b", "asked": ["secret"], "known": 1, "null": False,
+                                            "column": model_values.Column("t", "b"), **more})
+            return list(model_report._not_asked(mock.Mock(values={"f": values, "refused": values}, compared={"f": None})))
+        self.assertEqual(lines(), [])
+        self.assertEqual(lines(known=3), ["f (:c: 1 of 3 values of a.b)"])
+        self.assertEqual(lines(missing=["secret"], lost=2, null=True), ["f (:c: 1 of 2 that only t has, a.b is also NULL)"])
+        self.assertEqual(lines(known=3, column=None), [])                       # model:cases names the file
 
 
 class MissingRights(unittest.TestCase):

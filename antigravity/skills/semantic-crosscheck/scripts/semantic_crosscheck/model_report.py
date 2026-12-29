@@ -15,6 +15,8 @@ NEXT = {
     "model:members": "compare the SQL of these members with the tables of the database",
     "model:values": "choose cases for which the gold SQL returns values and check the decimals of these columns, or set "
                     "allow_empty = true for the file",
+    "model:cases": "write the values into cases, because one that the model lost would go unseen: the dimension is no plain "
+                   "column of a table that this role can read within the limits of [model]",
     "model:coverage": f"map a gold file in {DEFAULT_CONFIG} (check-model --init writes a draft)",
     "model:unchanged": "rerun while nobody edits the model or the gold files",
 }
@@ -57,6 +59,8 @@ def _gold_step(name: str, status: str, detail: dict) -> str:
         first = "look first at the members that model:members names, then " if detail.get("broken_members") else ""
         return (f"Cube could not answer; {first}rerun with SXC_CUBE_DEBUG=1 and read check-model/server.log (it can then "
                 "hold row values)")
+    if detail.get("lost_rows"):
+        return _lost_step(name, status, detail)
     if detail.get("joins_without_rows"):
         return f"correct the condition of the join {names(detail['joins_without_rows'])}, which connects no rows at all"
     if detail.get("only_zero_rows"):
@@ -72,6 +76,16 @@ def _gold_step(name: str, status: str, detail: dict) -> str:
     if detail.get("also_used"):
         parts.append("the other members that this query uses")
     return f"compare {', then '.join(parts)}; one of the two is wrong"
+
+
+def _lost_step(name: str, status: str, detail: dict) -> str:
+    """The model lost all rows of a value; other cases can differ for a reason of their own."""
+    lost = detail["lost_rows"]
+    step = (f"the cube {lost['cube']} leaves out rows of the table {lost['table']}; compare its sql or sql_table ({lost['file']}) "
+            f"with {name}.sql")
+    if detail["failed"] == detail["values_that_the_model_lost"]:
+        return step
+    return f"{step}; then {_gold_step(name, status, {key: value for key, value in detail.items() if key != 'lost_rows'})}"
 
 
 def _parameters(detail: dict) -> str:
@@ -168,7 +182,7 @@ def _agreed_on_little(run):
     within, finer = [], []
     for name, tally in run.compared.items():
         if tally.empty_cases:
-            written = "" if name in run.from_model else (f" (case {names(map(str, tally.empty_cases))}: check the spelling of "
+            written = "" if name in run.values else (f" (case {names(map(str, tally.empty_cases))}: check the spelling of "
                                                          "the parameters)")
             yield (f"{name}: in {len(tally.empty_cases)} of {tally.cases} cases neither side returned a value other than "
                    f"NULL and 0, so nothing was compared there{written}")
@@ -181,6 +195,24 @@ def _agreed_on_little(run):
     if finer:
         yield ("these values are the same only within the decimals of the mapping, although the gold values have more "
                f"decimals than it says, so a difference can hide there: {names(finer)}")
+
+
+def only_from_model(values: dict) -> str:
+    """The files for which nothing but the model could say what to ask for."""
+    return "only the model could give the values of " + names(
+        f"{name} (:{v.parameter}, {len(v.asked)} of {v.known} values of {v.member})" for name, v in values.items())
+
+
+def _not_asked(run):
+    """Per file without `cases`: the values of its parameter that nobody asked for."""
+    for name, v in run.values.items():
+        if name not in run.compared or not v.column:                 # model:cases names it
+            continue
+        left = [f"{len(v.asked)} of {v.known} values of {v.member}"] if len(v.asked) < v.known else []
+        left += [f"{len(v.missing)} of {v.lost} that only {v.column.table} has"] if len(v.missing) < v.lost else []
+        left += [f"{v.member} is also NULL"] if v.null else []
+        if left:
+            yield f"{name} (:{v.parameter}: {', '.join(left)})"
 
 
 def _gold_coverage(run):
@@ -207,9 +239,9 @@ def _gold_coverage(run):
     never = _never_compared(run)
     if never:
         yield f"{len(never)} measures were never compared: {names(never)}"
-    if run.from_model:
-        yield ("these parameter values came from the model itself, so a value that the model lost was not asked: "
-               f"{names(run.from_model.values())}")
+    not_asked = list(_not_asked(run))
+    if not_asked:
+        yield f"not every value of these parameters was asked: {names(not_asked)}"
     uses_time = any(tally.entry.dates or any(target.granularity for target in tally.entry.map.values())
                     for tally in run.compared.values())
     if uses_time and run.server_zone != run.cfg.timezone:

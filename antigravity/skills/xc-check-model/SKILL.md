@@ -36,7 +36,8 @@ this stage did not make is refused and stays as it is. `--quiet` prints only the
 names, never row values.
 
 When a gold file differs, compare the named member with the SQL file and ask the user which one is right. The tool cannot
-know it. Never change the gold SQL only to make the check pass. Report the `NOT PROVEN` lines together with a PASS.
+know it. Never change the gold SQL only to make the check pass. When `model:cases` is NOT_RUN, take the values for `cases`
+from the table or from the user, never from the model. Report the `NOT PROVEN` lines together with a PASS.
 
 Read [the guide](../../docs/check-model.md) for the format of `cube-check.toml` and for what a PASS does not prove, and see
 [the example](../../examples/check-model/README.md).

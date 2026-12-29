@@ -65,7 +65,7 @@ class CheckModel(unittest.TestCase):
         self.assertGreater(checks["gold:01_on_hand_by_part"][1]["cases"], 1)
         open_points = "\n".join(self.result["not_proven"])
         self.assertIn("measures were never compared: parts.part_count", open_points)
-        self.assertIn("came from the model itself", open_points)
+        self.assertNotIn("not every value", open_points)            # all of them were asked, and the table has no other
         self.assertIn("security context", open_points)
         self.assertEqual(sorted(path.name for path in (self.out / "check-model").iterdir()),
                          [".sxc-check-model", "result.json", "server.log", "summary.md"])
@@ -289,12 +289,57 @@ class CheckModel(unittest.TestCase):
         summary = (self.out / "check-model" / "summary.md").read_text(encoding="utf-8")
         self.assertIn("| 02_firm_open_by_month | pass | 2 | 0 | 1 |", summary)
 
-    def test_a_lost_value_of_an_asked_dimension_leaves_a_trace(self):
-        self.change("model/parts.yml", "        sql: part_class\n", "        sql: \"NULLIF({CUBE}.part_class, 'raw')\"\n")
-        code, checks, text = self.run_stage("--config", str(self.config))
-        self.assertIn("is also NULL, which was not asked", text)
+    def lose(self, condition):
+        self.change("model/parts.yml", "    sql_table: sxc_demo.part\n", f"    sql: \"SELECT * FROM sxc_demo.part WHERE {condition}\"\n")
+
+    def test_a_model_that_lost_a_whole_class_fails(self):
+        """The model does not know the class any more, so its value has to come from the table."""
+        for condition, lost in (("part_class <> 'raw'", 1), ("part_class IN ('product')", 3), ("false", 4)):
+            with self.subTest(condition=condition):
+                self.setUp()
+                self.lose(condition)
+                code, checks, text = self.run_stage("--config", str(self.config))
+                status, detail = checks["gold:01_on_hand_by_part"]
+                self.assertEqual((code, status, detail["cases"], detail["failed"], detail["values_that_the_model_lost"]), (1, "fail", 4, lost, lost), text)
+                self.assertEqual(self.result["next_safe_action"],
+                                 "gold:01_on_hand_by_part: the cube parts leaves out rows of the table sxc_demo.part; compare its sql or "
+                                 "sql_table (parts.yml) with 01_on_hand_by_part.sql")
+                self.assertIn(f"the model has no row for {lost} of the values that sxc_demo.part holds in part_class", text)
+                self.assertNotIn("raw", text + json.dumps(self.result))              # a value of a row
+        # A condition that leaves no row out changes nothing, and a second mistake keeps its own advice.
         self.setUp()
-        self.assertNotIn("also NULL", self.run_stage("--config", str(self.config))[2])
+        self.lose("part_class IS NOT NULL")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, len(checks), {status for status, _ in checks.values()}), (0, 12, {"pass"}), text)
+        self.setUp()
+        self.lose("part_class <> 'raw'")
+        self.change("model/parts.yml", "IN ('MAIN', 'SUB')", "IN ('MAIN')")
+        self.run_stage("--config", str(self.config))
+        self.assertIn("with 01_on_hand_by_part.sql; then compare the definition of part_overview.part_id, part_overview.on_hand",
+                      self.result["next_safe_action"])
+
+    def test_values_that_only_the_model_could_give_are_no_pass(self):
+        self.change("model/parts.yml", "        sql: part_class\n", "        sql: \"COALESCE({CUBE}.part_class, '')\"\n")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, self.result["status"], checks["gold:01_on_hand_by_part"][0], checks["model:cases"]),
+                         (1, "not_run", "pass", ("not_run", {"reason": "values_only_from_model", "message":
+                          "only the model could give the values of 01_on_hand_by_part (:part_class, 4 of 4 values of part_overview.part_class)"})), text)
+        self.assertTrue(self.result["next_safe_action"].startswith("model:cases: write the values into cases"), text)
+        self.change("cube-check.toml", "= \":part_class\" }\n", "= \":part_class\" }\ncases = [{ part_class = \"raw\" }]\n")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, "model:cases" in checks), (0, False), text)
+
+    def test_both_sides_may_leave_a_value_out(self):
+        self.lose("part_class <> 'raw'")
+        self.change("reports/01_on_hand_by_part.sql", "= :part_class", "= :part_class AND p.part_class <> 'raw'")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:01_on_hand_by_part"][1]["cases"]), (0, 4), text)
+        self.assertIn("01_on_hand_by_part: in 1 of 4 cases neither side returned a value", text)
+        self.change("cube-check.toml", "null_is_zero = true", "max_cases = 2\nnull_is_zero = true")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:01_on_hand_by_part"][1]["cases"]), (0, 3), text)
+        self.assertIn("not every value of these parameters was asked: 01_on_hand_by_part (:part_class: 2 of 3 values of "
+                      "part_overview.part_class)", text)
 
     def test_decimals_that_hide_a_wrong_measure_give_no_pass(self):
         self.change("reports/02_firm_open_by_month.sql", "       count(DISTINCT part_id) AS parts",

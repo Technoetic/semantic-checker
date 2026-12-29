@@ -98,7 +98,8 @@ class GoldSql:
         return names[:-1] if self.has_condition else names
 
     def rows(self, conn, timeout_ms: int, case: dict, tz: _dt.tzinfo) -> GoldRows:
-        values = [_parameter(case[name]) for name in self.parameters]
+        given = (case[name] for name in self.parameters)
+        values = [array_literal(value) if isinstance(value, list) else as_text(value) for value in given]
         with db.read_only(conn, timeout_ms):
             name, columns, converters = conn.prepare_statement(self.statement, ())
             try:
@@ -128,10 +129,9 @@ def as_text(value) -> str:
     return value.isoformat() if isinstance(value, _dt.date) else str(value)
 
 
-def _parameter(value) -> str:
-    if not isinstance(value, list):
-        return as_text(value)
-    quoted = (as_text(item).replace("\\", "\\\\").replace('"', '\\"') for item in value)
+def array_literal(values: list) -> str:
+    """The text of a PostgreSQL array; its type comes from where it is used."""
+    quoted = (as_text(item).replace("\\", "\\\\").replace('"', '\\"') for item in values)
     return "{" + ",".join(f'"{item}"' for item in quoted) + "}"
 
 
@@ -325,6 +325,7 @@ class Tally:
     def __init__(self, entry: GoldFile):
         self.entry = entry
         self.cases = self.failed = 0
+        self.lost = 0                                             # failed cases of a value that the model does not have
         self.empty_cases: list[int] = []                          # numbers of the cases that agree on nothing
         self.within = {column: 0 for column in entry.decimals}    # values that agree only because of `decimals`
         self.finer = {column: 0 for column in entry.decimals}     # those of them whose gold value has more decimals
@@ -337,7 +338,8 @@ class Tally:
         self.first_failed: tuple[dict, list] | None = None        # the case and its canonical gold rows
         self.moved = False                                        # describe(): rows went into another period
 
-    def add(self, case: dict, gold: list[dict], cube: list[dict], left_out: int = 0) -> None:
+    def add(self, case: dict, gold: list[dict], cube: list[dict], left_out: int = 0, missing: bool = False) -> None:
+        """missing: the case asks for a value that the table has and the model has not (model_values)."""
         entry, text = self.entry, dict.fromkeys(self.entry.key, "string")
         gold_index, repeated_gold = _index(gold, entry.key, text)
         cube_index, repeated_cube = _index(cube, entry.key, text)
@@ -361,6 +363,7 @@ class Tally:
         self._add_totals(gold, cube)
         if self._differences() != before:
             self.failed += 1
+            self.lost += missing
             self.first_failed = self.first_failed or (case, gold)
         elif not (any(self._tells(column, row) for row in gold for column in entry.measures) if entry.measures else gold):
             self.empty_cases.append(self.cases)
@@ -415,7 +418,7 @@ class Tally:
         counts = {"cases": self.cases, "failed": self.failed, "rows": self.rows}
         extra = {"rows_only_in_gold": self.only_gold, "rows_only_in_cube": self.only_cube,
                  "repeated_keys_in_gold": self.repeated_gold, "repeated_keys_in_cube": self.repeated_cube,
-                 "cases_without_values": len(self.empty_cases),
+                 "cases_without_values": len(self.empty_cases), "values_that_the_model_lost": self.lost,
                  "values_equal_only_within_decimals": sum(self.within.values()),
                  "gold_rows_left_out_by_where": self.left_out,
                  "zero_rows_ignored": self.zero_only if self.entry.ignore_zero_rows else 0}
