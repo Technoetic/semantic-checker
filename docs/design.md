@@ -880,9 +880,12 @@ well, so the step names them after the entry. What the run already knows narrows
   that removes the difference, the step says so ("tried on one comparison"). No status depends on it. Every other member
   costs one more Cube query, so at most six are tried per gold query, and a column has to hold at least three values
   before its agreement counts.
-- A measure over a `real` or `double precision` column comes first when no such change explains its difference: both
-  sides can be right and differ in the last digits. The step names the column and its type and asks for a view that casts
-  it to `numeric`, as the table of the entity and in the gold SQL. `v3:total` and `v3:additive` do the same, and so does
+- A measure over a `real` or `double precision` column comes first when no such change explains its difference and the
+  values of the run are nowhere further apart than last digits are: by 1 part in 10^9, or in 10^4 for `real`. Both
+  sides can be right then. The step names the column and its type and asks for a view that casts
+  it to `numeric`, as the table of the entity and in the gold SQL. A larger difference or a value on one side only has another
+  reason, and the step names the entry. A `factor` counts like the column, because gold SQL can multiply in double precision.
+  `v3:total` and `v3:additive` do the same for the column alone (they multiply in `numeric` on both sides), and so does
   the `qty` of a closure when `v3:closure_oracle:<h>` is `not_run` with `unsupported_quantity`. There is no tolerance, and
   no status depends on it.
 - The key of a node entity (`entities.<node>.key`) comes before everything else when nothing that Cube looks up by it is

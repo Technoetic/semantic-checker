@@ -24,7 +24,8 @@ key(v) is the form of key values in RDF IRIs and key sets: text exactly, any oth
 different text keys never share a form.
 
 within(a, b, decimals) is the only tolerance, and only where a person wrote `decimals` for a gold column that the gold SQL
-rounds: verify, expect and check-model use it, so the three judge the same two values alike.
+rounds: verify, expect and check-model use it, so the three judge the same two values alike. apart(a, b) measures a difference
+for the words of the next step; no verdict depends on it.
 """
 
 import datetime as _dt
@@ -197,6 +198,16 @@ def within(a, b, decimals: int | None) -> bool:
 
 def same(a, b, kind: str | None = None, decimals: int | None = None) -> bool:
     return within(canon(a, kind), canon(b, kind), decimals)
+
+
+def apart(a, b, kind: str | None = None) -> float:
+    """How far two values are apart, as a part of the larger one, or of 1 when both are smaller (what is left of two amounts that
+    cancel out): 0.5 for 100 and 50. Two numbers are 2.0 apart at most, and so is a value that is no finite number."""
+    a, b = number(canon(a, kind)), number(canon(b, kind))
+    if a is None or b is None:
+        return 2.0
+    with localcontext(prec=30):
+        return float(abs(a - b) / max(abs(a), abs(b), 1))
 
 
 def key(v):

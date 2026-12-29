@@ -47,6 +47,7 @@ MAX_EXCHANGED = 4   # differing columns of one gold query whose members are exch
 MAX_READ = 6        # other members tried for the columns of one gold query, each with a query of its own
 HELD = 3            # values a column has to hold before its agreement with another member says something
 NAMED = 3           # columns, gold queries or entries named in one sentence; the rest are counted
+LAST_DIGITS = {"real": 1e-4, "double precision": 1e-9}   # how far a sum can be off because of its last digits (canon.apart)
 UNSEEN = 0.05       # a query confirms an entry when the chance that its rows all miss the difference is below this
 ENDS = ("ancestor", "descendant")
 WALKED = ("min_depth", "max_depth", "path_count")
@@ -76,11 +77,13 @@ def oracle_notes(cfg, h) -> dict[str, str]:
             f"values, use the view as the table of entities.{h.edge} and read it in the gold SQL too"}
 
 
-def float_notes(cfg, model: dict, res=None) -> dict[str, str]:
+def float_notes(cfg, model: dict, res=None, differing: dict | None = None) -> dict[str, str]:
     """{Cube member: what to do} for the measures whose value comes from a real or double precision column (cube_gen
     records that type as meta.sxc_type), also through a term of a combine measure, and for the qty of a hierarchy whose quantity
     the closure oracle of `res` could not read exactly. There is no tolerance: numeric gives both sides the same digits. An
-    average, a ratio or a value with a divisor is calculated in numeric already, and the gold SQL rounds it."""
+    average, a ratio or a value with a divisor is calculated in numeric already, and the gold SQL rounds it. A measure that is
+    further apart from a gold query of the run than last digits explain (`differing`, from remember) gets no note: a filter, a
+    key column or a table is wrong, and the note would hide that. The term without a factor or a divisor is named first."""
     meta = {f"{c.get('name')}.{x.get('name')}": x.get("meta") or {} for c in model.get("cubes", []) for x in c.get("measures", [])}
     members = {m.name: f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}" for m in cfg.measures.values()}
 
@@ -90,8 +93,15 @@ def float_notes(cfg, model: dict, res=None) -> dict[str, str]:
         return (f"measures.{t.name}: column {column} is {found['sxc_type']}, whose last digits differ between Cube and PostgreSQL and "
                 "with the order of addition; cast it to numeric in a view, use the view as the table of entities."
                 f"{cfg.held(t.entity, column)[0].name} and read it in the gold SQL too")
-    notes = {members[m.name]: note(t) for m in cfg.measures.values() if m.agg != "ratio"
-             for t in reversed(m.sources) if meta.get(members[t.name], {}).get("sxc_type")}       # the first of several terms stays
+    apart: dict[str, float] = {}
+    for g in cfg.gold:
+        for column, part in (differing or {}).get(g.id, {}).get("apart", {}).items():
+            apart[g.map[column]] = max(part, apart.get(g.map[column], 0.0))
+    notes = {}
+    for m in cfg.measures.values():
+        inexact = [t for t in m.sources if m.agg != "ratio" and meta.get(members[t.name], {}).get("sxc_type")]
+        if inexact and apart.get(members[m.name], 0.0) <= max(LAST_DIGITS[meta[members[t.name]]["sxc_type"]] for t in inexact):
+            notes[members[m.name]] = note(min(inexact, key=lambda t: bool(t.factor or t.divisor)))
     for h in cfg.hierarchies.values():
         if any(c.id == f"v3:closure_oracle:{h.name}" and c.detail.get("reason") == "unsupported_quantity"
                for c in (res.checks if res is not None else ())):
@@ -118,10 +128,13 @@ class _Remembering:
 
 
 def remember(differing: dict, gold_id: str, params: dict, result: dict) -> None:
-    """Keep the first binding of a gold query whose columns differ, and the first with rows on one side only for which
-    the gold SQL returned rows (without them no change could make rows agree)."""
+    """Keep the first binding of a gold query whose columns differ, how far each column is apart at most, and the first
+    binding with rows on one side only for which the gold SQL returned rows (without them no change could make rows agree)."""
     if result.get("mismatched_columns"):
-        differing.setdefault(gold_id, {}).setdefault("columns", (params, sorted(result["mismatched_columns"])))
+        seen = differing.setdefault(gold_id, {})
+        seen.setdefault("columns", (params, sorted(result["mismatched_columns"])))
+        most = seen.setdefault("apart", {})
+        most.update({column: max(part, most.get(column, 0.0)) for column, part in result.get("apart", {}).items()})
     if result.get("gold_rows") and (result.get("missing_in_cube") or result.get("extra_in_cube")):
         differing.setdefault(gold_id, {}).setdefault("rows", params)
 

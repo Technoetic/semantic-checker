@@ -7,10 +7,11 @@ import json
 import shutil
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 import lookupworld as world
-from semantic_crosscheck import (challenge_contract, config, console, constant_sensitivity, contracts, cube_gen, evidence, expect,
+from semantic_crosscheck import (challenge_contract, compare, config, console, constant_sensitivity, contracts, cube_gen, evidence, expect,
                                  mutate, next_step, node_keys, origin, shape_q, stage_cube, stage_verify)
 from bakeryworld import columns_of
 from semantic_crosscheck.result import EXIT_CONFIG, Check, Result, StageError
@@ -532,6 +533,51 @@ class NextStep(unittest.TestCase):
         self.assertTrue(said.startswith("entities.order.lookup.customer: columns avg_vat and new_orders differ in orders; either entities.order.lookup.customer or the "
                                         "gold SQL is wrong. Compare its entity (entities.customer) and by (bill_to_id), then "), said)
         self.assertNotIn("lookup.country", said)
+
+    def noted(self, cfg, model, shown, gold=100.0) -> str:
+        """The next step when the gold SQL returned one value and Cube another one, from the comparison to the sentence."""
+        found, differing = Result("verify"), {}
+        compared = compare.compare_rows(cfg.gold[0], [{"work_center_no": "W1", "run_minutes": gold}], [{"work_center_no": "W1", "run_minutes": shown}],
+                                        {"run_minutes": "number"})
+        next_step.remember(differing, "capacity", {}, compared)
+        found.add("v1:capacity", compare.status(compared), "gold[0] capacity", stratum="all", **stage_verify._detail(compared))
+        self.assertNotIn("apart", found.checks[0].detail)                     # a number that comes from values stays out of the result
+        return stage_verify._next_action(found, cfg, {}, next_step.float_notes(cfg, model, found, differing))
+
+    def test_a_floating_point_factor_hides_no_wrong_lookup(self):
+        """The model multiplies in numeric and gold SQL often in double precision, so their last digits differ. A wrong key column gives
+        another amount or none, and the note about last digits would hide it."""
+        cfg = load({"run_minutes": world.MEASURES["run_minutes"]}, {"capacity": columns_of(world.GOLD["capacity"], ("run_minutes",))})
+        model = model_of(cfg, time_factor={"minutes": "double precision"})
+        for shown in (Decimal(150), Decimal("100.0000002"), None, Decimal(0)):
+            with self.subTest(shown=shown):
+                said = self.noted(cfg, model, shown)
+                self.assertIn("entities.capacity_entry.lookup.unit", said)
+                self.assertNotIn("last digits", said)
+        # the neighbours: last digits, also of an amount that is left when two large ones cancel out
+        for shown, gold in ((Decimal("100.00000000000001"), 100.0), (Decimal(0), 5.8e-11)):
+            with self.subTest(shown=shown):
+                self.assertTrue(self.noted(cfg, model, shown, gold).startswith("measures.run_minutes: column unit.minutes is double precision, whose last digits "))
+        # one binding with last digits and another one with a wrong amount: the largest difference counts
+        differing = {}
+        for apart in (1e-13, 0.5, 1e-13):
+            next_step.remember(differing, "capacity", {}, {"mismatched_columns": {"run_minutes": 1}, "apart": {"run_minutes": apart}})
+        self.assertEqual((differing["capacity"]["apart"], next_step.float_notes(cfg, model, None, differing)), ({"run_minutes": 0.5}, {}))
+
+    def test_a_total_with_a_factor_is_exact(self):
+        """Both sides of V3 compute the product in numeric, so a difference there has another reason than the type of the factor."""
+        types = {"time_factor": {"minutes": "double precision"}, "capacity_entry": {"setup_minutes": "real"}}
+        cfg = load({"m": RUN + 'factor = "unit.minutes"\n', "plain": ENTRY + 'column = "setup_minutes"\nagg = "sum"\n',
+                    "both": 'agg = "combine"\nterms = { m = 1, plain = 1 }\n'})
+        notes = next_step.float_notes(cfg, model_of(cfg, **types))
+        self.assertEqual(set(notes), {"m_m.value", "m_plain.value", "m_both.value"})
+        for name, noted in (("m", False), ("plain", True), ("both", True)):
+            with self.subTest(name):
+                found = Result("verify")
+                found.add(f"v3:total:m_{name}.value", "fail", f"measures.{name}", equal=False)
+                said = stage_verify._next_action(found, cfg, {}, notes)
+                self.assertEqual("measures.plain: column setup_minutes is real, whose last digits " in said, noted, said)
+                self.assertEqual("no gold SQL is involved" in said, not noted, said)
 
     def test_a_floating_point_factor_is_named_with_its_table(self):
         cfg = load({"m": RUN + 'factor = "unit.minutes"\n', "d": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n', "own": RUN})

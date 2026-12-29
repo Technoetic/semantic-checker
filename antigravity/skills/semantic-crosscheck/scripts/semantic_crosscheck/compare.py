@@ -275,6 +275,8 @@ def compare_rows(
     filled_rows counts, per gold column, the rows of either side that hold a value, matched or not, for verify's
     gold_values check: a Cube value that is not NULL (before zero_if_null makes it 0; a 0 that Cube returns is a value)
     or a gold value with has_value (a gold 0 alone may be a coalesced NULL). It stays out of check details as well.
+    apart, only with a mismatched column, gives for each the largest difference (canon.apart). It is computed from values, so it
+    stays out of check details too: only next_step.float_notes reads it.
 
     Optional v0.60.0 guards (leaving default wire keys unchanged when omitted):
     - ``gold_truncated`` / ``cube_truncated``: a truncated result never passes (``pass = False``, ``truncated = True``).
@@ -301,6 +303,7 @@ def compare_rows(
     g_idx, g_dup = _index(g_rows, gold.key, types)
     c_idx, c_dup = _index(cube, gold.key, types)
     mismatched: dict[str, int] = {}
+    apart: dict[str, float] = {}
     values = dict.fromkeys(cols, 0)
     matched = 0
     for k, g in g_idx.items():
@@ -311,6 +314,7 @@ def compare_rows(
         for col in cols:
             if not canon.same(g.get(col), c.get(col), types.get(col), decimals.get(col)):
                 mismatched[col] = mismatched.get(col, 0) + 1
+                apart[col] = max(apart.get(col, 0.0), canon.apart(g.get(col), c.get(col), types.get(col)))
             if _shows(g.get(col), types.get(col), decimals.get(col)):
                 values[col] += 1
     missing = sum(1 for k in g_idx if k not in c_idx)
@@ -336,6 +340,7 @@ def compare_rows(
         "declared_null_as_zero": declared,
         "value_rows": values,
         "filled_rows": filled,
+        **({"apart": dict(sorted(apart.items()))} if apart else {}),
     }
     if g_dup or c_dup:
         both = len(g_dup & c_dup)

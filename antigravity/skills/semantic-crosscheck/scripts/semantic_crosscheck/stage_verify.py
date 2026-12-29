@@ -256,7 +256,7 @@ def run(cfg, args, out: Path) -> Result:
                   gold_sha256=str(inputs.get("gold_sha256", "")))
         st = challenge_contract.verify_statement_check(cfg, spec, v.res.to_dict())
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
-    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model, v.res), v.obstacles)
+    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model, v.res, v.differing), v.obstacles)
     return v.res
 
 
@@ -364,9 +364,9 @@ def _by_stratum(bindings: list) -> dict[str, list]:
 
 
 def _detail(r: dict) -> dict:
-    """A comparison as a check detail: without its verdict, its value_rows (kept for the evidence object) and its
-    filled_rows (kept for gold_values)."""
-    return {k: v for k, v in r.items() if k not in ("pass", "value_rows", "filled_rows")}
+    """A comparison as a check detail: without its verdict, its value_rows (kept for the evidence object), its
+    filled_rows (kept for gold_values) and apart (kept for the next step)."""
+    return {k: v for k, v in r.items() if k not in ("pass", "value_rows", "filled_rows", "apart")}
 
 
 def mutation_suite(items: list) -> Callable:
@@ -1518,6 +1518,9 @@ def _fail_action(res: Result, c: Check, cfg, tried: dict | None, floats: dict) -
         if named:
             return named
         note = floats.get(c.id.split(":")[2]) if c.id.startswith(("v3:total:", "v3:additive:")) else None
+        noted = cfg.measures.get(note.split(":")[0].removeprefix("measures.")) if note and cfg is not None else None
+        if noted is not None and (noted.factor or noted.divisor):   # both sides of V3 compute a product in numeric, only gold SQL may not
+            note = None
         if note and c.detail.get("orphan_rows"):   # rows without a parent and last digits: either can be the reason
             return f"{note}; also {_model_action(c)}"
         return next_step.float_step(note) if note else _model_action(c)
