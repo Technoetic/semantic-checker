@@ -165,9 +165,6 @@ CASES = (
      "its measures (on_hand, received) must agree in date_column: give all of them a date_column or none"),
     ("measures.net", {"measures.received": RECEIVED, "measures.net": NET, "hierarchies.second": SECOND},
      "count by columns of different names: set node in all of them"),
-    ("measures.net", {"measures.on_hand": DATED, "measures.received": {**RECEIVED, "date_column": "due"},
-                      "measures.net": {**NET, "closure_join": "ancestor"}},
-     "a combine of dated (row-level) measures cannot be joined to the closure"),
     # [ontology]
     ("ontology.hierarchy", {"ontology.hierarchy": "other"}, "unknown hierarchy 'other'"),
     ("ontology.iri", {"ontology.iri": "parts"}, "iri must be an http(s) IRI ending with # or /"),

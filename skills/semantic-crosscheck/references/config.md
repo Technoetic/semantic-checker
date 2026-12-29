@@ -690,7 +690,7 @@ has exactly one of `doi` (bare `10.…/…`), `url` (`https://`) or `artifact` (
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `derived_from` | string | `""` | Optional parent universe id (no cycles); at least one universe has no `derived_from`. |
-| `decisions` | table | `{}` | Decision id to non-excluded option id; inherited from `derived_from` and every decision must be filled. Option `overrides` paths are closed: `measures.<m>.agg|closure_join`, `hierarchies.<h>.on_cycle|max_depth`, `shapes.<id>.severity`, `verify.seed|sweep_k|mutant_bindings|mutant_max_items|shacl_pairs|existence_witness`. |
+| `decisions` | table | `{}` | Decision id to non-excluded option id; inherited from `derived_from` and every decision must be filled. Option `overrides` paths are closed: `measures.<m>.agg|closure_join`, `hierarchies.<h>.on_cycle|max_depth`, `shapes.<id>.severity`, `verify.seed|sweep_k|mutant_bindings|mutant_max_items|shacl_pairs|existence_witness`. An option changes `agg` only between `sum`, `count`, `min` and `max`. Since 0.68.0 a universe in which a part of a `combine` or `ratio` is no longer a `sum` or `count` is exit 2 in every stage that runs with it. |
 
 ### `[census]`
 

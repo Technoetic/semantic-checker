@@ -633,8 +633,6 @@ def _measure(cfg: Config, name: str, table: dict) -> Measure:
     if set(mm.filter_not) & (set(mm.filter) | set(mm.filter_normalized)):
         _err(ref, "a column in filter_not cannot be in filter or filter_normalized as well: list there only the values to keep")
     mm.filter_range = _filter_range(ref, mm.filter_range)
-    if mm.closure_join and mm.date_column:
-        _err(ref, "a dated (row-level) measure cannot be joined to the closure")
     if mm.timezone != "":
         if not mm.date_column:
             _err(ref, "timezone says whose days date_column has: set date_column as well, or remove timezone")
@@ -657,7 +655,8 @@ def check_measures(cfg: Config):
             _err(ref, f"closure_join adds up the values of several keys, and an agg of {m.agg} does not add up: remove "
                       "closure_join here and give it to a sum or count measure")
         if m.closure_join and m.dated:
-            _err(ref, "a combine of dated (row-level) measures cannot be joined to the closure")
+            _err(ref, f"a {'combine of dated (row-level) measures' if m.parts else 'dated (row-level) measure'} cannot be joined to "
+                      "the closure")
         if m.closure_join and len(cfg.hierarchies) != 1:
             _err(ref, "closure_join needs exactly one hierarchy")
 

@@ -144,6 +144,20 @@ class Decisions(StageTest):
             self.universe("a")
         self.assertIn('[measures.profit]: terms.cost names cost with agg = "max"', str(caught.exception))
 
+    def test_single_rows_are_not_joined_to_the_closure(self):
+        """Refused in the entry and where an option asks for it. The message says what the measure is: a measure with a date, or
+        a combination of such measures, which has no date_column of its own."""
+        text, path = self.path.read_text(encoding="utf-8"), self.folder / "joined.toml"
+        option = '\n[decisions.d.options.a.overrides]\n"measures.{}.closure_join" = "ancestor"\n[universes.u]\ndecisions = {{ d = "a" }}\n'
+        for name, what in (("waste_by_day", "a dated (row-level) measure"), ("profit_by_day", "a combine of dated (row-level) measures")):
+            entry = f"[measures.{name}]\n"
+            for written in (text.replace(entry, f'{entry}closure_join = "ancestor"\n'), text + option.format(name)):
+                with self.subTest(name, option=written.startswith(text)):
+                    path.write_text(written, encoding="utf-8")
+                    with self.assertRaises(StageError) as caught:
+                        config.with_universe(config.load(path), "u")
+                    self.assertEqual(str(caught.exception), f"crosscheck.toml [measures.{name}]: {what} cannot be joined to the closure")
+
 
 class Preflight(StageTest):
     def judged(self, *metrics, period="none", flags=()):
