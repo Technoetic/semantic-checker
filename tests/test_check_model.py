@@ -501,6 +501,16 @@ class NextSteps(unittest.TestCase):
         self.assertIn("check where in the mapping", self.step("gold:a", "error", side="gold", case=1, condition="where"))
 
 
+class NotProven(unittest.TestCase):
+    def test_every_version_that_was_not_tried_is_named(self):
+        def lines(server):
+            run = mock.Mock(structure_only=True, server=server, facts={"cubes": []}, without_key=[], empty_joins={}, python_files=0)
+            return [line for line in model_report.not_proven(run) if "PostgreSQL" in line]
+        self.assertEqual(lines(17), [])
+        for server in (13, 16, 18, 19):
+            self.assertEqual(lines(server), [f"this stage is tested with PostgreSQL 17 only; the server has version {server}"])
+
+
 class ChangedData(unittest.TestCase):
     """A difference counts only when the gold SQL gives the same answer once more."""
 
