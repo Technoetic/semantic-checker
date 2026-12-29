@@ -61,7 +61,8 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" build --config 
   code 3 and prints the statement an administrator should run.
 - Shapes and hierarchies are optional. Since v0.68.0 a configuration with `[measures.<name>]` entries alone passes on
   `source:rows`, `node_key:<entity>` and the types of the measures. Build then neither needs nor creates the output
-  schema, and a NOT PROVEN line says that nothing was made in the database.
+  schema, and a NOT PROVEN line says that nothing was made in the database. Such a configuration needs a gold query:
+  without one `verify` does not pass.
 - Build replaces only what it made. Every table and view it creates carries a comment as its mark, for example
   `semantic-crosscheck closure table: hierarchy has_component, definition <sha256>`. Before the first change it
   looks up every name it is going to use: a table or view without the mark stops the run with exit code 2 and

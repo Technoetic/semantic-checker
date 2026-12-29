@@ -269,7 +269,7 @@ class LineTextTest(unittest.TestCase):
         for line in part.split("\n"):
             if line.startswith("| `") or line.startswith("| v"):
                 rows.append([c.strip() for c in line.strip().strip("|").split(" | ")])
-        self.assertEqual(len(rows), 12)
+        self.assertEqual(len(rows), 13)
         for check, text in rows:
             with self.subTest(check=check):
                 self.assertIn(template(ticked(text)[-1]), self.templates)

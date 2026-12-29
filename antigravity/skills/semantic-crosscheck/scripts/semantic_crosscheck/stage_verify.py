@@ -79,7 +79,9 @@ Full-scope runs also get one check of their own in both modes, gold_values: not_
 measures that held no value in any gold comparison. An emptied table or a filter that selects no row makes Cube answer
 NULL, the gold SQL coalesces to 0 and zero_if_null calls the two equal, so without it every check passed over nothing.
 A 0 that Cube returns is a value (filled_rows of compare.py); verify.accepted_gaps accepts a measure with a not_proven
-line, and a run whose every comparison had zero rows is not_run as well (no_rows_compared).
+line, and a run whose every comparison had zero rows is not_run as well (no_rows_compared). So is one of a configuration
+that has measures and neither a gold query nor anything build makes (no_gold_queries): only SQL made from the same
+entries was compared, and a wrong column or filter would pass every stage.
 
 verify.gold_observation = "require" (opt-in; the default "disclose" changes no status) turns these disclosures into
 statuses, and only ever a pass into a fail or not_run: a V4 kill that only a generated item (or an item of no known
@@ -104,7 +106,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-from . import (closure_limits, closure_oracle, compare, config, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, mutate, mutation_coverage, naming,
+from . import (closure_limits, closure_oracle, compare, config, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, marks, mutate, mutation_coverage, naming,
                next_step, periods, shape_q, sweep)
 from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage
 from .parameter_pairs import PairAudit
@@ -1045,8 +1047,11 @@ class _Verify:
         had a value or there is none, but no comparison had a row, the check is not_run too (no_rows_compared) and names
         the gold queries. What verify.accepted_gaps lists passes with a not_proven line. The kind of the gold query and
         a mutant kill do not matter here, and a measure no gold query of the run compared is not judged: its facet line
-        (N4) or the check of its gold query says so. Without a gold query that ran there is no check."""
+        (N4) or the check of its gold query says so. Without a gold query that ran there is no check, except for a
+        configuration that has none and no shape, hierarchy or rule view either (_measures_alone)."""
         ran = [(i, g) for i, g in self.golds if self._ran(g.id)[0]]
+        if self.full and not self.cfg.gold and not marks.made_by_build(self.cfg):
+            self._measures_alone()
         if not self.full or not ran:
             return
         accepted = set(self.cfg.verify.accepted_gaps)
@@ -1078,6 +1083,16 @@ class _Verify:
                                            f"({names}); accepted by verify.accepted_gaps, so nothing they compare is "
                                            "proven")
         self.res.add(GOLD_VALUES, "not_run" if why else "pass", ref, **why, **detail)
+
+    def _measures_alone(self):
+        """gold_values of a configuration with measures and nothing else to check: not_run (no_gold_queries), naming the
+        measures that verify.accepted_gaps does not list. When it lists all of them there is no check (N4a names them)."""
+        accepted = set(self.cfg.verify.accepted_gaps)
+        left = [f"measures.{m}" for m in self.cfg.measures
+                if not accepted & {f"measures.{m}", f"{naming.cube_measure(m)}.{naming.MEASURE_VALUE}"}]
+        if left:
+            self.res.add(GOLD_VALUES, "not_run", left[0],
+                         **{"reason": "no_gold_queries", "empty": ", ".join(left), "measures": 0, "gold_queries": 0})
 
     def _seen(self, ran: list, member: str, key: str) -> int | None:
         """The counted rows of a member over the gold queries that ran and compare it; None when none does."""
@@ -1439,13 +1454,18 @@ def _unanswered_action(c: Check) -> str:
 
 
 def _values_action(c: Check) -> str:
-    """gold_values that is not_run: the measures without a value, or the gold queries of a run that compared no row."""
+    """gold_values that is not_run: the measures without a value or without a gold query, or the gold queries of a run that
+    compared no row."""
     if c.detail["reason"] == "no_rows_compared":
         golds = _cut(c.detail["empty_gold"].split(", "))
         return (f"every gold comparison had zero rows on both sides ({golds}), so nothing was compared: check the data "
                 "and the parameters and strata of these gold queries, then rerun verify")
     names = c.detail["empty"].split(", ")
     its, it = ("its", "it") if len(names) == 1 else ("their", "them")
+    if c.detail["reason"] == "no_gold_queries":
+        return (f"crosscheck.toml has no [[gold]] entry, so Cube was compared only with SQL made from the same file, which does not "
+                f"show a wrong column or filter of {_cut(names)}: add a [[gold]] query that reads {it} (references/config.md), or list "
+                f"{it} in verify.accepted_gaps; then rerun build, cube and verify")
     return (f"{_cut(names)} held no value in any gold comparison (NULL, nothing counted, or no row at all): check "
             f"{its} filter and load rows it selects, add a parameter set that reaches some, or list {it} in "
             "verify.accepted_gaps; then rerun verify")

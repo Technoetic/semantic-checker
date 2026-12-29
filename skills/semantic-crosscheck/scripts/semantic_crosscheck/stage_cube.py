@@ -279,6 +279,9 @@ def _closure_action(out: Path, missing: list[str]) -> str:
 
 def _next_action(res: Result, cfg, cube_names: set[str], out: Path) -> str:
     bad = {c.id: c for c in res.checks if c.status != "pass"}
+    if not bad and not cfg.gold:
+        return ("add a [[gold]] query (references/config.md) and rerun build and cube, or run `sxc.py verify` without one: it then "
+                "compares Cube only with SQL made from the same crosscheck.toml, which does not show a wrong column or filter")
     if not bad:
         return "run `sxc.py verify` to compare the gold queries with Cube"
     if "cube:meta" in bad:

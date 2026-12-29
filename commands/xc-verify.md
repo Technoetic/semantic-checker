@@ -96,9 +96,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   [configuration reference](../skills/semantic-crosscheck/references/config.md) and
   [design, "Evidence kinds"](../docs/design.md#evidence-kinds).
 - Since 0.67.0 a full-scope run adds one check, `gold_values`: every measure the gold queries compare held a value in
-  at least one comparison. Without it an emptied table, or a measure filter that selects no row, passed everything:
-  Cube answers NULL, the gold SQL coalesces to 0 and `zero_if_null` calls the two equal. A 0 that Cube returns is a
-  value. A run narrowed by `--only` or `--gold` does not get the check.
+  at least one comparison. An emptied table, or a filter that selects no row, passes everything else: Cube answers NULL,
+  the gold SQL coalesces to 0 and `zero_if_null` calls the two equal. A 0 that Cube returns is a value. A run narrowed by
+  `--only` or `--gold` does not get the check.
 - `--only` and `--gold` leave a `not_run` check for every part (`scope:v1` ... `scope:v4`) and every gold
   query (`scope:gold:<id>`) they skip, so a narrowed run exits 1.
 - Since v0.62.0, `--challenge FILE` checks the challenge spec sha256 against `[challenge] sha256` before
@@ -210,12 +210,12 @@ stages on a quiet copy of the database before you change the configuration or th
   might have killed it. Make every gold query and closure run, then rerun the full verify.
 - `v4:suite` `not_run`: no suite item passes on the unmutated model; fix the V1 to V3 failures first.
 - `gold_values` is `not_run` with `reason=no_values_compared`: the measures under `empty` held no value in any gold
-  comparison, so nothing shows that they are right, although every other check passes. Check the measure's `filter`
-  and the rows of its table first (a misspelled status or location code selects nothing), or add a parameter set
-  that reaches rows. When the state is known, for example no consigned stock today, list `measures.<m>` in
-  `verify.accepted_gaps`; the check then passes and leaves a NOT PROVEN line. With `reason=no_rows_compared` every
-  comparison of the run had zero rows on both sides: check the data, the parameters and the strata of the gold queries
-  under `empty_gold`.
+  comparison, so nothing shows that they are right. Check the measure's `filter` and the rows of its table first (a
+  misspelled code selects nothing), or add a parameter set that reaches rows. When this is known (no consigned stock
+  today), list `measures.<m>` in `verify.accepted_gaps`; it then passes with a NOT PROVEN line.
+  `reason=no_rows_compared`: every comparison had zero rows on both sides; check data, parameters and strata of the
+  gold queries under `empty_gold`. `reason=no_gold_queries`: only SQL made from `crosscheck.toml` was compared, which
+  shows no wrong column; write a gold query.
 - Only with `verify.gold_observation = "require"`: `v4:<operator>:<target>` fails with `reason=generated_only` (or
   `unattributed`) when only a check between generated layers (or an item of no known kind) killed the mutant;
   `killed_by` still names that item. Add the gold query, stratum or parameter set the `next:` line describes, or,

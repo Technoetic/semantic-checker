@@ -17,7 +17,7 @@ semantic-crosscheck는 설정 파일 하나에서 네 계층을 만듭니다. �
 | **출력** | 검사 ID, 건수, 상태, 수정할 설정 항목, 검증하지 못한 범위 |
 | **수정 지점** | `crosscheck.toml`을 고치고 다시 실행합니다. 생성된 SQL과 YAML은 고치지 않습니다. |
 
-계층(`[hierarchies.<name>]`)과 규칙(`[[shapes]]`)은 선택 항목입니다. 0.68.0부터 지표와 gold SQL만 적어도 `report`까지 통과할 수 있고, 이때 `build`는 DB에 아무것도 만들지 않습니다.
+계층(`[hierarchies.<name>]`)과 규칙(`[[shapes]]`)은 선택 항목입니다. 0.68.0부터 지표와 gold SQL만 적어도 `report`까지 통과할 수 있고, 이때 `build`는 DB에 아무것도 만들지 않습니다. gold SQL까지 없으면 `verify`가 통과하지 않습니다(`gold_values`가 `not_run`). 비교할 두 쪽이 모두 같은 설정에서 나와, 열이나 필터를 잘못 적어도 드러나지 않기 때문입니다.
 
 ### 계층이 일치하면 무엇을 알 수 있나
 
