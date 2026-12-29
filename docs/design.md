@@ -1475,7 +1475,10 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   files) in every result, taken before the stage runs. Every byte counts, comments and line ends included; the results
   are current again when a file gets its old bytes back. `report` marks build, reason and cube stale when the
   configuration changed since they ran, and verify when the configuration or a gold file changed
-  (`reason=stale`, `why=inputs_changed`); a result without a fingerprint cannot be shown to be current.
+  (`reason=stale`, `why=inputs_changed`); a result without a fingerprint cannot be shown to be current. A stage that
+  stopped leaves the single `stage` error and no fingerprint. Since 0.68.0 `report` tells it as such (`why=stopped`,
+  `after` "its own stop") and repeats the stage's own next step in its `next:` line; until 0.67 it named `crosscheck.toml`
+  as changed. The verdict is the same.
 - Engine: the same inputs hold `engine_sha256`. Since 0.68.0 `engine_files.py` reads from the code which files it
   covers. The search starts at `sxc.py` and follows every import of the package, at any depth, also one inside a
   function or through the table of stages, and adds the programs, adapter files and data files that a reached module

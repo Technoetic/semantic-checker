@@ -9,10 +9,12 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pgfixture
 
@@ -238,6 +240,74 @@ class ReportVerdict(unittest.TestCase):
         self.assertEqual((st["stage:build"], st["stage:cube"], st["stage:verify"]), ("pass", "pass", "not_run"))
         pipeline(self.tmp, inputs={})
         self.assertNotEqual(self.run_report().status, "pass")
+
+    def report_and_audit(self) -> tuple[int, dict, str, list]:
+        """Exit code, report.json, report.md and what report-audit finds, which derives the report a second time."""
+        code = self.cli()
+        with contextlib.redirect_stdout(io.StringIO()):
+            sxc.main(["report-audit", "--config", str(DEMO_CONFIG), "--out", str(self.tmp)])
+        audit = json.loads((self.tmp / "report_audit" / "result.json").read_text(encoding="utf-8"))
+        return (code, json.loads((self.tmp / "report.json").read_text(encoding="utf-8")),
+                (self.tmp / "report.md").read_text(encoding="utf-8"),
+                [found for c in audit["checks"] for found in c["detail"].get("finding_ids", ["no audit"])])
+
+    def test_a_stage_that_stopped_is_told_as_stopped_and_not_as_changed(self):
+        """A stage that stops records no inputs. report took that for another crosscheck.toml, which nobody had changed."""
+        own = "SXC_PG_DSN is not set. Set it, then rerun the stage"
+        for stage, action in (("build", own), ("cube", ""), ("verify", own)):
+            with self.subTest(stage):
+                pipeline(self.tmp)
+                start = 2 * ORDER.index(stage)
+                write_result(self.tmp, stage, (("stage", "error"),), start, start + 1, action=action, inputs={})
+                code, js, md, found = self.report_and_audit()
+                self.assertEqual((code, js["status"], js["stages"][stage]["counted_as"], found), (1, "error", "error", []))
+                self.assertEqual(js["stages"][stage]["stale"], {"after": "its own stop", "why": "stopped"})
+                self.assertEqual(js["next_safe_action"], f"{stage} stopped, and {stage}/result.json says why: "
+                                 + (action or f"correct that, then rerun {stage}"))
+                self.assertIn(f"- {stage}: stale ({stage} stopped before it finished, and {stage}/result.json says why); rerun it", md)
+                self.assertNotIn("different crosscheck.toml", md)
+
+    def test_a_real_stop_of_a_stage_is_recognised(self):
+        with mock.patch.dict(os.environ), contextlib.redirect_stderr(io.StringIO()):
+            for name in [n for n in os.environ if n.startswith(("SXC_PG", "PG"))]:
+                del os.environ[name]
+            self.assertEqual(sxc.main(["build", "--config", str(DEMO_CONFIG), "--out", str(self.tmp)]), 3)
+            code, js, _md, found = self.report_and_audit()
+        self.assertEqual((code, js["status"], js["stages"]["build"]["stale"]["why"], found), (1, "error", "stopped", []))
+        own = json.loads((self.tmp / "build" / "result.json").read_text(encoding="utf-8"))["next_safe_action"]
+        self.assertEqual(js["next_safe_action"], "build stopped, and build/result.json says why: " + own)
+
+    def test_only_a_stop_is_told_as_a_stop(self):
+        """What is told as another crosscheck.toml: other recorded inputs, also with an error among the checks, a result
+        that recorded none, and one that cannot be read."""
+        other = dict(DEMO_INPUTS, config_sha256="0" * 64)
+        for name, check, inputs, code in (("passed", ("x", "pass"), other, "not_run"), ("an error", ("x", "error"), other, "error"),
+                                          ("no inputs", ("x", "pass"), {}, "not_run"), ("neither", ("x", "error"), {}, "error"),
+                                          ("unreadable", None, None, "error")):
+            with self.subTest(name):
+                pipeline(self.tmp)
+                if check is None:
+                    (self.tmp / "build" / "result.json").write_text("{", encoding="utf-8")
+                else:
+                    write_result(self.tmp, "build", (check,), 4, 5, inputs=inputs)
+                exit_code, js, md, found = self.report_and_audit()
+                self.assertEqual((exit_code, js["status"], js["stages"]["build"]["stale"], found),
+                                 (1, code, {"after": "crosscheck.toml", "why": "inputs_changed"},
+                                  ["source_text:build.config"] if inputs is other else []))
+                self.assertIn("- build: stale (build ran with a different crosscheck.toml than the current files); rerun it", md)
+                self.assertEqual(js["next_safe_action"],
+                                 "rerun the stale stages (build, reason, cube, verify), in this order, then rerun report")
+
+    def test_an_optional_stage_that_stopped_still_does_not_count(self):
+        plain = self.tmp / "plain.toml"
+        plain.write_text(self.ITEMS, encoding="utf-8", newline="\n")
+        cfg = config.load(plain)
+        pipeline(self.tmp, ("build", "cube", "verify"), inputs=inputs_fingerprint(cfg))
+        write_result(self.tmp, "reason", (("stage", "error"),), 3, 3, action="install Java", inputs={})
+        res = self.run_report(cfg)
+        self.assertEqual((res.status, res.exit_code()), ("pass", 0))
+        self.assertIn("stage reason is optional for this configuration and has no decisive result (reason stopped before it "
+                      "finished, and reason/result.json says why); it does not count towards the overall status", res.not_proven)
 
     def test_staleness_follows_the_dependencies(self):
         self.assertEqual(report.DEPENDS, {"build": ("demo",), "reason": ("build",), "cube": ("build",),
