@@ -134,9 +134,9 @@ gold SQL and `crosscheck.toml` avoid them too.
   (`'007'` is not `'7'`) and over a date or timestamp column as time; sums and counts as numbers. This
   holds for the gold queries and, since v0.67.0, for the totals of V3.
 - **Dates arrive as text, and a `DateStyle` that is not ISO changes it.** When the database or the role sets
-  `DateStyle` to `German`, `SQL` or `Postgres`, correct data can fail: a min or max over a `date` or `timestamp`
-  column, and a gold query with such a column as its key (`matched_rows=0`). The next step then names entries that
-  are correct. PostgreSQL is installed with an ISO style; `SHOW DateStyle` tells. Add
+  `DateStyle` to `German`, `SQL` or `Postgres`, correct data can fail, for example a min or max over a `date` or
+  `timestamp` column, or a gold query with such a column as its key (`matched_rows=0`). The next step then names
+  entries that are correct. PostgreSQL is installed with an ISO style; `SHOW DateStyle` tells. Add
   `?options=-c%20DateStyle%3DISO` to the DSN (`SXC_PG_DSN`, and the one of `cube.dsn_env` if you use it): it holds for
   the stages and for Cube. Day and month then have the order of the server's configuration file, so write dates in
   gold SQL as `'2026-09-03'`, or name the order in the option too (`-c%20DateStyle%3DISO%2CDMY`).

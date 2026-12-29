@@ -99,10 +99,11 @@ passed the package comparison and the leak scan. An update of the root folder al
 after the build command. On 2026-12-29 eleven changes were made in a clone, first one at a time and then all together: a
 higher version for each direct Python package except `shacl` and `purrdf`, for `express` and for `shacl-engine`, and one
 entry less in the advisory list. The versions were made up. With the edits named here the tests that read them passed
-each time, and with all changes together every test that needs no database. Nothing was installed for that, so a check of
-the installed version could not show. In a second pass copies of the eight installed Python packages, with only another
-version text, stood in for the new versions, and the tests that use these packages passed. What a real new version does
-differently was not tested. Whether GitHub opens such a pull request has to be seen at the next security update.
+each time, and with all changes together every test that needs no database. Nothing was installed for that, so a test
+that reads the installed version could not fail. In a second pass copies of the eight installed Python packages, with
+only the version text changed, stood in for the new versions, and the tests that use these packages passed. What a real
+new version does differently was not tested. Whether GitHub opens such a pull request has to be seen at the next
+security update.
 
 ## Before you push
 
