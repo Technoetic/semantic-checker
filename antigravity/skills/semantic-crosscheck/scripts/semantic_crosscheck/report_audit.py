@@ -182,18 +182,29 @@ def _read_results(out: Path) -> dict:
         path = out / stage / "result.json"
         if not path.is_file():
             continue
-        raw = _plain_read(path)
-        try:
-            if raw is None:
-                raise ResultContractError()
-            r = decode_result(raw.decode("utf-8"), expected_stage=stage)
-        except (UnicodeDecodeError, ValueError, ResultContractError):
-            r = None
-        if not isinstance(r, dict):
+        r = _valid_result(path, stage)
+        if r is None:
             r = invalid_result()
             r["next_safe_action"] = f"rerun `sxc.py {stage}`: its result.json could not be read"
         results[stage] = r
     return results
+
+
+def _valid_result(path: Path, stage: str) -> dict | None:
+    raw = _plain_read(path)
+    try:
+        r = decode_result(raw.decode("utf-8"), expected_stage=stage) if raw is not None else None
+    except (UnicodeDecodeError, ValueError, ResultContractError):
+        return None
+    return r if isinstance(r, dict) else None
+
+
+def _doctor_asked_for(out: Path) -> bool:
+    """Whether report ran with --require-doctor. The result of the stage report says so (its check stage:doctor is required),
+    and only a valid one counts: report.json, which the audit examines, is never asked."""
+    r = _valid_result(out / "report" / "result.json", "report")
+    found = next((c for c in _checks(r or {}) if c.get("id") == "stage:doctor"), {})
+    return isinstance(found.get("detail"), dict) and found["detail"].get("required") is True
 
 
 def _when(text):
@@ -203,9 +214,9 @@ def _when(text):
         return None
 
 
-def _required(cfg) -> list[str]:
+def _required(cfg, doctor_asked_for: bool) -> list[str]:
     reason = cfg is None or bool(cfg.ontology.hierarchy) or len(shapes.only_in_sql(cfg)) < len(cfg.shapes)
-    need_doc = cfg is not None and getattr(cfg.verify, "doctor_observation", "disclose") == "require"
+    need_doc = doctor_asked_for or (cfg is not None and getattr(cfg.verify, "doctor_observation", "disclose") == "require")
     required = [s for s in PIPELINE if s in ALWAYS_REQUIRED or (s == "reason" and reason) or (s == "doctor" and need_doc)]
     if cfg is not None and cfg.semantic_preflight is not None:
         required.append("semantic_preflight")
@@ -502,7 +513,7 @@ def _active_assumptions(summary: dict, results: dict, cfg) -> list[str]:
 def _derive(cfg, out: Path, view: dict) -> dict:
     results = _read_results(out)
     fingerprint = inputs_fingerprint(cfg)
-    required = _required(cfg)
+    required = _required(cfg, _doctor_asked_for(out))
     try:
         current_prov = provenance.current_probe(cfg)
     except provenance.RevisionError as problem:
@@ -546,7 +557,7 @@ def _derive(cfg, out: Path, view: dict) -> dict:
         not_proven.extend(n for n in shapes.only_in_sql_notes(cfg) if n not in named)
     for stage in _order(required):
         if stage not in results:
-            if stage == "doctor":
+            if stage == "doctor" and stage not in required:
                 not_proven.append("stage doctor was not run, so the check role's privileges (read-only on the "
                                   "source tables) and the optional components were not verified")
             continue

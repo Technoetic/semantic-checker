@@ -2352,7 +2352,8 @@ digest for existing configurations.
   `ext-project` blocks generated or fixture artifacts misclassified as trusted authored inputs.
   Input hashes are compared for the stages whose currency `report` judges by them (`build`, `reason`, `cube`,
   `verify`, and `doctor` when it is required), not for an optional `doctor` or `demo` result, and the hash of the gold
-  SQL (since 0.68.0) for `verify` alone.
+  SQL (since 0.68.0) for `verify` alone. Whether `report` ran with `--require-doctor` is read from the check `stage:doctor`
+  in the validated `report/result.json` (since 0.68.0), never from the view.
   Symlinked, duplicate-key or non-finite view files are refused with exit 2; any finding exits 1.
   `tools/report_mutation_check.py` plants 19 single-field mutations and asserts 19/19 detection and
   minimality.
