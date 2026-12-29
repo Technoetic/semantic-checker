@@ -259,7 +259,9 @@ class ImpactTest(DemoCase):
                 _code, text = self.stage("impact", "--config-new", self.cfg_path, config=before)
                 self.assertEqual(self.lists("impact"), want)
                 self.assertEqual("`sxc.py semantic-preflight --contract FILE --plan FILE`" in text, stage in expected)
-                self.assertEqual("for example only in a comment or in the contract or plan. " in text, stage in expected)
+                self.assertEqual("for example only in a comment. report compares the whole file" in text, "build" in expected)
+                self.assertEqual("impact: the plan of [semantic_preflight] differs. " in text, change == "plan.json")
+                self.assertEqual("impact: the plan of [semantic_preflight] is missing. " in text, change == "missing")
                 self.stage("report", "--blast-radius", before)
                 self.assertEqual(self.lists("report"), want)
 
@@ -275,12 +277,39 @@ class ImpactTest(DemoCase):
         self.assertNotIn("next:", text)
         self.assertNotIn("the files differ", text)
 
+    def test_a_file_that_no_entry_shows_is_named(self):
+        """With the same crosscheck.toml twice, `impact` said that the files differ, for example only in a comment."""
+        lineage = '\n[verify.gold_lineage]\nddl = "other.sql"\nbase_tables = ["sxc_demo.stock"]\n'
+        contract = '\n[semantic_preflight]\ncontract = "other.sql"\nplan = "plan.json"\n'
+        revision = ("[source]\n", '[source]\ndata_revision_sql_file = "other.sql"\n')
+        comment = ("version = 1\n", "version = 1   # reviewed\n")
+        for name, pairs, append, again in (("DDL of [verify.gold_lineage]", (), lineage, ["verify"]),
+                                           ("contract of [semantic_preflight]", (), contract, ["semantic_preflight"]),
+                                           ("data revision query", (revision,), "", list(STAGES))):
+            self.fresh(name.split()[0])
+            self.edit(*pairs, append=append)
+            self.file("plan.json", "{}\n")
+            self.file("other.sql", "SELECT 'r1'\n")
+            before, line = self.changed("other.sql"), f"NOT PROVEN  impact: the {name} differs. No changed entry shows that"
+            for changed_too in (False, True):
+                with self.subTest(file=name, changed_too=changed_too):
+                    if changed_too:                            # crosscheck.toml differs as well: both are said
+                        self.edit(comment)
+                    text = self.stage("impact", "--config-new", self.cfg_path, config=before)[1]
+                    self.assertIn(line, text)
+                    self.assertEqual("the files differ" in text, changed_too)
+                    needed = report.required_stages(self.cfg)
+                    self.assertEqual(self.lists("impact")[0], needed if changed_too else again)
+            self.assertNotIn(line, self.stage("impact", "--config-new", self.cfg_path)[1])          # the same file twice
+
     def test_two_configurations_that_read_the_same_files_cannot_show_a_change_of_these(self):
-        """An old copy of crosscheck.toml beside the new one names the same gold files, contract, plan and revision query."""
+        """An old copy of crosscheck.toml beside the new one names the same gold files, contract, plan, DDL and revision query."""
         contract = '\n[semantic_preflight]\ncontract = "contract.json"\nplan = "plan.json"\n'
+        lineage = '\n[verify.gold_lineage]\nddl = "views.sql"\nbase_tables = ["sxc_demo.stock"]\n'
         revision = ("[source]\n", '[source]\ndata_revision_sql_file = "revision.sql"\n')
         for name, (pairs, append, files) in {
                 "plain": ((), "", "gold files"), "contract": ((), contract, "gold files and the same contract or plan"),
+                "lineage": ((), lineage, "gold files and the same DDL"),
                 "revision": ((revision,), "", "gold files and the same data revision query")}.items():
             with self.subTest(files=files):
                 self.fresh(name)

@@ -544,16 +544,32 @@ def run_impact(cfg, args, out) -> Result:
     return res
 
 
+def _compared_files(cfg):
+    """(kind, name, path) of the files beside the configuration that decide whether a result still counts."""
+    yield from (("gold files", f"gold {g.id}", g.sql_path(cfg)) for g in cfg.gold)
+    if cfg.verify.gold_lineage is not None:
+        yield "DDL", "DDL of [verify.gold_lineage]", cfg.base_dir() / cfg.verify.gold_lineage["ddl"]
+    if cfg.source.data_revision_sql_file:
+        yield "data revision query", "data revision query", cfg.base_dir() / cfg.source.data_revision_sql_file
+    if cfg.semantic_preflight is not None:
+        for name, path in zip(("contract", "plan"), cfg.semantic_preflight.paths(cfg)):
+            yield "contract or plan", f"{name} of [semantic_preflight]", path
+
+
 def _same_files(old_cfg, new_cfg) -> list[str]:
     """What both configurations read from one and the same file, of the files that decide whether a result still counts."""
-    def files(cfg):
-        yield from (("gold files", g.sql_path(cfg)) for g in cfg.gold)
-        if cfg.source.data_revision_sql_file:
-            yield "data revision query", cfg.base_dir() / cfg.source.data_revision_sql_file
-        if cfg.semantic_preflight is not None:
-            yield from (("contract or plan", path) for path in cfg.semantic_preflight.paths(cfg))
-    old = {(kind, path.resolve()) for kind, path in files(old_cfg)}
-    return list(dict.fromkeys(kind for kind, path in files(new_cfg) if (kind, path.resolve()) in old))
+    old = {(kind, path.resolve()) for kind, _name, path in _compared_files(old_cfg)}
+    return list(dict.fromkeys(kind for kind, _name, path in _compared_files(new_cfg) if (kind, path.resolve()) in old))
+
+
+def _other_files(old_cfg, new_cfg) -> list[str]:
+    """Which of these files differ or are missing without a changed entry. A changed gold file has one."""
+    def contents(cfg):
+        return {name: path.read_bytes() if path.is_file() else None
+                for kind, name, path in _compared_files(cfg) if kind != "gold files"}
+    old, new = contents(old_cfg), contents(new_cfg)
+    return [f"{name} {'is missing' if None in (old[name], new[name]) else 'differs'}"
+            for name in new if name in old and (old[name] is None or old[name] != new[name])]
 
 
 def _impact_notes(res: Result, old_cfg, new_cfg, report: dict) -> None:
@@ -576,10 +592,11 @@ def _impact_notes(res: Result, old_cfg, new_cfg, report: dict) -> None:
         res.not_proven.append(f"impact: both configurations were compared with the options of --universe {uid}" if also_new else
                               f"impact: the new configuration has no universe {uid}, so its entries were compared as the file has "
                               f"them, and no result of a run with --universe {uid} counts for it")
-    if rerun and not report["changed_count"]:
-        place = " or in the contract or plan" if contract_evidence.STAGE in rerun else ""
-        res.not_proven.append(f"impact: the files differ, but in no entry that is compared here, for example only in a comment{place}. "
+    if not report["changed_count"] and Path(old_cfg.path).read_bytes() != Path(new_cfg.path).read_bytes():
+        res.not_proven.append("impact: the files differ, but in no entry that is compared here, for example only in a comment. "
                               "report compares the whole file, so the stages have to run again all the same")
+    for what in _other_files(old_cfg, new_cfg):
+        res.not_proven.append(f"impact: the {what}. No changed entry shows that, but report compares this file too")
     same = _same_files(old_cfg, new_cfg)
     if same:
         res.not_proven.append(f"impact: both configurations read the same {' and the same '.join(same)}, so a change of "
