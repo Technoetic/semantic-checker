@@ -697,7 +697,8 @@ def run(cfg, args, out: Path) -> Result:
     failure_attribution_flag = bool(getattr(args, "failure_attribution", False))
     blast_radius_path = getattr(args, "blast_radius", None)
     guardrail_check_path = getattr(args, "guardrail_check", None)
-    blast_radius_old = config.load(blast_radius_path) if (blast_radius_path and cfg is not None) else None
+    blast_radius_old = (config.load_other(blast_radius_path, "--blast-radius", "report")
+                        if (blast_radius_path and cfg is not None) else None)
     spec_lock_path = getattr(args, "spec_lock", None)
     if cfg is not None and cfg.semantic_preflight is not None:
         contract_evidence.preflight(cfg, out)

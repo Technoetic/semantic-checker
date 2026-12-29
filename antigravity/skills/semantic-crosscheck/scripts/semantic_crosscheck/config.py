@@ -688,6 +688,60 @@ def loads(raw: bytes, path: str | Path) -> Config:
         raise StageError(f"crosscheck.toml: {e}", EXIT_CONFIG) from e
 
 
+def _repeats(words: str, value) -> int:
+    """How much of a value of the file the text of a refusal holds: 2 for all of it, 1 for one part of a.b, 0 for nothing."""
+    if not isinstance(value, str):
+        return 2 * words.endswith(f", got {value!r}")
+    own = {*AGGS, *DEFINED_KINDS, *STRATA, *([""] if "must be ''" in words else [])}      # words of the text itself
+    if (value not in own and repr(value) in words or words.endswith(f": {value}")
+            or len(value) > 2 and not value.isidentifier() and value in urllib.parse.unquote(words)):
+        return 2
+    return int(any(repr(part) in words for part in {*value.split(".")} - own))
+
+
+def _refused_key(path: Path, place: str, words: str) -> tuple[str, str]:
+    """The key below the place that a refusal is about, and the text of the refusal without a value of the file."""
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError:
+        return "", words                                # no TOML: the text gives the line
+    below = re.compile(re.escape(place) + r"(?!\w)[ .]?(.*)" if place else "(.*)", re.DOTALL)
+    inside = [(below.fullmatch(_place(raw, where)), value) for where, value in _walk(raw)]
+    # A name in the file that is no identifier can be a pasted secret, so it counts as a value of the table that holds it.
+    inside += [(below.fullmatch(_place(raw, where[:-1])), where[-1]) for where, _ in _walk(raw)
+               if isinstance(where[-1], str) and not _NAME.fullmatch(where[-1])]
+    entries = [(m[1], value) for m, value in inside if m] or [("", value) for _, value in inside]
+    ranked = [(_repeats(words, value), key) for key, value in entries if not isinstance(value, (dict, list))]
+    best = max((rank for rank, _ in ranked), default=0)
+    if best:
+        keys = [re.match(r"(?:timeDimensions|[a-z_][a-z0-9_]*(?:\[\d+\])*|\.)*", key)[0].rstrip(".")
+                for rank, key in ranked if rank == best]
+        key = " or ".join(dict.fromkeys(filter(None, keys)))
+        return key, f"{key or 'the value'} is refused, and doctor with this file as --config prints why"
+    m = re.match(r"(?:unknown configuration keys?|missing required key\(s\):) ([a-z_]+(?:, [a-z_]+)*)|([a-z_]+) (?:must|needs|is) ",
+                 words)
+    return (m[1] or (m[2] if any(key == m[2] for key, _ in entries) else "")) if m else "", words
+
+
+def load_other(path: str | Path, option: str, stage: str) -> Config:
+    """load for the file of an option that names a second configuration. A refusal says so, because crosscheck.toml is the other
+    file there, and names the key, but repeats no value: where its text holds one, doctor with this file prints it."""
+    try:
+        return load(path)
+    except StageError as refusal:
+        if not Path(path).is_file():
+            raise                        # stops.py names the option
+        m = re.fullmatch(r"crosscheck\.toml(?: \[(.*?)\])?: (.*)", str(refusal), re.DOTALL)
+        place, words = (m[1] or "", m[2]) if m else ("", str(refusal))
+        key, words = _refused_key(Path(path), place, words)
+        file, at = f"{option} {Path(path).name}", f"[{place}]" if place else ""
+        where = " in ".join(filter(None, (key, at)))
+        refusal.args = (f"{file}{at and ' ' + at}: {words}",)
+        refusal.next_action = f"correct {where + ' of ' if where else ''}{file}, then rerun {stage}"
+        refusal.names = {"option": option}
+        raise
+
+
 def _load(path: str | Path) -> Config:
     p = Path(path)
     if not p.is_file():

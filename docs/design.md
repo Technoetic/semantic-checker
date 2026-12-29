@@ -93,7 +93,9 @@ stderr; `SXC_DEBUG=1` prints the full traceback for local debugging (its message
 The optional diagnostics hold a fixed `reason` instead of the message, because an error text can quote what was typed or
 what a file holds. Beside it stand the names of the place, never a value: `option`, `table` or `variable`, or the entry of
 `crosscheck.toml` as `config_ref`. The `next:` line says what to do there; it repeats an error text only when that text
-stands word for word in the engine's code (`stops.py`).
+stands word for word in the engine's code (`stops.py`). Since 0.68.0 a refusal of the second configuration (`impact
+--config-new`, `report --blast-radius`) names the option, the file without its folder and the key, and leaves out every value of
+the file (`config.load_other`).
 
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
 result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did
