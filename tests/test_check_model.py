@@ -701,12 +701,19 @@ class MissingRights(unittest.TestCase):
         self.assertIn("GRANT USAGE ON SCHEMA", members("42703", "42501"))
         self.assertTrue(members("42703", "42501").endswith(f"for the others, {usual}"))
         self.assertEqual(members("42703", "42P01"), usual)
+        # What is wrong besides the right keeps its own advice: a time dimension that fails only by month needs brackets.
+        by_month = self.step("model:members", "fail", problems=[{"member": "a.b", "error": "x", "sqlstate": "42501"},
+                                                                {"member": "a.day", "error": "x", "sqlstate": "22007", "only_by_month": True}])
+        self.assertIn("for the others, put the SQL of a.day into brackets", by_month)
+        self.assertNotIn(usual, by_month)
         for side in ("gold", "cube"):
             self.assertIn("GRANT USAGE ON SCHEMA", self.step("gold:a", "error", side=side, case=1, sqlstate="42501"))
         self.assertIn("run a.sql by itself", self.step("gold:a", "error", side="gold", case=1, sqlstate="42703"))
         # PostgreSQL prepares a statement without the right to read, so model:members can pass before a key or a join fails.
         for name in ("model:key:stock", "model:join:items.stock"):
-            self.assertTrue(self.step(name, "error", sqlstate="42501").endswith("GRANT USAGE ON SCHEMA and SELECT ON TABLE to it, then rerun"))
+            grant = self.step(name, "error", sqlstate="42501")
+            self.assertIn("GRANT USAGE ON SCHEMA and SELECT ON TABLE to it, or EXECUTE ON FUNCTION when they name a function", grant)
+            self.assertTrue(grant.endswith("then rerun"), grant)
             self.assertIn("correct first what model:members", self.step(name, "error", sqlstate="42703"))
 
     def test_a_time_dimension_that_fails_only_by_month_is_told_so(self):
@@ -727,6 +734,7 @@ class MissingRights(unittest.TestCase):
             self.assertEqual((res.checks[0].status, lines.count("only when it is asked by month")), ("fail", marked))
             step = model_report.next_step(res.checks[0])
             self.assertTrue(step.startswith(start) and step.endswith(end), step)
+            self.assertEqual("to_timestamp({CUBE}.epoch)" in step, bool(marked))
             self.assertNotIn("secret", lines)
 
     def test_nothing_compared_has_three_causes(self):

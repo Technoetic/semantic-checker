@@ -86,12 +86,13 @@ def _compile_step(detail: dict) -> str:
 
 def _grant_step(check) -> str:
     """The step for a right that the role lacks; what is wrong besides it follows. Empty when no right is missing."""
-    codes = [problem.get("sqlstate") for problem in check.detail.get("problems", [check.detail])]
-    if "42501" not in codes:
+    problems = check.detail.get("problems", [check.detail])
+    others = [problem for problem in problems if problem.get("sqlstate") != "42501"]
+    if len(others) == len(problems):
         return ""
-    also = "" if set(codes) == {"42501"} else f"; for the others, {NEXT['model:members']}"
-    return ("the database role of this run may not read these tables (the messages name them): GRANT USAGE ON SCHEMA and SELECT ON "
-            f"TABLE to it, then rerun{also}")
+    also = f"; for the others, {_members_step(others)}" if others else ""
+    return ("the database role of this run lacks a right that the messages name: GRANT USAGE ON SCHEMA and SELECT ON TABLE to it, "
+            f"or EXECUTE ON FUNCTION when they name a function, then rerun{also}")
 
 
 def _members_step(problems: list[dict]) -> str:
@@ -101,7 +102,7 @@ def _members_step(problems: list[dict]) -> str:
         return NEXT["model:members"]
     also = "" if len(by_month) == len(problems) else f"; for the others, {NEXT['model:members']}"
     return (f"put the SQL of {names(by_month)} into brackets when it ends in AT TIME ZONE, because Cube writes a cast behind it; a column "
-            f"that is no date or timestamp needs a cast to timestamp, or another type than time{also}")
+            f"that is no date or timestamp needs a conversion such as to_timestamp({{CUBE}}.epoch), or another type than time{also}")
 
 
 def _coverage_step(detail: dict) -> str:

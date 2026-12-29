@@ -1307,9 +1307,11 @@ part in 10^9 on, so that the order of floating point numbers and the digits of a
 of an `avg` and a `count_distinct` use the same witness with `measure_filter_drop` and `measure_normalization_drop`,
 whose facets there are `m_<m>.value[filter]` and `m_<m>.value[filter_normalized]`; `measure_agg_to_max` also applies to
 `combine`. A filter can be there to leave out the rows whose `divisor` is 0. Its mutant reads them, so it divides by
-`NULLIF(<divisor>, 0)`: such a row has no value in it, and a filter that keeps only such rows out is equivalent on this data.
-For a dated measure with a `factor` or a `divisor` a day on which no row has a value is therefore no difference; for every other dated
-measure a day that only one side has counts.
+`NULLIF(<divisor>, 0)`: such a row has no value in it, and for a `sum`, a `combine` or a `ratio` a filter that keeps only such
+rows out is equivalent on this data; an `avg` still counts the row. For a dated measure with a `factor` or a `divisor` a day on which
+no row has a value is therefore no difference; for every other dated measure a day that only one side has counts. Two rare differences
+stay unseen this way, although a gold query by month shows them: a month of a key whose only rows are rows without a value that the
+filter keeps out, and amounts of a `ratio` that cancel each other out in the key and lie on days without a denominator.
 The served model keeps the plain division, which ends the query. No operator reads another column or another lookup, because which one could be meant is not known: a not_proven line names the
 `avg` and `count_distinct` measures, for which only a gold query shows a wrong column.
 
