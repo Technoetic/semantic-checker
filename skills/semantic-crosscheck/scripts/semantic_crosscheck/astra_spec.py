@@ -1152,9 +1152,9 @@ def other_universe(recorded, current) -> dict | None:
     return {"after": "universe", "why": "universe_changed", "names": [ran(recorded)], "wanted": ran(current)}
 
 
-def next_action(stale: dict, results: dict, then: str) -> str:
-    """The next step of report: `then`, with the --universe that decides which results count. When all results have the same
-    one, it is most likely this report that was started with the wrong one."""
+def next_action(stale: dict, results: dict, then: str, command: str = "report") -> str:
+    """The next step of a command that judges results: `then`, with the --universe that decides which of them count. When all
+    results have the same one, it is most likely this command that was started with the wrong one."""
     others = {stage: info for stage, info in stale.items() if info["why"] == "universe_changed"}
     if not others:
         return then
@@ -1163,7 +1163,7 @@ def next_action(stale: dict, results: dict, then: str) -> str:
     made = {info["names"][0] for info in others.values()}
     if set(judged) == set(others) and len(made) == 1:
         theirs, = made
-        return (f"the stages ran {theirs}: rerun report {theirs} too. To judge the configuration {wanted}, run "
+        return (f"the stages ran {theirs}: rerun {command} {theirs} too. To judge the configuration {wanted}, run "
                 f"{', '.join(judged)} {wanted} first")
     return f"{then}. Run {', '.join(others)} {wanted}"
 

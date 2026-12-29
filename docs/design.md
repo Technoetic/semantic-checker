@@ -1378,6 +1378,7 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   reads no setting that an option can change, so its selection is not compared. `report-audit`, `impact` and
   `report --blast-radius` follow the same rule: `impact` applies the options to both files, and `report-audit`
   compares nothing (`not_run`, `reason=other_universe`) when `report` ran with another selection than it did.
+  `challenge verify` fails `challenge:sources` for such results (`stage_universe_mismatch`).
 - **Optional stages** (`doctor` unless required by `doctor_observation = "require"` or `--require-doctor`, and
   `demo`): when optional, a present result that passed, failed or errored is mirrored (a failing doctor or demo
   fails the report); one that is `not_run` or stale gets only a `not_proven` line, and a missing `doctor` adds

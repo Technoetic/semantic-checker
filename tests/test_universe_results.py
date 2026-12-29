@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import shutil
 
-from test_optional_stages import STAGES, DemoCase
+from test_optional_stages import STAGES, ChallengeTest, DemoCase
 from semantic_crosscheck import config, report
 
 UNIVERSES = """
@@ -174,6 +174,31 @@ class ImpactTest(UniverseCase):
         self.assertIn("NOT PROVEN  impact: the new configuration has no universe peak, so its entries were compared as the file has "
                       "them, and no result of a run with --universe peak counts for it\n", text)
         self.assertIn("and `sxc.py verify` with the new configuration\n", text)
+
+
+class ChallengeResultsTest(UniverseCase):
+    def test_challenge_verify_reads_only_results_of_the_same_selection(self):
+        """`challenge build` reads the configuration alone, so building the statement again does not make them fit."""
+        ChallengeTest.pinned(self)
+        assumptions = ",".join(sorted(report.ASSUMPTION_CODES))
+        for made in CHOICES:
+            self.ran(made)
+            self.report(made, "--permitted-assumptions", assumptions)
+            for asked in CHOICES:
+                with self.subTest(made=made, asked=asked):
+                    self.assertEqual(self.stage("challenge", "build", *option(asked))[0], 0)
+                    code, text = self.stage("challenge", "verify", *option(asked))
+                    sources = self.result("challenge")["by_id"]["challenge:sources"]
+                    if made == asked:
+                        self.assertEqual((code, sources["detail"]["problems"]), (0, []), text)
+                    else:
+                        self.assertEqual((code, sources["status"]), (1, "fail"), text)
+                        self.assertEqual(sources["detail"]["problems"], ["stage_universe_mismatch"])
+                        self.assertIn(f"next: the stages ran {words(made)}: rerun `sxc.py challenge verify` {words(made)} too. ", text)
+        self.ran("peak", verify=None)
+        text = self.stage("challenge", "verify", "--universe", "peak")[1]
+        self.assertIn("next: some stage results were made with another --universe: rerun these stages, then rerun "
+                      "`sxc.py challenge verify`. Run verify with --universe peak\n", text)
 
 
 class SelectionTest(UniverseCase):
