@@ -137,7 +137,9 @@ every update made every stored result stale. Since 0.68.0 it covers what can cha
 So an update that changes nothing on the left leaves stored results valid, and one changed character there makes them
 stale, a comment too. The plugin reads the files from its own code; an import whose target cannot be read there makes
 every file count. A stage outside the pipeline that reads the configuration records a value of its own, over its module
-and what that imports. The first `report` after an update to 0.68.0 finds the results of an earlier version stale.
+and what that imports. The first `report` after an update to 0.68.0 finds the results of `build`, `reason`, `cube` and
+`verify` of an earlier version stale. It compares the value of `doctor` only when a doctor result is required
+(`--require-doctor` or `doctor_observation = "require"`) and that of `demo` never, so run `doctor` again after an update.
 
 By itself this value does not identify the actual PostgreSQL, Node.js or Java executable version, or establish an
 authenticated/tamper-proof evidence chain.

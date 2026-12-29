@@ -273,6 +273,15 @@ class SetupRolesFileTest(unittest.TestCase):
         for attribute in ("NOSUPERUSER", "NOCREATEDB", "NOCREATEROLE", "NOREPLICATION", "NOBYPASSRLS"):
             self.assertIn(attribute, code)
 
+    def test_documents_do_not_ask_for_more_rights_than_the_file(self):
+        """README.md and the quick start said that a superuser is needed; CREATEROLE is enough, as the header says."""
+        self.assertIn("administrator needs CREATEROLE", " ".join(sql_text().split("\\set", 1)[0].replace("--", " ").split()))
+        for path, link in ((ROOT / "README.md", "(docs/setup-roles.sql)"), (ROOT / "docs" / "quick-start.md", "(setup-roles.sql)")):
+            with self.subTest(document=path.name):
+                line, = (row for row in path.read_text(encoding="utf-8").splitlines() if "superuser" in row)
+                self.assertNotIn("superuser 권한이 필요", line)
+                self.assertIn(f"superuser가 아니면 [역할 파일]{link}의 첫머리에 적힌 권한이 필요합니다", line)
+
     def test_documents_pass_the_variables_the_file_uses(self):
         demo = config.load(ROOT / "demo" / "crosscheck.toml")
         sources = {"quick-start.md": ROOT / "docs" / "quick-start.md", "tests.yml": ROOT / ".github" / "workflows" / "tests.yml",
