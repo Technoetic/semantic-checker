@@ -22,12 +22,13 @@ from pathlib import Path
 
 import pgfixture
 import sxc
+from semantic_crosscheck import engine_files
 from test_docs_cli import stage_pages
 
 ROOT = pgfixture.ROOT
 DESIGN = ROOT / "docs" / "design.md"
 PACKAGE = ROOT / "skills" / "semantic-crosscheck" / "scripts" / "semantic_crosscheck"
-STAGE_NAMES = {"any", *sxc.STAGES}
+STAGE_NAMES = {"any", "optional", *sxc.STAGES}     # optional: every stage outside the pipeline
 ID_SHAPE = re.compile(r"[a-z*][a-z0-9_*]*(?::[^\s:`'\"(){}]+)+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 PLACEHOLDER = re.compile(r"<[^<>]*>")
@@ -230,6 +231,18 @@ class CatalogueTest(unittest.TestCase):
                 continue                       # composed from parts elsewhere (doctor's component ids)
             with self.subTest(module=module, template=template):
                 self.assertTrue(covered(template), "the code creates a check id the catalogue does not list")
+
+    def test_no_file_of_the_pipeline_creates_an_id_of_the_optional_stages(self):
+        """The evidence registry lists the ids of the pipeline (test_evidence) and leaves `optional` out."""
+        ids = [pattern for stage, pattern in catalogue() if stage == "optional"]
+        self.assertTrue(ids)
+        files = engine_files.files(PACKAGE.parents[1]).values()
+        code = {path.name: path.read_text(encoding="utf-8") for path in files if path.suffix == ".py"}
+        self.assertIn("sxc.py", code)
+        for pattern in ids:
+            with self.subTest(pattern=pattern):
+                literal = PLACEHOLDER.split(pattern)[0]
+                self.assertEqual([name for name, text in code.items() if literal in text], [])
 
     def test_every_id_template_with_a_catalogued_prefix_is_catalogued(self):
         for module, template in id_templates():
