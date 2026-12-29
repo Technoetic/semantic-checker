@@ -481,6 +481,21 @@ decisions = { agg = "sum", case = "upper" }
             stale = next(c for c in astra_spec.run_universes(cfg, args, Path(tmp) / "out").checks if c.id == "universes:stale")
             self.assertEqual((stale.detail["current_universes"], stale.detail["stale_universes"]), ([], ["base"]))
 
+    def test_the_page_says_what_a_stage_without_the_option_does_to_a_universe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, cfg = self._universe_cfg(tmp, '''
+[universes.base]
+decisions = { agg = "sum", case = "upper" }
+''')
+            res = Result("semantic_preflight")
+            res.add("own", "pass", "")
+            res.write(Path(tmp) / "runs" / "base")
+            args = type("UArgs", (), {"out_root": str(Path(tmp) / "runs")})()
+            stale = next(c for c in astra_spec.run_universes(cfg, args, Path(tmp) / "out").checks if c.id == "universes:stale")
+        self.assertEqual(stale.detail["stale_universes"], ["base"])
+        page = " ".join((ROOT / "docs" / "stages" / "universes.md").read_text(encoding="utf-8").split())
+        self.assertIn("such as `semantic-preflight`, records no selection: its result always makes the universe of its folder stale", page)
+
     def test_universes_stage_requires_out_root_and_reports_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             _, cfg = self._universe_cfg(tmp, '''

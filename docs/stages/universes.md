@@ -27,6 +27,8 @@ python skills/semantic-crosscheck/scripts/sxc.py universes --config crosscheck.t
   after the run, or a result in the folder was made without this `--universe`) or missing. It does not fail for a stale
   universe: read `stale_universes` and the NOT PROVEN lines, and run those universes again. Without the folder it is
   `not_run` (`out_root_missing`).
+- A stage that takes no `--universe`, such as `semantic-preflight`, records no selection: its result always makes the
+  universe of its folder stale.
 
 The keys and the closed list of `overrides` paths are described in
 [references/config.md](../../skills/semantic-crosscheck/references/config.md) under `[universes.<id>]`.
