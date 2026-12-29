@@ -262,6 +262,21 @@ class CatalogueTest(unittest.TestCase):
                 with self.subTest(document=path.name, token=token):
                     self.assertTrue(names_a_check(token))
 
+    def test_every_word_of_an_id_on_a_stage_page_is_known(self):
+        """In the place of a placeholder, as in `alter:<kind>:<target>`, the test above takes any word, so a page could go on
+        naming a kind that the code has given up. Names of examples stand in demo/ and examples/."""
+        examples = [path.read_text(encoding="utf-8") for folder in ("demo", "examples")
+                    for path in sorted((ROOT / folder).rglob("*")) if path.suffix in (".json", ".sql", ".toml")]
+        words = re.compile(r"[a-z][a-z0-9_]*")
+        known = set(words.findall("\n".join([source_text(), *examples])))
+        for page in stage_pages():
+            # what a sentence says about an earlier version is no id of this one
+            text = re.sub(r"(?s)\b[Uu](?:p to|ntil) v?0\.\d+(?:\.\d+)?\b.*?(?:\.\s|\Z)", " ", page.read_text(encoding="utf-8"))
+            for token in documented_tokens(page):
+                if f"`{token}`" in text:
+                    with self.subTest(page=page.name, token=token):
+                        self.assertEqual(set(words.findall(PLACEHOLDER.sub("", token))) - known, set())
+
     def test_stage_options_and_exit_codes_are_in_design(self):
         text = DESIGN.read_text(encoding="utf-8")
         for code in ("| 0 |", "| 1 |", "| 2 |", "| 3 |"):
