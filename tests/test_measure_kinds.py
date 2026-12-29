@@ -604,13 +604,16 @@ class LinesOfCube(unittest.TestCase):
             measure_checks.run(load(entries or {name: bakery.MEASURES[name] for name in names}), res)
         return res
 
-    def test_a_sum_over_floating_point_numbers(self):
-        """N9: weight is double precision, amount is numeric."""
-        entries = {"weight": bakery.MEASURES["weight"], "heavy": LINE + 'column = "weight"\nagg = "max"\n',
-                   "amount": LINE + 'column = "amount"\nagg = "sum"\n', "mean": LINE + 'column = "weight"\nagg = "avg"\n'}
-        self.assertEqual(self.said(entries=entries).not_proven, [f"measures.weight: {measure_checks.FLOAT_NOTE}"])
+    def test_values_of_floating_point_numbers(self):
+        """N9: weight is double precision, amount is numeric. An average is calculated in numeric, and a count has no such digits."""
+        named = {f"{agg}_weight": LINE + f'column = "weight"\nagg = "{agg}"\n' for agg in ("sum", "min", "max")}
+        others = {f"{agg}_{column}": LINE + f'column = "{column}"\nagg = "{agg}"\n' for agg, column in
+                  (("avg", "weight"), ("count", "weight"), ("count_distinct", "weight"), ("sum", "amount"), ("max", "amount"))}
+        self.assertEqual(self.said(entries={**named, **others}).not_proven,
+                         [f"measures.sum_weight, measures.min_weight, measures.max_weight: {measure_checks.FLOAT_NOTE}"])
+        self.assertTrue(measure_checks.FLOAT_NOTE.startswith("a sum, minimum or maximum over real or double precision "))
         self.assertIn("Cast the column to numeric in a view", measure_checks.FLOAT_NOTE)
-        self.assertEqual(self.said(entries={"amount": entries["amount"]}).not_proven, [])
+        self.assertEqual(self.said(entries=others).not_proven, [])
 
     def test_days_in_utc(self):
         dated = {name: LINE + 'column = "amount"\nagg = "sum"\ndate_column = "ordered_at"\n' + more for name, more in

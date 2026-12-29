@@ -114,7 +114,7 @@ LEFT JOIN (SELECT product_id, 1e9 * pieces AS crumbs FROM bake.order_line UNION 
         bakery.write(self.folder, bakery.text(measures, gold), {**files, **self.CRUMBS, "growth": self.GROWTH})
         self.stage("build")
         cube = self.stage("cube")
-        self.said_about_measures(cube, "measures.weight: a sum over real", "filters over text: no row of this data")
+        self.said_about_measures(cube, "measures.weight: a sum, minimum or maximum over real", "filters over text: no row of this data")
         self.assertNotIn("WARN", self.said)
         verify = self.stage("verify", "--only", "v1,v2,v3", code=1)                          # 1: V4 did not run
         self.assertEqual(self.with_status(verify, "fail", "error"), [])
@@ -155,7 +155,7 @@ class MistakeTest(BakeryTest):
         cube = self.stage("cube")
         self.assertEqual([line.split() for line in self.said.splitlines() if "WARN" in line],     # a third of 600 rows says burnt
                          [["WARN", "cube:filter_spelling:burnt:kind", "[measures.burnt.filter.kind]", "severity=warning", "violations=200"]])
-        self.said_about_measures(cube, "measures.weight: a sum over real", "measures.sales_by_utc_day: days are days in UTC")
+        self.said_about_measures(cube, "measures.weight: a sum, minimum or maximum over real", "measures.sales_by_utc_day: days are days in UTC")
 
         verify = self.stage("verify", "--only", "v1", code=1)
         self.assertEqual(set(self.with_status(verify, "fail")), {f"v1:{name}" for name in (*wrong_gold, *wrong_files)})

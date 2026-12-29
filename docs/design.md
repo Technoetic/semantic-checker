@@ -764,8 +764,9 @@ the clock of that zone as well.
 - One query per measure with a text column in `filter` or `filter_not` counts the rows with another spelling of a filter
   value (`cube:filter_spelling:<measure>:<column>`, section 6). When no measure has such a row, one not_proven line says
   that nothing in this data shows whether other spellings count; no check of any stage could.
-- A `sum` over `real` or `double precision` depends on the order of the rows in its last digits, so two right queries can
-  disagree. One not_proven line names these measures.
+- Cube and PostgreSQL write the last digits of a `real` or `double precision` number differently, and those of a sum depend on
+  the order of the rows, so two right queries can disagree. One not_proven line names the measures with a `sum`, `min` or
+  `max` of such a column. An `avg` is calculated in `numeric`.
 - A `date_column` or a day in `filter_range` over `timestamp with time zone` without a `timezone` gives days in UTC. One
   not_proven line names these measures.
 

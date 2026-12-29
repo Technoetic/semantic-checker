@@ -1,8 +1,9 @@
 """What the `cube` stage says about the measures beyond the model that it serves: the column types and the source rows behind
 them, read in READ ONLY transactions of a connection of its own.
 
-  sums over real or double precision   their last digits depend on the order in which the rows are added, so two right
-                                       queries can disagree: one not_proven line names these measures
+  real or double precision             Cube and PostgreSQL write the last digits of such a number differently, and those of a
+                                       sum depend on the order of the rows, so two right queries can disagree: one not_proven
+                                       line names the measures with a sum, minimum or maximum of such a column
   days in UTC                          a moment (timestamp with time zone) belongs to the day that it has in UTC unless the
                                        measure names a timezone: one not_proven line names the measures without one
   other spellings of a filter value    filter and filter_not compare text exactly. One query per measure counts the rows that
@@ -21,8 +22,9 @@ from . import compare, cube_gen, db, ident
 
 FLOATS = {"real", "double precision"}
 SPELLED = cube_gen.STRING_TYPES - {"uuid"}
-FLOAT_NOTE = ("a sum over real or double precision depends on the order of the rows, so its last digits can differ between two "
-              "right queries. Cast the column to numeric in a view and name the view as the table of the entity")
+FLOAT_NOTE = ("a sum, minimum or maximum over real or double precision can end in other digits in Cube than in the gold SQL, although "
+              "both are right. Cast the column to numeric in a view, name the view as the table of the entity and read it in the "
+              "gold SQL too")
 UTC_NOTE = ("days are days in UTC here, because the column is a timestamp with time zone. For local days set timezone next to "
             "date_column, such as timezone = \"Asia/Seoul\", or filter on a date column that a view adds")
 SPELLING_NOTE = ("filters over text: no row of this data holds a filter value in another spelling (capital letters, blanks around "
@@ -48,7 +50,7 @@ def _type_lines(measures: list, types: dict) -> list[str]:
     def moment(m, column: str) -> bool:
         return types[m.entity].get(column) == cube_gen.TIMESTAMPTZ and not m.timezone
 
-    floats = [m for m in measures if m.agg == "sum" and types[m.entity].get(m.column) in FLOATS]
+    floats = [m for m in measures if m.agg in ("sum", "min", "max") and types[m.entity].get(m.column) in FLOATS]
     days = [m for m in measures if moment(m, m.date_column) or any(
         moment(m, column) and isinstance(value, datetime.date)
         for column, bounds in m.filter_range.items() for value in bounds.values())]
