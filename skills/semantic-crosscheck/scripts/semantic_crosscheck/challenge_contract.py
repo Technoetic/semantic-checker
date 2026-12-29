@@ -29,7 +29,7 @@ import tomllib
 from pathlib import Path
 
 from . import config as config_mod
-from . import console, shapes, signature
+from . import console, node_keys, shapes, signature
 from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 CHALLENGE_FORMAT = "sxc-challenge/v1"
@@ -278,6 +278,8 @@ def expected_statement(cfg) -> dict:
                 "data_revision:", "runtime_evidence:", "cube:", "owl:", "v5:", "closure_apply:", "closure:",
                 "shape:", "shacl:", "rule_view:", "rule_subjects:", "reason:", "challenge:", "signature:",
                 "pair:", "guardrail:", "impact:", "census:", "meta_audit:", "source:", "gold_values"]
+    if node_keys.has_checks(cfg):            # only then, so the digest of an earlier challenge stays what it is
+        prefixes += [node_keys.LOOKUP, node_keys.FACTOR]
     return {"required": {k: sorted(set(v)) for k, v in sorted(required.items())}, "allowed_prefixes": prefixes}
 
 

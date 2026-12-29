@@ -18,7 +18,8 @@ Export rules (metadata only, never row values, filter values, or credentials):
   - a metric states the SQL of its measure completely. A measure with a filter
     is not a metric: without the filter, whose values are never written, it
     would give another number. Nor is a ``combine`` or ``ratio`` measure, which
-    is made of other measures. ``custom_extensions`` describes both instead;
+    is made of other measures, nor one with a lookup, a factor or a divisor, which
+    needs the row of another dataset. ``custom_extensions`` describes them instead;
   - data without a place in the schema is JSON text in ``custom_extensions`` of
     the vendor COMMON: the kind of a relationship, the declaration of a measure
     and ``loss_disclosure``;
@@ -116,15 +117,17 @@ def _dataset_fields(cfg, entity) -> list[dict[str, Any]]:
     cols = set(entity.key)
     measure_cols: set[str] = set()
     date_cols: set[str] = set()
+
+    def here(owner: str, columns) -> set[str]:
+        """Those of the columns that stand in the table of this entity, also when a lookup of the owner finds it."""
+        return {name for held, name in (cfg.held(owner, column) for column in columns if column) if held.name == entity.name}
     for m in cfg.measures.values():
-        if m.entity == entity.name:
-            cols.add(m.column)
-            measure_cols.add(m.column)
-            if m.by:
-                cols.add(m.by)
-            if m.date_column:
-                cols.add(m.date_column)
-                date_cols.add(m.date_column)
+        if m.entity:
+            measure_cols |= here(m.entity, (m.column, m.factor, m.divisor))
+            date_cols |= here(m.entity, (m.date_column,))
+            cols |= here(m.entity, (m.column, m.factor, m.divisor, m.date_column, m.by))
+    for e in cfg.entities.values():
+        cols |= here(e.name, (column for found in e.lookup.values() for column in found.by))
     for h in cfg.hierarchies.values():
         if h.edge == entity.name:
             cols.update({h.parent, h.child, h.quantity} - {""})
@@ -157,7 +160,12 @@ def _links(cfg) -> dict[str, tuple[str, str, str, str]]:
         if not target_node and len(cfg.hierarchies) == 1:
             target_node = next(iter(cfg.hierarchies.values())).node
         if target_node and target_node in cfg.entities and m.entity != target_node and m.by:
-            links.setdefault(f"measure_{m.name}_to_{target_node}", (m.entity, m.by, target_node, "measure_grain"))
+            held, column = cfg.held(m.entity, m.by)
+            links.setdefault(f"measure_{m.name}_to_{target_node}", (held.name, column, target_node, "measure_grain"))
+    for e in cfg.entities.values():
+        for found in (found for found in e.lookup.values() if found.by):       # only_row has no column that refers to its row
+            held, column = cfg.held(e.name, found.by[0])
+            links.setdefault(f"lookup_{e.name}_{found.name}", (held.name, column, found.entity, "lookup"))
     for s in sorted(cfg.shapes, key=lambda item: item.id):
         if s.class_ and s.path and s.class_ in cfg.entities:
             links.setdefault(f"shape_{s.id}_ref", (s.target, s.path, s.class_, "shape_reference"))
@@ -175,9 +183,14 @@ def _filtered(measure) -> bool:
     return bool(measure.filter or measure.filter_normalized or measure.filter_not or measure.filter_range)
 
 
+def _joined(measure) -> bool:
+    return bool(measure.joined or measure.factor or measure.divisor)
+
+
 def _is_metric(measure) -> bool:
-    """An OSI metric has no place for a filter, and combine and ratio are made of other measures: those are only described."""
-    return not (_filtered(measure) or measure.parts)
+    """An OSI metric has no place for a filter, combine and ratio are made of other measures, and a lookup needs the row of
+    another dataset: those are only described."""
+    return not (_filtered(measure) or measure.parts or _joined(measure))
 
 
 def _declaration(measure) -> dict[str, Any]:
@@ -186,7 +199,7 @@ def _declaration(measure) -> dict[str, Any]:
         return {"measure": measure.name, "aggregation": measure.agg, "node": measure.node, "closure_join": measure.closure_join,
                 "filter_values_omitted": False, **measure.extras}
     added = {"excluded_value_columns": sorted(measure.filter_not), "range_columns": sorted(measure.filter_range),
-             "timezone": measure.timezone}
+             "timezone": measure.timezone, **{key: measure.extras.get(key) for key in ("factor", "divisor", "lookup")}}
     return {
         "measure": measure.name,
         "dataset": measure.entity,
@@ -203,7 +216,7 @@ def _declaration(measure) -> dict[str, Any]:
 
 
 def _metrics(cfg) -> list[dict[str, Any]]:
-    """One metric for each measure over one table without a filter, with the SQL that the measure stands for."""
+    """One metric for each measure over one table without a filter or lookup, with the SQL that the measure stands for."""
     metrics = []
     for m in sorted(cfg.measures.values(), key=lambda item: item.name):
         if not _is_metric(m):
@@ -394,7 +407,8 @@ def run(cfg, args, out) -> Result:
         names = audited["measures_without_metric"]
         measures = [cfg.measures[name] for name in names]
         why = [text for text, found in (("without their filter they would give another number", map(_filtered, measures)),
-                                        ("combine and ratio are made of other measures", (m.parts for m in measures))) if any(found)]
+                                        ("combine and ratio are made of other measures", (m.parts for m in measures)),
+                                        ("a lookup, factor or divisor reads more than their column", map(_joined, measures))) if any(found)]
         res.not_proven.insert(0, f"ossie: {len(names)} of {len(cfg.measures)} measures are not metrics of the export, because "
                                  f"{' and '.join(why)}: {console.listed(names)}. custom_extensions names their columns"
                                  f"{' and parts' if any(m.parts for m in measures) else ''}.")
