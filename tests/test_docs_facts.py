@@ -659,6 +659,35 @@ class PythonNamesTest(unittest.TestCase):
         self.assertGreater(used, 100)
 
 
+class ReportTest(unittest.TestCase):
+    """What `report` asks for and what it notices, in the pages that an agent and a user open first."""
+
+    def test_reason_is_asked_for_under_the_condition_of_the_program(self):
+        """report.required_stages: an [ontology], or a shape that is not one of shapes.only_in_sql. The program itself
+        is tested on both sides in test_firstrun_report."""
+        for path, start in ((SKILL_DIR / "SKILL.md", "`report` requires `build`, `cube` and `verify`"),
+                            (ROOT / "SECURITY.md", "requires `build`, `cube` and `verify`")):
+            passage = " ".join(read(path).split(start, 1)[1][:420].split())
+            for name in ("`reason`", "`[ontology]`", "without an `sql_violation`", "`verify.shacl_pairs = true`"):
+                with self.subTest(document=path.name, name=name):
+                    self.assertIn(name, passage)
+
+    def test_changes_after_the_check_are_named_with_their_limits(self):
+        origin_py = read(SKILL_DIR / "scripts" / "semantic_crosscheck" / "origin.py")
+        reasons = set(re.findall(r'"why": "([a-z_]+_changed)"', origin_py))
+        self.assertEqual(reasons, {"data_changed", "database_changed", "generated_files_changed", "generated_tables_changed"})
+        skill = read(SKILL_DIR / "SKILL.md").split("`report` reads the database and the files again", 1)[1].split("\n- ", 1)[0]
+        results = read(ROOT / "docs" / "reference" / "results.md").split('<a id="changed-after-the-check"></a>', 1)[1].split("\n<a id", 1)[0]
+        for document, passage, names in (("SKILL.md", skill, ["`source.data_fingerprint", '"disclose"', '"off"', "DSN"]),
+                                         ("results.md", results, [])):
+            for name in sorted(reasons) + names:
+                with self.subTest(document=document, name=name):
+                    self.assertIn(name, passage)
+        for page in (TROUBLE, DATA_VERSIONS):
+            with self.subTest(document=page.name):
+                self.assertIn("(reference/results.md#changed-after-the-check)", read(page))
+
+
 class TimeFormTest(unittest.TestCase):
     def test_documents_show_the_form_that_is_compared(self):
         moment = datetime.datetime(2026, 1, 5, 10, 30, 0, 123999)

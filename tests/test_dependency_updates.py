@@ -111,6 +111,19 @@ class ContributorGuideTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(command, section)
 
+    def test_every_edit_that_the_tests_ask_for_is_written_down(self):
+        """After an update of a package these places have to follow, or a test fails: test_packaging (the row of a direct
+        package), test_npm_advisories (the number of entries, the overrides), test_v0540 (the counts of two engines) and
+        test_v0560 (Cube). Without them in the guide such a pull request stays red and nobody knows why."""
+        text = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        cases = text.split("These cases need a hand edit", 1)[1].split("\n\nThe Dependabot part was tested", 1)[0]
+        cases = " ".join(cases.split())
+        for edit in ("a direct package, Python or npm: change its row in `THIRD_PARTY.md`", '"Known npm advisories"',
+                     "`overrides` in the `package.json`", "`shacl` or `purrdf`: count again", "A pull request for Cube"):
+            with self.subTest(edit=edit):
+                self.assertIn(edit, cases)
+        self.assertIn("\n### Known npm advisories\n", (ROOT / "THIRD_PARTY.md").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,14 +8,19 @@ entry instead of the gold query that happened to notice, narrowed down by what t
               of the member without a difference and compared so many that it would have shown this one (UNSEEN). A
               measure is confirmed in parts: its definition (entity, column, agg, by, filters) also by another measure
               with the same definition, date_column only by a query that filters by date, closure_join only by a query
-              through the closure. A combine or ratio measure is followed by the measures that it is made of. The copy of a node table at one end of the closure confirms nothing about the copy at
-              the other end, which holds other nodes (a node without children is no ancestor)
+              through the closure. A combine or ratio measure is followed by the measures that it is made of. The copy of
+              a node table at one end of the closure confirms nothing about the copy at the other end, which holds other
+              nodes (a node without children is no ancestor)
   shared      the entry that explains the most differences comes first, and every entry is named once. When two gold
               queries differ in the same member, its entry is named although a third query confirms it: that is likelier
               than two wrong gold queries, and the third may ask for rows where the mistake does not show
   key         when nothing that Cube looks up by the key of a node entity is found (V3 additive and pair checks) or
               agrees (gold queries), the key comes before the entries that look it up. Two of them have to show it, two
-              measures or a measure and a hierarchy, and one that finds a row speaks for the key
+              measures or a measure and a hierarchy, and one that finds a row speaks for the key. When a single measure
+              looks it up and finds nothing, its by and the key are the two halves of the join, so the key stands after by
+  extra rows  when all that differs is that Cube has rows one gold query lacks, its gold SQL comes before the node entity:
+              an inner JOIN or a condition removes rows there, while a table with too many rows shows in every gold
+              query that reads it
   tried       trials() repeats the first differing comparison of up to MAX_TRIED gold queries with one thing changed in
               memory: columns moved into or out of zero_if_null, the members of two columns exchanged in map, one column
               reading another member (the value of another measure, another depth or count of the closure), the two ends
@@ -263,15 +268,16 @@ def _definition(m) -> tuple:
             m.timezone if m.filter_range else "", m.terms, m.numerator, m.denominator, m.scale)
 
 
-def settings(m) -> dict:
-    """The settings that define what a measure adds up, as a sentence shows them."""
+def settings(m, node: str = "") -> dict:
+    """The settings that define what a measure adds up, as a sentence shows them. `node` is set when nothing finds its rows."""
     if m.agg == "combine":
         return {"agg": m.agg, "terms": ", ".join(f"{name} = {factor:f}" for name, factor in m.terms.items())}
     if m.agg == "ratio":
         return {"agg": m.agg, "numerator": m.numerator, "denominator": m.denominator, "scale": f"{m.scale:f}"}
     filters = {key: ", ".join(getattr(m, key)) for key in ("filter", "filter_normalized", "filter_not", "filter_range")
                if getattr(m, key)}
-    return {"entity": f"entities.{m.entity}", "column": m.column, "agg": m.agg, "by": m.by, **(filters or {"filter": "none"})}
+    return {"entity": f"entities.{m.entity}", "column": m.column, "agg": m.agg, "by": m.by, **({"node": node} if node else {}),
+            **(filters or {"filter": "none"})}
 
 
 class _Search:
@@ -286,6 +292,7 @@ class _Search:
             self.owners[naming.cube_ancestor(h.name)] = self.owners[naming.cube_descendant(h.name)] = ("entities", h.node)
             self.dropped[h.name] = sum(c.detail.get("dropped_cycle_edges", 0) for c in res.checks
                                        if c.id == f"v3:closure_oracle:{h.name}")
+        self.lost = {node: self._lost(node) for node in cfg.entities}
 
     # -- what other gold queries confirm against a difference in this share of the rows
     def confirmed(self, share: float, member: str, also: str = "") -> bool:
@@ -329,10 +336,10 @@ class _Search:
     # -- the parts of an entry that can explain a difference; none when all of them are confirmed
     def measure(self, s: _Seen, share: float, name: str, asked: str = "") -> dict:
         """asked: the measure of the query that this one is a part of."""
-        m, cube, parts = self.cfg.measures[name], naming.cube_measure(name), {}
-        value = f"{cube}.{naming.MEASURE_VALUE}"
-        if not self.defined(share, m):
-            parts = settings(m)
+        m, value, node = self.cfg.measures[name], f"{naming.cube_measure(name)}.{naming.MEASURE_VALUE}", ""
+        if m.node and not m.parts and any(seeker[0] in (name, asked) for seeker in self.lost[m.node][0]):
+            node = f"entities.{m.node}, key {', '.join(self.cfg.entities[m.node].key)}"
+        parts = settings(m, node) if not self.defined(share, m) else {"node": node} if node else {}
         dates = [f"{naming.cube_measure(n)}.{naming.MEASURE_TS}" for n in (name, asked) if n]
         if m.date_column and any(map(s.uses, dates)) and not self.confirmed(share, value, dates[0]):
             parts["date_column"] = m.date_column
@@ -378,30 +385,37 @@ class _Search:
         """Whether two seekers of this key find no row and none finds one. A V3 check says it without gold SQL. Gold queries
         alone have to be two and to look by two columns, because one gold SQL, or the table of the measures, can be wrong
         in every value."""
+        lost, golds, v3 = self.lost[node]
+        return len(lost) > 1 and (v3 or len(golds) > 1 and len({seeker[1:] for seeker in lost}) > 1)
+
+    def _lost(self, node: str) -> tuple[set, set, bool]:
+        """The seekers of this key that find no row, the gold queries that show it and whether a V3 check does; no seeker
+        when one of them finds a row."""
         own, lost, golds, v3 = {naming.cube_entity(node)}, set(), set(), False
+        found = set(), set(), False
         for c in self.checks:
             d, cubes = c.detail, [m.split(".", 1)[0] for m in re.split("[:+]", c.id)[2:]]
             if c.id.startswith("v3:additive:") and "orphan_rows" in d:
                 seeker = self.seeker(node, cubes[0], own & {cubes[1]}) or self.seeker(node, cubes[1], own)
                 if seeker and not d.get("no_value_joined"):
-                    return False
+                    return found
                 if seeker:
                     lost.add(seeker)
                     v3 = True
             elif c.id.startswith("v3:pair:") and "alone_only_keys" in d and all(self.seeker(node, cube, own) for cube in cubes):
                 if d["answered_keys"] if "answered_keys" in d else not d.get("no_key_joined"):
-                    return False
+                    return found
                 lost.update(self.seeker(node, cube, own) for cube in cubes if "no_key_joined" in d)
                 v3 = True
         for s in self.seen if len(self.cfg.entities[node].key) == 1 else ():
             for column, differs in s.whole.items() if s.authored else ():
                 seeker = self.seeker(node, s.gold.map[column].split(".", 1)[0], {m.split(".", 1)[0] for m in s.members})
                 if seeker and not differs:
-                    return False
+                    return found
                 if seeker:
                     lost.add(seeker)
                     golds.add(s.gold.id)
-        return len(lost) > 1 and (v3 or len(golds) > 1 and len({seeker[1:] for seeker in lost}) > 1)
+        return lost, golds, v3
 
     # -- candidates for one difference, the likeliest first
     def _owned(self, s: _Seen, share: float, member: str, rows: bool) -> list[tuple[str, dict]]:
@@ -629,6 +643,11 @@ def _entry_sentence(cfg, cause: _Cause) -> str:
                  "swapped")
     if table == "measures" and "agg" not in cause.parts:
         compare_it = "Other gold queries confirm the rest of the entry: compare"
+    lone, column = cause.differences[0]
+    if table == "entities" and len(cause.differences) == 1 and not column and lone.extra and not lone.missing:
+        places = _join([*(place for place in then if place), f"{entry}, its {_parts(cause.parts)},"])
+        return (f"{lone.ref}: Cube has extra rows, as when an inner JOIN or a condition in the gold SQL removes rows. Look for one "
+                f"first, then compare {places} with the gold SQL, correct the wrong side, {RERUN}")
     if table == "entities":
         on_it = [f"measures.{m.name}" for m in cfg.measures.values() if name in {t.entity for t in m.sources}
                  and any(s.uses(naming.cube_measure(m.name)) for s, _c in cause.differences)]

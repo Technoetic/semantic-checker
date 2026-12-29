@@ -130,9 +130,15 @@ of them.
   it can be a V3 check between generated layers. Only `detection = authored` means that a gold item did;
   `generated_only` means that every replayed gold item passed against it, so never call such a kill a gold detection. A
   failing V4 check means that the change survived: no replayed check detects that kind of error.
-- **`report`** passes only when `build`, `cube` and `verify` (and `reason`, with an ontology or shapes) all passed, each
-  after the stages it depends on, with the present configuration, gold SQL, source data and checking code. A `doctor` or
-  `demo` result that exists and did not pass fails it too; one that was never run does not.
+- `report` requires `build`, `cube` and `verify`, each after the stages it depends on, and passes only when all of them
+  passed. It requires `reason` too with an `[ontology]` or a shape that `reason` can compare: one without an
+  `sql_violation`, or a property pair with `verify.shacl_pairs = true`. Otherwise skip `reason`; it would end `not_run`. A
+  `doctor` or `demo` result that exists and did not pass fails the report too; one that was never run does not.
+- `report` reads the database and the files again. A stage is `stale` when source rows (`why=data_changed`), generated
+  tables (`generated_tables_changed`), generated files (`generated_files_changed`), the database (`database_changed`),
+  the configuration, the gold SQL or the checking code differ from what it checked: rerun as `next:` says. Not seen: a
+  change undone between two readings. For source rows `source.data_fingerprint = "disclose"` only adds a `not_proven` line
+  and `"off"` compares nothing; without the DSN variable the database is not read.
 - `report` prints EVIDENCE lines after the NOT PROVEN lines (checks by kind of evidence, elements that no gold SQL
   covers). Show them with the verdict; they never change it. `verify.gold_observation = "require"` turns these gaps into
   statuses.

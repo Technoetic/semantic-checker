@@ -25,19 +25,27 @@ cube/server.log as its class, code and coarse category without message text (mod
 full text only when the user sets SXC_CUBE_DEBUG=1, and then the log can hold row values), so the next action points
 at the generated model and the configuration, not at the log.
 
+Before Cube is started, the names that it makes in its SQL are compared with the 63 characters that PostgreSQL keeps
+(check_names), and an entry of crosscheck.toml whose name is too long for a query of verify is refused with exit 2. A session
+that shows dates in another style than ISO ends the stage with exit 3 when a compared value is a date (check_date_style).
+
 When a closure cube is missing, the next action follows build's closure:<h> result: rerunning build cannot help
 while that check fails on a cycle or the depth limit, so the agent is sent to the hierarchy entry instead.
 """
 
 import http.client
+import os
 import re
+import urllib.parse
+from itertools import combinations
 from pathlib import Path
 
-from . import compare, cube_gen, cube_run, db, measure_checks, naming, origin, pair_binding, periods
+from . import compare, cube_gen, cube_run, db, measure_checks, naming, origin, pair_binding, periods, shape_q
 from .cube_client import CubeError
-from .result import EXIT_CONFIG, Result, StageError, load_result
+from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError, load_result
 
 LIST_CAP = 20
+KEPT = 63          # characters that PostgreSQL keeps of a name
 _REF = re.compile(r"^(entities|measures|hierarchies)\.[a-z_][a-z0-9_]*$")
 
 
@@ -122,6 +130,89 @@ def check_kinds(cfg, model: dict) -> None:
                                      f"a {kinds[member]}: remove it", EXIT_CONFIG)
 
 
+def read_as(query: dict) -> list[tuple[str, str]]:
+    """(member, the name under which Cube reads its column back) for what a Cube query selects."""
+    names = [(m, m.replace(".", "__")) for part in ("dimensions", "measures") for m in query.get(part) or [] if isinstance(m, str)]
+    return names + [(t["dimension"], f"{t['dimension'].replace('.', '__')}_{t['granularity']}")
+                    for t in query.get("timeDimensions") or []
+                    if isinstance(t, dict) and isinstance(t.get("dimension"), str) and t.get("granularity")]
+
+
+def _owners(cfg) -> dict[str, tuple[str, str]]:
+    """Cube -> the entry of crosscheck.toml that its name comes from: (kind, name of the table and the entry)."""
+    owners = {naming.cube_entity(e): ("entity", f"entities.{e}") for e in cfg.entities}
+    owners.update({naming.cube_measure(m): ("measure", f"measures.{m}") for m in cfg.measures})
+    for h in cfg.hierarchies:
+        owners.update(dict.fromkeys((naming.cube_closure(h), naming.cube_ancestor(h), naming.cube_descendant(h)),
+                                    ("hierarchy", f"hierarchies.{h}")))
+    return owners
+
+
+def _joined_twice(cfg, used: set[str]) -> set[str]:
+    """The cubes of a query that Cube joins a second time, for the keys of a measure whose rows a join repeats. Two joins do
+    that: the one to a closure, and the one of a node to a distinct count, which has a row for every value."""
+    closures = {naming.cube_closure(h) for h in cfg.hierarchies
+                if used & {naming.cube_closure(h), naming.cube_ancestor(h), naming.cube_descendant(h)}}
+    values = {naming.cube_measure(m.name) for m in cfg.measures.values() if cube_gen.node_relationship(m) == "one_to_many"}
+    return used | closures if closures or used & values else set()
+
+
+def _too_long(cfg, model: dict):
+    """(characters too many, message) for the names in the SQL that Cube writes for the gold queries and the checks of verify.
+    Cube reads a member back as <cube>__<member>. Where a join repeats the rows of a measure, it joins the cubes of the query
+    once more as <cube of the measure>_key_<cube>, and these names have to differ in what PostgreSQL keeps."""
+    cubes, owners = {c["name"] for c in model["cubes"]}, _owners(cfg)
+    asked = [(f"gold[{i}] {g.id}", read_as(g.cube_query), query_members(g.cube_query)[0]) for i, g in enumerate(cfg.gold)]
+    asked += [("a check of verify", read_as({"dimensions": t["members"]}), t["members"]) for t in shape_q.tests(cfg, model)]
+    for who, names, members in asked:
+        used = {m.split(".", 1)[0] for m in members} & cubes
+        for member, name in names:
+            cube, column = member.split(".", 1)
+            if cube in used and len(name) > KEPT:
+                kind, entry = owners[cube]
+                fixed = kind == "measure" or cube.endswith("_closure") and kind == "hierarchy"     # no column of a table
+                yield len(name) - KEPT, (
+                    f"crosscheck.toml [{entry}]: Cube reads {member} ({who}) under the name {name}, which has {len(name)} "
+                    f"characters, and PostgreSQL ends a name after {KEPT}. Make the name of the {kind} {len(name) - KEPT} "
+                    f"character(s) shorter{'' if fixed else f', or give {column} a shorter name in a view'}")
+        twice = _joined_twice(cfg, used)
+        for measure in sorted(cube for cube in twice if owners[cube][0] == "measure"):
+            for a, b in combinations(sorted(twice), 2):
+                same = len(os.path.commonprefix([a, b])) + len(f"{measure}_key_")
+                if same >= KEPT:
+                    yield same + 1 - KEPT, (
+                        f"crosscheck.toml [{owners[measure][1]}]: Cube joins this measure ({who}) with the names {measure}_key_{a} "
+                        f"and {measure}_key_{b}, and PostgreSQL ends a name after {KEPT} characters, where they are still the same. "
+                        f"Make the name of the measure or of {owners[b][1]} {same + 1 - KEPT} character(s) shorter")
+
+
+def check_names(cfg, model: dict) -> None:
+    """StageError for the entry whose name is most too long in the SQL of Cube. Cube would answer such a query with HTTP 400 or
+    500, and the next step of verify would look for the cause in the gold query."""
+    worst = max(_too_long(cfg, model), key=lambda found: found[0], default=None)
+    if worst:
+        raise StageError(worst[1], EXIT_CONFIG)
+
+
+def check_date_style(cfg, model: dict, style: str) -> None:
+    """StageError when a gold query or a check of verify compares dates and the session shows them in another style than ISO.
+    pg8000 and Cube both read the text: 09.03.2026 becomes September 3, other days become no date, and verify would blame a
+    correct measure. style is what SHOW DateStyle answers, such as "German, DMY"."""
+    shown, _, order = style.partition(", ")
+    if shown == "ISO":
+        return
+    kinds = compare.member_kinds(model)
+    asked = [(f"gold[{i}] {g.id}", m) for i, g in enumerate(cfg.gold) for m in periods.members(g.map).values()]
+    asked += [("a check of verify", m) for t in shape_q.tests(cfg, model) for m in t["members"]]
+    who, member = next(((who, m) for who, m in asked if kinds.get(m) == "time"), ("", ""))
+    if member:
+        iso = f"ISO, {order}" if order else "ISO"
+        raise StageError(f"{cfg.source.dsn_env}: PostgreSQL shows dates in this session in the style {style}. This tool and Cube read "
+                         f"only ISO, so {member} ({who}) would hold other days. Run ALTER ROLE ... SET DateStyle = '{iso}' for this "
+                         f"role, or add options={urllib.parse.quote('-c DateStyle=' + iso.replace(' ', ''))} to the parameters of the "
+                         "DSN", EXIT_ENV)
+
+
 def meta_check(public: set[str], meta: dict) -> tuple[str, dict]:
     listed = meta_members(meta)
     missing, extra = sorted(public - listed), sorted(listed - public)
@@ -152,7 +243,9 @@ def generate(cfg) -> tuple[dict, list[str]]:
         # The information_schema queries the model is built from read one snapshot (the to_regclass probes are
         # catalog lookups outside it); nothing waits on Cube inside this transaction.
         with db.read_only(conn, cfg.source.statement_timeout_ms, isolation="repeatable read"):
-            return cube_gen.generate(cfg, conn)
+            model, notes = cube_gen.generate(cfg, conn)
+            check_date_style(cfg, model, db.scalar(conn, "SHOW DateStyle"))
+            return model, notes
     except ValueError as e:
         raise StageError(config_message(e), EXIT_CONFIG) from e
     finally:
@@ -228,6 +321,7 @@ def run(cfg, args, out: Path) -> Result:
     pair_binding.require_pairs(cfg, out, "cube")
     model, notes = generate(cfg)
     check_kinds(cfg, model)
+    check_names(cfg, model)
     others = cube_gen.other_files(cube_dir / "model", getattr(args, "_model_files", None))
     if others:
         raise OtherFiles(others)
