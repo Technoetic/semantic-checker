@@ -23,9 +23,9 @@ the two sides; agreement alone does not show that a business rule is right.
    python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" check-model --config cube-check.toml
    ```
 
-2. **A model is to be generated from one configuration.** Use the pipeline, for a PostgreSQL 17 database with a
-   parent/child hierarchy (bill of materials, org chart, category tree). It generates four layers from `crosscheck.toml`
-   and checks them against each other and against gold SQL:
+2. **A model is to be generated from one configuration.** Use the pipeline, for a PostgreSQL 17 database. A
+   parent/child hierarchy (bill of materials, org chart, category tree) is optional: measures and gold SQL alone are
+   enough. It generates up to four layers from `crosscheck.toml` and checks them against each other and against gold SQL:
 
    | Layer | Made with | Stage |
    |---|---|---|
@@ -40,7 +40,8 @@ Do not use it for:
 
 - an OWL ontology or a SHACL file that already exists: the pipeline checks only layers that it generates. Say so instead
   of reporting such a file as verified;
-- designing an ontology from scratch, or migrating data;
+- dbt models, a semantic layer other than Cube, or data outside PostgreSQL: it reads none of them;
+- designing an ontology from scratch, migrating data, or making a slow query faster;
 - PostgreSQL before 17 (`check-model`: before 13), or a database for which nobody can provide a read-only role.
 
 ## Running a stage

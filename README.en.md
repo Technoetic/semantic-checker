@@ -24,7 +24,7 @@ Cube is a semantic layer: metrics, joins and filters are defined in one place, s
 **It fits**
 
 - when you want to know whether the numbers of a Cube model that you already use agree with your report SQL
-- when your data has parents and children, such as a bill of materials, and you want to write metrics and data rules into one configuration file and compare the answers of several engines
+- when you want to write metrics and data rules into one configuration file and compare the answers of several engines, also for data with parents and children, such as a bill of materials
 - when people, coding agents or CI need the result as check names, counts and exit codes
 
 **It does not fit**
@@ -129,7 +129,7 @@ The other settings of the file and the list of checks stand in [check-model](doc
 
 ### You start from scratch
 
-You write one configuration file, `crosscheck.toml`, with tables, parent-child relations, metrics and data rules. Gold SQL is written separately. The tool makes a Cube model and the other sides of the comparison from the configuration and compares them with each other. The generated Cube model exists to be compared: it has few joins and descriptions and does not replace the model that you use for reports.
+You write one configuration file, `crosscheck.toml`, with tables, metrics, data rules and, if your data has them, parent-child relations. Gold SQL is written separately. The tool makes a Cube model and the other sides of the comparison from the configuration and compares them with each other. The generated Cube model exists to be compared: it has few joins and descriptions and does not replace the model that you use for reports.
 
 Try it with the made-up bill of materials in the repository.
 

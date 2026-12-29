@@ -80,6 +80,16 @@ class SkillTest(unittest.TestCase):
         ways = re.findall(r"(?m)^\d\. \*\*(.+?)\*\* Use (?:the )?`?([a-z-]+)`?", self.sections()["Which way fits"])
         self.assertEqual([way for _when, way in ways], ["check-model", "pipeline"])
 
+    def test_it_names_the_same_unsuitable_cases_as_the_readme_and_asks_for_no_hierarchy(self):
+        """An assistant sees only this file. It once said nothing of dbt and named a hierarchy as what the pipeline is for."""
+        ways = " ".join(self.sections()["Which way fits"].split())
+        self.assertIn("is optional: measures and gold SQL alone are enough", ways)
+        unsuitable = ways.split("Do not use it for:", 1)[1]
+        self.assertIn("- dbt models, a semantic layer other than Cube, or data outside PostgreSQL", unsuitable)
+        front = read(ROOT / "README.md").split("**맞지 않는 곳**", 1)[1].split("\n## ", 1)[0]
+        for name in ("PostgreSQL이 아닌", "dbt 모델", "Cube가 아닌 시맨틱 레이어", "OWL"):
+            self.assertIn(name, front)
+
     def test_it_names_no_version_of_this_plugin(self):
         """In which release something came stands in the changelog."""
         self.assertEqual(re.findall(r"(?i)\bsince v?\d[\d.]*|\bv\d+\.\d+|(?<![\d.])0\.\d+\.\d+", read(SKILL)), [])

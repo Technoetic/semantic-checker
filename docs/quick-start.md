@@ -177,7 +177,7 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 데모가 끝까지 실행되면 내 테이블로 바꿉니다. 내 데이터에는 `demo`를 실행하지 않습니다.
 
 1. **검사 역할을 만듭니다.** 같은 [역할 템플릿](setup-roles.sql)을 씁니다. `loader_role`에는 테이블을 소유한 역할을, `source_schema`에는 테이블이 있는 스키마를 넣습니다. 이 역할과 스키마는 그대로 둡니다. 검사 역할과 출력 스키마를 새로 만들고, 검사 역할에 읽기 권한을 줍니다. 자세한 것은 파일 안의 `Existing data` 설명에 있습니다. `SXC_PG_DSN`은 이 데이터베이스와 검사 역할로 바꿉니다.
-2. **설정을 작게 시작합니다.** [데모 설정](../demo/crosscheck.toml)을 본떠 테이블 세 개(품목, 부모·자식 관계, 지표의 원본), 계층 하나, 지표 하나만 적습니다. `[source]`의 `schemas`와 `output_schema`는 템플릿에 넣은 스키마 이름과 같아야 합니다. 지표에는 `closure_join = "descendant"`를 적습니다. 그러면 계층을 펼친 질의에서 하위 부품의 지표를 읽을 수 있습니다.
+2. **설정을 작게 시작합니다.** [데모 설정](../demo/crosscheck.toml)을 본떠 테이블 세 개(품목, 부모·자식 관계, 지표의 원본), 계층 하나, 지표 하나만 적습니다. `[source]`의 `schemas`와 `output_schema`는 템플릿에 넣은 스키마 이름과 같아야 합니다. 지표에는 `closure_join = "descendant"`를 적습니다. 그러면 계층을 펼친 질의에서 하위 부품의 지표를 읽을 수 있습니다. 부모·자식 관계가 없는 데이터라면 계층과 `closure_join`을 빼고 지표와 gold SQL만 적어도 됩니다.
 3. **gold SQL을 하나 씁니다.** [q01_explosion.sql](../demo/gold/q01_explosion.sql)처럼 계층을 아래로 펼치고, 하위 부품마다 지표도 함께 읽습니다. 설정의 `[[gold]]` 항목에서도 `measures`와 `map`에 그 지표를 더합니다. 지표가 없는 부품을 SQL이 0으로 돌려주면 `zero_if_null`에 그 열을 적습니다. Cube는 그런 부품에 NULL을 돌려주기 때문입니다.
 4. **차례로 실행합니다.** `doctor`, `build`, `cube`, `verify`, `report`입니다. `reason`은 `[[shapes]]`나 `[ontology]`를 적은 뒤에 `build` 다음에 넣습니다. 그 전에는 비교할 것이 없어 종료 코드 1로 끝납니다.
 
