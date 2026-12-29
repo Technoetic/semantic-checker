@@ -63,7 +63,8 @@ instead of deciding:
   today, so no check can show whether one should count.
 - `NOT PROVEN  measures.<m>: days are days in UTC here, ...`: set `timezone` next to `date_column` when the user thinks
   in local days.
-- `NOT PROVEN  measures.<m>: a sum over real or double precision ...`: cast the column to `numeric` in a view.
+- `NOT PROVEN  measures.<m>: a sum, minimum or maximum over real or double precision ...`: cast the column to `numeric` in a
+  view, and read the view in the gold SQL too.
 
 ## Failures
 

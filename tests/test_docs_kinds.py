@@ -12,7 +12,7 @@ from pathlib import Path
 import bakeryworld as bakery
 import pgfixture
 import test_measure_kinds as unit
-from semantic_crosscheck import config, cube_gen, evidence, next_step, stage_cube
+from semantic_crosscheck import config, cube_gen, evidence, mutate, next_step, stage_cube
 
 REFERENCES = pgfixture.ROOT / "skills" / "semantic-crosscheck" / "references"
 CONFIG_MD = (REFERENCES / "config.md").read_text(encoding="utf-8")
@@ -87,7 +87,7 @@ class Examples(unittest.TestCase):
         cfg = self.loaded(bakery.text({}, {}) + "\n" + toml, files)
         self.assertEqual(sorted(files), sorted(g.id for g in cfg.gold))
         self.assertLessEqual({"combine", "ratio"}, {m.agg for m in cfg.measures.values()})
-        self.assertIn("order_line_kg", view)
+        self.assertIn("CREATE VIEW bake.order_line_kg WITH (security_invoker = true) AS\n", view)
         model = cube_gen.generate(cfg, ExampleCatalog())[0]
         stage_cube.check_kinds(cfg, model)
         self.assertLessEqual({f"m_{name}" for name in cfg.measures}, {cube["name"] for cube in model["cubes"]})
@@ -98,6 +98,23 @@ class Examples(unittest.TestCase):
         cfg = self.loaded(bakery.HEAD.split("[hierarchies.", 1)[0] + toml, files)
         self.assertEqual(cfg.hierarchies, {})
         self.assertEqual({g.id: next_step.unjoined(cfg, set(g.map.values())) for g in cfg.gold}, dict.fromkeys(files))
+
+    def test_the_days_of_a_part_are_its_own(self):
+        """A mutant that moves the days of a measure leaves the measures made of it as they are, so a gold query of those cannot
+        kill it. The text names the operators and asks for a gold query of the measure itself."""
+        parts = ("sales_by_day", "cost_by_day", "profit_by_day")
+        measures = {name: bakery.MEASURES[name] for name in (*parts, "margin_by_day")}
+        cfg = self.loaded(bakery.text(measures, {"month_margin": bakery.GOLD["month_margin"]}), {})
+        model = cube_gen.generate(cfg, unit.Catalog())[0]
+        moved = [m for m in mutate.operators(cfg, model) if m.target in parts and m.operator.startswith("dated_")]
+        for mutant in moved:
+            changed = {cube["name"] for cube, was in zip(mutant.model["cubes"], model["cubes"]) if cube != was}
+            self.assertEqual(changed, {f"m_{mutant.target}"}, mutant.check_id)
+        self.assertEqual({m.target for m in moved}, {*parts})
+        text = " ".join(section("What a measure can be").split())
+        sentence = next((s for s in text.split(". ") if s.startswith("With a `date_column`")), "")
+        self.assertEqual(set(re.findall(r"`(dated_\w+)`", sentence)), {m.operator for m in moved})
+        self.assertIn("a gold query of its own", sentence)
 
 
 class Links(unittest.TestCase):

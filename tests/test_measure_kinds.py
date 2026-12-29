@@ -196,6 +196,25 @@ class TypesDoNotFit(unittest.TestCase):
             with self.subTest(wanted):
                 self.assertIn(f"[measures.m]: {wanted}", self.refusal({"m": LINE + entry}))
 
+    def test_a_distinct_count_of_another_type(self):
+        """The columns view of the catalog calls every enum and every type of an extension USER-DEFINED, and every array ARRAY."""
+        real = {"grade": "bake.grade", "code": "citext", "tags": "text[]"}
+        run = Catalog.run
+
+        def answer(catalog, sql, **params):
+            return [[real[params["c"]]]] if "format_type" in sql else run(catalog, sql, **params)
+        needs = 'agg = "count_distinct" needs a column with text, numbers, dates, timestamps or booleans, and '
+        view = " in a view and name the view as the table of the entity"
+        lines = {**COLUMNS["bake.order_line"], "grade": "USER-DEFINED", "code": "USER-DEFINED", "tags": "ARRAY", "price": "money"}
+        with mock.patch.object(Catalog, "run", answer), mock.patch.dict(COLUMNS, {"bake.order_line": lines}):
+            for column, said in (("grade", "bake.grade. Cast it to text"), ("tags", "text[]. Cast it to text"), ("price", "money. Cast it to text"),
+                                 ("code", "citext. Cast it to text in one spelling, for example lower(code::text),")):
+                with self.subTest(column):
+                    self.assertIn(f"[measures.m]: {needs}{column} has the type {said}{view} (",
+                                  self.refusal({"m": LINE + f'column = "{column}"\nagg = "count_distinct"\n'}))
+            self.assertIn("grade has the type bake.grade (", self.refusal({"m": LINE + 'column = "grade"\nagg = "avg"\n'}))
+            cube_gen.generate(load({"m": LINE + 'column = "customer_id"\nagg = "count_distinct"\n'}), Catalog())
+
     def test_timezone(self):
         waste = 'entity = "waste"\nby = "product_id"\ncolumn = "pieces"\nagg = "sum"\ntimezone = "Asia/Seoul"\n'
         for column, kind in (("wasted_on", "date"), ("logged_at", "timestamp without time zone")):
@@ -604,13 +623,16 @@ class LinesOfCube(unittest.TestCase):
             measure_checks.run(load(entries or {name: bakery.MEASURES[name] for name in names}), res)
         return res
 
-    def test_a_sum_over_floating_point_numbers(self):
-        """N9: weight is double precision, amount is numeric."""
-        entries = {"weight": bakery.MEASURES["weight"], "heavy": LINE + 'column = "weight"\nagg = "max"\n',
-                   "amount": LINE + 'column = "amount"\nagg = "sum"\n', "mean": LINE + 'column = "weight"\nagg = "avg"\n'}
-        self.assertEqual(self.said(entries=entries).not_proven, [f"measures.weight: {measure_checks.FLOAT_NOTE}"])
+    def test_values_of_floating_point_numbers(self):
+        """N9: weight is double precision, amount is numeric. An average is calculated in numeric, and a count has no such digits."""
+        named = {f"{agg}_weight": LINE + f'column = "weight"\nagg = "{agg}"\n' for agg in ("sum", "min", "max")}
+        others = {f"{agg}_{column}": LINE + f'column = "{column}"\nagg = "{agg}"\n' for agg, column in
+                  (("avg", "weight"), ("count", "weight"), ("count_distinct", "weight"), ("sum", "amount"), ("max", "amount"))}
+        self.assertEqual(self.said(entries={**named, **others}).not_proven,
+                         [f"measures.sum_weight, measures.min_weight, measures.max_weight: {measure_checks.FLOAT_NOTE}"])
+        self.assertTrue(measure_checks.FLOAT_NOTE.startswith("a sum, minimum or maximum over real or double precision "))
         self.assertIn("Cast the column to numeric in a view", measure_checks.FLOAT_NOTE)
-        self.assertEqual(self.said(entries={"amount": entries["amount"]}).not_proven, [])
+        self.assertEqual(self.said(entries=others).not_proven, [])
 
     def test_days_in_utc(self):
         dated = {name: LINE + 'column = "amount"\nagg = "sum"\ndate_column = "ordered_at"\n' + more for name, more in

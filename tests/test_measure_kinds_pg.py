@@ -9,6 +9,7 @@ counts, ratios, combinations, exclusions, ranges, local days and running totals,
                 operator: an authored gold query finds each, except two of measures that no gold query compares by themselves;
                 a view that loses rows fails
   ExpectedTest  expected rows written by hand for four order lines: right values pass, a wrong value and a wrong month fail
+  SpellingTest, OtherTypesTest   what the generated SQL and the messages say about columns of the server, without Cube
 
 Skipped unless SXC_TEST_ADMIN_DSN names a superuser connection and the Cube adapter is installed (SXC_CUBE_HOME) with node on
 PATH. test_measure_kinds.py holds what can be tested without a server.
@@ -114,7 +115,7 @@ LEFT JOIN (SELECT product_id, 1e9 * pieces AS crumbs FROM bake.order_line UNION 
         bakery.write(self.folder, bakery.text(measures, gold), {**files, **self.CRUMBS, "growth": self.GROWTH})
         self.stage("build")
         cube = self.stage("cube")
-        self.said_about_measures(cube, "measures.weight: a sum over real", "filters over text: no row of this data")
+        self.said_about_measures(cube, "measures.weight: a sum, minimum or maximum over real", "filters over text: no row of this data")
         self.assertNotIn("WARN", self.said)
         verify = self.stage("verify", "--only", "v1,v2,v3", code=1)                          # 1: V4 did not run
         self.assertEqual(self.with_status(verify, "fail", "error"), [])
@@ -155,7 +156,7 @@ class MistakeTest(BakeryTest):
         cube = self.stage("cube")
         self.assertEqual([line.split() for line in self.said.splitlines() if "WARN" in line],     # a third of 600 rows says burnt
                          [["WARN", "cube:filter_spelling:burnt:kind", "[measures.burnt.filter.kind]", "severity=warning", "violations=200"]])
-        self.said_about_measures(cube, "measures.weight: a sum over real", "measures.sales_by_utc_day: days are days in UTC")
+        self.said_about_measures(cube, "measures.weight: a sum, minimum or maximum over real", "measures.sales_by_utc_day: days are days in UTC")
 
         verify = self.stage("verify", "--only", "v1", code=1)
         self.assertEqual(set(self.with_status(verify, "fail")), {f"v1:{name}" for name in (*wrong_gold, *wrong_files)})
@@ -311,6 +312,60 @@ class SpellingTest(unittest.TestCase):
                         cfg = config.load(bakery.write(folder, bakery.text({"m": 'entity = "order_line"\nby = "product_id"\n' + entry}, {})))
                         _texts, sql = measure_checks.spelling_sql(cfg, cfg.measures["m"], {"entry_type": "text"})
                         self.assertEqual(admin.run(sql), [[wanted]])
+
+
+@unittest.skipUnless(pgfixture.available(), "needs SXC_TEST_ADMIN_DSN")
+class OtherTypesTest(unittest.TestCase):
+    """A distinct count of an enum, an amount of money, an array or JSON is refused with the name of the type and a way out, and
+    with the view that the message asks for the count is that of the column."""
+    HEAD = """version = 1
+[source]
+schemas = ["bake"]
+output_schema = "bake_out"
+[entities.thing]
+table = "bake.{table}"
+key = ["id"]
+[measures.m]
+entity = "thing"
+by = "part"
+column = "{column}"
+agg = "count_distinct"
+"""
+
+    def test_the_view_of_the_message(self):
+        folder, name = Path(tempfile.mkdtemp(prefix="sxc_t_kinds_types_")), pgfixture.run_name("sxc_t_kinds_types")
+        self.addCleanup(shutil.rmtree, folder, True)
+        admin = pgfixture._admin()
+        try:
+            admin.run(f'CREATE DATABASE "{name}"')
+        finally:
+            admin.close()
+        self.addCleanup(pgfixture._drop, [name], [])
+        admin = pgfixture._admin(name)
+        self.addCleanup(admin.close)
+        types = {"grade": "bake.grade", "price": "money", "tags": "text[]", "note": "jsonb"}
+        admin.run("CREATE SCHEMA bake")
+        admin.run("CREATE TYPE bake.grade AS ENUM ('new', 'old')")
+        admin.run("CREATE TABLE bake.thing (id integer PRIMARY KEY, part text, " + ", ".join(f"{c} {t}" for c, t in types.items()) + ")")
+        admin.run("""INSERT INTO bake.thing SELECT i, 'P' || i % 3, (ARRAY['new', 'old', NULL])[i % 5 % 3 + 1]::bake.grade, (i % 4)::numeric::money,
+                     ARRAY[(i % 2)::text], jsonb_build_object('a', i % 6) FROM generate_series(1, 40) i""")
+        casts = {c: f"{c}::text" for c in types}
+        if admin.run("SELECT 1 FROM pg_available_extensions WHERE name = 'citext'"):
+            admin.run("CREATE EXTENSION citext SCHEMA bake")
+            admin.run("ALTER TABLE bake.thing ADD code bake.citext")
+            admin.run("UPDATE bake.thing SET code = (ARRAY['ja', 'JA', 'Ja', 'nein'])[id % 4 + 1]")
+            types["code"], casts["code"] = "bake.citext", "lower(code::text)"
+        admin.run("CREATE VIEW bake.thing_text AS SELECT id, part, " + ", ".join(f"{cast} AS {c}" for c, cast in casts.items()) + " FROM bake.thing")
+        for column, kind in types.items():
+            with self.subTest(column):
+                def generate(table):
+                    path = bakery.write(folder, self.HEAD.format(table=table, column=column))
+                    return cube_gen.generate(config.load(path), admin)[0]
+                with self.assertRaisesRegex(ValueError, re.escape(f"{column} has the type {kind}. Cast it to text")):
+                    generate("thing")
+                sql = next(c["sql"] for c in generate("thing_text")["cubes"] if c["name"] == "m_m")
+                self.assertEqual(admin.run(f"SELECT key, count(v) FROM ({sql}) c GROUP BY 1 ORDER BY 1"),
+                                 admin.run(f"SELECT part, count(DISTINCT {column}) FROM bake.thing GROUP BY 1 ORDER BY 1"))
 
 
 if __name__ == "__main__":
