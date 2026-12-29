@@ -17,7 +17,8 @@ sys.path.insert(0, str(ROOT / "skills" / "semantic-crosscheck" / "scripts"))
 import sxc  # noqa: E402
 from semantic_crosscheck import model_compare as compare  # noqa: E402
 from semantic_crosscheck import model_config as mc  # noqa: E402
-from semantic_crosscheck import model_facts, model_report, stage_check_model  # noqa: E402
+from semantic_crosscheck import model_draft, model_facts, model_report, stage_check_model  # noqa: E402
+from semantic_crosscheck.cube_client import CubeError  # noqa: E402
 from semantic_crosscheck.result import Result, StageError  # noqa: E402
 
 
@@ -230,6 +231,14 @@ segments = ["stock.main_only"]
                         {"member": "orders.item_id", "operator": "set"},
                         {"member": "orders.count", "operator": "gt", "values": ["0.50", "true"]}],
             "timezone": "Asia/Seoul", "limit": 10})
+
+    def test_what_the_mapping_gives_to_cube(self):
+        def given(body):
+            return compare.mapped_parameters(resolved(MAP + body))
+        self.assertEqual(given("cases = [{ year = 2026 }]\n"), [])
+        self.assertEqual(given("cases = [{ year = 2026 }]\nwhere = 'on_hand > :year'\n"), [])
+        self.assertEqual(given("dates = { 'stock.counted_on' = [':year-01-01', ':year-12-31'] }\n"), ["year", "year"])
+        self.assertEqual(given("filter = { 'stock.item_id' = ['x', ':item'] }\n"), ["item"])
 
     def test_the_sample_does_not_depend_on_the_order(self):
         values = [str(n) for n in range(50)]
@@ -555,6 +564,200 @@ class NextSteps(unittest.TestCase):
         asked = self.step("gold:a", "error", side="cube", case=1, error="CubeError", broken_members=["stock.on_hand"])
         self.assertIn("look first at the members that model:members names, then rerun with SXC_CUBE_DEBUG=1", asked)
 
+    def test_a_query_of_cube_that_took_too_long_is_told_as_on_the_other_side(self):
+        def cube(e, **more):
+            return self.step("gold:a", "error", side="cube", **more, **compare.cube_error(mock.Mock(errors=[]), e))
+        stopped = "the query was stopped after statement_timeout_ms; raise it under [model]"
+        self.assertEqual(self.step("gold:a", "error", side="gold", case=1, sqlstate="57014"), stopped)
+        self.assertEqual(cube(CubeError("timed out waiting for Cube"), case=1), stopped)
+        self.assertEqual(cube(CubeError("timed out waiting for Cube"), parameter_values="failed"), stopped)
+        self.assertIn("Cube could not answer", cube(CubeError("HTTP 400 from Cube"), case=1))
+        self.assertIn("raise max_rows", cube(CubeError("result reached the limit"), case=1))
+
+    def test_the_first_line_names_what_cube_did_and_not_its_text(self):
+        res = Result("check-model")
+        res.add("gold:a", "error", "", side="cube", error="CubeError", cube="timeout")
+        res.add("model:compile", "fail", "", cube="a.yml Errors: x")
+        gold, compiled = (model_report.block(check) for check in res.checks)
+        self.assertEqual(gold[0], "ERROR gold:a  side=cube error=CubeError cube=timeout")
+        self.assertEqual(compiled[:2], ["FAIL model:compile", "  a.yml Errors: x"])
+
+
+class CompileContext(unittest.TestCase):
+    """Cube's refusal of COMPILE_CONTEXT is an error of this check and no contradiction; everything else stays a failure."""
+    CONTEXT = "COMPILE_CONTEXT can't be used unless contextToAppId is defined. Please see https://docs.cube.dev/x."
+
+    def members(self, *errors):
+        res = Result("check-model")
+        members = [member(f"stock.m{i}", error=error) if error else member(f"stock.m{i}") for i, error in enumerate(errors)]
+        conn = mock.Mock()
+        conn.prepare_statement.return_value = ("s", [], None)
+        model_facts.check_members(res, conn, {"members": members}, lambda name: True, lambda name: "a.yml:1")
+        return res.checks[0]
+
+    def test_members(self):
+        check = self.members(self.CONTEXT, None, self.CONTEXT)
+        self.assertEqual((check.status, check.detail["reason"], check.detail["broken"]), ("error", "needs_compile_context", 2))
+        self.assertIn("no mistake of the model", model_report.next_step(check))
+        self.assertIn("a package or a file beside them", model_report.next_step(self.members("ENOENT: no such file or directory")))
+        for errors in ((self.CONTEXT, "stock.x cannot be resolved"), ("stock.x cannot be resolved",)):
+            check = self.members(*errors)
+            self.assertEqual((check.status, check.detail.get("reason")), ("fail", None))
+            self.assertIn("compare the SQL of these members", model_report.next_step(check))
+
+    def test_keys_and_joins(self):
+        for error, status, words in ((self.CONTEXT, "error", "no mistake of the model"), ("x cannot be resolved", "fail", "correct first")):
+            with self.subTest(status=status):
+                res = Result("check-model")
+                facts = {"cubes": [{**cube("stock"), "rows": {"error": error}}],
+                         "joins": [{"from": "stock", "to": "orders", "relationship": "one_to_many", "error": error}]}
+                model_facts.check_keys(res, None, 1, facts)
+                model_facts.check_joins(res, None, 1, facts, lambda name: True)
+                self.assertEqual([(check.id, check.status) for check in res.checks],
+                                 [("model:key:stock", status), ("model:join:stock.orders", status)])
+                for check in res.checks:
+                    self.assertIn(words, model_report.next_step(check))
+                    self.assertIn(f"  {error}", model_report.block(check))
+
+    def test_a_compile_error(self):
+        self.assertEqual(model_facts.needs_more(f"a.js Errors:\n{self.CONTEXT}"), {"reason": "needs_compile_context"})
+        self.assertEqual(model_facts.needs_more("Cannot find module 'left-pad'"), {"reason": "needs_more_than_the_model_folder"})
+        self.assertEqual(model_facts.needs_more("a.js Errors:\nCOMPILE_CONTEXTS is not defined"), {})
+
+
+class NotProven(unittest.TestCase):
+    def test_every_version_that_was_not_tried_is_named(self):
+        def lines(server):
+            run = mock.Mock(structure_only=True, server=server, facts={"cubes": []}, without_key=[], empty_joins={}, python_files=0)
+            return [line for line in model_report.not_proven(run) if "PostgreSQL" in line]
+        self.assertEqual(lines(17), [])
+        for server in (13, 16, 18, 19):
+            self.assertEqual(lines(server), [f"this stage is tested with PostgreSQL 17 only; the server has version {server}"])
+
+
+class MissingRights(unittest.TestCase):
+    step = NextSteps.step
+
+    def test_a_right_that_the_role_lacks_comes_before_the_sql(self):
+        def members(*codes):
+            return self.step("model:members", "fail", problems=[{"member": "a.b", "error": "x", "sqlstate": code} for code in codes])
+        usual = "compare the SQL of these members with the tables of the database"
+        self.assertIn("GRANT USAGE ON SCHEMA", members("42501", "42501"))
+        self.assertNotIn(usual, members("42501", "42501"))
+        self.assertIn("GRANT USAGE ON SCHEMA", members("42703", "42501"))
+        self.assertTrue(members("42703", "42501").endswith(f"for the others, {usual}"))
+        self.assertEqual(members("42703", "42P01"), usual)
+        for side in ("gold", "cube"):
+            self.assertIn("GRANT USAGE ON SCHEMA", self.step("gold:a", "error", side=side, case=1, sqlstate="42501"))
+        self.assertIn("run a.sql by itself", self.step("gold:a", "error", side="gold", case=1, sqlstate="42703"))
+        self.assertIn("correct first what model:members", self.step("model:key:stock", "error", sqlstate="42501"))
+
+    def test_nothing_compared_has_three_causes(self):
+        def coverage(body):
+            run = object.__new__(stage_check_model.Run)
+            run.cfg, run.compared, run.res = load(body), {}, Result("check-model")
+            run._check_coverage()
+            return run.res.checks[0].status, model_report.next_step(run.res.checks[0])
+        skip = "[gold.b]\nskip = 'why'\n"
+        for body, words in (("", "map a gold file in cube-check.toml (check-model --init"), (skip, "remove its skip line"),
+                            (MAP, "what the gold files above name"), (MAP + skip, "what the gold files above name")):
+            with self.subTest(body=body):
+                status, step = coverage(body)
+                self.assertEqual(status, "not_run")
+                self.assertIn(words, step)
+
+
+class ForgottenParameter(unittest.TestCase):
+    """A parameter that filter and dates do not give to Cube: only a difference makes it worth a word."""
+
+    def check(self, body, sql, cube_value):
+        entry = resolved(MAP + body)
+        run = object.__new__(stage_check_model.Run)
+        run.cfg, run.members, run.conn, run.client, run.res = load(MAP), mc.Members(FACTS), None, None, Result("check-model")
+        run.facts, run.empty_joins, run.compared, run._place = {"joins": []}, {}, {}, lambda member: "a.yml:1"
+        statement = mock.Mock(own_parameters=gold_sql(sql, entry).own_parameters, parameters=[])
+        statement.rows.side_effect = lambda *_: compare.GoldRows([{"item_id": "a", "on_hand": 1}])
+        with mock.patch.object(compare, "ask_cube", return_value=[{"stock.item_id": "a", "stock.on_hand": cube_value}]):
+            run._compare_file(entry, statement)
+        return run.res.checks[0].status, model_report.block(run.res.checks[0])
+
+    def test_a_difference_names_it_first(self):
+        usual = "compare the definition of stock.on_hand with a.sql"
+        for body, sql, missing in (
+                ("cases = [{ year = 2026 }]\n", "SELECT :year", ":year"),
+                ("cases = [{ least = 1 }]\nwhere = 'on_hand > :least'\n", "SELECT :least", ":least"),
+                ("cases = [{ item = 'a', year = 1 }]\nfilter = { 'stock.item_id' = ':item' }\n", "SELECT :item, :year", ":year"),
+                ("cases = [{ a = 1, b = 2 }]\n", "SELECT :a, :b", ":a, :b")):
+            with self.subTest(body=body):
+                status, lines = self.check(body, sql, 5)
+                self.assertEqual((status, lines[1]), ("fail", "  used by the gold SQL only, in no filter and no dates entry of the "
+                                                              f"mapping: {missing}"))
+                self.assertTrue(lines[-1].startswith(f"next: gold:a: Cube was asked without {missing}; "), lines[-1])
+                self.assertIn(f"otherwise {usual}", lines[-1])
+
+    def test_nothing_is_said_where_cube_gets_it_or_nothing_differs(self):
+        for body, sql in (("", "SELECT 1"), ("cases = [{ least = 1 }]\nwhere = 'on_hand > :least'\n", "SELECT 1"),
+                          ("cases = [{ item = 'a' }]\nfilter = { 'stock.item_id' = ['x', ':item'] }\n", "SELECT :item"),
+                          ("cases = [{ year = 2026 }]\ndates = { 'stock.counted_on' = [':year-01-01', ':year-12-31'] }\n",
+                           "SELECT :year")):
+            with self.subTest(body=body):
+                status, lines = self.check(body, sql, 5)
+                self.assertEqual(status, "fail")
+                self.assertTrue(lines[-1].startswith("next: gold:a: compare the definition of stock.on_hand with a.sql"), lines)
+                self.assertNotIn("used by the gold SQL only", "".join(lines))
+        status, lines = self.check("cases = [{ year = 2026 }]\n", "SELECT :year", 1)
+        self.assertEqual(status, "pass")
+        self.assertNotIn(":year", "".join(lines))
+
+
+class Draft(unittest.TestCase):
+    """The lines of one gold file in the draft of --init."""
+
+    def entry(self, sql, *columns):
+        conn = mock.Mock()
+        conn.prepare_statement.return_value = ("s", [{"name": column} for column in columns], None)
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "a.sql"
+            path.write_text(sql, encoding="utf-8")
+            return model_draft._entry("a", path, conn, model_draft._Matcher(mc.Members(FACTS), lambda member: True))
+
+    def test_a_parameter_that_fits_no_dimension_needs_cases_and_a_place_in_the_query(self):
+        for sql, needs, days in (
+                ("SELECT :year", "cases for :year, and a filter or dates entry that gives :year to Cube", [":year-01-01", ":year-12-31"]),
+                ("SELECT :from_date, :to_date", "cases for :from_date, :to_date, and a filter or dates entry that gives :from_date, "
+                                                ":to_date to Cube", [":from_date", ":to_date"]),
+                ("SELECT :counted_on, :secret", "cases for :counted_on, :secret, and a filter or dates entry that gives :counted_on, "
+                                                ":secret to Cube", [":counted_on", ":secret"])):
+            with self.subTest(sql=sql):
+                lines, ready = self.entry(sql, "count")
+                self.assertFalse(ready)
+                self.assertEqual(load("\n".join(lines)).files["a"].skip, f"needs {needs}; fill them in below and remove this line")
+                # The proposal is TOML as soon as the comment signs go, and its made-up member is refused until it is replaced.
+                body = "\n".join([lines[0], *(line[2:] for line in lines[2:])])
+                self.assertEqual(load(body).files["a"].dates, {"cube.time_dimension": tuple(days)})
+                with self.assertRaisesRegex(StageError, "cube.time_dimension"):
+                    resolved(body)
+
+    def test_several_members_of_one_name_are_not_told_as_none(self):
+        none, several = "no member found, please map by hand", "several members have the same name; choose one for each column"
+        for columns, reason in ((["secret", "x"], none), (["on_hand"], several), (["item_id", "on_hand"], several), (["on_hand", "x"], several)):
+            with self.subTest(columns=columns):
+                lines, ready = self.entry("SELECT 1", *columns)
+                self.assertEqual((ready, load("\n".join(lines)).files["a"].skip), (False, reason))
+        self.assertIn('# column "on_hand": several members have this name: stock.on_hand, overview.on_hand', lines)
+        # A certain match decides for its cube, and the file gets its entry as before.
+        self.assertEqual(self.entry("SELECT 1", "item_id", "count"),
+                         (["[gold.a]", 'map = { item_id = "orders.item_id", count = "orders.count" }'], True))
+
+    def test_what_has_a_source_stays_as_it_was(self):
+        self.assertEqual(self.entry("SELECT 1", "count", "secret"),
+                         (["[gold.a]", 'map = { count = "orders.count" }', '# column "secret": no member with this name'], True))
+        self.assertEqual(self.entry("SELECT :item_id", "count"),
+                         (["[gold.a]", 'map = { count = "orders.count" }', 'filter = { "orders.item_id" = ":item_id" }'], True))
+        lines, ready = self.entry("SELECT :item_id, :year", "count")
+        self.assertFalse(ready)
+        self.assertIn("a filter or dates entry that gives :year to Cube", lines[1])
+
 
 class ChangedData(unittest.TestCase):
     """A difference counts only when the gold SQL gives the same answer once more."""
@@ -728,6 +931,21 @@ class OutputFolder(unittest.TestCase):
         self.write(".sxc/check-model/.sxc-check-model", "keep ../../model2 run-0123456789ab/../keep\n")
         self.assertEqual(self.run_stage()[0], 3)
         self.assertEqual({p.read_text(encoding="utf-8") for p in mine}, {"mine\n"})
+
+    def test_a_folder_without_a_mapping_file_is_told_so(self):
+        with contextlib.chdir(self.root):
+            code, text = self.run_stage(model=None)
+            self.assertEqual(code, 2, text)
+            self.assertIn("no cube-check.toml in this folder", text)
+            self.assertNotIn("no model", text)
+            code, text = self.run_stage("--config", "other.toml", model=None)
+            self.assertEqual(code, 2, text)
+            self.assertIn("--config other.toml: no such file", text)
+            self.assertEqual(self.run_stage("--structure-only")[0], 3)        # goes on to the connection
+            self.write("cube-check.toml", "version = 1\n")
+            code, text = self.run_stage(model=None)
+            self.assertEqual(code, 2, text)
+            self.assertIn('no model: write path = "..." under [model] in cube-check.toml', text)
 
     def test_a_refused_command_leaves_no_earlier_verdict(self):
         self.assertEqual(self.run_stage()[0], 3)

@@ -44,6 +44,9 @@ def configuration(args) -> ModelConfig:
     cfg = model_config.load(path) if path.is_file() else ModelConfig()
     cfg.model = Path(args.model) if args.model else cfg.model
     cfg.gold = Path(args.gold) if args.gold else cfg.gold
+    if cfg.model is None and not path.is_file():
+        raise StageError(f"no {DEFAULT_CONFIG} in this folder: change to its folder, give --config FILE or --model FOLDER, or let "
+                         "--model FOLDER --gold FOLDER --init write a draft", EXIT_CONFIG)
     if cfg.model is None:
         raise StageError(f"no model: write path = \"...\" under [model] in {DEFAULT_CONFIG}, or give --model FOLDER",
                          EXIT_CONFIG)
@@ -123,9 +126,8 @@ class Run:
             self._check_server()
             self.facts = model_facts.read_facts(self.runner, self.folder, self.extra_env)
             if "compile_error" in self.facts:
-                more = self.facts["needs_more"]
-                self.res.add("model:compile", "error" if more else "fail", "", cube=self.facts["compile_error"],
-                             **({"reason": "needs_more_than_the_model_folder"} if more else {}))
+                more = model_facts.needs_more(self.facts["compile_error"])
+                self.res.add("model:compile", "error" if more else "fail", "", cube=self.facts["compile_error"], **more)
             else:
                 self._check_compiled()
         finally:
@@ -209,6 +211,8 @@ class Run:
             detail["differences"] = model_compare.describe(tally, self.members, self._place, detail["joins"], views)
             detail["key_members"] = model_compare.key_suspects(tally)
             detail["also_used"] = [name for _, name in model_compare.also_used(entry)]
+            given = model_compare.mapped_parameters(entry)
+            detail["only_in_sql"] = [parameter for parameter in sql.own_parameters if parameter not in given]
         if problem:
             broken = [item["member"] for c in self.res.checks if c.id == "model:members" for item in c.detail.get("problems", [])]
             if broken and problem.get("side") == "cube":
@@ -277,7 +281,9 @@ class Run:
     # ---- the run itself -------------------------------------------------------------------------------------------
     def _check_coverage(self) -> None:
         if not self.compared:
-            self.res.add("model:coverage", "not_run", "", reason="nothing_compared")
+            skipped = sum(bool(entry.skip) for entry in self.cfg.files.values())
+            counts = {"mapped_files": len(self.cfg.files) - skipped, "skipped_files": skipped}
+            self.res.add("model:coverage", "not_run", "", reason="nothing_compared", **{k: n for k, n in counts.items() if n})
             return
         self.res.add("model:coverage", "pass", gold_files=len(self.compared))
         empty = [column for tally in self.compared.values() if not tally.entry.allow_empty

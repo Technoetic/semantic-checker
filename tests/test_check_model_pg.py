@@ -342,6 +342,61 @@ cube(`orders`, {""")
         _, checks, _ = self.run_stage("--config", str(self.config))
         self.assertEqual(checks["gold:02_firm_open_by_month"][1].get("sqlstate"), "25001")
 
+    def test_a_query_that_cube_does_not_answer_in_time(self):
+        self.change("model/orders.js", "    ordered_parts:", "    slow: { sql: `sum(${CUBE}.qty_open) + 0 * length(pg_sleep(20)::text)`, "
+                    "type: `number` },\n    ordered_parts:")
+        self.change("cube-check.toml", "null_is_zero = true ", "statement_timeout_ms = 5000\nnull_is_zero = true ")
+        self.change("cube-check.toml", "orders.firm_open", "orders.slow")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0]), (1, "error"), text)
+        self.assertRegex(text, "ERROR gold:02_firm_open_by_month .*(cube=timeout|sqlstate=57014)")
+        self.assertRegex(text, "next: gold:02_firm_open_by_month: .*raise it under .model.")
+
+    def test_a_parameter_that_the_mapping_forgets_is_named_first(self):
+        dates = 'dates = { "orders.due_date" = [":year-07-01", ":year-12-31"] }\n'
+        self.change("reports/02_firm_open_by_month.sql", "make_date(CAST(:year AS integer), 1, 1)", "make_date(CAST(:year AS integer), 7, 1)")
+        self.change("cube-check.toml", ":year-01-01", ":year-07-01")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0]), (0, "pass"), text)
+        self.change("cube-check.toml", dates, "")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0], checks["gold:01_on_hand_by_part"][0]), (1, "fail", "pass"), text)
+        self.assertEqual(checks["gold:02_firm_open_by_month"][1]["only_in_sql"], ["year"])
+        self.assertIn("used by the gold SQL only, in no filter and no dates entry of the mapping: :year\n", text)
+        self.assertTrue(self.result["next_safe_action"].startswith("gold:02_firm_open_by_month: Cube was asked without :year; "), text)
+
+    def test_a_model_that_reads_compile_context_is_not_called_wrong(self):
+        self.change("model/parts.yml", "sql_table: sxc_demo.stock", "sql: \"SELECT * FROM sxc_demo.stock WHERE location_id <> "
+                    "'{COMPILE_CONTEXT.securityContext.site}'\"")
+        code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
+        self.assertEqual((code, self.result["status"]), (1, "error"), text)
+        self.assertEqual({name for name, (status, _) in checks.items() if status != "pass"},
+                         {"model:members", "model:key:stock", "model:join:parts.stock"}, text)
+        self.assertIn("no mistake of the model", self.result["next_safe_action"])
+        self.assertNotIn("compare the SQL of these members", text)
+        # A real mistake in another cube stays one.
+        self.change("model/orders.js", "    ordered_parts:", "    gone: { sql: `no_such_column`, type: `sum` },\n    ordered_parts:")
+        code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
+        self.assertEqual((code, checks["model:members"][0]), (1, "fail"), text)
+        self.assertIn("orders.gone (orders.js:17) [42703]", text)
+        self.assertIn("model:members: compare the SQL of these members", text)
+
+    def test_a_role_without_rights_is_sent_to_the_grant(self):
+        def run(sql):
+            admin = pgfixture._admin(self.fixture.name)
+            try:
+                admin.run(sql)
+            finally:
+                admin.close()
+        run(f'REVOKE USAGE ON SCHEMA sxc_demo FROM "{self.fixture.check}"')
+        self.addCleanup(run, f'GRANT USAGE ON SCHEMA sxc_demo TO "{self.fixture.check}"')
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["model:members"][0]), (1, "fail"), text)
+        self.assertIn("GRANT USAGE", self.result["next_safe_action"])
+        self.assertNotIn("compare the SQL of these members", text)
+        self.assertEqual(checks["model:coverage"], ("not_run", {"reason": "nothing_compared", "mapped_files": 2}))
+        self.assertIn("next: model:coverage: correct first what the gold files above name", text)
+
     def test_the_draft_loads_and_is_no_pass(self):
         draft = self.root / "draft.toml"
         arguments = ["--model", str(self.root / "model"), "--gold", str(self.root / "reports"), "--config", str(draft)]
@@ -353,7 +408,9 @@ cube(`orders`, {""")
         written = draft.read_text(encoding="utf-8")
         cfg = model_config.load(draft)
         self.assertEqual(set(cfg.files), {"01_on_hand_by_part", "02_firm_open_by_month"})
-        self.assertIn(":year", cfg.files["02_firm_open_by_month"].skip)
+        self.assertIn("cases for :year, and a filter or dates entry", cfg.files["02_firm_open_by_month"].skip)
+        self.assertIn('# dates = { "cube.time_dimension" = [":year-01-01", ":year-12-31"] }', written)
+        self.assertEqual(cfg.files["01_on_hand_by_part"].skip, "several members have the same name; choose one for each column")
         self.assertIn('# column "month": no member with this name', written)
         self.assertNotIn(str(self.root), written)
         code, checks, text = self.run_stage(*arguments, "--init")

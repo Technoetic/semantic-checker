@@ -98,13 +98,25 @@ def read_facts(cfg, run_dir: Path, extra_env: dict) -> dict:
                          f"{own[-1][:300] if own else 'no message of the adapter'}", EXIT_ENV) from None
     if "compile_error" in facts:
         facts["compile_error"] = _short(facts["compile_error"], run_dir)
-        facts["needs_more"] = bool(_MISSING.search(facts["compile_error"]))
     return facts
 
 
 # Node's words for a require() or a file access that finds nothing: the copy holds the model folder only, without the
 # packages and the other files of the user's Cube project.
 _MISSING = re.compile(r"\bCannot find (?:module|package) |\bENOENT\b")
+
+
+def needs_more(text: str) -> dict:
+    """The reason when Cube refuses something for lack of the user's own Cube project; empty when the model is wrong."""
+    if "COMPILE_CONTEXT can't be used" in text:
+        return {"reason": "needs_compile_context"}
+    return {"reason": "needs_more_than_the_model_folder"} if _MISSING.search(text) else {}
+
+
+def _refused(res, check: str, file: str, text: str, **detail) -> None:
+    """Add a key or a join for which Cube gives no SQL."""
+    more = needs_more(text)
+    res.add(check, "error" if more else "fail", file, **detail, **more, cube=text)
 
 
 def _short(text: str, run_dir: Path) -> str:
@@ -143,7 +155,9 @@ def check_members(res, conn, facts: dict, usable, place) -> None:
         except errors as e:
             broken.append({"member": member["name"], "place": place(member["name"]), **pg_error(e)})
     if broken:
-        res.add("model:members", "fail", "", members=checked, broken=len(broken), problems=broken[:50])
+        more = [needs_more(problem.get("cube", "")) for problem in broken]
+        res.add("model:members", "error" if all(more) else "fail", "", members=checked, broken=len(broken),
+                **(more[0] if all(more) else {}), problems=broken[:50])
     elif checked:
         res.add("model:members", "pass", members=checked)
     else:
@@ -164,7 +178,7 @@ def check_keys(res, conn, timeout_ms: int, facts: dict) -> list[str]:
             continue
         check = f"model:key:{cube['name']}"
         if "error" in rows:
-            res.add(check, "fail", cube["file"], cube=rows["error"])
+            _refused(res, check, cube["file"], rows["error"])
             continue
         if not rows["keys"]:
             without.append(cube["name"])
@@ -209,7 +223,7 @@ def check_joins(res, conn, timeout_ms: int, facts: dict, usable) -> dict[str, bo
         name = f"{join['from']}.{join['to']}"
         check, declared = f"model:join:{name}", join["relationship"]
         if "error" in join:
-            res.add(check, "fail", files[join["from"]], relationship=declared, cube=join["error"])
+            _refused(res, check, files[join["from"]], join["error"], relationship=declared)
             continue
         left, a = _side(join["left"], "sxc_left")
         right, b = _side(join["right"], "sxc_right")

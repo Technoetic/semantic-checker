@@ -25,8 +25,9 @@ sxc.py check-model                                             # 3. compare; rea
 ```
 
 The draft of step 2 is made from names only. A file for which every parameter has a source gets an entry that runs; the
-others get `skip` with the reason and a proposal in comment lines. Read every line: an equal name is not an equal
-definition. This run ends as `NOT_RUN` (exit code 1).
+others get `skip` with the reason and a proposal in comment lines. A parameter such as `:year`, which is no name of a
+dimension, needs two things: its values in `cases`, and a `dates` or `filter` entry that gives it to Cube. Read every line:
+an equal name is not an equal definition. This run ends as `NOT_RUN` (exit code 1).
 
 ## cube-check.toml
 
@@ -85,6 +86,9 @@ cases    = [{ year = 2026 }]
 
 Without `cases`, a file with exactly one parameter that is the whole value of one `filter` entry is compared for the
 values that this dimension has in the model. The output says so, because a value that the model lost is then never asked.
+
+A value in `cases` goes to the gold SQL. Cube gets it only through `filter` or `dates`: with `cases = [{ year = 2026 }]`
+alone, Cube counts all years. When a file differs, the output names the parameters that Cube did not get.
 
 A month may be written in the gold SQL as a date, as `2026-01`, `202601` or `2026/01`, a quarter as `2026-Q1`, a week as
 `2026-W05`, a year as `2026`. `date_trunc('month', due_date)` works for a column of type `date` too, whatever the time
@@ -146,7 +150,8 @@ Exit codes: 0 every check passed, 1 something failed or was not compared, 2 conf
   `NOT PROVEN` line names these cases, and `summary.md` counts them.
 - **The model was asked without its surroundings.** `cube.js` and `cube.py`, access policies and the security context are
   not used, and pre-aggregations are switched off: every query reads the source tables. A stale or wrong
-  pre-aggregation is not found here.
+  pre-aggregation is not found here. A cube that reads `COMPILE_CONTEXT` cannot be checked at all: its members, key and
+  joins end as `ERROR`, which says nothing against the model.
 - **`null_is_zero`, `ignore_zero_rows`, `decimals` and `where` hide differences on purpose.** Use them where the
   business meaning says that both forms are the same, and not to make a check pass.
 - Cubes of another data source, joins that do not carry the name of a cube, and hidden members are not checked by

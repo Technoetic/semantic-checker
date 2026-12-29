@@ -8,7 +8,7 @@ import sys
 from .model_config import DEFAULT_CONFIG
 
 NAMES_SHOWN = 20
-TESTED_SERVERS = (17, 18)
+TESTED_SERVER = 17
 NEXT = {
     "stage": "correct what the message names, then rerun",
     "model:compile": "repair the place that Cube names, then rerun",
@@ -23,9 +23,16 @@ NEXT_GOLD = {
     "no_join_path": "no join of the model connects these cubes; map members that one query can use together",
     "no_parameter_values": "the model returned no value for the parameter; add cases",
 }
+NEXT_OUTSIDE = {
+    "needs_more_than_the_model_folder": "this stage copies only the .yml, .yaml, .js and .jinja files of the model folder, and the "
+                                        "model needs a package or a file beside them; it cannot be checked here, and that is no "
+                                        "mistake of the model",
+    "needs_compile_context": "the model reads COMPILE_CONTEXT, which only the server of its own Cube project gives "
+                             "(contextToAppId); this part cannot be checked here, and that is no mistake of the model",
+}
 VERDICT = {
     "pass": "Every check passed. Read what is not proven before you rely on it.",
-    "fail": "The model contradicts the gold SQL or the data.",
+    "fail": "The model contradicts the gold SQL or the data, or the mapping asks the two for different things.",
     "error": "At least one check could not be finished, so this run proves nothing about it.",
     "not_run": "Something that has to be compared was not compared, so this is no pass.",
 }
@@ -67,23 +74,50 @@ def _gold_step(name: str, status: str, detail: dict) -> str:
     return f"compare {', then '.join(parts)}; one of the two is wrong"
 
 
+def _parameters(detail: dict) -> str:
+    return names(f":{name}" for name in detail["only_in_sql"])
+
+
 def _compile_step(detail: dict) -> str:
-    if "reason" in detail:
-        return ("this stage copies only the .yml, .yaml, .js and .jinja files of the model folder, and the model needs a "
-                "package or a file beside them; it cannot be checked here, and that is no mistake of the model")
     if "module is not defined" in detail["cube"]:
         return "--model must name the folder that holds only the cubes, not the project folder with cube.js"
     return NEXT["model:compile"]
 
 
+def _grant_step(check) -> str:
+    """The step for a right that the role lacks; what is wrong besides it follows. Empty when no right is missing."""
+    codes = [problem.get("sqlstate") for problem in check.detail.get("problems", [check.detail])]
+    if "42501" not in codes:
+        return ""
+    also = "" if set(codes) == {"42501"} else f"; for the others, {NEXT['model:members']}"
+    return ("the database role of this run may not read these tables (the messages name them): GRANT USAGE ON SCHEMA and SELECT ON "
+            f"TABLE to it, then rerun{also}")
+
+
+def _coverage_step(detail: dict) -> str:
+    if "mapped_files" in detail:
+        return "correct first what the gold files above name, then rerun"
+    if "skipped_files" in detail:
+        return "complete an entry that has skip and remove its skip line, so that at least one gold file is compared"
+    return NEXT["model:coverage"]
+
+
 def next_step(check) -> str:
     """What to do about a check that did not pass."""
+    if check.detail.get("reason") in NEXT_OUTSIDE:
+        return NEXT_OUTSIDE[check.detail["reason"]]
     if check.id == "model:compile":
         return _compile_step(check.detail)
-    if check.detail.get("sqlstate") == "57014":
+    if check.detail.get("sqlstate") == "57014" or (check.id.startswith("gold:") and check.detail.get("cube") == "timeout"):
         return "the query was stopped after statement_timeout_ms; raise it under [model]"
+    if (check.id == "model:members" or check.id.startswith("gold:")) and _grant_step(check):
+        return _grant_step(check)
     if check.id.startswith("gold:"):
-        return _gold_step(check.id[5:], check.status, check.detail)
+        step = _gold_step(check.id[5:], check.status, check.detail)
+        if check.status == "fail" and check.detail.get("only_in_sql"):
+            return (f"Cube was asked without {_parameters(check.detail)}; if that chooses the rows, add it to filter or dates in "
+                    f"the mapping and rerun, otherwise {step}")
+        return step
     if check.detail.get("reason") == "interrupted":
         return "run it again"
     if check.detail.get("reason") == "connection_lost":
@@ -97,7 +131,7 @@ def next_step(check) -> str:
         return "correct the relationship or the sql of this join; until then a query across it multiplies measures"
     if "draft" in check.detail:
         return f"read {check.detail['draft']} line by line, correct it, then run check-model with it"
-    return NEXT.get(check.id, "")
+    return _coverage_step(check.detail) if check.id == "model:coverage" else NEXT.get(check.id, "")
 
 
 def first_step(res) -> str:
@@ -192,8 +226,8 @@ def not_proven(run) -> list[str]:
         lines.append(f"{run.python_files} Python files of the model were left out, because the installed Cube cannot run "
                      "them")
     lines.append("settings of cube.js or cube.py, access policies and the security context were not used")
-    if run.server not in TESTED_SERVERS:
-        lines.append(f"this stage is tested with PostgreSQL 17 and 18 only; the server has version {run.server}")
+    if run.server != TESTED_SERVER:
+        lines.append(f"this stage is tested with PostgreSQL {TESTED_SERVER} only; the server has version {run.server}")
     lines.append("the answer holds for the data of this moment; other data can show other differences")
     return lines
 
@@ -202,8 +236,9 @@ def not_proven(run) -> list[str]:
 def block(check) -> list[str]:
     """The lines about one check that did not pass."""
     detail = check.detail
+    below = ("cube", "message") if check.id.startswith("model:") else ("message",)      # a text of Cube, not a word such as timeout
     counts = " ".join(f"{name}={value}" for name, value in detail.items()
-                      if not isinstance(value, (dict, list)) and name not in ("cube", "message"))
+                      if not isinstance(value, (dict, list)) and name not in below)
     lines = [f"{check.status.upper().replace('_', ' ')} {check.id}  {counts}".rstrip()]
     for text in (detail.get("message"), detail.get("cube") if check.id.startswith("model:") else None):
         lines += [f"  {line}" for line in str(text or "").splitlines()]
@@ -214,6 +249,8 @@ def block(check) -> list[str]:
     if detail.get("columns"):
         lines.append("  no gold value that can be told from NULL and 0 (with the decimals of the mapping): "
                      f"{', '.join(detail['columns'])}")
+    if detail.get("only_in_sql"):
+        lines.append(f"  used by the gold SQL only, in no filter and no dates entry of the mapping: {_parameters(detail)}")
     lines += [f"  {line}" for line in detail.get("differences", [])]
     step = next_step(check)
     return lines + ([f"next: {check.id}: {step}"] if step else [])

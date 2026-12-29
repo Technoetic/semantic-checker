@@ -140,15 +140,20 @@ def _texts_of(values) -> list[str]:
     return [value for value in values if isinstance(value, str)]
 
 
-def used_parameters(entry: GoldFile, sql: GoldSql) -> list[str]:
-    """Every parameter that a case of this file must give."""
-    names = list(sql.parameters)
+def mapped_parameters(entry: GoldFile) -> list[str]:
+    """The parameters that filter and dates give to Cube."""
+    names = []
     for conditions in entry.filter.values():
         for _, values in conditions:
             names += [found[1] for value in _texts_of(values) if (found := WHOLE_PARAMETER.match(value))]
     for days in entry.dates.values():
         names += [name for value in _texts_of(days) for name in PARAMETER.findall(value)]
-    return list(dict.fromkeys(names))
+    return names
+
+
+def used_parameters(entry: GoldFile, sql: GoldSql) -> list[str]:
+    """Every parameter that a case of this file must give."""
+    return list(dict.fromkeys([*sql.parameters, *mapped_parameters(entry)]))
 
 
 def model_values_of(entry: GoldFile, sql: GoldSql) -> tuple[str, str] | None:
