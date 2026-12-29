@@ -368,7 +368,7 @@ def config_entries(cfg) -> dict:
         put("ontology.defined", [(d.name, d.kind, d.cls) for d in ont.defined])
     for g in sorted(cfg.gold, key=lambda x: x.id):
         try:
-            sql_sha = _sha_text(g.sql_path(cfg).read_text(encoding="utf-8"))
+            sql_sha = hashlib.sha256(g.sql_path(cfg).read_bytes()).hexdigest()        # the bytes, as report compares them
         except OSError:
             sql_sha = "missing"
         put(f"gold.{g.id}.sql", sql_sha)

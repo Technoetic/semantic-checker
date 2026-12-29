@@ -292,6 +292,25 @@ class ImpactTest(DemoCase):
                               self.stage("impact", "--config-new", self.cfg_path, config=old)[1])
                 self.assertNotIn(words, self.stage("impact", "--config-new", self.cfg_path, config=self.changed(None))[1])
 
+    def test_gold_files_are_compared_byte_by_byte_in_any_encoding(self):
+        """As report does. A file that was not UTF-8 ended the stage with `diagnostic_error`, also when the new one is repaired."""
+        path = self.project / "gold" / "q03_stock.sql"
+        text = path.read_text(encoding="utf-8")
+        versions = {"utf-8": ("-- 재고\n" + text).encode(), "cp949": ("-- 재고\n" + text).encode("cp949"),
+                    "line ends": ("-- 재고\n" + text).replace("\n", "\r\n").encode()}
+        for old, new in (("cp949", "utf-8"), ("utf-8", "cp949"), ("utf-8", "line ends"), ("cp949", "cp949"), ("utf-8", "utf-8")):
+            with self.subTest(old=old, new=new):
+                path.write_bytes(versions[old])
+                shutil.rmtree(self.tmp / "before-project", ignore_errors=True)
+                before = self.changed(None)
+                path.write_bytes(versions[new])
+                code, console_text = self.stage("impact", "--config-new", self.cfg_path, config=before)
+                self.assertEqual(code, 0, console_text)
+                again, changed = (["verify"], ["gold.q03_stock.sql"]) if old != new else ([], [])
+                self.assertEqual(self.lists("impact"), (again, [s for s in STAGES if s not in again]))
+                report_ = json.loads((self.out / "impact" / "blast_radius.json").read_text(encoding="utf-8"))
+                self.assertEqual([entry["path"] for entry in report_["changed_entries"]], changed)
+
     def test_a_stage_that_the_configuration_does_not_need_is_in_neither_list(self):
         text = self.cfg_path.read_text(encoding="utf-8")
         rules, measures = text.index("[[shapes]]"), text.index("[measures.firm_open]")
@@ -547,6 +566,17 @@ class ConstantSensitivityTest(DemoCase):
                 self.gold(condition)
                 _text, checks = self.constants(0 if found else 1)
                 self.assertEqual("alter:in_gold:qty_positive.max_inclusive" in checks, found)
+
+    def test_a_gold_file_that_is_not_utf_8_is_named(self):
+        path = self.project / "gold" / "q04_depth_histogram.sql"
+        text = "-- 깊이\n" + path.read_text(encoding="utf-8")
+        path.write_bytes(text.encode("cp949"))
+        text_shown, _checks = self.constants(2)
+        self.assertIn("ERROR   stage  [gold[3] q04_depth_histogram]  reason=invalid_diagnostic_inputs", text_shown)
+        self.assertIn("next: [gold[3] q04_depth_histogram] in crosscheck.toml is refused: the SQL file is not valid UTF-8, save it "
+                      "as UTF-8. Correct it, then rerun constant-sensitivity", text_shown)
+        path.write_bytes(text.encode("utf-8"))
+        self.assertIn("nothing has to be corrected", self.constants(1)[0])       # as before for the demo
 
     def test_a_date_of_an_expectation(self):
         self.edit(append='[[gold.expect]]\nsource = "authored"\nspec = "section 1"\n'      # of q05_firm_window, the last entry

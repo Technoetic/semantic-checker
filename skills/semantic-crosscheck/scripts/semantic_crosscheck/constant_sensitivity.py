@@ -210,11 +210,14 @@ def in_gold(toks: list, constant: dict) -> bool:
 def sensitivity_plan(cfg, cases: int) -> dict:
     constants = extract_constants(cfg)
     gold = {}
-    for g in cfg.gold:
+    for i, g in enumerate(cfg.gold):
         try:
             gold[g.id] = _values(g.sql_path(cfg).read_text(encoding="utf-8"))
         except OSError:
             gold[g.id] = []
+        except UnicodeDecodeError:
+            why = "the SQL file is not valid UTF-8, save it as UTF-8"      # stops.py prints a text that stands in the code
+            raise StageError(f"crosscheck.toml [gold[{i}] {g.id}]: {why}", EXIT_CONFIG) from None
     entries = []
     for constant in constants:
         stub = mutation_fixtures.generate_altered(constant["kind"], 7, 0)
