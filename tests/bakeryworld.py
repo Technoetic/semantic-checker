@@ -381,16 +381,30 @@ def write(folder: Path, config_text: str, sql: dict | None = None) -> Path:
     return path
 
 
+def columns_of(gold: dict, columns) -> dict:
+    """A gold entry that shows only some of its columns."""
+    reduced = {**gold, "map": {c: m for c, m in gold["map"].items() if c in (*gold["key"], *columns)}}
+    reduced["cube_query"] = {**gold["cube_query"], "measures": [m for c, m in reduced["map"].items() if c in columns]}
+    for setting in ("zero_if_null", "decimals"):
+        if setting in gold:
+            kept = [c for c in gold[setting] if c in columns]
+            reduced[setting] = {c: gold[setting][c] for c in kept} if setting == "decimals" else kept
+    return reduced
+
+
 def one_column(gold: dict, column: str, measure: str, right: str) -> dict:
     """A gold entry reduced to one column, which reads another measure than the right one."""
-    reduced = json.loads(json.dumps(gold).replace(f"m_{right}.", f"m_{measure}."))
-    reduced["map"] = {c: m for c, m in reduced["map"].items() if c in (*reduced["key"], column)}
-    reduced["cube_query"]["measures"] = [reduced["map"][column]]
-    for setting in ("zero_if_null", "decimals"):
-        if setting in reduced:
-            kept = [c for c in reduced[setting] if c == column]
-            reduced[setting] = {c: reduced[setting][c] for c in kept} if setting == "decimals" else kept
-    return reduced
+    return columns_of(json.loads(json.dumps(gold).replace(f"m_{right}.", f"m_{measure}.")), [column])
+
+
+def local_days(measure: str, zone: str, granularities) -> tuple[dict, dict, dict]:
+    """(measures, gold entries, SQL files): the sales by each period on the clock of a zone, between two days that cut a week, a
+    month, a quarter and a year."""
+    names = {f"{measure}_{period}": period for period in granularities}
+    days = [{"date_from": "2026-01-14", "date_to": "2026-04-10"}]
+    return ({measure: _DATED + f'timezone = "{zone}"\ncolumn = "amount"\nagg = "sum"\n' + _NO_TRANSFER},
+            {name: _dated(name, measure, period, param_sets=days) for name, period in names.items()},
+            {name: _by_period("sum(o.amount)", period).replace("Asia/Seoul", zone) for name, period in names.items()})
 
 
 def wrong_measures() -> tuple[dict, dict]:

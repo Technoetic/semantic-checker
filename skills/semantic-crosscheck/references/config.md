@@ -318,8 +318,12 @@ sql = "gold/margin.sql"
 key = "product_id"
 cube_query = { dimensions = ["product.product_id"], measures = ["m_gross_profit.value", "m_margin_pct.value"] }
 map = { product_id = "product.product_id", gross_profit = "m_gross_profit.value", margin_pct = "m_margin_pct.value" }
+zero_if_null = ["gross_profit"]
 decimals = { margin_pct = 2 }
 ```
+
+Cube answers with a row for every product, also for one without order lines, so the gold SQL starts from the table of the
+products:
 
 ```sql
 -- gold/margin.sql
@@ -327,9 +331,8 @@ SELECT p.product_id,
        coalesce(sum(o.amount), 0) - coalesce(sum(o.cost), 0) AS gross_profit,
        round(100 * (coalesce(sum(o.amount), 0) - coalesce(sum(o.cost), 0)) / nullif(sum(o.amount), 0), 2) AS margin_pct
 FROM bake.product p
-JOIN bake.order_line o ON o.product_id = p.product_id AND o.entry_type <> 'TRANSFER'
+LEFT JOIN bake.order_line o ON o.product_id = p.product_id AND o.entry_type <> 'TRANSFER'
 GROUP BY p.product_id
-HAVING count(o.amount) + count(o.cost) > 0
 ```
 
 ### Days, months and running totals
