@@ -57,6 +57,11 @@ def case(**changes) -> dict:
     return {"gold.0.expect": [{k: v for k, v in {"source": "captured", "rows": [ROW], **changes}.items() if v is not GONE}]}
 
 
+NO_NAME = "invalid identifier: '{}' (use ^[a-z_][a-z0-9_]*$)"
+COLUMN_VIEW = ("Columns are named in lower case with letters, digits and underscores: make a view that gives the column such a name (or "
+               "holds the calculated value) and name the view as the table of the entity")
+TABLE_VIEW = ("Schemas and tables are named in lower case with letters, digits and underscores: make a view with such a name, in a "
+              "schema with such a name, and name the view as the table of the entity")
 CASES = (
     # numbers, names and files
     ("verify.sweep_k", {"verify.sweep_k": "many"}, "must be an integer >= 1 (got str)"),
@@ -337,24 +342,45 @@ class RefusalTest(unittest.TestCase):
                 self.assertTrue(said.startswith(f"crosscheck.toml [measures.on_hand]: {text}"), said)
 
     def test_a_name_is_refused_with_its_entry(self):
-        """Every name that goes into SQL: the message used to give the name alone."""
+        """Every name that goes into SQL: the message used to give the name alone. A schema, table or column that has another
+        name in the database gets the way out over a view. A view does not help with the name of an entry, of a parameter or
+        of a column that the gold SQL returns, nor with the schema that build makes."""
         bad = "Part No"
         for place, changes in (
-                ("source.schemas", {"source.schemas": ["app", bad]}), ("source.output_schema", {"source.output_schema": bad}),
-                ("entities.part", {"entities.part.table": f"app.{bad}"}), ("entities.part", {"entities.part.table": f"{bad}.part"}),
+                ("source.schemas", {"source.schemas": ["app", bad]}), ("entities.part", {"entities.part.table": f"app.{bad}"}),
+                ("entities.part", {"entities.part.table": f"{bad}.part"})):
+            with self.subTest(place=place, changes=str(changes)):
+                self.assertEqual(self.refused(changes), f"crosscheck.toml [{place}]: {NO_NAME.format(bad)}. {TABLE_VIEW}")
+        for place, changes in (
                 ("entities.part", {"entities.part.key": [bad]}), ("hierarchies.has", {"hierarchies.has.parent": bad}),
                 ("hierarchies.has", {"hierarchies.has.child": bad}), ("shapes[1] positive", {"shapes.1.path": bad}),
                 ("measures.on_hand", {"measures.on_hand.column": bad}), ("measures.on_hand", {"measures.on_hand.by": bad}),
                 ("measures.on_hand", {"measures.on_hand.date_column": bad}),
                 ("measures.on_hand.filter", {"measures.on_hand.filter": {bad: ["x"]}}),
                 ("measures.on_hand.filter_range", {"measures.on_hand.filter_range": {bad: {"min_inclusive": 0}}}),
-                ("measures.net.terms", {"measures.net": {"agg": "combine", "terms": {bad: 1, "on_hand": 1}}}),
                 ("ontology.class_column", {"ontology.class_column": bad}),
-                ("gold[0] stock", {"gold.0.map": {bad: "part.part_id", "on_hand": "m_on_hand.value"}}),
-                ("gold[0] stock", {"gold.0.params": {bad: {"values": [1]}}}), ("gold[0] stock", {"gold.0.param_sets": [{bad: 1}]}),
                 ("gold[0] stock params.p", {"gold.0.params": {"p": {"values_of": f"part.{bad}"}}})):
             with self.subTest(place=place, changes=str(changes)):
-                self.assertEqual(self.refused(changes), f"crosscheck.toml [{place}]: invalid identifier: {bad!r} (use ^[a-z_][a-z0-9_]*$)")
+                self.assertEqual(self.refused(changes), f"crosscheck.toml [{place}]: {NO_NAME.format(bad)}. {COLUMN_VIEW}")
+        for place, changes in (
+                ("source.output_schema", {"source.output_schema": bad}), (f"measures.{bad}", {f"measures.{bad}": {}}),
+                (f"entities.{bad}", {f"entities.{bad}": {}}), (f"hierarchies.{bad}", {f"hierarchies.{bad}": {}}),
+                ("measures.net.terms", {"measures.net": {"agg": "combine", "terms": {bad: 1, "on_hand": 1}}}),
+                ("gold[0] stock", {"gold.0.map": {bad: "part.part_id", "on_hand": "m_on_hand.value"}}),
+                ("gold[0] stock", {"gold.0.params": {bad: {"values": [1]}}}), ("gold[0] stock", {"gold.0.param_sets": [{bad: 1}]})):
+            with self.subTest(place=place, changes=str(changes)):
+                self.assertEqual(self.refused(changes), f"crosscheck.toml [{place}]: {NO_NAME.format(bad)}")
+
+    def test_a_calculated_value_gets_the_way_out_and_an_empty_name_does_not(self):
+        for value in ("outputQuantity", "number * 2", "수량"):
+            with self.subTest(value=value):
+                self.assertEqual(self.refused({"measures.on_hand.column": value}),
+                                 f"crosscheck.toml [measures.on_hand]: {NO_NAME.format(value)}. {COLUMN_VIEW}")
+        self.assertEqual(self.refused({"measures.on_hand.column": ""}), f"crosscheck.toml [measures.on_hand]: {NO_NAME.format('')}")
+        self.assertEqual(self.refused({"hierarchies.has.quantity": "qty * 2"}),
+                         "crosscheck.toml [hierarchies.has.quantity]: must be the name of a column (lower-case letters, digits and _); "
+                         "leave the key out when every line counts as 1. If the column has another name, make a view that gives the "
+                         "column such a name (or holds the calculated value) and name the view as the table of the entity")
 
     def test_a_bound_that_is_no_value(self):
         """A day that no calendar has is refused like a word is, and the message names the measure, the column and the bound."""
@@ -483,10 +509,9 @@ class RefusalTest(unittest.TestCase):
     def test_a_right_type_with_a_wrong_text_keeps_its_message(self):
         for changes, text in (
                 ({"measures.on_hand.column": "On Hand"},
-                 "crosscheck.toml [measures.on_hand]: invalid identifier: 'On Hand' (use ^[a-z_][a-z0-9_]*$)"),
-                ({"entities.part.key": ["Part"]}, "crosscheck.toml [entities.part]: invalid identifier: 'Part' (use ^[a-z_][a-z0-9_]*$)"),
-                ({"entities.Part": {"table": 5, "key": 5}},
-                 "crosscheck.toml [entities.Part]: invalid identifier: 'Part' (use ^[a-z_][a-z0-9_]*$)"),
+                 f"crosscheck.toml [measures.on_hand]: {NO_NAME.format('On Hand')}. {COLUMN_VIEW}"),
+                ({"entities.part.key": ["Part"]}, f"crosscheck.toml [entities.part]: {NO_NAME.format('Part')}. {COLUMN_VIEW}"),
+                ({"entities.Part": {"table": 5, "key": 5}}, f"crosscheck.toml [entities.Part]: {NO_NAME.format('Part')}"),
                 ({"measures.on_hand.filter": {"place": "MAIN"}},
                  "crosscheck.toml [measures.on_hand]: filter 'place' needs a non-empty list of values"),
                 ({"hierarchies.has.node": "line"}, "crosscheck.toml [hierarchies.has]: the node entity needs a single-column key"),
