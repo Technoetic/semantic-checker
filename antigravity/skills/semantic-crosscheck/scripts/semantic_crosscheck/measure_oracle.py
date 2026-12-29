@@ -791,6 +791,8 @@ def run(cfg, args, out: Path) -> Result:
                                     'with a gold query in verify instead.')
     except _Invalid as exc:
         res.add('measure_oracle', 'error', reason=exc.reason)
+        if exc.reason in ('cube_required', 'stale_cube'):
+            res.next_safe_action = 'run `sxc.py cube` with the same --config and --out, then rerun measure-oracle'
     except StageError as exc:
         res.add('measure_oracle', 'error', reason='invalid_spec' if not captured else 'execution_failed')
         res._stopped_by = exc
