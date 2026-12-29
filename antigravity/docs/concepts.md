@@ -143,7 +143,7 @@ V3의 검산 `v3:closure_oracle:<h>`는 이 값을 다른 코드로 다시 계�
 
 | 확인하려는 내용 | 관련 문서 |
 |---|---|
-| 계층 간 불일치와 출처 | [불일치 판별](disagreement-triage.md) · [인식론 감사·모집단 범위](epistemic-audit.md) · [출처 범위 예제](provenance-fixtures.md) |
+| 계층 간 불일치와 출처 | [불일치 판별](disagreement-triage.md)(어떤 단계도 쓰지 않는 Python 라이브러리) · [인식론 감사·모집단 범위](epistemic-audit.md) · [출처 범위 예제](provenance-fixtures.md) |
 | 온톨로지와 데이터 제약 | [SHACL 엔진](shacl-engines.md) · [Ontop](ontop.md) · [ELK 라우팅](elk.md) · [OOPS! 검사](oops.md) · [owlrl RL 오라클](owlrl.md) · [RDFUnit 최소 개수](rdfunit.md) |
 | 지식의 변경 이력 | [`spec_source` 묶기](knowledge-sources.md) · [OKF 메타데이터](okf.md) · [지식 변화 평가](knowledge-evolution.md) |
 | 변이와 집계 검산 | [변이 관측표](mutation-matrix.md) · [변이 재생 범위](mutation-coverage.md) · [조인·집계 정답 사례](join-aggregate-fixtures.md) · [TLP 축소](tlp.md) |

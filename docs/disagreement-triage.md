@@ -1,5 +1,8 @@
 # Not-applicable layers and three-way disagreement separation (v0.45.0–v0.47.0)
 
+The functions on this page are a Python library: no stage and no command of the plugin uses them. They are for your own
+Python code.
+
 Two rules that say *why* two layers disagree, not just *that* they do. Both
 live in `semantic_crosscheck/disagreement.py`, a pure-stdlib module that
 imports no generator, so a diagnostic can use them without weakening its
