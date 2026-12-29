@@ -465,7 +465,7 @@ def run_challenge(cfg, args, out) -> Result:
         fingerprint = inputs_fingerprint(cfg)
         snapshot = None
         catalog = getattr(args, "catalog", None)
-        if catalog and Path(catalog).is_file():
+        if catalog is not None:                      # a name without a file stops here
             snapshot = signature.validate_snapshot(signature._strict_json(
                 signature._read_bounded(Path(catalog), "catalog snapshot"), "catalog snapshot"))
         doc = challenge_document(cfg, raw_spec, spec, out)
@@ -541,7 +541,7 @@ def run_challenge(cfg, args, out) -> Result:
             problems=sorted(set(sources_problems))[:10])
     snapshot = None
     catalog = getattr(args, "catalog", None)
-    if catalog and Path(catalog).is_file():
+    if catalog is not None:
         snapshot = signature.validate_snapshot(signature._strict_json(
             signature._read_bounded(Path(catalog), "catalog snapshot"), "catalog snapshot"))
     st = statement_check(cfg, spec, {"expected": expected}, out, snapshot=snapshot, results_override=results or None)

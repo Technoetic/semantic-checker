@@ -204,6 +204,26 @@ class ChallengeTest(DemoCase):
                 res.write(self.out)
                 self.assertEqual(self.stage("challenge", "verify")[0], 0)
 
+    def test_a_catalog_that_is_not_there_stops_the_stage(self):
+        """`--catalog typo.json` was ignored: the stage passed and said that no catalog snapshot was supplied."""
+        self.pinned()
+        self.verified()
+        folder = self.project / "folder"
+        folder.mkdir()
+        for action in ("build", "verify"):
+            for value, step in ((self.project / "typo.json", "--catalog: there is no such file or directory. Check the path"),
+                                (folder, "--catalog: refused."), ("", "")):
+                with self.subTest(action=action, value=str(value)[-9:]):
+                    code, text = self.stage("challenge", action, "--catalog", value)
+                    self.assertEqual(code, 2, text)
+                    self.assertIn(f"next: {step}", text)
+        self.assertEqual(self.stage("challenge", "verify")[0], 0)                     # without the option nothing changes
+        gold = {g.id: {"columns": [{"name": name, "type": "text", "nullable": False} for name in g.map]} for g in self.cfg.gold}
+        catalog = self.file("catalog.json", json.dumps({"schema_version": 1, "gold": gold}))
+        for action in ("build", "verify"):
+            code, text = self.stage("challenge", action, "--catalog", catalog)
+            self.assertEqual(code, 0, text)
+
     def test_a_mistake_in_the_challenge_file_is_not_called_one_of_crosscheck_toml(self):
         """crosscheck.toml holds only `spec` and `sha256`; the message named entries that it does not have."""
         column = 'columns = [{ name = "part_id", type = "text", nullable = false }]'

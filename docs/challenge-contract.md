@@ -38,7 +38,8 @@ python skills/semantic-crosscheck/scripts/sxc.py challenge verify --config cross
 python skills/semantic-crosscheck/scripts/sxc.py signature --config crosscheck.toml --out .sxc --catalog catalog.json
 ```
 
-`--catalog SNAPSHOT.json` names a snapshot of the observed result columns. `--config`, `--out`, `--quiet` and `--universe`
+`--catalog SNAPSHOT.json` names a snapshot of the observed result columns. `challenge build` and `challenge verify` stop
+with exit 2 when there is no such file (since v0.68.0; before, they went on without it). `--config`, `--out`, `--quiet` and `--universe`
 work as in every stage. Neither stage opens a database, and neither counts for `report` on its own.
 Give `challenge verify` the `--universe` that the stages ran with: results of another selection fail
 `challenge:sources` (`stage_universe_mismatch`).
