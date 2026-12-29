@@ -286,6 +286,12 @@ class ChallengeContractTest(unittest.TestCase):
                 {"name": "id", "type": "integer", "nullable": False}], "member_map": {}}]}
             ok = cc.verify_statement_check(cfg, spec, verify_doc)
             self.assertEqual(ok["status"], "pass")
+            # `verify --only v1 --challenge FILE`: the run says not_run itself; `challenge verify` counts the part as missing
+            left_out = {"id": "scope:v3", "status": "not_run", "config_ref": "", "detail": {"reason": "excluded_by_only"}}
+            narrowed = {**verify_doc, "checks": [*verify_doc["checks"], left_out]}
+            self.assertEqual(cc.verify_statement_check(cfg, spec, narrowed)["status"], "pass")
+            got = cc.statement_check(cfg, spec, None, out, results_override={**cc._read_results(cfg, out), "verify": narrowed})
+            self.assertEqual((got["status"], got["missing_ids"]), ("fail", ["verify/scope:v3"]))
             spec["statement"]["gold"][0]["key"] = ["other"]
             bad = cc.verify_statement_check(cfg, spec, verify_doc)
             self.assertEqual(bad["status"], "fail")
