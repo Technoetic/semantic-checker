@@ -14,6 +14,7 @@ from semantic_crosscheck import (challenge_contract, config, console, constant_s
                                  node_keys, origin, shape_q, stage_cube, stage_verify)
 from semantic_crosscheck.result import EXIT_CONFIG, Check, StageError
 from test_measure_kinds_stages import StageTest
+from test_v0670_messages import TypeConn
 
 FOLDER = tempfile.mkdtemp(prefix="sxc_t_lookup_")
 TYPES = {f"shop.{name}": dict(column.split(" ", 1) for column in columns.replace("numeric(5,2)", "numeric").replace("numeric(10,2)", "numeric")
@@ -392,6 +393,20 @@ class Origin(unittest.TestCase):
 
 
 class BuildChecks(unittest.TestCase):
+    def test_a_filter_value_that_the_column_of_another_table_refuses(self):
+        """The question reads the joined rows as the model does, and the message names the table that holds the column."""
+        cfg = load(COUNT + 'filter = { "customer.joined_on" = ["soon"], shop_id = ["1"] }\n')
+        asked = ('SELECT t."customer__joined_on" FROM (SELECT t."order_id", t."shop_id", l1."joined_on" AS "customer__joined_on" '
+                 'FROM "shop"."orders" t LEFT JOIN "shop"."customer" l1 ON l1."customer_id" = t."bill_to_id") t')
+        for refused, told in (({"'soon'": "22007"}, "crosscheck.toml [measures.m.filter]: joined_on of shop.customer has the type date, which "
+                               "does not take a value given here. Write values of that type"), ({}, "")):
+            conn, said = TypeConn(refused, {"joined_on": "date"}), ""
+            try:
+                node_keys.check_filters(conn, cfg)
+            except StageError as e:
+                said = str(e)
+            self.assertEqual((said, any(sql.startswith(asked) for sql in conn.asked)), (told, bool(told)), conn.asked)
+
     def test_what_build_counts(self):
         cfg = load({"m": COUNT})                                          # no measure reads a lookup, and every one is counted
         self.assertTrue(node_keys.has_checks(cfg))

@@ -193,17 +193,17 @@ def check_filters(conn, cfg) -> None:
 
     def refused(m, setting: str, columns: dict) -> bool:
         only = dataclasses.replace(m, **{**dict.fromkeys(FILTERS, {}), "timezone": "", setting: columns})
-        plain = (f"EXPLAIN SELECT {', '.join(f't.{ident.quote(c)}' for c in columns)} "
-                 f"FROM {ident.qualified(cfg.entities[m.entity].table)} t")
+        plain = f"EXPLAIN SELECT {', '.join(cube_gen.ref(c) for c in columns)} FROM {cube_gen.source(cfg, only)}"
         return state(f"{plain} WHERE {cube_gen.where_sql(only)}").startswith("22") and not state(plain)
 
     with db.read_only(conn, cfg.source.statement_timeout_ms):
         for m, setting in asked:
-            columns, table = getattr(m, setting), cfg.entities[m.entity].table
+            columns = getattr(m, setting)
             wrong = [c for c in columns if refused(m, setting, {c: columns[c]})] if refused(m, setting, columns) else []
             if wrong:
-                raise StageError(f"crosscheck.toml [measures.{m.name}.{setting}]: {wrong[0]} of {table} has the type "
-                                 f"{db.scalar(conn, TYPE_SQL, t=ident.qualified(table), c=wrong[0])}, which does not take a value "
+                held, name = cfg.held(m.entity, wrong[0])
+                raise StageError(f"crosscheck.toml [measures.{m.name}.{setting}]: {name} of {held.table} has the type "
+                                 f"{db.scalar(conn, TYPE_SQL, t=ident.qualified(held.table), c=name)}, which does not take a value "
                                  "given here. Write values of that type", EXIT_CONFIG)
 
 
