@@ -18,6 +18,10 @@ Pure-stdlib module importing no generator module:
     (`query_provenance_audit`: AstroQ `POST /api/v1/query`, Fang Zhou
     arXiv 2611.05251, BioQ `/ot_stage_basis`).
 
+No stage and no command uses the functions of v0.45.0 to v0.47.0 (from
+`normalize_layer_status` to `disagreement_triage`): they are a Python library,
+described in docs/disagreement-triage.md. `self-audit` uses the others.
+
 Only counts, booleans, rounded dimensionless statistics, and closed-enum
 labels are returned: never ids, keys, values, sigmas, SQL, table names,
 cohort names, generation strings, or paths.

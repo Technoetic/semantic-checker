@@ -34,6 +34,9 @@ Python and npm packages. The packages themselves, the native module of Cube, Nod
 own publishers and are not in it, so keep copies if you must be able to install without the network. The MIT licence lets
 anyone continue the project as a fork.
 
+Changes are merged without a review by a second person. What every change has to pass are the 11 automatic checks of the
+Tests workflow that `main` requires, from administrators as well.
+
 ## What is protected
 
 1. **Source data integrity.** No stage may change the source tables.
@@ -134,7 +137,10 @@ the files in `.github/workflows`.
 
 Pull requests run only the Tests workflow. The two release workflows are started by hand on `main`:
 `contents: write` creates the tag and the release, `actions: write` starts the Tests workflow on the new tag. A
-maintainer can still create a tag or a release by hand; no setting of the repository forces the workflows.
+maintainer can still create a tag or a release by hand; no setting of the repository forces the workflows. With one
+maintainer such a rule would bind only the person who can also change it. What you can check is the `verification.json`
+of a release: it names the commit and the SHA-256 of the ZIP file, and links the three runs of the Tests workflow (pull
+request, `main` and tag) with the result of every job.
 
 ## Maintainer checklist for a public release
 

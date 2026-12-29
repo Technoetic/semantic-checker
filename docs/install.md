@@ -136,7 +136,9 @@ codex plugin list
 
 **Antigravity CLI.** 갱신 절차는 [Antigravity CLI 사용 안내](antigravity.md)에 있습니다.
 
-**바꾼 다음.** 버전을 바꾸면 검증 엔진이 달라집니다. `cube-install`을 다시 실행한 뒤 `build`부터 다시 실행합니다.
+**바꾼 다음.** 저장된 결과가 있으면 `report`를 실행합니다. 검사 단계가 쓰는 파일이 새 버전에서 달라졌으면 `report`가 오래된 결과와 다시 실행할 단계를 순서대로 알려 줍니다. 달라진 것이 없으면 이전 결과가 그대로 유효합니다. v0.67.0 이하에서 만든 결과는 모두 오래된 결과입니다. 어떤 파일이 해당하는지는 [설정 레퍼런스](../skills/semantic-crosscheck/references/config.md#what-the-engine-fingerprint-covers)에 있습니다.
+
+`cube-install`은 Cube 어댑터의 파일이나 Cube 버전이 달라졌을 때만 다시 실행합니다. 이때는 Cube를 실행하는 단계가 멈추고 `cube-install`을 다시 실행하라고 알려 줍니다. `doctor --require cube`로 미리 확인할 수 있습니다. 두 가지 모두 릴리스 노트에도 적습니다.
 
 v0.66.0 이하에서 올리면 첫 `build`가 종료 코드 2로 한 번 멈추고, 지울 옛 객체의 `DROP` 문장을 보여 줍니다. 그 문장을 psql에서 검사 역할로 실행한 다음 `build`를 다시 실행합니다([v0.67.0 릴리스 노트](releases/v0.67.0.md#before-you-update)).
 
@@ -163,7 +165,7 @@ v0.66.0 이하에서 올리면 첫 `build`가 종료 코드 2로 한 번 멈추�
 
 | 대상 | 제거 방법 |
 |---|---|
-| Claude Code | `/plugin uninstall semantic-crosscheck@semantic-crosscheck` 후 `/plugin marketplace remove semantic-crosscheck` |
+| Claude Code | `/plugin uninstall semantic-crosscheck@semantic-crosscheck` 후 `/plugin marketplace remove semantic-crosscheck`. 파일의 사본(약 17 MB)은 `~/.claude/plugins/cache/semantic-crosscheck`에 남습니다. Claude Code가 빨라도 14일 뒤에 지웁니다. 마지막 플러그인을 제거한 것이면 다른 플러그인을 설치할 때까지 남습니다([오래된 버전의 정리](https://code.claude.com/docs/en/plugins/loading)). 플러그인을 제거한 뒤에는 이 폴더를 직접 지워도 됩니다. |
 | Codex | `codex plugin remove semantic-crosscheck@semantic-crosscheck-local` 후 `codex plugin marketplace remove semantic-crosscheck-local` |
 | Antigravity CLI | `agy plugin uninstall semantic-crosscheck` |
 | Cube 어댑터 | `SXC_CUBE_HOME`에 지정한 디렉터리 삭제. 기본값은 Windows `%LOCALAPPDATA%\semantic-crosscheck\cube-1.8.47`, 그 외 `$XDG_CACHE_HOME/semantic-crosscheck/cube-1.8.47` 또는 `~/.cache/semantic-crosscheck/cube-1.8.47` |

@@ -1,5 +1,11 @@
 # Changelog
 
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version begins
+with 0, a minor version can add checks, refuse input that it accepted before and change printed texts, so a run that
+passed can fail after an update; the entry says so.
+
 ## [0.67.0] - 2026-12-29
 
 An outside review of v0.66.0 planted mistakes in configurations, data and databases and looked for runs that still
@@ -1176,10 +1182,6 @@ Release notes: [docs/releases/v0.13.0.md](docs/releases/v0.13.0.md).
 - Optional `grain` authored operation/key contracts for undated preaggregate-to-node measures with bounded read-only PostgreSQL key/null/orphan/fanout evidence.
 - Optional `reason --explain-inconsistency` bounded same-HermiT generated-axiom explanations, verified subset-minimality only on completed checks and preserved original failures. No new dependencies or default pipeline stages.
 
-
-All notable changes to this project are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Release compatibility
 

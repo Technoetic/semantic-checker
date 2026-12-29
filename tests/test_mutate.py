@@ -441,6 +441,15 @@ class RunMutantsTest(unittest.TestCase):
         self.assertIn('"({CUBE}.min_depth) + 1"', yml.read_text(encoding="utf-8"))
         self.assertTrue((yml.parents[1] / "model.json").is_file())
 
+    def test_one_changed_row_is_judged_and_only_none_is_equivalent(self):
+        _cfg, model = demo_model()
+        cid, survivors = "v4:closure_depth_shift:has_component", ("closure_depth_shift__",)
+        for changed, status, unproven in ((1, "fail", []), (0, None, [f"{cid} equivalent on this data"])):
+            with self.subTest(witness=changed):
+                _out, by_id, _checks, not_proven = self.run_with(model, {"closure_depth_shift": changed}, survivors=survivors)
+                self.assertEqual(by_id.get(cid, (None,))[0], status)
+                self.assertEqual(not_proven, unproven)
+
     def test_progress_counts_every_selected_mutant_before_it_is_served(self):
         _cfg, model = demo_model()
         planned = [f"v4:{operator}:{target}" for operator, target in EXPECTED]
