@@ -119,7 +119,13 @@ DSN query parameter keys are matched case-insensitively, and duplicate `sslmode`
   `log_min_duration_statement`, error logging), PostgreSQL may log statements together with their bound
   parameter values; the server's logs are outside the harness's control.
 - **Upstream vulnerabilities** in Cube, owlready2, HermiT, pySHACL, rdflib or pg8000 are fixed by
-  updating the pinned versions in a new release.
+  updating the pinned versions in a new release. Seven advisories stay open in v0.68.0, because the packages above
+  them need older versions than the repaired ones: six for `domutils` (below shacl-engine 1.1.6) and one for
+  `cron-parser` (below Cube 1.8.47). GitHub shows each of them twice, for the lock file and for its copy in
+  `antigravity/`. In all seven, a text that somebody else wrote uses up time or memory. `domutils` belongs to
+  the HTML parsers of Comunica; the SHACL adapter reads only Turtle files that the plugin wrote, with another
+  parser. Cube reads a cron expression only from a data model: the generated one holds none, and `check-model` is
+  for models that you trust.
 
 ## Rights of the workflows
 
