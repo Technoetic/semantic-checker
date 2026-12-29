@@ -159,18 +159,19 @@ stages on a quiet copy of the database before you change the configuration or th
   (`mismatched_columns: on_hand=12`) and counts missing, extra and duplicate keys, never a value. The `next:` line
   names the entry of `crosscheck.toml` behind the differing columns or rows, and the settings of it to compare with the
   gold SQL first. It names the gold query itself when other comparisons of the run confirm the entries that query uses,
-  or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`). It starts with
+  or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`). When a key came more than
+  once, it names the side that repeats it: the `cube_query`, the gold SQL, or for both `key`. It starts with
   `entities.<node>.key` when nothing that Cube looks up by this key is found or agrees: compare the key with the columns
   that the line lists before you touch a measure or the gold SQL.
   Either side can be the wrong one. Common causes: a measure `filter` or
   `filter_normalized` that differs from the gold SQL, a wrong `closure_join` end, a `map` entry
   pointing at the wrong member, NULL versus 0 without `zero_if_null`, or a text value whose spelling
-  differs (`'1.10'` and `'1.1'` are different text).
+  differs.
 - `v3:total:<member>` fails: Cube's total differs from SQL computed from the configuration (filters,
   normalisation, rows whose grain column is NULL).
 - The `next:` line says that a column is `real` or `double precision`: the last digits of such values differ between Cube
   and PostgreSQL and with the order of addition, so V1, V2, `v3:total` and `v3:additive` can fail on correct data. Cast
-  the column to `numeric` in a view and use that view as the entity.
+  the column to `numeric` in a view, use it as the table of the entity and read it in the gold SQL too.
 - `v3:additive:<member>:<member>` fails: the groups, NULL group included, do not add up to the total
   (`equal` false: a relationship declared many-to-one that is one-to-many in the data, such as a node key repeated
   since the last build, whose `node_key:<entity>` check counts such keys, or measure keys missing from the node table),
@@ -206,6 +207,8 @@ stages on a quiet copy of the database before you change the configuration or th
   `write` (check the output directory) or `witness` (the witness query failed; see its SQLSTATE).
 - `not_run` with `reason=closure_not_passed`: gold queries, V3 tests and V4 closure operators over a
   hierarchy whose `closure:<h>` did not pass in `build`. Fix `build` first.
+- `v3:closure_oracle:<h>` is `not_run` with `unsupported_key_type_or_collation` or `unsupported_quantity`: cast the
+  columns that the `next:` line names.
 - `v4:<operator>:<target>` `not_run` with `reason=suite_incomplete`: the mutant survived a suite with
   items left out (a gated closure, a gold query that could not be planned, or `--gold`); those items
   might have killed it. Make every gold query and closure run, then rerun the full verify.
@@ -228,22 +231,21 @@ stages on a quiet copy of the database before you change the configuration or th
   rows on both sides.
 - A NOT PROVEN line starts with `verify.mutation_operators leaves out`: the configuration selects fewer than the nine
   operators, so this result does not say whether the suite would notice changes of the other kinds. Show the line with
-  the verdict; the complete list belongs in the configuration that decides about a model
-  ([a shorter list for frequent checks](../semantic-crosscheck/references/config.md#frequent-checks-with-a-shorter-operator-list)).
+  the verdict; the complete list belongs in the configuration that decides about a model.
 - `error` on V1 to V3: the detail names the error type, SQLSTATE or HTTP status (a V2 stratum check counts
   the errors of its bindings by type under `errors` and by SQLSTATE under `sqlstates`, so for them its
   `next:` line names no Cube or SQLSTATE cause); for V1 and V3, and for a V2 check whose gold query could
   not be planned, the `next:` line names the cause (`members_not_in_model`: fix `cube_query` and `map`; HTTP 400
-  for a gold query: the measure first when Cube refused a V3 check of it as well, which reads no gold entry; a
+  for a gold query: the measure first when Cube refused a V3 check of it as well, which reads no gold entry, and for
+  HTTP 400 and 500 also [long names](../semantic-crosscheck/references/config.md#conventions); a
   Cube timeout: raise `cube.query_timeout_s` or narrow the query; the row limit: narrow the query with
   filters or parameters; SQLSTATE `57014`: raise `source.statement_timeout_ms`; `cube=invalid_response`:
   Cube's answer was not a load result for the query (no `data` list of row objects, or a row without a
   mapped member, `MissingMember`), so nothing was compared: check the adapter with
   `/xc-doctor --require cube` and rerun [/xc-cube](../xc-cube/SKILL.md)).
 - `error` with `expected_check_missing` (since v0.67.0): the configuration asks for this check, but the run left it out,
-  for example because the generated model lacks a join. Rerun [/xc-cube](../xc-cube/SKILL.md), then this stage. If the check is
-  still missing, that is a defect in semantic-crosscheck, not in your data: reinstall the plugin, and report it if it
-  stays.
+  for example because the generated model lacks a join. Rerun [/xc-cube](../xc-cube/SKILL.md), then this stage. If it is still
+  missing, that is a defect in semantic-crosscheck: reinstall the plugin, and report it if it stays.
 - Exit code 2: no cube result or model, an unknown `--only` or `--gold` value, or an unknown mutation
   operator. Exit code 3: Cube could not start; see [/xc-cube](../xc-cube/SKILL.md).
 

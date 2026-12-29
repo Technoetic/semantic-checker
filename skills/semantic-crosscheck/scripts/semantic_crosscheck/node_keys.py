@@ -44,8 +44,14 @@ def measure_columns(cfg) -> list[tuple[str, str, list[str]]]:
 def check_types(conn, cfg) -> None:
     """Stops with exit 2 at a measure whose aggregate over `column`, or whose join of `by` to the key of its node, does
     not exist for the types of the columns. EXPLAIN plans the expressions of the generated Cube model without running
-    them, and only SQLSTATE 42883 counts: every other error is left to the checks that read the rows. A key that no joined
-    measure can be compared with is the mistake itself when they join by two columns or more."""
+    them, and only SQLSTATE 42883 counts: every other error is left to the checks that read the rows.
+
+    Either side of such a join can be the wrong one. The key of the node is named when it is no key (NULL or repeated
+    values), or when nothing that looks it up can be compared with it: the parent of its hierarchy and `by` of every
+    measure joined to it, or without a hierarchy `by` of two measures with different columns. When the file leaves `node`
+    out, the user never wrote the entity that `by` is compared with, and the types do not say whether `node` is missing or
+    `by` is wrong: the message and the next step name both. Otherwise they are `by` and the key; the next step leaves the
+    key out when something else fits it."""
     quote = ident.quote
 
     @functools.cache
@@ -56,32 +62,62 @@ def check_types(conn, cfg) -> None:
     def typed(entity, column: str) -> str:
         return db.scalar(conn, TYPE_SQL, t=ident.qualified(entity.table), c=column)
 
-    def stop(ref: str, text: str):
-        raise StageError(f"crosscheck.toml [{ref}]: PostgreSQL {text}", EXIT_CONFIG)
+    def apart(node, entity, column: str) -> bool:
+        """Whether PostgreSQL has no = for the key of a node and a column of another entity."""
+        value, rows = f"t.{quote(column)}", f"{ident.qualified(entity.table)} t"
+        return undefined(f"1 FROM {ident.qualified(node.table)} n, {rows} WHERE n.{quote(node.key[0])} = {value}",
+                         f"{value} FROM {rows}")
+
+    def stop(ref: str, text: str, other: str = ""):
+        """`other` is an entry that can be the wrong one instead of `ref`: then the next step names both."""
+        error = StageError(f"crosscheck.toml [{ref}]: {text}", EXIT_CONFIG)
+        if other:
+            error.next_action = f"correct [{ref}] or [{other}] in crosscheck.toml, then rerun build"
+        raise error
 
     joined: dict[str, list] = {}   # node entity -> (measure, its entity, whether PostgreSQL has no = for by and key)
     with db.read_only(conn, cfg.source.statement_timeout_ms):
         for m in cfg.measures.values():
             entity, node = cfg.entities[m.entity], cfg.entities.get(m.node)
-            column, by, rows = f"t.{quote(m.column)}", f"t.{quote(m.by)}", f"{ident.qualified(entity.table)} t"
+            column, rows = f"t.{quote(m.column)}", f"{ident.qualified(entity.table)} t"
             if undefined(f"{m.agg}({column}) FROM {rows}", f"{column} FROM {rows}"):
-                stop(f"measures.{m.name}.column", f"has no {m.agg} for {m.column}, whose type is {typed(entity, m.column)}. "
-                     "Name the column that holds the values, or choose another agg")
+                stop(f"measures.{m.name}.column", f"PostgreSQL has no {m.agg} for {m.column}, whose type is "
+                     f"{typed(entity, m.column)}. Name the column that holds the values, or choose another agg")
             if node and len(node.key) == 1 and not m.date_column:
-                join = f"1 FROM {ident.qualified(node.table)} n, {rows} WHERE n.{quote(node.key[0])} = {by}"
-                joined.setdefault(m.node, []).append((m, entity, undefined(join, f"{by} FROM {rows}")))
+                joined.setdefault(m.node, []).append((m, entity, apart(node, entity, m.by)))
         for name, found in joined.items():
-            node, wrong = cfg.entities[name], [(m, entity) for m, entity, apart in found if apart]
+            node, wrong = cfg.entities[name], [(m, entity) for m, entity, unlike in found if unlike]
             key, table = node.key[0], ident.qualified(node.table)
             if not wrong or undefined(f"1 FROM {table} a, {table} b WHERE a.{quote(key)} = b.{quote(key)}"):
                 continue   # a key without = is an error of node_key:<entity>
             m, entity = wrong[0]
-            if len(wrong) == len(found) and len({(m.entity, m.by) for m, _entity in wrong}) > 1:
-                stop(f"entities.{name}.key", f"cannot compare {key} ({typed(node, key)}) with by of any measure joined to this "
-                     f"entity, such as {m.by} ({typed(entity, m.by)}) in measures.{m.name}. Name the column of {node.table} that "
-                     "holds the values of these columns")
-            stop(f"measures.{m.name}.by", f"cannot compare {m.by} ({typed(entity, m.by)}) with {key} ({typed(node, key)}), the "
-                 f"key of entities.{name}. Name the column of {entity.table} that holds this key, or correct the key")
+            by, its = f"{m.by} ({typed(entity, m.by)})", f"{key} ({typed(node, key)})"
+            counted = shapes.attempt(conn, [statement(node)])[1]   # nothing after a timeout: then the types alone decide
+            if counted and any(counted[0]):
+                stop(f"entities.{name}.key", f"{_problems(node, *counted[0])}, and PostgreSQL cannot compare {its} with {by}, the "
+                     f"by of measures.{m.name}. Name the column that identifies one row, or make table a view with one row per {key}",
+                     f"entities.{name}.table")
+            parents = [h for h in cfg.hierarchies.values() if h.node == name]
+            seekers = {(m.entity, m.by) for m, _entity in wrong} | {h.name for h in parents}
+            lost = len(wrong) == len(found) and all(apart(node, cfg.entities[h.edge], h.parent) for h in parents)
+            if lost and len(seekers) > 1:
+                stop(f"entities.{name}.key", f"PostgreSQL cannot compare {its} with by of any measure joined to this entity, such as "
+                     f"{by} in measures.{m.name}. Name the column of {node.table} that holds the values of these columns")
+            ref = f"measures.{m.name}"
+            if m.node_defaulted and not m.closure_join:
+                said = f"node is not set, so entities.{name} is used, and PostgreSQL cannot compare {by} with its key {its}. "
+                fits = [e for e, other in cfg.entities.items()
+                        if e != m.entity and len(other.key) == 1 and not apart(other, entity, m.by)]
+                named = [e for e in fits if cfg.entities[e].key == [m.by]]
+                if entity.key == [m.by] and not named:   # rather a wrong column than a missing node
+                    stop(f"{ref}.by", f"{said}Name the column of {entity.table} that holds this key ({m.by} is the key of the measure's "
+                         f"own rows), or set node to the entity whose key {m.by} holds", f"{ref}.node")
+                fits = [f"entities.{e}" for e in named or fits]
+                more = f" and {len(fits) - 3} more" if len(fits) > 3 else ""
+                stop(f"{ref}.node", f"{said}Set node to the entity whose key {m.by} holds"
+                     + (f" (its type fits {', '.join(fits[:3])}{more})" if fits else "") + f", or correct {ref}.by", f"{ref}.by")
+            stop(f"{ref}.by", f"PostgreSQL cannot compare {by} with {its}, the key of entities.{name}. Name the column of {entity.table} "
+                 f"that holds this key, or correct entities.{name}.key", f"entities.{name}.key" if lost else "")
 
 
 def statement(entity) -> str:
@@ -94,6 +130,16 @@ def statement(entity) -> str:
             f"count(*) FILTER (WHERE n > 1 AND NOT ({missing})) AS duplicate_keys "
             f"FROM (SELECT {columns}, count(*) AS n FROM {ident.qualified(entity.table)} t "
             f"GROUP BY {', '.join(str(i + 1) for i in numbers)}) k")
+
+
+def _problems(entity, nulls: int, repeated: int) -> str:
+    """Why the key columns of an entity are no key, with the counts of statement()."""
+    key, said = ", ".join(entity.key), []
+    if repeated:
+        said.append(f"{repeated} value(s) of {key} are in more than one row of {entity.table}")
+    if nulls:
+        said.append(f"{key} is NULL in {nulls} row(s) of {entity.table}")
+    return " and ".join(said)
 
 
 def add_checks(conn, cfg, res) -> None:
@@ -123,11 +169,6 @@ def clauses(cfg, res) -> list[str]:
         if c.status != "fail" or not c.id.startswith(PREFIX):
             continue
         entity = cfg.entities[c.id.removeprefix(PREFIX)]
-        key, wrong = ", ".join(entity.key), []
-        if c.detail["duplicate_keys"]:
-            wrong.append(f"{c.detail['duplicate_keys']} value(s) of {key} are in more than one row of {entity.table}")
-        if c.detail["null_keys"]:
-            wrong.append(f"{key} is NULL in {c.detail['null_keys']} row(s) of {entity.table}")
-        found.append(f"{c.config_ref}: {' and '.join(wrong)}: name the column(s) that identify one row, or make table a "
-                     f"view with one row per {key}")
+        found.append(f"{c.config_ref}: {_problems(entity, c.detail['null_keys'], c.detail['duplicate_keys'])}: name the "
+                     f"column(s) that identify one row, or make table a view with one row per {', '.join(entity.key)}")
     return found

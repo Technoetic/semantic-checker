@@ -456,14 +456,48 @@ class NextStepTest(VerifyRun):
         self.assertTrue(text.startswith("gold[3] q04_depth_histogram: "), text)
         self.assertIn(f"once column max_depth reads {CLOSURE}.max_depth instead of {CLOSURE}.min_depth (tried on one", text)
 
-    def test_a_repeated_key(self):
-        rows = self.gold_rows
+    def test_a_key_repeated_by_cube_alone_names_the_cube_query(self):
+        """A forgotten or reversed filter was reported as a wrong key or a wrong gold SQL, and both were right."""
+        said = ("gold[0] q01_explosion: Cube returned a key more than once and the gold SQL did not, so those rows were not "
+                "compared. Compare the {}, then the dimensions of its cube_query and the members that map gives to key with the WHERE "
+                "and GROUP BY of the gold SQL first and correct the wrong side; if they agree, list every column that makes a row "
+                "unique in key (now part_id), then rerun build, cube and verify")
+        self.bindings["q01_explosion"].append(("mid", {"root": D}))   # its ancestors lie at two depths
+        query = self.gold_of("q01_explosion").cube_query
+        query["filters"] = [{**query["filters"][0], "member": f"{CLOSURE}.descendant"}]
+        self.assertEqual(self.step(), said.format("filters"))
+        del query["filters"]
+        self.assertEqual(self.step(), said.format("filters (none)"))
+        text = self.step(key_found=False)
+        self.assertTrue(text.startswith("entities.part.key: "), text)   # a key that nothing finds still comes first
+        self.assertTrue(text.endswith("; also look at gold[0] q01_explosion (a key came more than once in q01_explosion)"), text)
+
+    def test_a_dimension_too_many_repeats_the_key_in_cube_alone(self):
+        shortcut, rows = [*EDGES, (A, D, 7)], self.gold_rows
+        self.gold_side = {gid: Side(edges=shortcut) for gid in ("q01_explosion", "q02_where_used", "q04_depth_histogram")}
+        g = self.gold_of("q04_depth_histogram")
+        g.cube_query["dimensions"], g.map["min_depth"] = [*g.cube_query["dimensions"], f"{CLOSURE}.min_depth"], f"{CLOSURE}.min_depth"
+        self.gold_rows = lambda gid, params: [{**r, "min_depth": 1} if gid == g.id else r for r in rows(gid, params)]
+        text = self.step(edges=shortcut)
+        self.assertTrue(text.startswith("gold[3] q04_depth_histogram: Cube returned a key more than once and the gold SQL did"), text)
+        self.assertIn("then the dimensions of its cube_query and the members that map gives to key with the WHERE", text)
+
+    def test_a_key_repeated_by_the_gold_sql(self):
+        """By the gold SQL alone: its joins and its grouping come first, but its rows can also be meant, with one of its columns
+        forgotten in the entry; then a grouping without that column would pass and hide it. On both sides: key is too short, or
+        the gold SQL as before."""
+        rows, q03 = self.gold_rows, self.gold_of("q03_stock")
         self.gold_rows = lambda gid, params: rows(gid, params) * (2 if gid == "q03_stock" else 1)
-        text = self.step()
-        self.assertTrue(text.startswith("gold[2] q03_stock: the same key came more than once"), text)
-        self.assertIn("(now part_id)", text)
+        self.assertEqual(self.step(), "gold[2] q03_stock: the gold SQL returned a key more than once and Cube did not, so those "
+                                      "rows were not compared. Let the gold SQL return one row per key (part_id): look at its "
+                                      "joins, its WHERE and its GROUP BY first; when these rows are meant, add the column that "
+                                      "tells them apart to dimensions, map and key instead, then rerun build, cube and verify")
         self.gold_rows = lambda gid, params: rows(gid, params) * (2 if gid in ("q02_where_used", "q03_stock") else 1)
         self.assertTrue(self.step().endswith("; also look at gold[2] q03_stock (a key came more than once in q03_stock)"))
+        self.gold_rows, q03.key = rows, ["part_class"]
+        self.assertEqual(self.step(), "gold[2] q03_stock: the same key came more than once, so those rows were not compared. List "
+                                      "every column that makes a row unique in key (now part_class) or let the gold SQL return one "
+                                      "row per key, then rerun build, cube and verify")
 
     def test_a_measure_without_the_join_the_query_needs(self):
         self.cfg.measures["firm_open"].closure_join = None
@@ -489,12 +523,27 @@ class NextStepTest(VerifyRun):
             self.cfg.measures["on_hand"].node = node
             self.assertEqual(next_step.unjoined(self.cfg, members), ("measures.on_hand", "node", "entities.part"))
 
-    def refusing(self, *gold_ids):
-        """Cube answers the queries of these gold queries with HTTP 400."""
+    def refusing(self, *gold_ids, status=400):
+        """Cube answers the queries of these gold queries with HTTP 400, or another status."""
         run = self._run_binding
         self._run_binding = lambda conn, client, cfg, g, params, cache=None, types=None: (
-            {"pass": False, "side": "cube", "error": "CubeError", "http_status": 400} if g.id in gold_ids
+            {"pass": False, "side": "cube", "error": "CubeError", "http_status": status} if g.id in gold_ids
             else run(conn, client, cfg, g, params, cache, types))
+
+    def test_a_node_of_another_entity_is_not_called_missing(self):
+        """`by` was wrong and node was set to the entity it fits: the step said "Add node", which was there already."""
+        self.refusing("q03_stock")
+        start = "Cube rejected the query of v1:q03_stock (HTTP 400): "
+        end = " or take its member out of gold[2] q03_stock, then rerun build, cube and verify"
+        measure = self.cfg.measures["on_hand"]
+        measure.node, measure.by, measure.node_defaulted = "stock", "location_id", False
+        self.assertEqual(self.step(status="error"), start + "node of measures.on_hand is stock, so it is not joined to entities.part. "
+                                                            "Correct node and by (location_id) of measures.on_hand" + end)
+        for node, defaulted in (("", False), ("stock", True)):     # left out, with several hierarchies or with one
+            with self.subTest(node=node):
+                measure.node, measure.node_defaulted = node, defaulted
+                self.assertEqual(self.step(status="error"), start + "measures.on_hand has no node that joins it to entities.part. Add "
+                                                                    "node to measures.on_hand" + end)
 
     def test_a_measure_with_a_date_column_is_joined_to_nothing(self):
         """The step was 'Add node', which changes nothing for such a measure, so it came again after it was followed."""
@@ -530,7 +579,9 @@ class NextStepTest(VerifyRun):
         for answers, named in (({"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.LOST}, True),
                                ({"additive:m_on_hand": self.LOST, "additive:m_consigned": self.LOST}, True),
                                ({"additive:m_on_hand": self.LOST}, False),
-                               ({"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.ALL_FOUND}, False)):
+                               ({"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.ALL_FOUND}, False),
+                               ({"additive:m_on_hand": self.LOST, "additive:m_consigned": self.LOST,
+                                 "additive:m_firm_open": self.ALL_FOUND}, False)):   # one that finds rows clears the key
             with self.subTest(list(answers)):
                 self.v3(answers)
                 text = self.verify(only=["v3"]).next_safe_action
@@ -614,7 +665,8 @@ class NextStepTest(VerifyRun):
                          "measures.on_hand: Cube rejected the query of v1:q03_stock (HTTP 400) and also "
                          "v3:additive:m_on_hand.value:part.part_class, a check of this measure without gold SQL. Check its column "
                          "(qty), agg (sum), by (part_id) and filters first, then the members, filters and parameters of gold[2] "
-                         "q03_stock, then rerun build, cube and verify")
+                         "q03_stock, and whether names in it are long (Cube joins two of them, and PostgreSQL cuts the result "
+                         "after 63 characters), then rerun build, cube and verify")
 
     def test_a_measure_without_an_additive_check_is_known_by_its_pairs(self):
         """min and max do not add up, so only the pairs with the other measures can show that Cube refuses one of them."""
@@ -635,7 +687,20 @@ class NextStepTest(VerifyRun):
                 self.v3(answers)
                 self.assertEqual(self.step(status="error"),
                                  "Cube rejected the query of v1:q03_stock (HTTP 400): check the members, filters and parameters of "
-                                 "gold[2] q03_stock, then rerun verify")
+                                 "gold[2] q03_stock, and whether names in it are long (Cube joins two of them, and PostgreSQL cuts "
+                                 "the result after 63 characters), then rerun verify")
+
+    def test_long_names_are_a_cause_only_of_the_statuses_they_lead_to(self):
+        """47 + 8 characters of a measure and its hierarchy: build and cube passed, and the step named a correct gold query."""
+        run = self._run_binding
+        for status, named in ((400, True), (500, True), (403, False), (502, False)):
+            with self.subTest(status):
+                self._run_binding = run
+                self.refusing("q03_stock", status=status)
+                text = self.step(status="error")
+                self.assertTrue(text.startswith(f"Cube rejected the query of v1:q03_stock (HTTP {status}): check the members, "
+                                                "filters and parameters of gold[2] q03_stock"), text)
+                self.assertEqual("names in it are long" in text, named, text)
 
     # -- what must stay as it was
     def test_a_passing_run_tries_nothing(self):

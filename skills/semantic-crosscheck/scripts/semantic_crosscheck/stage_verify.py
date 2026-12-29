@@ -252,7 +252,7 @@ def run(cfg, args, out: Path) -> Result:
                   gold_sha256=str(inputs.get("gold_sha256", "")))
         st = challenge_contract.verify_statement_check(cfg, spec, v.res.to_dict())
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
-    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model))
+    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model, v.res))
     return v.res
 
 
@@ -1244,6 +1244,9 @@ def _refused_measure(cfg, res: Result, gold) -> tuple | None:
     return max(found, key=lambda f: f[:2])[2:] if found else None
 
 
+LONG_NAMES = "whether names in it are long (Cube joins two of them, and PostgreSQL cuts the result after 63 characters)"
+
+
 def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
     d, ref = c.detail, c.config_ref or "named by the check"
     reason = d.get("reason")
@@ -1287,6 +1290,11 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
                 return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has a date_column, and such a "
                         f"measure is never joined to {other}. Use a measure without date_column in this query ({ref}), then "
                         "rerun build, cube and verify")
+            m = cfg.measures[measure.removeprefix("measures.")]
+            if setting == "node" and m.node and not m.node_defaulted:
+                return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): node of {measure} is {m.node}, so it is not "
+                        f"joined to {other}. Correct node and by ({m.by}) of {measure} or take its member out of {ref}, then "
+                        "rerun build, cube and verify")
             return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has no {setting} that joins it "
                     f"to {other}. Add {setting} to {measure} or take its member out of {ref}, then rerun build, cube and "
                     "verify")
@@ -1295,15 +1303,16 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
             m, check = refused
             return (f"measures.{m.name}: Cube rejected the query of {c.id} (HTTP 400) and also {check.id}, a check of this "
                     f"measure without gold SQL. Check its column ({m.column}), agg ({m.agg}), by ({m.by}) and filters first, "
-                    f"then the members, filters and parameters of {ref}, then rerun build, cube and verify")
+                    f"then the members, filters and parameters of {ref}, and {LONG_NAMES}, then rerun build, cube and verify")
+        long_names = f", and {LONG_NAMES}" if d["http_status"] in (400, 500) else ""
         return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
-                f"parameters of {ref}, then rerun verify")
+                f"parameters of {ref}{long_names}, then rerun verify")
     why = d.get("sqlstate") or d.get("error") or reason or "error"
     return (f"{c.id} could not run ({why}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
 
 
-def _not_run_action(c: Check) -> str:
+def _not_run_action(c: Check, cfg=None) -> str:
     why = c.detail.get("reason", "not_run")
     if why == "suite_budget":
         return (f"{c.id} reached verify.mutant_max_items before the suite finished: raise that explicit item budget "
@@ -1311,6 +1320,10 @@ def _not_run_action(c: Check) -> str:
     if c.id.startswith("v3:closure_oracle:") and why == "budget_exceeded":
         return (f"{c.id} exceeded the independent oracle limit {c.detail['limit']}: use a smaller hierarchy or review "
                 "closure_oracle.Limits before raising the bound; no partial closure was certified")
+    if c.id.startswith("v3:closure_oracle:") and cfg is not None:
+        note = next_step.oracle_notes(cfg, cfg.hierarchies[c.id.removeprefix("v3:closure_oracle:")]).get(why)
+        if note:
+            return f"{note}, {next_step.RERUN}"
     if why == "suite_incomplete" and c.detail.get("killed_by"):
         return (f"{c.id}: killed only by {_killer(c.detail)}, while gold items were left out "
                 f"({', '.join(c.detail.get('excluded', []))}): make every gold query and closure run (full verify, "
@@ -1326,7 +1339,11 @@ def _not_run_action(c: Check) -> str:
     if why == "no_passing_suite_item":
         return "V4 needs suite items that pass on the unmutated model: fix the V1-V3 checks first, then rerun verify"
     if why == "no_binding":
-        return f"{c.id} has no binding (every stratum is empty): check the params of {c.config_ref} or the data"
+        gold = next((g for g in (cfg.gold if cfg is not None else ()) if c.id == f"v1:{g.id}"), None)
+        strata = [s for param in (gold.params.values() if gold is not None else ()) for s in param.strata or ()]
+        meant = ('; when the hierarchy is meant to be empty, add the stratum "empty" (nodes without children) or give fixed '
+                 "values instead of strata") if strata and "empty" not in strata else ""
+        return f"{c.id} has no binding (every stratum is empty): check the params of {c.config_ref} or the data{meant}"
     if why == "witness_incomplete":
         d = c.detail
         return (f"{c.id} left {d.get('undecided_keys')} key(s) undecided (together_absent {d.get('together_absent')} "
@@ -1467,4 +1484,4 @@ def _next_action(res: Result, cfg=None, tried: dict | None = None, floats: dict 
                 "inspect the source edges and generated closure, rerun build and cube, then rerun verify")
     if st == "fail":
         return _fail_action(res, first, cfg, tried, floats or {})
-    return _not_run_action(first)
+    return _not_run_action(first, cfg)
