@@ -334,9 +334,10 @@ UNION ALL
 SELECT NULL, item_no, 'FIRM', NULL FROM erp.item;
 ```
 
-The added line carries the value that the measure's `filter` asks for (here `FIRM`) and NULL in the column that is
-aggregated. NULL adds nothing to a sum and is not counted, and it is neither a minimum nor a maximum, so every value stays
-what it was; an item without orders now answers NULL (`0` for `count`) instead of nothing. Leave the gold SQL on the table.
+The added line has to pass every filter of the measure (here `status` is `FIRM`), and the column that is aggregated is NULL
+in it. NULL adds nothing to a sum and is not counted, and it is neither a minimum nor a maximum, so every value stays what
+it was; an item without orders now answers NULL (`0` for `count`) instead of nothing. A filter on the aggregated column
+itself leaves NULL out: write that condition into the view and not into the measure. Leave the gold SQL on the table.
 
 ## `[ontology]`
 
@@ -429,8 +430,8 @@ the memory with the lines and the pairs. The other way is a view with fewer line
 stage passed in 181 s.
 
 The whole pipeline on the first of these hierarchies took between 4 min 51 s and 7 min 48 s in three runs on the same busy
-PC, with two measures, three gold queries, all nine mutation operators and an ontology of three classes. No limit had to be
-raised for it; only `pair_key_budget` was 20000, so that the pair tests compared every item and not a sample:
+PC, with two measures, three gold queries, the default mutation operators and an ontology of three classes. No limit had to
+be raised for it; only `pair_key_budget` was 20000, so that the pair tests compared every item and not a sample:
 
 | Stage | Time | Largest processes |
 |---|---|---|
