@@ -437,6 +437,50 @@ class ImpactTest(DemoCase):
         text = (self.out / "report.md").read_text(encoding="utf-8")
         self.assertIn("- Must rerun stages: reason, cube, verify\n", text)
 
+    def test_the_gold_queries_that_read_a_changed_entry_are_named(self):
+        """Until this release only a changed [[gold]] entry was: after a change of a measure, exactly the checks failed that
+        impact had not named."""
+        composed = ('\n[measures.free_stock]\nagg = "combine"\nterms = { on_hand = 1, consigned = -1 }\n'
+                    '\n[measures.free_share]\nagg = "ratio"\nnumerator = "free_stock"\ndenominator = "on_hand"\n'
+                    + "".join(f'\n[[gold]]\nid = "{gid}"\nsql = "gold/q03_stock.sql"\nkey = "part_id"\n'
+                              'decimals = { x = 2 }\n[gold.cube_query]\n'
+                              f'dimensions = ["part.part_id"]\nmeasures = ["{member}"]\n[gold.map]\npart_id = "part.part_id"\n'
+                              f'x = "{member}"\n' for gid, member in (("q06_free", "m_free_stock.value"), ("q07_share", "m_free_share.value"))))
+        looked_up = (('key = ["order_id"]\n', 'key = ["order_id"]\nlookup = { part = "part_id" }\n'),
+                     ('filter = { status = ["FIRM"] }\ndate_column', 'filter = { status = ["FIRM"], "part.part_class" = ["raw"] }\ndate_column'))
+        closure = ["q01_explosion", "q02_where_used", "q04_depth_histogram"]
+        stock = ["q03_stock", "q06_free", "q07_share"]
+        cases = {
+            "a part of a sum and of a ratio": (('location_id = ["CONSIGN"]', 'location_id = ["X"]'), stock),
+            "a measure": (('location_id = ["MAIN", "SUB"]', 'location_id = ["MAIN"]'), stock),
+            "a composed measure": (("consigned = -1", "consigned = -2"), ["q06_free", "q07_share"]),
+            "a measure joined to the closure": (('filter = { status = ["FIRM"] }\nclosure_join', 'filter = { status = ["X"] }\nclosure_join'),
+                                                ["q02_where_used"]),
+            "the table of measures": (('table = "sxc_demo.stock"', 'table = "sxc_demo.stock_new"'), stock),
+            "the table that a measure looks up": (('table = "sxc_demo.part"', 'table = "sxc_demo.part_new"'),
+                                                  sorted([*closure, *stock, "q05_firm_window"])),
+            "the lines of a hierarchy": (('table = "sxc_demo.bom_line"', 'table = "sxc_demo.lines"'), closure),
+            "a hierarchy": (("max_depth = 32", "max_depth = 16"), closure),
+            "a gold query": (('zero_if_null = ["on_hand", "consigned"]', 'zero_if_null = ["on_hand"]'), ["q03_stock"]),
+            "a rule": (("min_exclusive = 0", "min_exclusive = 1"), []),
+            "the ontology": (('no_children = ["raw"]', "no_children = []"), []),
+            "nothing": (None, []),
+        }
+        for number, (name, (change, golds)) in enumerate(cases.items()):
+            with self.subTest(change=name):
+                self.fresh(f"g{number}")
+                self.edit(*looked_up, append=composed)
+                before = self.changed(change)
+                code, text = self.stage("impact", "--config-new", self.cfg_path, config=before)
+                self.assertEqual(code, 0, text)
+                detail = self.result("impact")["by_id"]["impact:config"]["detail"]
+                self.assertEqual(detail["gold_ids"], golds)
+                self.assertEqual([p for p in detail["check_id_prefixes"] if p.startswith(("v1:", "v2:"))],
+                                 [f"v1:{g}" for g in golds] + [f"v2:{g}:" for g in golds])
+                self.assertIn("NOT PROVEN  impact: the check ids and gold ids are those that a changed measure, entity, hierarchy, rule, "
+                              "ontology or gold entry can concern, from a fixed list", text)
+                self.assertIn("a change of [source], [cube] or [verify] can concern all of them", text)
+
     def test_a_changed_rule_names_the_checks_that_exist_for_it(self):
         for rule, change, wanted in (
                 ("qty_positive", ("min_exclusive = 0", "min_exclusive = 1"), {"shape:qty_positive", "shacl:qty_positive"}),

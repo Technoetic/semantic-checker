@@ -401,6 +401,21 @@ def _measure_member(name: str) -> str:
     return naming.member(naming.cube_measure(name), naming.MEASURE_VALUE)
 
 
+def _read_by(cfg, section: str, name: str) -> list[str]:
+    """The gold queries whose cube_query or map names a cube that reads this entity, hierarchy or measure."""
+    held = [h.name for h in cfg.hierarchies.values()
+            if name in {"hierarchies": (h.name,), "entities": (h.edge, h.node)}.get(section, ())]
+    cubes = {make(h) for h in held for make in (naming.cube_closure, naming.cube_ancestor, naming.cube_descendant)}
+    cubes |= {naming.cube_entity(name)} if section == "entities" else set()
+    for m in cfg.measures.values():
+        reads = {"measures": (m.name, m.numerator, m.denominator, *m.terms, *(s.name for s in m.sources)),
+                 "entities": [e for s in m.sources for e in (s.entity, *(found.entity for found in s.joined))]}
+        if name in reads.get(section, ()):
+            cubes.add(naming.cube_measure(m.name))
+    texts = {g.id: json.dumps([g.cube_query, g.map], default=str) for g in cfg.gold}
+    return [gid for gid, text in texts.items() if any(f'"{cube}.' in text for cube in cubes)]
+
+
 def _same_declarations(old_cfg, new_cfg) -> bool:
     """Whether semantic-preflight reads the same configuration, contract and plan with both: report binds its result to
     the bytes of these three files. A file that is missing is not the same."""
@@ -458,6 +473,11 @@ def impact_report(old_cfg, new_cfg, stages=None) -> dict:
     for entry in changed:
         parts = entry["path"].split(".")
         head = parts[0]
+        if head in ("entities", "hierarchies", "measures"):
+            for gid in _read_by(new_cfg, head, parts[1]):
+                gold_ids.add(gid)
+                prefixes.update({f"v1:{gid}", f"v2:{gid}:"})
+                concrete.add(f"v1:{gid}")
         if head in ("entities", "hierarchies"):
             prefixes.add("closure:")
             concrete.add("source:rows")
@@ -606,7 +626,9 @@ def _impact_notes(res: Result, old_cfg, new_cfg, report: dict) -> None:
     res.not_proven.append("impact: the stages follow from the two configuration files and the files they name alone. Whether the "
                           "data, the database or the plugin changed too, and whether the earlier results passed, only "
                           "`sxc.py report` says")
-    res.not_proven.append("impact: the check ids are those that such a change can concern, from a fixed list; no check was run")
+    res.not_proven.append("impact: the check ids and gold ids are those that a changed measure, entity, hierarchy, rule, ontology or "
+                          "gold entry can concern, from a fixed list; a change of [source], [cube] or [verify] can concern all of "
+                          "them. No check was run")
     if uid is not None:
         res.not_proven.append(f"impact: both configurations were compared with the options of --universe {uid}" if also_new else
                               f"impact: the new configuration has no universe {uid}, so its entries were compared as the file has "

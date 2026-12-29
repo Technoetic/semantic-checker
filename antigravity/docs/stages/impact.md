@@ -34,6 +34,9 @@ Since 0.68.0 `must_rerun` follows the rule by which `report` calls a result stal
 | only the text of the file in `[source] data_revision_sql_file` | `build`, `reason`, `cube` and `verify` |
 | only the contract or the plan of `[semantic_preflight]` | `semantic-preflight` |
 
-The check ids come from a fixed list and are those that such a change can concern; no check was run. The stages follow from
-the two configurations and the files they name. When both name the same gold file, a change of its text does not show here.
+The check ids come from a fixed list and are those that a changed measure, entity, hierarchy, rule, ontology or gold entry can
+concern; no check was run. Since 0.68.0 `gold_ids` also holds the gold queries whose `cube_query` or `map` reads a changed measure (or
+one made of it), entity (also one that a measure looks up) or hierarchy, with `v1:<id>` and `v2:<id>:` in
+`check_id_prefixes`; before, it held only changed `[[gold]]` entries. A change of `[source]`, `[cube]` or `[verify]` can
+concern every check, and `gold_ids` stays empty for it. The stages follow from the two configurations and the files they name. When both name the same gold file, a change of its text does not show here.
 Whether the data, the database or the plugin changed too, and whether the earlier results passed, only `report` says.
