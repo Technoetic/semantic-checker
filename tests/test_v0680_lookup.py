@@ -111,8 +111,12 @@ class Refusals(unittest.TestCase):
 
     def test_a_number_as_factor_and_a_factor_without_a_sum(self):
         for setting in ("factor", "divisor"):
-            self.assertIn(f'[measures.m]: {setting} must name a column with numbers, such as "unit.minutes". For a fixed number add a measure '
-                          'with agg = "combine" and one term, such as terms = { m = 60 }', self.refused(RUN + f"{setting} = 60\n"))
+            for number in ("60", "0.5", "0", "true"):
+                self.assertIn(f'[measures.m]: {setting} must name a column with numbers, such as "unit.minutes". For a fixed number add a measure '
+                              'with agg = "combine" and one term, such as terms = { m = ' + {
+                                  "factor": "60 }", "divisor": "0.0166666666666667 } to divide by 60: terms multiply, so write 1 divided by the number, "
+                                  "and name decimals for its gold column"}[setting], self.refused(RUN + f"{setting} = {number}\n"))
+            self.assertEqual(getattr(load(RUN + f'{setting} = "unit.minutes"\n').measures["m"], setting), "unit.minutes")
             for agg in ("count", "min", "max", "count_distinct"):
                 with self.subTest(setting=setting, agg=agg):
                     self.assertIn(f'[measures.m]: {setting} is only for agg = "sum" or "avg", and this measure has agg = "{agg}"',

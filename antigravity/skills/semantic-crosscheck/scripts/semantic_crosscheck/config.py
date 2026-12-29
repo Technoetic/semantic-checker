@@ -821,7 +821,8 @@ def _measure(cfg: Config, name: str, table: dict) -> Measure:
     for key in ("factor", "divisor"):
         if key in table and not isinstance(getattr(mm, key), str):
             _err(ref, f"{key} must name a column with numbers, such as \"unit.minutes\". For a fixed number add a measure with agg = "
-                      f"\"combine\" and one term, such as terms = {{ {name} = 60 }}")
+                      f"\"combine\" and one term, such as terms = {{ {name} = " + ("60 }" if key == "factor" else "0.0166666666666667 } to divide "
+                      "by 60: terms multiply, so write 1 divided by the number, and name decimals for its gold column"))
         if key in table:
             _read_column(f"{ref}.{key}", getattr(mm, key), entity)
     if set(mm.filter) & set(mm.filter_normalized):

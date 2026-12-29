@@ -265,12 +265,15 @@ WHERE e.kind = 'HALF' GROUP BY e.work_center_no, f.minutes
         sql["one_more"] = sql["sum_first"].replace(", 1) AS", ", 1) + 0.1 AS")
         shown = {"key": ["work_center_no"], "cube_query": {"dimensions": ["m_half.key"], "measures": ["m_half.value"]},
                  "map": {"work_center_no": "m_half.key", "hours": "m_half.value"}, "decimals": {"hours": 1}}
-        self.write({"half": self.MEASURE}, {name: {"sql": name, **shown} for name in sql}, rest=CUBE, files=sql)
+        gold = {name: {"sql": name, **shown} for name in sql}
+        gold["fixed"] = {"sql": "sum_first", **json.loads(json.dumps(shown).replace("m_half.", "m_fixed."))}       # what divisor = 60 is told to write
+        whole = self.MEASURE.replace('divisor = "unit.minutes"\n', "")
+        self.write({"half": self.MEASURE, "whole": whole, "fixed": 'agg = "combine"\nterms = { whole = 0.0166666666666667 }\n'}, gold, rest=CUBE, files=sql)
         self.stage("build")
         self.stage("cube")
         verify = self.stage("verify", "--only", "v1", code=1)
         self.assertEqual({i: (status, d["mismatched_columns"]) for i, (status, d) in self.details(verify, "v1:").items()},
-                         {"v1:sum_first": ("pass", {}), "v1:row_first": ("pass", {}), "v1:one_more": ("fail", {"hours": 2})})
+                         {"v1:sum_first": ("pass", {}), "v1:row_first": ("pass", {}), "v1:fixed": ("pass", {}), "v1:one_more": ("fail", {"hours": 2})})
 
 
 _NEW, _TIME = world.MEASURES["new_orders"], world.MEASURES["run_time"]
