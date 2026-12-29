@@ -27,7 +27,12 @@ names. The file is read as UTF-8, with or without a byte order mark.
   be plain lower-case SQL identifiers: `^[a-z_][a-z0-9_]{0,62}$`. They are quoted when used in SQL;
   mixed-case or quoted names in the database are not supported. PostgreSQL ends a name after 63 characters, and longer
   names are made from some ids, so a hierarchy name has at most 52 characters (`<h>_descendant`), a shape id 55
-  (`v_shape_<id>`), a measure name 61 (`m_<measure>`), and entity names and gold ids 63.
+  (`v_shape_<id>`), a measure name 61 (`m_<measure>`), and entity names and gold ids 63. These are the limits of one name
+  alone. Cube joins two names in its SQL, and PostgreSQL cuts those as well: longer ones pass `build` and `cube` and end
+  in HTTP 400 or 500 in `verify`. Measured with Cube 1.8.47, two rules hold: `<cube>__<member>` (such as
+  `<h>_descendant__<column>`, `<entity>__<column>` or `m_<measure>__value`) has at most 63 characters, and a measure with
+  `closure_join` and its hierarchy have at most 54 together. With columns of up to 10 characters that leaves 40 for a
+  hierarchy, 51 for an entity and 54 for a measure.
 - **Tables** are schema-qualified: `"schema.table"`.
 - **Cube members** are written `cube.member`, for example `"m_on_hand.value"`. Cube names come from
   the configuration: `<entity>`, `<h>_closure`, `<h>_ancestor`, `<h>_descendant` and `m_<measure>`.
@@ -196,9 +201,9 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 |---|---|---|---|
 | `edge` | string | required | Entity holding one row per parent/child line. Several lines between the same pair form one edge whose quantity is their sum. |
 | `node` | string | required | Entity whose single-column key identifies the nodes. |
-| `parent` | string | required | Parent column of the edge entity. |
-| `child` | string | required | Child column of the edge entity. The same column as `parent` is refused (exit 2). A row without a parent or a child is no edge. When no row has both, `build` passes and says in a NOT PROVEN line that nothing about the empty hierarchy is checked (since v0.67.0). |
-| `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. |
+| `parent` | string | required | Parent column of the edge entity. `verify` recomputes the closure from the edges without the generated SQL (`v3:closure_oracle:<h>`) and can do that only when `parent` and `child` have the same type, one of `smallint`, `integer`, `bigint`, `numeric`, `text`, `varchar`, `uuid`, `boolean`, `date`, `timestamp` and `timestamptz`, with a deterministic collation (two lengths of `varchar` are one type). With `char(n)`, a domain or two types, such as `bigint` and `integer`, `build` passes and `verify` stays `not_run` (`unsupported_key_type_or_collation`): cast both, and the columns compared with them (the key of `node`, `by` of its measures), to one of these types in views, use the views as the tables of the entities and read them in the gold SQL too. |
+| `child` | string | required | Child column of the edge entity, of the same type as `parent`. The same column as `parent` is refused (exit 2). A row without a parent or a child is no edge. When no row has both, `build` passes and says in a NOT PROVEN line that nothing about the empty hierarchy is checked (since v0.67.0). |
+| `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. Use a `numeric` or integer column: over `real` or `double precision`, or with NaN or an infinity in a `numeric` column, `verify` cannot recompute the sums exactly and stays `not_run` (`unsupported_quantity`), and the last digits of `qty` can differ from the gold SQL. Cast the column to `numeric` in a view, use that view as the table of `edge` and read it in the gold SQL too. |
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"` declared under `[decisions]`; selecting an excluded option is exit 2 naming ids only. |
@@ -253,15 +258,15 @@ measure `value`.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `entity` | string | required | Entity holding the rows to aggregate. |
-| `column` | string | required | Column to aggregate. Use a `numeric` or integer column for amounts: the last digits of a `real` or `double precision` value differ between Cube and PostgreSQL and with the order of addition, and `verify` has no tolerance. Such a column is not refused, but its `sum`, `min` or `max` can fail V1, V2, `v3:total` and `v3:additive` on correct data. Cast it to `numeric` in a view and use that view as the entity. |
+| `column` | string | required | Column to aggregate. Use a `numeric` or integer column for amounts: the last digits of a `real` or `double precision` value differ between Cube and PostgreSQL and with the order of addition, and `verify` has no tolerance. Such a column is not refused, but its `sum`, `min` or `max` can fail V1, V2, `v3:total` and `v3:additive` on correct data. Cast it to `numeric` in a view, use that view as the `table` of the entity and read it in the gold SQL too. |
 | `agg` | string | required | `"sum"`, `"count"`, `"min"` or `"max"`. Since v0.67.0 `build` stops with exit 2 when PostgreSQL has no such aggregate for the type of `column`, for example a sum over text. |
-| `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. Since v0.67.0 `build` stops with exit 2 when PostgreSQL cannot compare it with the key of `node`, for example an integer with a text key; types it can compare may differ. |
+| `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. Since v0.67.0 `build` stops with exit 2 when PostgreSQL cannot compare it with the key of `node`, for example an integer with a text key; types it can compare may differ. The message names `entities.<node>.key` when that column holds NULL or repeated values or when nothing that is joined to it fits it, `node` when this entry leaves it out, and otherwise both `by` and the key. |
 | `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. Since v0.67.0 a value with a backslash, `{`, `}`, a line break or U+0000 is refused (exit 2) here and in `filter_normalized`, because Cube passes another text on to PostgreSQL and would select other rows: filter on another column, for example one that a view over the table adds. |
 | `filter_normalized` | table of lists | `{}` | Match on `upper(btrim(column))`. Values must already be upper-case and trimmed strings. A column cannot be in both filters. |
 | `date_column` | string | `""` | Makes the measure row-level with a time dimension `ts`, for date-window gold queries. Date and timestamp-without-time-zone columns are exposed as UTC timestamps. Such a measure is never joined to an entity or a closure: a gold query can combine it with its own `key` and `ts` only, not with a column of an entity (HTTP 400). Use a measure without `date_column` for that. |
 | `closure_join` | string | `""` | `"ancestor"` or `"descendant"`: join the measure to that end of the closure cube. Needs exactly one hierarchy; not allowed with `date_column`. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
-| `node` | string | `""` | Entity whose key `by` refers to. Defaults to the node entity of the only hierarchy. The measure is joined to it unless it has a `date_column`. |
+| `node` | string | `""` | Entity whose key `by` refers to. Defaults to the node entity of the only hierarchy, so a measure whose `by` holds the key of another entity, for example of a customer, needs it. The measure is joined to it unless it has a `date_column`. |
 
 ## `[ontology]`
 
@@ -374,7 +379,9 @@ otherwise a shared mistake goes unnoticed.
 | `expect` | list of tables | `[]` | Literal expected-row cases, as `[[gold.expect]]` (below). Only the `expect` stage runs them; every stage validates them, and editing one changes `crosscheck.toml`, so `report` treats earlier operational results as stale until they are rerun. |
 
 Without `params` and `param_sets` a gold query has one binding, `all`. An empty stratum is reported as
-not proven, not as a failure. A binding whose gold and Cube rows are both empty passes; since 0.23.0
+not proven, not as a failure. When every stratum is empty the gold query has no binding, and `v1:<gold>` is `not_run`
+(`no_binding`): for a hierarchy that is meant to have no edges yet, add the stratum `empty` (nodes without children) or
+give fixed `values`. A binding whose gold and Cube rows are both empty passes; since 0.23.0
 `verify/result.json` lists every V1/V2 check that compared no row (`zero_row_checks`; those of a stratum named
 `empty`, which many gold queries answer with no row by design, in `empty_stratum_zero_row_checks`), and a gold query
 whose every comparison that ran had zero rows on both sides gets a not proven line: add a binding, stratum or
