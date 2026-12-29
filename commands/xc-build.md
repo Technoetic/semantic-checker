@@ -122,8 +122,9 @@ views: they are rewritten on every run.
 - `shape:<id>` fails: the data breaks the rule; the detail has the violation count and the view that
   lists the violating keys (`v_shape_<id>` in the output schema). Results hold counts only. Decide with
   the user whether the data or the rule is wrong, and look at the violating rows in the database, not in
-  a result or a message. Do not loosen a rule only to get a pass. `no_key_found` in the detail of a class shape: no row
-  of the table finds its item, so the `next:` line names `entities.<class>.key` too; compare that key with `path` first.
+  a result or a message. Do not loosen a rule only to get a pass. `no_key_found` in the detail of a class shape: the
+  table of the items has rows, but no row of the target finds its item there, so the `next:` line names
+  `entities.<class>.key` too; compare that key with `path` first.
 - `shape:<id>` is `error`: the view could not be built or counted (a broken `sql_violation`
   predicate, a timeout). The detail has the SQLSTATE; the view is dropped and the other views are still
   built. Fix the predicate in `crosscheck.toml` or raise `source.statement_timeout_ms`.

@@ -235,10 +235,11 @@ def _create_view(conn, cfg, shape, mark) -> dict:
         attempt(conn, log[-1:])   # leave no stale or broken view behind; a failure here changes nothing reported
         return {"shape": shape.id, "violations": None, "sql": _script(log), "sqlstate": code}
     found = {"shape": shape.id, "violations": count, "sql": _script(log)}
-    if count and shape.class_:   # does one row at least find its item, or none of them?
+    if count and shape.class_:   # does one row at least find its item, or none of them? An empty table says nothing about its key
         target, cls = cfg.entities[shape.target], cfg.entities[shape.class_]
         _code, rows = attempt(conn, [f"SELECT EXISTS (SELECT 1 FROM {ident.qualified(target.table)} t JOIN "
-                                     f"{ident.qualified(cls.table)} c ON c.{ident.quote(cls.key[0])} = t.{ident.quote(shape.path)})"])
+                                     f"{ident.qualified(cls.table)} c ON c.{ident.quote(cls.key[0])} = t.{ident.quote(shape.path)}) "
+                                     f"OR NOT EXISTS (SELECT 1 FROM {ident.qualified(cls.table)})"])
         if rows and rows[0][0] is False:
             found["no_key_found"] = True
     return found
@@ -253,7 +254,7 @@ def create_views(conn, cfg) -> list[dict]:
 
     Returns [{"shape": id, "violations": n, "sql": ddl}] in configuration order, with "replaced": True for a view that
     had the mark of another definition and "no_key_found": True for a class shape when no row of the target finds the key
-    of the class entity. Each shape runs under a savepoint: a database error (a broken trusted
+    of the class entity although its table has rows. Each shape runs under a savepoint: a database error (a broken trusted
     predicate, a type mismatch, a timeout) gives {"violations": None, "sqlstate": code}, the shape's view is dropped so
     no stale definition survives, and the other shapes still build. Raises marks.ForeignObjects, before the first
     change, when a relation of one of these names exists without build's mark.
