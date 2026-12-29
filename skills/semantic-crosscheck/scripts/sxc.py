@@ -275,7 +275,7 @@ def _summary(res: Result, path, quiet: bool) -> str:
             from semantic_crosscheck import coverage_matrix
             lines.append(coverage_matrix.format_coverage_summary(coverage))
         if res.next_safe_action:
-            lines.append(f"  next: {expand(res.next_safe_action)}")
+            lines.append(f"  next: {expand(res.next_safe_action) if literal else res.next_safe_action}")
     text = "\n".join(lines)
     return text if literal else expand(text)
 

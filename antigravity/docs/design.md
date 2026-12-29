@@ -130,7 +130,10 @@ exit 3, so one run lists everything to fix.
   `<python>` and `<plugin>`, which `sxc.py` expands only when it prints, so result files stay path-free (a `--home`
   directory the user typed is repeated as typed) and a printed command runs from any directory. It runs as it stands in
   cmd, PowerShell and Git Bash; only an interpreter whose path needs quotes is started through `cmd /c call`, which works
-  in cmd and PowerShell.
+  in cmd and PowerShell. PowerShell drops these quotes when the path has no blank, and `call` changes `^` and `%NAME%`
+  inside them. Where that would break the path of the interpreter or of the plugin (`&`, `(`, `)`, `;`, `,`, `=`, `^`,
+  `%NAME%`), the command is the one of PowerShell, `& "<path>"`, and the line below it says that cmd takes it without
+  this `&`. A `$` in the path in PowerShell and `%NAME%` in cmd remain for the user to correct.
 - `res.not_proven` lists what the run could not prove (an empty stratum, an equivalent mutant, a shape compared
   only in SQL, a vacuous defined class, a SHACL or closure comparison of two empty sets, a pair test that compared
   no key, a sampled or chunked pair test, a join path additivity does not apply to, a component that is not

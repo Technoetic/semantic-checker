@@ -14,24 +14,32 @@ from pathlib import Path
 PLUGIN_ROOT = Path(__file__).resolve().parents[4]
 LISTED = 5   # names in one line; the rest are counted
 NAMED = ("mismatched_columns", "mismatched", "missing_members", "hidden_members", "gold_columns_missing")
+POWERSHELL = "\n        A command that starts with & is for PowerShell. In cmd, leave out this &."
 
 
 def _python() -> str:
     """The running interpreter as the first word of a command to paste. PowerShell takes a path in quotes for a text and
     Git Bash drops single backslashes, while cmd, PowerShell and Git Bash all run a path with forward slashes. A path that
-    needs quotes goes through cmd, which cmd and PowerShell run."""
+    needs quotes goes through cmd, which cmd and PowerShell run. PowerShell hands a path without a blank to cmd without its
+    quotes, and `call` changes ^ and %NAME% even inside quotes: when that would break the path of the interpreter or of the
+    plugin, the command is the one of PowerShell, and expand() adds the line that says so."""
     path = sys.executable or "python"
     if os.name != "nt":
         return shlex.quote(path)
     if path == "python" or re.fullmatch(r"[A-Za-z]:[\\/][\w.~+@\\/-]*", path):
         return path.replace("\\", "/")
+    if any(re.search(r"\^|%.+%|^[^ ]*[&();,=][^ ]*$", p) for p in (path, str(PLUGIN_ROOT))):
+        return f'& "{path}"'
     return f'cmd /c call "{path}"'
 
 
 def expand(text: str) -> str:
     """The path tokens that results use instead of local paths, replaced for the console: <python> is the running
-    interpreter and <plugin> the plugin root, so a printed command can be pasted while result.json stays path-free."""
-    return text.replace("<python>", _python()).replace("<plugin>", str(PLUGIN_ROOT))
+    interpreter and <plugin> the plugin root, so a printed command can be pasted while result.json stays path-free. The
+    text ends with one more line when its commands are for PowerShell only."""
+    python = _python()
+    below = POWERSHELL if python.startswith("& ") and "<python>" in text else ""
+    return text.replace("<python>", python).replace("<plugin>", str(PLUGIN_ROOT)) + below
 
 
 def listed(items: list, limit: int = LISTED) -> str:
