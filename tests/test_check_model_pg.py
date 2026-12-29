@@ -167,8 +167,8 @@ class CheckModel(unittest.TestCase):
                 admin.run(sql)
             finally:
                 admin.close()
-        run(f"ALTER DATABASE sxc_check_model_test SET timezone TO '{name}'")
-        self.addCleanup(run, "ALTER DATABASE sxc_check_model_test RESET timezone")
+        run(f"ALTER DATABASE {self.fixture.name} SET timezone TO '{name}'")
+        self.addCleanup(run, f"ALTER DATABASE {self.fixture.name} RESET timezone")
 
     def test_date_trunc_of_a_date_column_on_a_server_with_its_own_time_zone(self):
         self.change("reports/02_firm_open_by_month.sql", "to_char(due_date, 'YYYY-MM')", "date_trunc('month', due_date)")

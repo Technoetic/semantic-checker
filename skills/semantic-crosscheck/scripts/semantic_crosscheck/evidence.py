@@ -254,6 +254,21 @@ _REMEDIES = {
     "measure_normalization_drop": "add a gold query, stratum or parameter set whose keys have source rows that the "
                                   "filter of {m} excludes",
     "dated_shift_one_day": "add a parameter set whose date range starts or ends on a date with rows of {m}",
+    "measure_average_of_averages": "add a gold query that shows {m} for several keys in one row, for example per class, or "
+                                   "for several days of a dated measure",
+    "measure_average_counts_nulls": "add a gold query, stratum or parameter set whose keys have source rows of {m} without a "
+                                    "value",
+    "measure_distinct_to_count": "add a gold query in which a value of {m} occurs more than once, for example per class",
+    "measure_part_filter_drop": "add a gold query, stratum or parameter set whose keys have source rows that the filters of "
+                                "this part of {m} exclude",
+    "measure_term_drop": "add a gold query, stratum or parameter set whose keys have rows of this term of {m}",
+    "measure_term_sign": "add a gold query, stratum or parameter set whose keys have rows of this term of {m}",
+    "measure_filter_not_drop": "add a gold query, stratum or parameter set whose keys have source rows that filter_not of {m} "
+                               "excludes",
+    "measure_range_drop": "add a gold query, stratum or parameter set whose keys have source rows outside the range of {m}",
+    "measure_range_edge": "add a gold query, stratum or parameter set whose keys have a source row exactly at this limit of {m}",
+    "dated_days_in_utc": "add a gold query that shows {m} by day or month, or a parameter set whose date range starts or ends "
+                         "on a day with rows in the hours in which UTC has another date",
 }
 GENERIC_REMEDY = "add a gold query, stratum or parameter set that would detect it"
 
@@ -269,7 +284,7 @@ def detection(killed_by, golds: dict) -> str:
 def remedy(operator: str, target: str) -> str:
     """What would let a gold query detect a mutant of this operator on this measure (the tail of its not_proven line)."""
     text = _REMEDIES.get(operator)
-    return text.format(m="measures." + target) if text else GENERIC_REMEDY
+    return text.format(m="measures." + target.partition(".")[0]) if text else GENERIC_REMEDY
 
 
 def v4_violations(result) -> list:
@@ -310,12 +325,18 @@ def v4_violations(result) -> list:
 MUTATION_OPERATORS = ("closure_depth_shift", "closure_path_count_one", "closure_qty_single_path", "measure_filter_drop",
                       "measure_normalization_drop", "measure_agg_to_max", "dated_shift_one_day", "closure_join_swap",
                       "closure_end_swap")
+# The operators for the kinds avg, count_distinct, combine and ratio and for filter_not, filter_range and timezone. They
+# belong to a run only when a measure of the configuration has a target for them (kind_targets).
+KIND_OPERATORS = ("measure_average_of_averages", "measure_average_counts_nulls", "measure_distinct_to_count",
+                  "measure_parts_swap", "measure_scale_drop", "measure_part_filter_drop", "measure_term_drop",
+                  "measure_term_sign", "measure_filter_not_drop", "measure_range_drop", "measure_range_edge",
+                  "dated_days_in_utc")
 # What config.load and mutate.selected say about an empty verify.mutation_operators: such a run would pass without V4.
 NO_OPERATORS = ('an empty list leaves V4 out of every run; name at least one operator or use "default". To leave V4 out '
                 "of one run use verify --only v1,v2,v3, which never passes")
 FACET_REASONS = ("not_in_model", "no_values", "no_rows_compared", "gold_not_run", "generated_text", "filter_only",
                  "lineage_unresolved", "generated_dependency",
-                 "no_gold_reads")
+                 "no_gold_reads", "not_detected", "no_effect_on_data")
 CLASS_ELEMENT = "ontology.class_column"
 ANY_CUBE = "*"   # the cube of the class facet when no entity cube of the model holds the class column
 _HIERARCHY_OPERATORS = {"closure_qty_single_path": "qty", "closure_path_count_one": "path_count",
@@ -323,8 +344,8 @@ _HIERARCHY_OPERATORS = {"closure_qty_single_path": "qty", "closure_path_count_on
 _MEASURE_OPERATORS = {   # operator -> (applies to the measure, facet member of the measure cube)
     "measure_filter_drop": (lambda m: bool(m.filter), "value"),
     "measure_normalization_drop": (lambda m: bool(m.filter_normalized), "value"),
-    "measure_agg_to_max": (lambda m: m.agg in ("sum", "count"), "value"),
-    "dated_shift_one_day": (lambda m: bool(m.date_column), "ts"),
+    "measure_agg_to_max": (lambda m: m.agg in ("sum", "count", "combine"), "value"),
+    "dated_shift_one_day": (lambda m: m.dated, "ts"),
     "closure_join_swap": (lambda m: bool(m.closure_join), ""),
 }
 
@@ -333,7 +354,10 @@ _MEASURE_OPERATORS = {   # operator -> (applies to the measure, facet member of 
 class Facet:
     """kind member: compared when `member` is compared; cube: any member of `cube`; join: a member of `cube` together
     with `member` (the measure value). `cubes` must all be in the model, otherwise the facet's reason is not_in_model.
-    Rows count as holding values through `member` (member, join) or any compared member of `cube` (cube)."""
+    Rows count as holding values through `member` (member, join) or any compared member of `cube` (cube).
+
+    kind part: a setting that the value (`member`) depends on, `<cube>.<member>[<part>]`. A right value does not show that
+    a wrong setting would be seen, so only an authored mutant kill is evidence for it."""
     element: str
     id: str
     kind: str
@@ -343,7 +367,7 @@ class Facet:
 
     def compared(self, members) -> bool:
         cubes = {m.split(".", 1)[0] for m in members}
-        if self.kind == "member":
+        if self.kind in ("member", "part"):
             return self.member in members
         if self.kind == "cube":
             return self.cube in cubes
@@ -368,6 +392,59 @@ def _only_hierarchy(cfg) -> str:
     return next(iter(cfg.hierarchies)) if len(cfg.hierarchies) == 1 else ""
 
 
+def _filters(m) -> tuple:
+    return m.filter, m.filter_normalized, m.filter_not, m.filter_range
+
+
+def kind_targets(m) -> list[tuple[str, str, str]]:
+    """(operator, target, facet) of every mutant that a measure has because of a new kind or setting."""
+    value, out = f"{_measure_cube(m.name)}.value", []
+
+    def add(operator: str, facet: str, target: str = ""):
+        out.append((operator, f"{m.name}.{target}" if target else m.name, f"{value}[{facet}]"))
+
+    if m.agg in ("avg", "ratio"):
+        add("measure_average_of_averages", m.agg)
+    if m.agg == "avg":
+        add("measure_average_counts_nulls", m.agg)
+    if m.agg == "count_distinct":
+        add("measure_distinct_to_count", m.agg)
+    if m.agg == "ratio":
+        add("measure_parts_swap", m.agg)
+        if m.scale != 1:
+            add("measure_scale_drop", "scale")
+    parts: dict[str, list] = {}
+    for part in m.parts:
+        parts.setdefault(part.measure.name if m.agg == "combine" else part.role, []).append(part.measure)
+    for name, measures in parts.items():
+        if any(any(_filters(t)) for t in measures):
+            add("measure_part_filter_drop", name, name)
+        if m.agg == "combine":
+            add("measure_term_drop", name, name)
+            add("measure_term_sign", name, name)
+    for column in m.filter_not:
+        add("measure_filter_not_drop", f"filter_not.{column}", column)
+    for column, bounds in m.filter_range.items():
+        add("measure_range_drop", f"filter_range.{column}", column)
+        for bound in bounds:
+            add("measure_range_edge", f"filter_range.{column}", f"{column}.{bound}")
+    if m.zone:
+        out.append(("dated_days_in_utc", m.name, f"{_measure_cube(m.name)}.ts[timezone]"))
+    return out
+
+
+def _own_filters(m) -> list[str]:
+    """The facets of the filters that an average or a distinct count has; those of a sum belong to its value."""
+    names = [name for name in ("filter", "filter_normalized") if getattr(m, name)] if m.agg in ("avg", "count_distinct") else []
+    return [f"{_measure_cube(m.name)}.value[{name}]" for name in names]
+
+
+def catalogue(cfg) -> tuple[str, ...]:
+    """The operators of V4 for a configuration: the nine of every run and those that one of its measures needs."""
+    needed = {op for m in cfg.measures.values() for op, _target, _facet in kind_targets(m)}
+    return (*MUTATION_OPERATORS, *(op for op in KIND_OPERATORS if op in needed))
+
+
 def facets(cfg, model: dict | None = None) -> list[Facet]:
     """Every facet of the configuration, by element: measures, hierarchies, then ontology.class_column.
 
@@ -380,14 +457,16 @@ def facets(cfg, model: dict | None = None) -> list[Facet]:
         el, mc = f"measures.{m.name}", _measure_cube(m.name)
         value = f"{mc}.value"
         out.append(Facet(el, value, "member", mc, value, (mc,)))
-        if m.date_column:
+        out += [Facet(el, part, "part", mc, value, (mc,))
+                for part in dict.fromkeys([*(facet for _op, _target, facet in kind_targets(m)), *_own_filters(m)])]
+        if m.dated:
             out.append(Facet(el, f"{mc}.ts", "member", mc, f"{mc}.ts", (mc,)))
         h = _only_hierarchy(cfg)
         if m.closure_join and h:
             c = _closure(h)
             out.append(Facet(el, f"{c}+{mc}", "join", c, value, (c, mc)))
         node = cfg.entities.get(m.node) if m.node else None
-        if node is not None and not m.date_column and len(node.key) == 1:
+        if node is not None and not m.dated and len(node.key) == 1:
             out.append(Facet(el, f"{m.node}+{mc}", "join", m.node, value, (m.node, mc)))
     for h in cfg.hierarchies:
         el, c = f"hierarchies.{h}", _closure(h)
@@ -419,6 +498,8 @@ def operator_targets(cfg) -> list[tuple[str, str]]:
             out.extend((op, m.name) for m in cfg.measures.values() if applies(m))
         else:
             out.extend((op, h) for h in cfg.hierarchies)
+    out.extend((op, target) for op in KIND_OPERATORS for m in cfg.measures.values()
+               for name, target, _facet in kind_targets(m) if name == op)
     return out
 
 
@@ -430,9 +511,13 @@ def operator_facet(cfg, operator: str, target: str) -> str:
         return f"{target}_descendant.*"
     if operator == "closure_join_swap":
         return f"{_closure(_only_hierarchy(cfg))}+{_measure_cube(target)}"
+    m = cfg.measures.get(target.partition(".")[0])
     if operator in _MEASURE_OPERATORS:
+        own = f"{_measure_cube(target)}.value[{'filter' if operator == 'measure_filter_drop' else 'filter_normalized'}]"
+        if m is not None and operator in ("measure_filter_drop", "measure_normalization_drop") and own in _own_filters(m):
+            return own
         return f"{_measure_cube(target)}.{_MEASURE_OPERATORS[operator][1]}"
-    return ""
+    return next((facet for op, name, facet in (kind_targets(m) if m is not None else ()) if (op, name) == (operator, target)), "")
 
 
 def accepted_names(cfg) -> set[str]:
@@ -513,13 +598,17 @@ def _mutation(m) -> dict | None:
             or not _strings(m.get("operators_not_selected")) or not _strings(m.get("generated_only")) \
             or not all(_count(m.get(b)) for b in MUTANT_BUCKETS):
         return None
-    left_out = m["operators_not_selected"]
-    if not set(left_out) <= set(MUTATION_OPERATORS) or len(set(left_out)) != len(left_out) \
-            or m["operators_selected"] + len(left_out) != len(MUTATION_OPERATORS) \
+    left_out, added = m["operators_not_selected"], m.get("operators_of_kinds", [])
+    if not _strings(added) or not set(added) <= set(KIND_OPERATORS) or len(set(added)) != len(added):
+        return None
+    known = (*MUTATION_OPERATORS, *added)
+    if not set(left_out) <= set(known) or len(set(left_out)) != len(left_out) \
+            or m["operators_selected"] + len(left_out) != len(known) \
             or not all(_is_v4_mutant(x) and _ID.fullmatch(x) for x in m["generated_only"]):
         return None
     return {"operators_selected": m["operators_selected"], "operators_not_selected": list(m["operators_not_selected"]),
-            **{b: m[b] for b in MUTANT_BUCKETS}, "generated_only": list(m["generated_only"])}
+            **{b: m[b] for b in MUTANT_BUCKETS}, "generated_only": list(m["generated_only"]),
+            **({"operators_of_kinds": list(added)} if added else {})}
 
 
 def observation(recorded) -> dict | None:
@@ -694,7 +783,7 @@ def _zero_ids(ev: dict) -> tuple[list, list]:
 
 def _mutant_head(m: dict) -> str:
     ops = m["operators_not_selected"]
-    return (f"{m['operators_selected']} of {len(MUTATION_OPERATORS)} operators selected"
+    return (f"{m['operators_selected']} of {m['operators_selected'] + len(ops)} operators selected"
             + (f"; not selected: {_cut(ops)}" if ops else ""))
 
 

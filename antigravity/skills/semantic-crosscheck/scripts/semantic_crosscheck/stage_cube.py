@@ -9,6 +9,10 @@ to the data.
   cube:gold_members:<gold>   every member the gold entry names (cube_query dimensions, measures, segments,
                              filters including nested and/or, timeDimensions, order, and map) exists in the
                              model and is public: Cube answers a query on a hidden member with HTTP 500
+  cube:filter_spelling:<measure>:<column>   a passed check with severity = warning: that many rows are left out of the
+                             measure, or stay in it, only because the exact filter knows no other spelling of its value;
+                             made only when there are such rows (measure_checks, which also writes the not_proven lines about
+                             sums over floating point numbers and about days in UTC)
   cube:meta                  /meta of the running adapter lists exactly the public members of the model
                              (a primary-key dimension without public: true is hidden and must not be listed);
                              whatever its outcome, its detail records the Cube version and the SQL planner the
@@ -29,7 +33,7 @@ import http.client
 import re
 from pathlib import Path
 
-from . import cube_gen, cube_run, db, naming, origin, pair_binding
+from . import compare, cube_gen, cube_run, db, measure_checks, naming, origin, pair_binding, periods
 from .cube_client import CubeError
 from .result import EXIT_CONFIG, Result, StageError, load_result
 
@@ -95,7 +99,7 @@ def query_members(query: dict) -> tuple[set[str], int]:
 # ---- checks -------------------------------------------------------------------------------------
 def gold_check(gold, model_members: set[str], public: set[str]) -> tuple[str, dict]:
     used, malformed = query_members(gold.cube_query)
-    used |= {m for m in gold.map.values() if isinstance(m, str)}
+    used |= set(periods.members(gold.map).values())
     missing = sorted(m for m in used if m not in model_members)
     hidden = sorted(m for m in used if m in model_members and m not in public)
     detail = {"members": len(used), "missing": len(missing), "hidden": len(hidden), "malformed": malformed}
@@ -104,6 +108,18 @@ def gold_check(gold, model_members: set[str], public: set[str]) -> tuple[str, di
     if hidden:
         detail["hidden_members"] = hidden[:LIST_CAP]
     return ("pass" if not (missing or hidden or malformed) else "fail"), detail
+
+
+def check_kinds(cfg, model: dict) -> None:
+    """StageError for a setting of a gold query that the type of its member cannot hold. Only the model knows the type."""
+    kinds = compare.member_kinds(model)
+    for i, g in enumerate(cfg.gold):
+        for column, mapped in g.map.items():
+            member, granularity = periods.split(mapped)
+            for setting, given, wanted in (("a granularity", granularity, "time"), ("decimals", column in g.decimals, "number")):
+                if given and kinds.get(member, wanted) != wanted:
+                    raise StageError(f"crosscheck.toml [gold[{i}] {g.id}]: {setting} is for a {wanted}, and {member} ({column}) is "
+                                     f"a {kinds[member]}: remove it", EXIT_CONFIG)
 
 
 def meta_check(public: set[str], meta: dict) -> tuple[str, dict]:
@@ -211,6 +227,7 @@ def run(cfg, args, out: Path) -> Result:
     cube_dir = Path(out) / "cube"
     pair_binding.require_pairs(cfg, out, "cube")
     model, notes = generate(cfg)
+    check_kinds(cfg, model)
     others = cube_gen.other_files(cube_dir / "model", getattr(args, "_model_files", None))
     if others:
         raise OtherFiles(others)
@@ -225,6 +242,7 @@ def run(cfg, args, out: Path) -> Result:
     for i, g in enumerate(cfg.gold):
         status, detail = gold_check(g, everything, public)
         res.add(f"cube:gold_members:{g.id}", status, f"gold[{i}] {g.id}", **detail)
+    measure_checks.run(cfg, res)
 
     log_path = cube_dir / "server.log"
     cube_run.start_log(log_path)

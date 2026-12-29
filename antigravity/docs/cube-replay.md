@@ -44,7 +44,8 @@ value or repeat on a quiet PC. Every other failure of the run keeps the reason
 
 ## What is compared
 
-All nine built-in operators have fixed distinguishing templates:
+The nine operators of every `verify` run have fixed distinguishing templates. The operators for the kinds and settings of
+0.68.0 have none, and naming one is a usage error (exit 2):
 
 | Operator | Fixture and observed query |
 | --- | --- |

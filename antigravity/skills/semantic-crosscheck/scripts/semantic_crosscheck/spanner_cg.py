@@ -30,7 +30,7 @@ import stat
 import time
 from pathlib import Path
 
-from . import config, console, naming, node_keys, shapes
+from . import config, console, evidence, naming, node_keys, shapes
 from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 CENSUS_BUCKETS = (
@@ -353,6 +353,8 @@ def config_entries(cfg) -> dict:
         for f in ("entity", "column", "agg", "by", "filter", "filter_normalized", "date_column", "closure_join",
                   "node", "decision"):
             put(f"measures.{name}.{f}", getattr(m, f))
+        for f, value in m.extras.items():
+            put(f"measures.{name}.{f}", value)
     ont = cfg.ontology
     if getattr(ont, "hierarchy", ""):
         put("ontology.hierarchy", ont.hierarchy)
@@ -367,7 +369,7 @@ def config_entries(cfg) -> dict:
         except OSError:
             sql_sha = "missing"
         put(f"gold.{g.id}.sql", sql_sha)
-        for f in ("key", "cube_query", "map", "zero_if_null", "param_sets", "pair_domain", "decision"):
+        for f in ("key", "cube_query", "map", "zero_if_null", "param_sets", "pair_domain", "decision", "decimals"):
             put(f"gold.{g.id}.{f}", getattr(g, f))
         put(f"gold.{g.id}.params", {k: [p.name, p.strata, p.values_of, p.values, p.hierarchy] for k, p in g.params.items()})
         put(f"gold.{g.id}.expect", [[e.source, e.spec, e.params, e.rows, e.partial] for e in g.expect])
@@ -460,11 +462,16 @@ def impact_report(old_cfg, new_cfg, stages=None) -> dict:
                 prefixes.add(node_keys.PREFIX)
             m = parts[1] if len(parts) > 1 else ""
             prefixes.update({"v3:", "v4:"})
-            if m in new_cfg.measures:
-                prefixes.update({"cube:", f"v4:measure_agg_to_max:{m}"})
-                concrete.add(f"v4:measure_agg_to_max:{m}")
+            for name, found in new_cfg.measures.items():               # the measure, and those that are made of it
+                if m not in (name, found.numerator, found.denominator, *found.terms, *(t.name for t in found.sources)):
+                    continue
+                prefixes.add("cube:")
+                if found.agg not in ("avg", "count_distinct", "ratio"):
+                    prefixes.add(f"v4:measure_agg_to_max:{name}")
+                    concrete.add(f"v4:measure_agg_to_max:{name}")
+                concrete.update(f"v4:{op}:{target}" for op, target, _facet in evidence.kind_targets(found))
                 try:
-                    concrete.add(f"v3:total:{_measure_member(m)}")
+                    concrete.add(f"v3:total:{_measure_member(name)}")
                 except Exception:
                     pass
             if head == "measures" and len(parts) > 2 and parts[2] == "closure_join":

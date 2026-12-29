@@ -170,8 +170,22 @@ def _relationships(cfg) -> list[dict[str, Any]]:
             for name, (source, column, target, kind) in _links(cfg).items() if len(cfg.entities[target].key) == 1]
 
 
+def _filtered(measure) -> bool:
+    return bool(measure.filter or measure.filter_normalized or measure.filter_not or measure.filter_range)
+
+
+def _is_metric(measure) -> bool:
+    """An OSI metric has no place for a filter, and combine and ratio are made of other measures: those are only described."""
+    return not (_filtered(measure) or measure.parts)
+
+
 def _declaration(measure) -> dict[str, Any]:
     """A measure as crosscheck.toml declares it, with the columns of its filters and without their values."""
+    if measure.parts:
+        return {"measure": measure.name, "aggregation": measure.agg, "node": measure.node, "closure_join": measure.closure_join,
+                "filter_values_omitted": False, **measure.extras}
+    added = {"excluded_value_columns": sorted(measure.filter_not), "range_columns": sorted(measure.filter_range),
+             "timezone": measure.timezone}
     return {
         "measure": measure.name,
         "dataset": measure.entity,
@@ -183,30 +197,31 @@ def _declaration(measure) -> dict[str, Any]:
         "closure_join": measure.closure_join,
         "filter_columns": sorted(measure.filter),
         "normalized_filter_columns": sorted(measure.filter_normalized),
-        "filter_values_omitted": bool(measure.filter or measure.filter_normalized),
+        "filter_values_omitted": _filtered(measure), **{name: value for name, value in added.items() if value},
     }
 
 
 def _metrics(cfg) -> list[dict[str, Any]]:
-    """One metric for each measure without a filter, with the SQL that the measure stands for."""
+    """One metric for each measure over one table without a filter, with the SQL that the measure stands for."""
     metrics = []
     for m in sorted(cfg.measures.values(), key=lambda item: item.name):
-        if m.filter or m.filter_normalized:
+        if not _is_metric(m):
             continue
         table = _sql_name(m.entity)
         value = f"{table}.{_sql_name(m.column)}"
         if m.by not in cfg.entities[m.entity].key:   # a measure leaves out the rows that belong to no node
             value = f"CASE WHEN {table}.{_sql_name(m.by)} IS NOT NULL THEN {value} END"
-        metrics.append({"name": m.name, "expression": _expression(f"{m.agg.upper()}({value})"),
+        call = f"COUNT(DISTINCT {value})" if m.agg == "count_distinct" else f"{m.agg.upper()}({value})"
+        metrics.append({"name": m.name, "expression": _expression(call),
                         "custom_extensions": _extension(_declaration(m))})
     return metrics
 
 
 def _loss_disclosure(cfg) -> dict[str, Any]:
-    filtered = sorted(m.name for m in cfg.measures.values() if m.filter or m.filter_normalized)
+    described = sorted(m.name for m in cfg.measures.values() if not _is_metric(m))
     return {
-        "measures_without_metric": filtered,
-        "partial_measures": sorted({*filtered, *(m.name for m in cfg.measures.values() if m.closure_join)}),
+        "measures_without_metric": described,
+        "partial_measures": sorted({*described, *(m.name for m in cfg.measures.values() if m.closure_join)}),
         "omitted_relationships": sorted(name for name, (_, _, target, _) in _links(cfg).items()
                                         if len(cfg.entities[target].key) != 1),
         "omitted_shapes": sorted(s.id for s in cfg.shapes),
@@ -214,7 +229,7 @@ def _loss_disclosure(cfg) -> dict[str, Any]:
         "omitted_gold_queries": sorted(g.id for g in cfg.gold),
         "omitted_owl_defined_classes": sorted(d.name for d in cfg.ontology.defined),
         "trusted_sql_omitted": True,
-        "filter_values_omitted": bool(filtered),
+        "filter_values_omitted": any(_filtered(m) for m in cfg.measures.values()),
     }
 
 
@@ -232,7 +247,7 @@ def _semantic_model(cfg) -> dict[str, Any]:
             "generator": f"semantic-crosscheck {VERSION}",
             "authoritative_source": "crosscheck.toml",
             "measures_without_metric": [_declaration(m) for m in sorted(cfg.measures.values(), key=lambda item: item.name)
-                                        if m.filter or m.filter_normalized],
+                                        if not _is_metric(m)],
             "loss_disclosure": _loss_disclosure(cfg),
         }),
     }

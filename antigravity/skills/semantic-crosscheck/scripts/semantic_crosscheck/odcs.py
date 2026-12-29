@@ -63,13 +63,24 @@ def _quality(cfg, shape) -> dict:
     }
 
 
+def _filtered(measure) -> bool:
+    return bool(measure.filter or measure.filter_normalized or measure.filter_not or measure.filter_range)
+
+
+def _over_tables(cfg) -> list:
+    """The measures that belong to a column of a table. A combine or ratio measure has none that could carry it."""
+    return [m for m in cfg.measures.values() if not m.parts]
+
+
 def _binding(measure) -> dict:
     """Only structural metadata. Filter values are intentionally not part of the contract."""
+    added = {"excludedValueColumns": sorted(measure.filter_not), "rangeColumns": sorted(measure.filter_range),
+             "timezone": measure.timezone}
     return {
         "id": measure.name, "aggregate": measure.agg, "by": measure.by, "node": measure.node,
         "dateColumn": measure.date_column, "closureJoin": measure.closure_join,
         "filterColumns": sorted(measure.filter), "normalizedFilterColumns": sorted(measure.filter_normalized),
-        "filterValuesOmitted": bool(measure.filter or measure.filter_normalized),
+        "filterValuesOmitted": _filtered(measure), **{name: value for name, value in added.items() if value},
     }
 
 
@@ -78,7 +89,7 @@ def _schema(cfg) -> list[dict]:
     groups: dict[tuple, list] = {}
     checks: dict[tuple, list] = {}
     columns = {e.name: set(e.key) for e in cfg.entities.values()}
-    for m in sorted(cfg.measures.values(), key=lambda m: m.name):
+    for m in sorted(_over_tables(cfg), key=lambda m: m.name):
         columns[m.entity].add(m.column)
         groups.setdefault((m.entity, m.column), []).append(_binding(m))
     for s in sorted(cfg.shapes, key=lambda s: s.id):
@@ -196,7 +207,7 @@ def _inventory(text: str) -> tuple[dict, dict, dict]:
 def _matches_columns(cfg, props, bounds) -> bool:
     """Reconstruct the expected column roles directly from declarations."""
     measures: dict[tuple, list] = {}
-    for m in cfg.measures.values():
+    for m in _over_tables(cfg):
         measures.setdefault((m.entity, m.column), []).append(m.name)
     numeric = {(s.target, s.path) for s in bounds}
     expected = {(e.name, col) for e in cfg.entities.values() for col in e.key}
@@ -229,7 +240,8 @@ def audit_export(cfg, text: str) -> dict:
     """
     bounds = [s for s in cfg.shapes if any(v is not None for v in
               (s.min_exclusive, s.min_inclusive, s.max_inclusive))]
-    partial = sorted(m.name for m in cfg.measures.values() if m.filter or m.filter_normalized)
+    partial = sorted(m.name for m in cfg.measures.values() if _filtered(m))
+    exported = _over_tables(cfg)
     bound_ids = {s.id for s in bounds}
     unsupported = sorted(s.id for s in cfg.shapes if s.id not in bound_ids)
     mixed = sorted(s.id for s in bounds if s.class_ or s.sql_violation)
@@ -239,15 +251,15 @@ def audit_export(cfg, text: str) -> dict:
         model_ok = model_ok and _matches_columns(cfg, props, bounds)
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
         entries, model_ok = {}, False
-    missing_measures = sorted(m.name for m in cfg.measures.values()
+    missing_measures = sorted(m.name for m in exported
                               if entries.pop(("measure", m.name), None) != (m.entity, m.column, _binding(m)))
     missing_rules = sorted(s.id for s in bounds if entries.pop(("rule", s.id), None) !=
                            (s.target, s.path, _quality(cfg, s)))
     complete = model_ok and not (entries or missing_measures or missing_rules)
     return {
         "complete": complete,
-        "full_coverage": complete and not (partial or mixed or unsupported),
-        "measures": len(cfg.measures) - len(missing_measures),
+        "full_coverage": complete and not (partial or mixed or unsupported or len(exported) < len(cfg.measures)),
+        "measures": len(exported) - len(missing_measures),
         "numeric_rules": len(bounds) - len(missing_rules),
         "declared_measures": len(cfg.measures), "declared_numeric_rules": len(bounds),
         "partial_measures": partial, "partial_shapes": mixed, "unsupported_shapes": unsupported,
@@ -379,7 +391,7 @@ def run(cfg, args, out) -> Result:
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         res.inputs["odcs"]["export_sha256"] = digest
         res.add("odcs:export", "pass", "", api_version=ODCS_API_VERSION,
-                entities=len(cfg.entities), measures=len(cfg.measures),
+                entities=len(cfg.entities), measures=len(_over_tables(cfg)),
                 shapes=len(cfg.shapes), export_sha256=digest)
         status, reason = lint(target)
     else:
@@ -391,6 +403,9 @@ def run(cfg, args, out) -> Result:
     res.add("odcs:datacontract_lint", status, "", **detail)
     covered = audited["full_coverage" if strict else "complete"]
     res.add("odcs:coverage", "pass" if covered else "fail", "", require_full_coverage=strict, **audited)
+    for m in cfg.measures.values():
+        if m.parts:                         # a property of the contract is a column, and this measure has none
+            res.add(f"odcs:measure:{m.name}", "not_run", f"measures.{m.name}", reason="unsupported_measure_kind")
     try:
         delta = audit_v320_delta(json.loads(text.partition("\nschema:\n")[2]),
                                  context={"instructions": "exported"})
@@ -407,6 +422,9 @@ def run(cfg, args, out) -> Result:
         res.next_safe_action = "review missing or changed declaration IDs before replacing the contract"
     elif not covered:
         res.next_safe_action = "review partial and unsupported declarations against the original configuration"
+    elif len(_over_tables(cfg)) < len(cfg.measures):
+        res.next_safe_action = ("a data contract describes columns: write the measures named above, which are made of other "
+                                "measures, into its description by hand")
     elif status == "not_run":
         res.next_safe_action = (
             f"install datacontract-cli=={PINNED_CLI_VERSION} and set {DATACONTRACT_ENV} "

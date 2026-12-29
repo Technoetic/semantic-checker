@@ -1,8 +1,10 @@
 """V3 query shapes derived from the generated model (design section 7).
 
   total     each measure cube's `value` total equals SQL computed from the configuration (cube_gen.where_sql and
-            the measure's aggregate); the closure cube's `qty` and `pairs` equal the closure table.
-  additive  for every sum/count measure (the configuration's measures and the closure cube's `qty` and `pairs`) and
+            the measure's aggregate); the closure cube's `qty` and `pairs` equal the closure table. Values are compared
+            by the type of the measure, and the totals of an average or a ratio up to one part in 10^9 (same_quotient).
+  additive  for every measure that adds up (the configuration's sum, count and combine measures, the numerator and the
+            denominator of an average or a ratio, and the closure cube's `qty` and `pairs`) and
             every cube with the ontology class column that Cube joins to the measure's cube through many_to_one or
             one_to_one steps only (join_path, seen from the measure), the groups by that column, the NULL group
             included, add up to the measure's total, and the NULL group equals independent SQL over the measure
@@ -22,10 +24,11 @@
             a relationship that multiplies rows shows up as a mismatch (join fan-out).
 
 Tests are derived once from the unmutated model and replayed against mutants, so they state what the
-configuration means rather than what a possibly mutated model does. Values are compared with canon (exact); the
-total of a measure and the keys of a pair test in the form of their Cube member type (compare.member_kinds), so a max
-over timestamps is compared as a time and text keys such as '1.10' and '1.1' stay two keys. A count over no rows is 0
-in SQL but NULL as a sum of per-key counts, so a NULL count total counts as 0 and is reported as `null_as_zero`.
+configuration means rather than what a possibly mutated model does. Values are compared with canon, exactly
+except for the total of an average or a ratio; the total of a measure and the keys of a pair test in the form of their
+Cube member type (compare.member_kinds), so a max over timestamps is compared as a time and text keys such as '1.10' and
+'1.1' stay two keys. A count over no rows is 0 in SQL but NULL as a sum of per-key counts, so a NULL count total counts
+as 0 and is reported as `null_as_zero`.
 
 A pair test groups by every key of its node entity or closure end. Cube joins the per-cube results of such a query
 with a nested loop, so its cost grows with the square of the keys, and the client's row limit caps the answer.
@@ -74,13 +77,14 @@ no_value_joined when no value of the measure found a dimension row at all.
 
 import math
 import time
-from decimal import Context, Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation, localcontext
 
 from . import canon, compare, config, cube_gen, db, exact_numeric, ident, naming, sweep
 
 PAIR_KEY_CAP = config.PAIR_KEY_CAP   # 2000; also the least verify.pair_key_budget
 MISS = 20          # the detection bound allows a miss probability of at most 1/MISS (5%)
 ADDITIVE_STEPS = ("many_to_one", "one_to_one")
+QUOTIENT_LIMIT = Decimal("1e-9")     # the largest relative difference between two totals of an average or a ratio
 _RELATIONSHIPS = {"belongs_to": "many_to_one", "belongsTo": "many_to_one", "has_many": "one_to_many",
                   "hasMany": "one_to_many", "has_one": "one_to_one", "hasOne": "one_to_one"}
 _INVERSE = {"many_to_one": "one_to_many", "one_to_many": "many_to_one", "one_to_one": "one_to_one"}
@@ -96,6 +100,8 @@ def tests(cfg, model: dict) -> list[dict]:
     kinds = compare.member_kinds(model)
     out = _totals(cfg, cubes, kinds)
     out += _additive(cfg, cubes)
+    for test in out if "types" in model else ():
+        test["types"] = model["types"]
     out += _closure_pairs(cfg, cubes, kinds)
     out += _node_pairs(cfg, cubes, kinds)
     return out
@@ -183,18 +189,28 @@ def _measure_type(cube: dict, name: str) -> str:
     return next((m.get("type", "") for m in cube.get("measures", []) if m.get("name") == name), "")
 
 
+def _adds_up(m) -> list[tuple]:
+    """(measure of its cube, aggregation, role of the parts it adds up) for what adds up in a measure: the value of a sum,
+    count or combine, and the numerator and the denominator of an average or a ratio."""
+    if m.agg in ("sum", "count"):
+        return [(naming.MEASURE_VALUE, m.agg, "")]
+    if m.agg == "combine":
+        return [(naming.MEASURE_VALUE, "sum", "term")]
+    return [(part, "sum", part) for part in naming.MEASURE_PARTS] if m.agg in ("avg", "ratio") else []
+
+
 def _additive_measures(cfg, cubes: dict) -> list[tuple]:
-    """(cube, measure name, aggregation, config_ref, source) of every measure whose groups must add up: sum and count
-    measures of the configuration and the closure's qty and pairs. Other aggregations (min, max, count_distinct,
-    avg, ...) are not additive and get no test."""
+    """(cube, measure name, aggregation, config_ref, source) of every measure whose groups must add up: those of the
+    configuration (_adds_up) and the closure's qty and pairs. A minimum, a maximum, a distinct count and a quotient do not
+    add up and get no test."""
     out = []
     for m in cfg.measures.values():
         mc = naming.cube_measure(m.name)
-        if m.agg not in ("sum", "count") or m.date_column or mc not in cubes:
+        if m.dated or mc not in cubes:
             continue
-        if _measure_type(cubes[mc], naming.MEASURE_VALUE) not in ("sum", "count"):
-            continue
-        out.append((mc, naming.MEASURE_VALUE, m.agg, f"measures.{m.name}", {"measure": m.name}))
+        for name, agg, role in _adds_up(m):
+            if _measure_type(cubes[mc], name) in ("sum", "count"):
+                out.append((mc, name, agg, f"measures.{m.name}", {"measure": m.name, **({"role": role} if role else {})}))
     for h in cfg.hierarchies.values():
         cc = naming.cube_closure(h.name)
         for col in naming.CLOSURE_MEASURES if cc in cubes else ():
@@ -211,7 +227,8 @@ def _null_source(cfg, source: dict, dim_cube: str) -> dict | None:
         m = cfg.measures[source["measure"]]
         node = cfg.entities.get(m.node)
         if node and len(node.key) == 1 and dim_cube == naming.cube_entity(m.node):
-            return {**source, "dim_table": node.table, "dim_key": node.key[0], "fk": m.by}
+            fk = naming.MEASURE_KEY if "role" in source else m.by
+            return {**source, "dim_table": node.table, "dim_key": node.key[0], "fk": fk}
         return None
     h = cfg.hierarchies[source["hierarchy"]]
     node = cfg.entities[h.node]
@@ -250,7 +267,19 @@ def _additive_plan(cfg, cubes: dict) -> tuple[list[dict], list[str]]:
             out.append({"id": tid, "kind": "additive", "members": [measure, dim], "measure": measure,
                         "dimension": dim, "agg": agg, "path": [list(s) for s in steps], "root": root,
                         "null_source": {**null_source, "class_column": col}, "config_ref": ref})
-    return out, notes
+    return out, notes + _no_sums(cfg, cubes, dims)
+
+
+def _no_sums(cfg, cubes: dict, dims: list) -> list[str]:
+    """One line for the averages, ratios and distinct counts that Cube can group by the class column."""
+    grouped = [m for m in cfg.measures.values() if m.agg in config.NOT_ADDITIVE and naming.cube_measure(m.name) in cubes
+               and any(join_path(cubes, naming.cube_measure(m.name), dim) for dim in dims)]
+    if not grouped:
+        return []
+    parts = ("; the numerators and denominators of averages and ratios are checked instead"
+             if any(m.agg != "count_distinct" for m in grouped) else "")
+    return [f"v3:additive:{', '.join(_m(naming.cube_measure(m.name), naming.MEASURE_VALUE) for m in grouped)}: not applicable: "
+            f"the groups of an average, a ratio or a distinct count do not add up to its total{parts}"]
 
 
 def _additive(cfg, cubes: dict) -> list[dict]:
@@ -285,13 +314,13 @@ def _closure_pairs(cfg, cubes: dict, kinds: dict) -> list[dict]:
 
 def _node_pairs(cfg, cubes: dict, kinds: dict) -> list[dict]:
     out = []
-    by_cube = {naming.cube_measure(m.name): m for m in cfg.measures.values() if not m.date_column}
+    by_cube = {naming.cube_measure(m.name): m for m in cfg.measures.values() if not m.dated}
     for name, ent in cfg.entities.items():
         nc = naming.cube_entity(name)
         if nc not in cubes or len(ent.key) != 1:
             continue
         joined = [j for j, spec in _joins(cubes[nc]).items()
-                  if j in by_cube and j in cubes and spec.get("relationship") == "one_to_one"]
+                  if j in by_cube and j in cubes and spec.get("relationship") == cube_gen.node_relationship(by_cube[j])]
         node_key = _m(nc, ent.key[0])
         for i, a in enumerate(joined):
             for b in joined[i + 1:]:
@@ -302,18 +331,59 @@ def _node_pairs(cfg, cubes: dict, kinds: dict) -> list[dict]:
                             "kinds": {k: kinds.get(k) for k in (node_key, ka, kb)},
                             "keys_from": [ent.table, ent.key[0]],
                             "config_ref": f"measures.{by_cube[a].name}, measures.{by_cube[b].name}"})
+                counted = [v for v, cube in ((va, a), (vb, b)) if by_cube[cube].agg == "count_distinct"]
+                if counted:          # a key without rows has the distinct count 0 through the node and no row of its own
+                    out[-1]["zero_if_absent"] = counted
     return out
 
 
-def measure_total_sql(cfg, m) -> str:
-    """The configuration's definition of a measure's total.
+def measure_total_sql(cfg, m, types: dict | None = None) -> str:
+    """The configuration's definition of a measure's total. types: the column types of the model (averages and ratios).
 
     Its WHERE clause is cube_gen.where_sql(m), the same generator call that builds the filter of the measure cube,
     so a v3:total check of a measure compares two generated layers (evidence kind generated, see evidence.py).
     """
+    if m.parts:
+        return _composed_total_sql(cfg, m, types)
     ent = cfg.entity(m.entity, f"measures.{m.name}")
-    return (f"SELECT {m.agg}(t.{ident.quote(m.column)}) FROM {ident.qualified(ent.table)} t"
+    value = f"t.{ident.quote(m.column)}"
+    if m.agg == "avg":
+        value = cube_gen.exact(value, types[m.entity][m.column])
+    call = f"count(DISTINCT {value})" if m.agg == "count_distinct" else f"{m.agg}({value})"
+    return (f"SELECT {call} FROM {ident.qualified(ent.table)} t"
             f" WHERE {cube_gen.where_sql(m)}")
+
+
+def _composed_total_sql(cfg, m, types: dict) -> str:
+    """The total of a combine or ratio measure: one subquery per part. A part without rows counts as 0, a combination
+    without any part is NULL, and so is a ratio whose denominator is 0 or missing."""
+    totals, names, sides = [], [], {}
+    for i, part in enumerate(m.parts):
+        t, value = part.measure, f"t.{ident.quote(part.measure.column)}"
+        if m.agg == "ratio" and t.agg == "sum":
+            value = cube_gen.exact(value, types[t.entity][t.column])
+        call = f"sum({value})" if t.agg == "sum" else f"CASE WHEN count(*) > 0 THEN count({value}) END"
+        table = ident.qualified(cfg.entity(t.entity, f"measures.{t.name}").table)
+        totals.append(f"(SELECT {call} FROM {table} t WHERE {cube_gen.where_sql(t)}) AS p{i}")
+        names.append(f"p{i}")
+        sides.setdefault(part.role, []).append(f"COALESCE(p{i}, 0){'::numeric' if m.agg == 'ratio' else ''} * {part.factor:f}")
+    source = f"(SELECT {', '.join(totals)}) parts"
+    if m.agg == "combine":
+        return f"SELECT CASE WHEN COALESCE({', '.join(names)}) IS NOT NULL THEN {' + '.join(sides['term'])} END FROM {source}"
+    numerator, denominator = (" + ".join(sides[role]) for role in naming.MEASURE_PARTS)
+    return f"SELECT ({numerator}) * {m.scale:f} / NULLIF({denominator}, 0) FROM {source}"
+
+
+def _rows_of(cfg, m, role: str, types: dict) -> str:
+    """The source rows (key, v) of what adds up in an average, a ratio or a combination: v is what a row adds to it."""
+    parts = [(p.measure, p.measure.agg, p.factor) for p in m.parts if p.role == role] or \
+        [(m, "sum" if role == "numerator" else "count", Decimal(1))]
+    rows = []
+    for t, agg, factor in parts:
+        value = cube_gen.times(cube_gen.amount(t, agg, types[t.entity], m.agg != "combine", True), factor)
+        table = ident.qualified(cfg.entity(t.entity, f"measures.{t.name}").table)
+        rows.append(f"SELECT t.{ident.quote(t.by)} AS {naming.MEASURE_KEY}, {value} AS v FROM {table} t WHERE {cube_gen.where_sql(t)}")
+    return " UNION ALL ".join(rows)
 
 
 def closure_total_sql(cfg, h: str, column: str) -> str:
@@ -349,8 +419,11 @@ def null_group_sql(cfg, test: dict) -> str:
         raise ValueError("additive test without a known join root")
     if "measure" in src:
         m = cfg.measures[src["measure"]]
-        table = ident.qualified(cfg.entity(m.entity, f"measures.{m.name}").table)
-        value, where = f"{m.agg}(t.{ident.quote(m.column)})", f" WHERE {cube_gen.where_sql(m)}"
+        if "role" in src:
+            table, value, where = f"({_rows_of(cfg, m, src['role'], test['types'])})", "sum(t.v)", ""
+        else:
+            table = ident.qualified(cfg.entity(m.entity, f"measures.{m.name}").table)
+            value, where = f"{m.agg}(t.{ident.quote(m.column)})", f" WHERE {cube_gen.where_sql(m)}"
     else:
         table, where = ident.qualified(naming.closure_table(cfg, src["hierarchy"])), ""
         value = f"sum(t.{ident.quote('qty')})" if src["closure_column"] == "qty" else "count(*)"
@@ -532,7 +605,8 @@ class PairWitness:
     the key out (an absence):
 
       absent_no_facts         no witness row and the together value is empty (NULL, the value Cube gives a key
-                              without facts, since count is re-aggregated as a sum: cube_gen.measure_cube)
+                              without facts, since count is re-aggregated as a sum: cube_gen.measure_cube; 0 for a
+                              distinct count)
       witness_value_mismatch  no witness row, but the together value is not empty
       absent_with_facts       a witness row in both reads: Cube left out a key the configuration (or the closure
                               table, for the closure qty) has rows for
@@ -570,9 +644,13 @@ class PairWitness:
             col = f"t.{ident.quote(column)}"
             return f"SELECT DISTINCT {col} FROM {ident.qualified(table)} t WHERE {col} IN ", kind, True
         m = next((m for m in self.cfg.measures.values()
-                  if naming.cube_measure(m.name) == cube and not m.date_column), None)
+                  if naming.cube_measure(m.name) == cube and not m.dated), None)
         if m is None or member != _m(cube, naming.MEASURE_VALUE):
             return None
+        if m.parts:                  # its cube has a row for every key of any part
+            rows = " UNION ALL ".join(f"SELECT t.{ident.quote(t.by)} AS k FROM {ident.qualified(self.cfg.entities[t.entity].table)} t "
+                                      f"WHERE {cube_gen.where_sql(t)}" for t in m.sources)
+            return f"SELECT DISTINCT p.k FROM ({rows}) p WHERE p.k IN ", kind, False
         table = ident.qualified(self.cfg.entity(m.entity, f"measures.{m.name}").table)
         by = f"t.{ident.quote(m.by)}"
         return f"SELECT DISTINCT {by} FROM {table} t WHERE {cube_gen.where_sql(m)} AND {by} IN ", kind, False
@@ -679,7 +757,8 @@ class PairWitness:
                 elif pre:
                     label = "absent_with_facts"
                 else:
-                    label = "absent_no_facts" if canon.canon(value) is None else "witness_value_mismatch"
+                    empty = canon.canon(value) is None or (m in self.test.get("zero_if_absent", ()) and canon.same(value, 0))
+                    label = "absent_no_facts" if empty else "witness_value_mismatch"
             c[label] += 1
             if label not in _DECIDED:
                 undecided.add(i)
@@ -768,18 +847,30 @@ def _sql_value(conn, cfg, sql: str):
         return db.scalar(conn, sql)
 
 
+def same_quotient(a, b) -> bool:
+    """Whether two totals of an average or a ratio are equal up to QUOTIENT_LIMIT. PostgreSQL gives the quotient of two
+    numerics a number of decimals that follows from its inputs, so two right ways to write it end in other digits."""
+    a, b = canon.canon(a, "number"), canon.canon(b, "number")
+    x, y = canon.number(a), canon.number(b)
+    if x is None or y is None:
+        return a == b
+    with localcontext(prec=200):
+        return abs(x - y) <= QUOTIENT_LIMIT * max(abs(x), abs(y))
+
+
 def _run_total(conn, client, cfg, test: dict) -> tuple[str, dict]:
     member = test["members"][0]
     cube_v = _single(_load(client, {"measures": [member]}), member)
-    detail = {}
+    detail, quotient = {}, False
     if "measure" in test:
         m = cfg.measures[test["measure"]]
-        sql_v = _sql_value(conn, cfg, measure_total_sql(cfg, m))
+        sql_v = _sql_value(conn, cfg, measure_total_sql(cfg, m, test.get("types")))
         if m.agg == "count" and cube_v is None:
             cube_v, detail["null_as_zero"] = 0, True
+        quotient = m.agg in ("avg", "ratio")
     else:
         sql_v = _sql_value(conn, cfg, closure_total_sql(cfg, test["hierarchy"], test["column"]))
-    equal = canon.same(cube_v, sql_v, test.get("kinds", {}).get(member))
+    equal = same_quotient(cube_v, sql_v) if quotient else canon.same(cube_v, sql_v, test.get("kinds", {}).get(member))
     return ("pass" if equal else "fail"), {"equal": equal, **detail}
 
 
@@ -906,6 +997,7 @@ def _compare(client, test: dict, restrict, asked: list | None = None, witness: "
     not masquerade as NULL-valued measures. Expected keys use each queried dimension's canonical type. With `asked`
     and a `witness`, the witness classifies the asked keys missing from an answer once every query has answered."""
     measures, group, kinds = test["measures"], test["group_by"], test.get("kinds", {})
+    absent = {m: {m: 0} if m in test.get("zero_if_absent", ()) else {} for m in measures}
     together, dups = _keyed(_load(client, restrict({"dimensions": [group], "measures": measures}, group)), group,
                             kinds.get(group))
     answered = ({i for i, k in enumerate(asked) if canon.canon(k, kinds.get(group)) in together}
@@ -922,7 +1014,7 @@ def _compare(client, test: dict, restrict, asked: list | None = None, witness: "
                   if asked is not None else {})
         bad = sum(1 for k, row in together.items()
                   if (asked is None or key_of.get(k, k) in alone)
-                  and not canon.same(row.get(m), alone.get(key_of.get(k, k), {}).get(m)))
+                  and not canon.same(row.get(m), alone.get(key_of.get(k, k), absent[m]).get(m)))
         if bad:
             mismatched[m] = bad
         alone_only[m] = sum(1 for k in alone if k not in together)

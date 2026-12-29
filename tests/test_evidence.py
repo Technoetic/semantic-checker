@@ -20,7 +20,7 @@ REGISTRY_STAGES = {*report.PIPELINE, "report", "semantic-preflight",
                    "constant-sensitivity", "report-audit", "challenge", "signature", "pairs"}
 # Module-level import closure of the expected side of each recomputed row (the module itself left out).
 RECOMPUTED_CLOSURES = {
-    "closure_oracle": {"canon", "compare", "constraints", "cube_client", "db", "ident", "naming", "result",
+    "closure_oracle": {"canon", "compare", "constraints", "cube_client", "db", "ident", "naming", "periods", "result",
                        "result_contract"},
 }
 # Tokens of the rendered table whose check is created by a later phase; the catalogue row comes with the check.

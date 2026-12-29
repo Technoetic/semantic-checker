@@ -12,6 +12,7 @@ CLOSURE_DIMENSIONS = ("ancestor", "descendant", "min_depth", "max_depth", "path_
 CLOSURE_MEASURES = ("qty", "pairs")          # qty: sum of summed path products; pairs: count of rows
 # measure cube members; PK is the synthetic primary-key dimension of cubes with a composite key (hidden)
 MEASURE_KEY, MEASURE_VALUE, MEASURE_TS, PK = "key", "value", "ts", "sxc_pk"
+MEASURE_PARTS = ("numerator", "denominator")  # the two sums of an avg or ratio measure; `value` is their quotient
 
 
 def _q(schema: str, name: str) -> str:

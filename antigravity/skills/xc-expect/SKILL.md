@@ -79,6 +79,10 @@ build with digests of the source and closure tables taken before and after the c
 pass into not_run. This shows equality at those points, not one shared snapshot, covers no other table, and gold and
 Cube read in separate sessions; `not_proven` says so. A configuration without cases gives `expect:cases` not_run.
 
+Since v0.68.0 the settings of the gold query apply to the expected rows as well: a column named in `decimals` agrees up to
+half a unit of its last decimal (one NOT PROVEN line per column), and a period (`m_sales_by_day.ts.month`) is written as
+the date or the timestamp at its start, for example `month = "2026-01-01"`.
+
 Rows written from the business specification (`source = "authored"`, with `spec` naming where) are the only
 independent evidence; captured rows are regression evidence only and are listed in `not_proven`. The result is
 reported separately: `report` does not read it and a pass widens neither operational V1-V5 nor report coverage.

@@ -16,11 +16,15 @@ from dataclasses import MISSING, dataclass, field, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PureWindowsPath
 
-from . import astra_spec, evidence, ident
+from . import astra_spec, evidence, ident, periods
 from . import parameter_pairs
 from .result import EXIT_CONFIG, StageError
 
-AGGS = ("sum", "count", "min", "max")
+AGGS = ("sum", "count", "min", "max", "avg", "count_distinct")               # over a column of one table
+COMPOSED = {"combine": ("terms",), "ratio": ("numerator", "denominator")}    # made of other measures: what each names
+NOT_ADDITIVE = ("avg", "count_distinct", "ratio")   # the values of two keys say nothing about both keys together
+BOUNDS = ("min_inclusive", "min_exclusive", "max_inclusive", "max_exclusive")
+MAX_DECIMALS = 20
 DEFINED_KINDS = ("has_child", "has_parent", "contains_class", "class_with_child", "class_used_as_part")
 STRATA = ("top", "mid", "leaf", "leaf_parent", "deep", "shared", "empty")
 CUBE_VERSION = "1.8.47"           # the adapter's package-lock and native hashes are pinned to this release
@@ -45,6 +49,8 @@ _SCALARS = (str, int, float, datetime.date, datetime.time)   # bool is an int an
 _MEMBER = re.compile(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _IRI = re.compile(r"https?://(?:(?!\)\()[^\s\x00-\x1f\x7f<>\"{}|\\^`])+[#/]")     # owlready2 splits HermiT's answer at ")("
+_ZONE = re.compile(r"[A-Za-z][A-Za-z0-9_+\-/]{0,60}")
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _PLAIN_KEY = re.compile(r"[a-z_]{1,40}")   # an unknown key of this form is repeated in the message; a pasted secret is not
 
 
@@ -216,16 +222,66 @@ class Shape:
 @dataclass
 class Measure:
     name: str
-    entity: str
-    column: str
-    agg: str
-    by: str                          # grain column (values are node keys)
+    entity: str = ""                 # entity, column, agg and by are required unless agg is one of COMPOSED
+    column: str = ""
+    agg: str = ""
+    by: str = ""                     # grain column (values are node keys)
     filter: dict = field(default_factory=dict)              # exact match on raw values
     filter_normalized: dict = field(default_factory=dict)   # match on upper(btrim(col)); values must be upper/trimmed
     date_column: str = ""            # row-level cube with a time dimension (for date-window queries)
     closure_join: str = ""           # "" | "ancestor" | "descendant": join this measure to the closure cube
     node: str = ""                   # entity whose key `by` refers to (default: the node entity of the only hierarchy)
     decision: str = ""               # optional ASTRA decision selection "<decision>.<option>"
+    filter_not: dict = field(default_factory=dict)          # like SQL <>: rows with one of these values or NULL are left out
+    filter_range: dict = field(default_factory=dict)        # column -> {bound of BOUNDS: Decimal or date after validation}
+    timezone: str = ""               # the days of date_column (timestamp with time zone) are days of this zone, not UTC days
+    terms: dict = field(default_factory=dict)               # combine: measure -> factor (Decimal after validation)
+    numerator: str = ""              # ratio: a sum, count or combine measure
+    denominator: str = ""
+    scale: object = 1                # ratio: the quotient is multiplied by it (Decimal after validation)
+    parts: list = field(default_factory=list, metadata={"derived": True})   # combine, ratio: the Parts (check_measures)
+
+    @property
+    def columns(self) -> list:
+        """The columns of its table that a measure over a table reads, each once."""
+        named = [self.column, self.by, self.date_column, *self.filter, *self.filter_normalized, *self.filter_not, *self.filter_range]
+        return list(dict.fromkeys(c for c in named if c))
+
+    @property
+    def dated(self) -> bool:
+        """Whether the cube of this measure holds single rows with a date. It is then joined to no other cube."""
+        return bool(self.date_column) or any(part.measure.date_column for part in self.parts)
+
+    @property
+    def zone(self) -> str:
+        """The time zone whose days a dated measure has, or "" for days in UTC."""
+        return self.timezone or next((part.measure.timezone for part in self.parts), "")
+
+    @property
+    def extras(self) -> dict:
+        """What v0.68.0 added to measures and this one uses, as plain values. A digest over a measure includes it only when
+        there is something in it, so that it stays what it was for every other measure."""
+        def plain(value) -> str:
+            return f"{value.normalize():f}" if isinstance(value, Decimal) else str(value)
+        found = {"filter_not": self.filter_not, "timezone": self.timezone,
+                 "filter_range": {column: {bound: plain(v) for bound, v in bounds.items()}
+                                  for column, bounds in self.filter_range.items()},
+                 "terms": {name: plain(factor) for name, factor in self.terms.items()}, "numerator": self.numerator,
+                 "denominator": self.denominator, "scale": plain(self.scale) if self.agg == "ratio" else ""}
+        return {name: value for name, value in found.items() if value}
+
+    @property
+    def sources(self) -> list:
+        """The measures over a table that this measure is made of: itself, or its parts, each once."""
+        return list({part.measure.name: part.measure for part in self.parts}.values()) or [self]
+
+
+@dataclass(frozen=True)
+class Part:
+    """One sum or count measure in a combine or ratio measure. A combine inside a ratio is taken apart into its terms."""
+    role: str              # term, numerator or denominator
+    factor: Decimal
+    measure: Measure
 
 
 @dataclass
@@ -279,6 +335,7 @@ class Gold:
     expect: list = field(default_factory=list)         # [[gold.expect]] cases (Expect), checked only by the expect stage
     pair_domain: dict | None = None                    # independent finite domain for V2 pair coverage
     decision: str = ""                                 # optional ASTRA decision selection "<decision>.<option>"
+    decimals: dict = field(default_factory=dict)       # gold column -> decimals that the gold SQL rounds it to
 
     def sql_path(self, cfg: "Config") -> Path:
         return cfg.base_dir() / self.sql
@@ -464,26 +521,225 @@ class Config:
         return self.cube.dsn_env or self.source.dsn_env
 
 
-def _filter_values(ref: str, flt: dict, normalized: bool):
-    key = "filter_normalized" if normalized else "filter"
+def _filter_values(ref: str, flt: dict, key: str):
+    if not isinstance(flt, dict):
+        _err(ref, f"{key} must be a table of columns, such as {key} = {{ status = [\"OPEN\"] }}")
     for col, vals in flt.items():
         ident.check(col)
         if not isinstance(vals, list) or not vals:
-            _err(ref, f"filter {col!r} needs a non-empty list of values")
+            _err(ref, f"{key} {col!r} needs a non-empty list of values")
+        flags = sum(isinstance(v, bool) for v in vals)
+        if flags and (flags != len(vals) or key == "filter_normalized"):
+            _err(ref, f"{key} {col!r}: true and false stand alone in filter or filter_not, for a boolean column")
         for i, v in enumerate(vals, 1):
-            if isinstance(v, bool) or not isinstance(v, (str, int)):
-                _err(ref, f"filter {col!r}: values must be strings or integers")
+            if not isinstance(v, (str, int)):
+                _err(ref, f"{key} {col!r}: values must be text, whole numbers, true or false; for other numbers use filter_range")
             if any(c in str(v) for c in ident.CUBE_SPECIAL):
                 _err(ref, f"{key} {col!r}: value {i} holds a backslash, {{, }}, a line break or U+0000, which Cube does not pass "
                           "on to PostgreSQL as it is. Filter on another column, for example one that a view over the table adds")
-            if normalized and (not isinstance(v, str) or v != v.strip().upper()):
+            if key == "filter_normalized" and (not isinstance(v, str) or v != v.strip().upper()):
                 _err(ref, f"filter_normalized {col!r}: values must be upper-case and trimmed ({v!r})")
+
+
+def _bound(ref: str, v) -> Decimal | datetime.date:
+    """A bound of filter_range: a number, a number written as text, or a day."""
+    if type(v) is datetime.date:
+        return v
+    try:
+        if isinstance(v, str) and _ISO_DAY.fullmatch(v):
+            return datetime.date.fromisoformat(v)
+        if isinstance(v, (int, float, str)) and not isinstance(v, bool) and Decimal(str(v)).is_finite():
+            return Decimal(str(v))
+    except (ArithmeticError, ValueError):                      # ValueError: a day that no calendar has
+        pass
+    _err(ref, "a bound is a number, a number as text such as \"0.50\" or a day such as \"2026-01-31\"")
+
+
+def _filter_range(ref: str, ranges) -> dict:
+    """filter_range with checked bounds. A day as max_inclusive or min_exclusive is the whole day (cube_gen._bound_sql)."""
+    if not isinstance(ranges, dict):
+        _err(ref, "filter_range must be a table of columns, such as filter_range = { amount = { min_exclusive = 0 } }")
+    checked = {}
+    for col, bounds in ranges.items():
+        ident.check(col)
+        place = f"{ref}.filter_range.{col}"
+        _known_keys(bounds, BOUNDS, place)
+        found = {name: _bound(f"{place}.{name}", bounds[name]) for name in BOUNDS if name in bounds}
+        low, high = ([name for name in found if name.startswith(side)] for side in ("min_", "max_"))
+        if not found or len(low) > 1 or len(high) > 1:
+            _err(place, "give one bound on a side and at least one bound: min_inclusive or min_exclusive, max_inclusive or "
+                        "max_exclusive")
+        if len({type(value) for value in found.values()}) > 1:
+            _err(place, "one bound is a number and the other one a day")
+        if low and high and _no_value_between(low[0], found[low[0]], high[0], found[high[0]]):
+            _err(place, "no value lies between these bounds")
+        if datetime.date.max in (found.get("min_exclusive"), found.get("max_inclusive")):
+            _err(place, "no day comes after 9999-12-31: leave this bound out")
+        checked[col] = found
+    return checked
+
+
+def _no_value_between(low: str, first, high: str, last) -> bool:
+    if isinstance(first, Decimal):
+        return first > last or (first == last and (low, high) != ("min_inclusive", "max_inclusive"))
+    return (last - first).days + 1 - (low == "min_exclusive") - (high == "max_exclusive") < 1      # whole days
+
+
+def _factor(ref: str, v, above_zero: bool = False) -> Decimal:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not Decimal(str(v)).is_finite() or v == 0 \
+            or (above_zero and v < 0):
+        _err(ref, "must be a number above 0" if above_zero else "must be a number other than 0")
+    return Decimal(str(v))
+
+
+def _zone(ref: str, name):
+    try:
+        if not isinstance(name, str) or not _ZONE.fullmatch(name):
+            raise LookupError
+        periods.zone(name)
+    except LookupError:
+        _err(ref, "must be the name of a time zone that Python knows, such as Asia/Seoul (the package tzdata has them all)")
 
 
 def _member(ref: str, m) -> str:
     if not isinstance(m, str) or not _MEMBER.fullmatch(m):
         _err(ref, f"bad Cube member {m!r} (use cube.member)")
     return m
+
+
+def _mapped(ref: str, m) -> str:
+    """A member in map: cube.member, or cube.<time dimension>.<granularity>."""
+    base, _, last = m.rpartition(".") if isinstance(m, str) else ("", "", "")
+    return m if last in periods.GRANULARITIES and _MEMBER.fullmatch(base) else _member(ref, m)
+
+
+def _measure(cfg: Config, name: str, table: dict) -> Measure:
+    """One [measures.<name>] entry on its own. check_measures() holds the entries against each other."""
+    ref = f"measures.{name}"
+    _id(ref, name, "m_{}")
+    keys = tuple(f.name for f in fields(Measure) if f.name != "name" and not f.metadata.get("derived"))
+    agg = table.get("agg") if isinstance(table, dict) else ""
+    composed = isinstance(agg, str) and agg in COMPOSED
+    _known_keys(table, keys, ref, COMPOSED[agg] if composed else ("entity", "column", "agg", "by"))
+    if not composed and agg not in AGGS:
+        _err(ref, f"agg must be one of {', '.join((*AGGS, *COMPOSED))}")
+    own = {key: kind for kind in COMPOSED for key in COMPOSED[kind]} | {"scale": "ratio"}
+    for key in table:
+        if own.get(key, agg) != agg:
+            _err(ref, f"{key} is only for agg = \"{own[key]}\"")
+        if composed and key not in own and key not in ("agg", "closure_join", "decision"):
+            _err(ref, f"a {agg} measure takes {key} from the measures that it names: set it there and remove it here")
+    mm = Measure(name=name, **table)
+    if mm.closure_join not in ("", "ancestor", "descendant"):
+        _err(ref, "closure_join must be '', ancestor or descendant")
+    if mm.decision:
+        astra_spec.decision_ref(f"{ref}.decision", mm.decision, cfg.decisions)
+    if agg == "combine":
+        if not isinstance(mm.terms, dict) or len(mm.terms) < 2:
+            _err(ref, "terms needs at least two measures, each with a factor, such as { revenue = 1, cost = -1 }")
+        mm.terms = {ident.check(part): _factor(f"{ref}.terms.{part}", factor) for part, factor in mm.terms.items()}
+    if agg == "ratio":
+        mm.scale = _factor(f"{ref}.scale", mm.scale, above_zero=True)
+    if composed:
+        return mm
+    cfg.entity(mm.entity, ref)
+    for c in [mm.column, mm.by] + ([mm.date_column] if mm.date_column else []):
+        ident.check(c)
+    for key in ("filter", "filter_normalized", "filter_not"):
+        _filter_values(ref, getattr(mm, key), key)
+    if set(mm.filter) & set(mm.filter_normalized):
+        _err(ref, "a column cannot be in both filter and filter_normalized")
+    if set(mm.filter_not) & (set(mm.filter) | set(mm.filter_normalized)):
+        _err(ref, "a column in filter_not cannot be in filter or filter_normalized as well: list there only the values to keep")
+    mm.filter_range = _filter_range(ref, mm.filter_range)
+    if mm.timezone != "":
+        if not mm.date_column:
+            _err(ref, "timezone says whose days date_column has: set date_column as well, or remove timezone")
+        _zone(f"{ref}.timezone", mm.timezone)
+    if not mm.node and len(cfg.hierarchies) == 1:
+        mm.node = next(iter(cfg.hierarchies.values())).node
+    if mm.node:
+        cfg.entity(mm.node, ref)
+    return mm
+
+
+def check_measures(cfg: Config):
+    """Give combine and ratio measures their parts, and refuse what cannot give a right number. with_universe() runs it
+    again, because an option of a decision can change agg and closure_join."""
+    for m in sorted(cfg.measures.values(), key=lambda m: m.agg == "ratio"):       # a ratio can name a combine measure
+        ref = f"measures.{m.name}"
+        if m.agg in COMPOSED:
+            _parts(cfg, m, ref)
+        if m.closure_join and m.agg in NOT_ADDITIVE:
+            _err(ref, f"closure_join adds up the values of several keys, and an agg of {m.agg} does not add up: remove "
+                      "closure_join here and give it to a sum or count measure")
+        if m.closure_join and m.dated:
+            _err(ref, f"a {'combine of dated (row-level) measures' if m.parts else 'dated (row-level) measure'} cannot be joined to "
+                      "the closure")
+        if m.closure_join and len(cfg.hierarchies) != 1:
+            _err(ref, "closure_join needs exactly one hierarchy")
+
+
+def _parts(cfg: Config, m: Measure, ref: str):
+    named = [(f"terms.{part}", "term", part, factor) for part, factor in m.terms.items()]
+    named = named or [(role, role, getattr(m, role), Decimal(1)) for role in COMPOSED["ratio"]]
+    adds_up = ("sum", "count") if m.agg == "combine" else ("sum", "count", "combine")
+    m.parts = []
+    for place, role, part, factor in named:
+        found = cfg.measures.get(part) if isinstance(part, str) else None
+        if found is None:
+            _err(ref, f"{place} must name an entry of [measures]")
+        if found.agg not in adds_up:
+            _err(ref, f"{place} names {part} with agg = \"{found.agg}\", and a {m.agg} measure can be made only of "
+                      f"{', '.join(adds_up)} measures")
+        inner = found.parts or [Part("term", Decimal(1), found)]
+        m.parts += [Part(role, factor * leaf.factor, leaf.measure) for leaf in inner]
+    if m.agg == "ratio" and m.numerator == m.denominator:
+        _err(ref, "numerator and denominator are the same measure")
+    tables = m.sources
+    for setting, values in (("date_column", {bool(t.date_column) for t in tables}), ("timezone", {t.timezone for t in tables}),
+                            ("node", {t.node for t in tables})):
+        if len(values) > 1:
+            how = "give all of them a date_column or none" if setting == "date_column" else f"set the same {setting} in all of them"
+            _err(ref, f"its measures ({', '.join(t.name for t in tables)}) must agree in {setting}: {how}")
+    if not tables[0].node and len({t.by for t in tables}) > 1:
+        _err(ref, f"its measures ({', '.join(t.name for t in tables)}) count by columns of different names: set node in all of "
+                  "them, so that it is clear that their keys are the same thing")
+    m.node = tables[0].node
+
+
+def _gold_periods(cfg: Config, ref: str, gg: Gold) -> set:
+    """The members that cube_query.timeDimensions cuts to periods, as map writes them."""
+    cut = set()
+    for td in gg.cube_query.get("timeDimensions", []):
+        _member(ref, td.get("dimension"))
+        if td.get("granularity"):
+            if td["granularity"] not in periods.GRANULARITIES:
+                _err(ref, f"granularity must be one of {', '.join(periods.GRANULARITIES)}")
+            cut.add(f"{td['dimension']}.{td['granularity']}")
+    zone = gg.cube_query.get("timezone")
+    if zone is not None:
+        if cut:
+            _zone(f"{ref} cube_query.timezone", zone)
+        moved = [m.name for m in cfg.measures.values() if m.zone and any(n.startswith(f"m_{m.name}.") for n in gg.map.values())]
+        if moved:
+            _err(ref, f"cube_query.timezone and the timezone of measures.{moved[0]} would both move the days: remove "
+                      "cube_query.timezone")
+    return cut
+
+
+def _gold_decimals(cfg: Config, ref: str, gg: Gold):
+    if not isinstance(gg.decimals, dict):
+        _err(ref, "decimals must be a table of gold columns, such as decimals = { margin = 2 }")
+    for col, places in gg.decimals.items():
+        if col not in gg.map or col in gg.key:
+            _err(ref, f"decimals {col!r}: name a column of map that is not in key (key columns are matched exactly)")
+        _int(f"{ref} decimals.{col}", places, 0, MAX_DECIMALS)
+    divided = {f"m_{m.name}.value": m for m in cfg.measures.values() if m.agg in ("avg", "ratio")}
+    for col, member in gg.map.items():
+        if member in divided and col not in gg.decimals:
+            _err(ref, f"{col} shows measures.{divided[member].name}, the result of a division, whose last digits depend on how "
+                      f"it is written. Say how many decimals the gold SQL rounds to, for example decimals = {{ {col} = 2 }}")
 
 
 def _expect_cases(ref: str, gg: Gold, raw) -> list:
@@ -815,32 +1071,8 @@ def _parse(text: str, p: Path) -> Config:
         cfg.shapes.append(sh)
 
     for name, m in _named_tables(raw, "measures").items():
-        ref = f"measures.{name}"
-        _id(ref, name, "m_{}")
-        _check_keys(m, Measure, ref)
-        mm = Measure(name=name, **m)
-        cfg.entity(mm.entity, ref)
-        for c in [mm.column, mm.by] + ([mm.date_column] if mm.date_column else []):
-            ident.check(c)
-        _filter_values(ref, mm.filter, False)
-        _filter_values(ref, mm.filter_normalized, True)
-        if set(mm.filter) & set(mm.filter_normalized):
-            _err(ref, "a column cannot be in both filter and filter_normalized")
-        if mm.agg not in AGGS:
-            _err(ref, f"agg must be one of {AGGS}")
-        if mm.closure_join not in ("", "ancestor", "descendant"):
-            _err(ref, "closure_join must be '', ancestor or descendant")
-        if mm.closure_join and mm.date_column:
-            _err(ref, "a dated (row-level) measure cannot be joined to the closure")
-        if not mm.node and len(cfg.hierarchies) == 1:
-            mm.node = next(iter(cfg.hierarchies.values())).node
-        if mm.node:
-            cfg.entity(mm.node, ref)
-        if mm.closure_join and len(cfg.hierarchies) != 1:
-            _err(ref, "closure_join needs exactly one hierarchy")
-        if mm.decision:
-            astra_spec.decision_ref(f"{ref}.decision", mm.decision, cfg.decisions)
-        cfg.measures[name] = mm
+        cfg.measures[name] = _measure(cfg, name, m)
+    check_measures(cfg)
 
     o = raw.get("ontology", {})
     if o:
@@ -895,7 +1127,7 @@ def _parse(text: str, p: Path) -> Config:
             _err(ref, "key and map are required")
         for col, member in gg.map.items():
             ident.check(col)
-            _member(ref, member)
+            _mapped(ref, member)
         for k in gg.key + gg.zero_if_null:
             if k not in gg.map:
                 _err(ref, f"column {k!r} is not in map")
@@ -904,12 +1136,10 @@ def _parse(text: str, p: Path) -> Config:
                 _member(ref, m)
         mapped = set(gg.map.values())
         queried = set(gg.cube_query.get("dimensions", [])) | set(gg.cube_query.get("measures", []))
-        if mapped != queried:
-            _err(ref, "map must cover exactly the cube_query dimensions and measures")
-        for td in gg.cube_query.get("timeDimensions", []):
-            _member(ref, td.get("dimension"))
-            if td.get("granularity"):
-                _err(ref, "timeDimensions with granularity are not supported (use a dateRange filter)")
+        if mapped != queried | _gold_periods(cfg, ref, gg):
+            _err(ref, "map must cover exactly the cube_query dimensions and measures, and every time dimension with a "
+                      "granularity written as cube.member.granularity")
+        _gold_decimals(cfg, ref, gg)
         for pname, spec in params.items():
             ident.check(pname)
             _known_keys(spec, ("strata", "values_of", "values", "hierarchy"), f"{ref} params.{pname}")
@@ -964,6 +1194,7 @@ def with_universe(cfg: Config, universe_id: str) -> tuple[Config, dict]:
     info = astra_spec.universe_info(cfg, universe_id)
     selection = astra_spec.resolve_decision_selection(cfg.decisions, cfg.universes, universe_id)
     effective = astra_spec.apply_overrides(cfg, astra_spec.resolve_overrides(cfg.decisions, selection))
+    check_measures(effective)
     return effective, info
 
 

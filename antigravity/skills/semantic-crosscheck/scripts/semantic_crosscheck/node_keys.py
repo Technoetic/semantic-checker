@@ -34,8 +34,10 @@ def measure_columns(cfg) -> list[tuple[str, str, list[str]]]:
     """(config_ref, table, columns) of every setting of [measures] that names columns, for stage_build.check_tables."""
     needed = []
     for m in cfg.measures.values():
+        if m.parts:                              # its columns are those of the measures that it names
+            continue
         settings = {"column": [m.column], "by": [m.by], "date_column": [m.date_column] if m.date_column else [],
-                    "filter": list(m.filter), "filter_normalized": list(m.filter_normalized)}
+                    **{key: list(getattr(m, key)) for key in ("filter", "filter_normalized", "filter_not", "filter_range")}}
         needed += [(f"measures.{m.name}.{setting}", cfg.entities[m.entity].table, columns)
                    for setting, columns in settings.items() if columns]
     return needed
@@ -62,9 +64,12 @@ def check_types(conn, cfg) -> None:
     joined: dict[str, list] = {}   # node entity -> (measure, its entity, whether PostgreSQL has no = for by and key)
     with db.read_only(conn, cfg.source.statement_timeout_ms):
         for m in cfg.measures.values():
+            if m.parts:                          # its parts are measures of their own
+                continue
             entity, node = cfg.entities[m.entity], cfg.entities.get(m.node)
             column, by, rows = f"t.{quote(m.column)}", f"t.{quote(m.by)}", f"{ident.qualified(entity.table)} t"
-            if undefined(f"{m.agg}({column}) FROM {rows}", f"{column} FROM {rows}"):
+            call = f"count(DISTINCT {column})" if m.agg == "count_distinct" else f"{m.agg}({column})"
+            if undefined(f"{call} FROM {rows}", f"{column} FROM {rows}"):
                 stop(f"measures.{m.name}.column", f"has no {m.agg} for {m.column}, whose type is {typed(entity, m.column)}. "
                      "Name the column that holds the values, or choose another agg")
             if node and len(node.key) == 1 and not m.date_column:

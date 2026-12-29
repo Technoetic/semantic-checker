@@ -29,7 +29,7 @@ import json
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from . import console, mutation_fixtures, origin
+from . import console, mutation_fixtures, naming, origin
 from .result import EXIT_CONFIG, Result, StageError
 
 ALTERED_KINDS = mutation_fixtures.ALTERED_CONSTANT_KINDS
@@ -73,12 +73,29 @@ def extract_constants(cfg) -> list[dict]:
                             "column_ref": f"{shape.target}.{shape.path}"})
     for name in sorted(cfg.measures):
         m = cfg.measures[name]
-        for col, values in sorted(m.filter.items()):
-            for v in values:
-                if isinstance(v, int) and not isinstance(v, bool):
-                    out.append({"kind": "filter_scale", "config_ref": f"measures.{name}.filter.{col}",
-                                "target": f"{name}.filter.{col}", "value": str(v), "mutated": str(v * 2),
-                                "column_ref": f"{m.entity}.{col}"})
+        for setting, filters in (("filter", m.filter), ("filter_not", m.filter_not)):
+            for col, values in sorted(filters.items()):
+                for v in values:
+                    if isinstance(v, int) and not isinstance(v, bool):
+                        out.append({"kind": "filter_scale", "config_ref": f"measures.{name}.{setting}.{col}",
+                                    "target": f"{name}.{setting}.{col}", "value": str(v), "mutated": str(v * 2),
+                                    "column_ref": f"{m.entity}.{col}"})
+        for col, bounds in sorted(m.filter_range.items()):
+            for bound, v in sorted(bounds.items()):
+                place = {"config_ref": f"measures.{name}.filter_range.{col}.{bound}",
+                         "target": f"{name}.filter_range.{col}.{bound}", "column_ref": f"{m.entity}.{col}"}
+                if isinstance(v, Decimal):
+                    out.append({"kind": "filter_scale", "value": f"{v:f}", "mutated": f"{v * 2 or 1:f}", **place})
+                else:
+                    day = v.date() if isinstance(v, datetime.datetime) else v
+                    out.append({"kind": "date_window_shift", "value": day.isoformat(),
+                                "mutated": (day + datetime.timedelta(days=1)).isoformat(), **place})
+        factors = {f"terms.{part}": abs(factor) for part, factor in m.terms.items()}
+        readers = [g.id for g in cfg.gold if naming.member(naming.cube_measure(name), naming.MEASURE_VALUE) in g.map.values()]
+        for setting, v in {**factors, **({"scale": m.scale} if m.agg == "ratio" else {})}.items():
+            if v != 1:
+                out.append({"kind": "ratio_scale", "config_ref": f"measures.{name}.{setting}", "target": f"{name}.{setting}",
+                            "value": f"{v:f}", "mutated": f"{v * 2:f}", "column_ref": "", "gold": readers})
     for g in cfg.gold:
         for case in g.expect:
             for pname, value in sorted(case.params.items()):
@@ -200,9 +217,12 @@ def _compared(toks: list, column: str) -> set:
 
 def in_gold(toks: list, constant: dict) -> bool:
     """Whether a query (the tokens of _values) writes the constant itself: a date anywhere in it, a number only where it
-    compares the column that the entry of the configuration limits."""
+    compares the column that the entry of the configuration limits, and a factor or a scale, which no column names,
+    anywhere in a query that reads the measure."""
     if constant["kind"] == "date_window_shift":
         return (_VALUE, constant["value"]) in toks
+    if not constant["column_ref"]:
+        return (_VALUE, Decimal(constant["value"])) in toks
     return Decimal(constant["value"]) in _compared(toks, _column_name(constant))
 
 
@@ -225,7 +245,7 @@ def sensitivity_plan(cfg, cases: int) -> dict:
             "mutated_sha256": _sha_text(constant["mutated"]),
             "cases": _straddling_cases(constant, cases),
             "fixture_rows": sum(len(rows) for rows in stub["fixture"].values()),
-            "gold_ids": sorted(gid for gid, toks in gold.items() if in_gold(toks, constant)),
+            "gold_ids": sorted(gid for gid, toks in gold.items() if gid in constant.get("gold", gold) and in_gold(toks, constant)),
         })
     return {"schema_version": 2, "cases_per_constant": cases, "constants": entries}
 

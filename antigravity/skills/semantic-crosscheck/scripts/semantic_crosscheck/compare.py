@@ -11,9 +11,13 @@ raises MissingMember instead of being read as NULL (or as 0 under zero_if_null).
 Rows are matched on the canonical key and a duplicate key on either side fails. Matched rows must be canonically
 identical in every mapped column. Canonical forms follow the type of each column's Cube member (gold_kinds of
 member_kinds of the model; canon.canon(v, kind)): text is compared exactly, numbers as exact decimals, dates and
-timestamps in one UTC form, booleans as booleans. A caller without a model compares untyped (canon.canon(v)). The
-only declared equivalence is zero_if_null: a Cube NULL counts as 0 in the listed columns, because the gold SQL
-coalesces them. Both sides empty is a pass flagged `empty`.
+timestamps in one UTC form, booleans as booleans. A caller without a model compares untyped (canon.canon(v)). Two
+equivalences can be declared: zero_if_null (a Cube NULL counts as 0 in the listed columns, because the gold SQL
+coalesces them) and decimals (two numbers of a column that differ by at most half a unit of that decimal are the same,
+because the gold SQL rounds them). Both sides empty is a pass flagged `empty`.
+
+A column whose member names a granularity, or is the ts of a measure with a timezone, is read as Cube shows it: the
+start of the period, or the clock of that zone, whether the gold SQL returns a date, a timestamp or a moment (read_times).
 
 The comparison dict holds counts only. Errors are reported by exception type, SQLSTATE, HTTP status or Cube category
 (timeout, row_limit, invalid_response, query_error): database and Cube messages can quote row values, so they are
@@ -25,7 +29,7 @@ import json
 import re
 from decimal import Decimal
 
-from . import canon, db
+from . import canon, db, naming, periods
 from .cube_client import CubeError, CubeResponseError
 
 _PLACEHOLDER = re.compile(r"^:([a-z_][a-z0-9_]*)$")
@@ -89,7 +93,32 @@ def member_kinds(model: dict) -> dict[str, str]:
 
 def gold_kinds(gold, kinds: dict) -> dict[str, str]:
     """Kind of every gold column whose Cube member has one in member_kinds; other columns are compared untyped."""
-    return {col: kinds[member] for col, member in gold.map.items() if member in kinds}
+    return {col: kinds[member] for col, member in periods.members(gold.map).items() if member in kinds}
+
+
+def _clocks(cfg, gold) -> dict[str, tuple]:
+    """Gold column -> (granularity or "", time zone) for every column that Cube answers with a period or with the clock of
+    a zone: the timezone of the measure, else that of the query, else UTC."""
+    found = {}
+    for column, member in gold.map.items():
+        base, granularity = periods.split(member)
+        cube, _, name = base.partition(".")
+        measure = cfg.measures.get(cube[2:]) if name == naming.MEASURE_TS and cube.startswith("m_") else None
+        zone = measure.zone if measure else ""
+        if zone or granularity:
+            found[column] = granularity, periods.zone(zone or gold.cube_query.get("timezone") or "UTC")
+    return found
+
+
+def read_times(cfg, gold, rows: list[dict], conn=None) -> list[dict]:
+    """Gold or expected rows whose periods and local times have the form that Cube gives them, so that a date, a timestamp
+    and a moment of one period are one key. conn: the connection inside the transaction that read the rows."""
+    for column, (granularity, zone) in _clocks(cfg, gold).items():
+        values = [row[column] for row in rows if column in row]
+        clock = periods.server_clock(conn, [(v, granularity) for v in values], zone) if conn and granularity else {}
+        rows = [{**row, column: periods.period_start(row[column], granularity, zone, clock) if granularity
+                 else periods.local(row[column], zone)} if column in row else row for row in rows]
+    return rows
 
 
 class GoldMetadataError(ValueError):
@@ -128,7 +157,7 @@ def gold_rows(conn, cfg, gold, params: dict, *, max_rows: int | None = None) -> 
                 raise GoldMetadataError("invalid gold result row width")
             if max_rows is not None and len(data) >= max_rows:
                 raise GoldRowLimitError("gold result reached row limit")
-            return [dict(zip(cols, row)) for row in data]
+            return read_times(cfg, gold, [dict(zip(cols, row)) for row in data], conn)
         finally:
             ps.close()
 
@@ -177,6 +206,11 @@ def has_value(v) -> bool:
     if isinstance(v, str):
         return v != ""
     return True
+
+
+def _shows(v, kind: str | None, decimals: int | None) -> bool:
+    """has_value, and the decimals that are compared can tell the value from 0."""
+    return has_value(v) and (decimals is None or not canon.same(v, 0, kind, decimals))
 
 
 def _normalize_build_map(raw: dict) -> tuple[dict[str, str], int]:
@@ -233,7 +267,8 @@ def compare_rows(
     """Strict comparison of gold rows with Cube rows (already renamed to gold columns). Counts only.
 
     types maps gold columns to the Cube member type of their member (gold_kinds); a column without one, or every
-    column when types is None, is compared untyped. Only one-to-one matches contribute to matched_rows.
+    column when types is None, is compared untyped. gold.decimals gives the decimals of a column that is compared to so
+    many; every other column is compared exactly. Only one-to-one matches contribute to matched_rows.
     value_rows counts, per gold column, the matched rows whose gold
     value holds something (has_value): rows can be compared while no value of a measure was seen, because a Cube NULL
     counts as 0 under zero_if_null and gold SQL usually coalesces. verify keeps it out of check details.
@@ -251,9 +286,10 @@ def compare_rows(
     types = types or {}
     cols = list(gold.map)
     zero = [c for c in gold.zero_if_null if c in gold.map]
+    decimals = getattr(gold, "decimals", {})
     declared = 0
-    filled = {c: sum(1 for r in c_rows if r.get(c) is not None) + sum(1 for r in g_rows if has_value(r.get(c)))
-              for c in cols}
+    filled = {c: sum(1 for r in c_rows if r.get(c) is not None)
+              + sum(1 for r in g_rows if _shows(r.get(c), types.get(c), decimals.get(c))) for c in cols}
     cube = []
     for r in c_rows:
         r = dict(r)
@@ -273,9 +309,9 @@ def compare_rows(
             continue
         matched += 1
         for col in cols:
-            if not canon.same(g.get(col), c.get(col), types.get(col)):
+            if not canon.same(g.get(col), c.get(col), types.get(col), decimals.get(col)):
                 mismatched[col] = mismatched.get(col, 0) + 1
-            if has_value(g.get(col)):
+            if _shows(g.get(col), types.get(col), decimals.get(col)):
                 values[col] += 1
     missing = sum(1 for k in g_idx if k not in c_idx)
     extra = sum(1 for k in c_idx if k not in g_idx)
@@ -319,6 +355,11 @@ def compare_rows(
         if build_mismatch:
             out["build_mismatch"] = True
     return out
+
+
+def decimals_lines(gold) -> list[str]:
+    """One not_proven line per column that is not compared exactly."""
+    return [f"gold:{gold.id} {column}: compared to {n} decimal{'' if n == 1 else 's'}" for column, n in gold.decimals.items()]
 
 
 def expected_errors() -> tuple:

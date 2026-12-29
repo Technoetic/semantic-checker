@@ -332,6 +332,30 @@ class GoldEvidenceTest(RequireRun):
         self.assertEqual(stage_verify._next_action(res), GAP_ACTION.format(cid="gold_evidence:measures.on_hand",
                                                                              facets="part+m_on_hand"))
 
+    def test_next_actions_of_a_setting(self):
+        """What to do about a setting that no authored gold query shows: another gold query, other rows, or the operators
+        that verify.mutation_operators leaves out. "Every gold query still agreed" is said only when mutants ran."""
+        def said(reason, left_out=()):
+            res = Result("verify")
+            res.add("gold_evidence:measures.share", "fail", "measures.share", reason=reason, facets=4, with_evidence=3, accepted=0,
+                    gaps=1, operators_not_selected=list(left_out))
+            res.evidence = {"facets": [
+                {"element": "measures.share", "facet": "m_share.value", "status": "compared", "reason": ""},
+                {"element": "measures.share", "facet": "m_share.value[scale]", "status": "gap", "reason": reason}]}
+            return stage_verify._next_action(res)
+
+        start, end = "gold_evidence:measures.share: ", "or list it in verify.accepted_gaps, then rerun verify"
+        agreed = "every authored gold query still agreed when m_share.value[scale] was changed"
+        self.assertEqual(said("not_detected"), f"{start}{agreed}: the not_proven lines of its v4 checks say which gold query would "
+                                               f"show it. Add one, {end}")
+        self.assertEqual(said("not_detected", ["measure_scale_drop"]), (
+            f"{start}no authored gold query is shown to see a change of m_share.value[scale], and verify.mutation_operators leaves "
+            f"out measure_scale_drop: name the operators that change it, {end}"))
+        for left_out in ((), ["measure_agg_to_max"]):
+            self.assertEqual(said("no_effect_on_data", left_out), (
+                f"{start}no row of this data depends on m_share.value[scale], so no gold query can show a mistake in it: load rows "
+                f"for which it matters, {end}"))
+
     def test_full_scope_only(self):
         for only, gold in ((["v1"], None), (["v1", "v2", "v3", "v4"], ["q01_explosion"])):
             with self.subTest(only=only, gold=gold):

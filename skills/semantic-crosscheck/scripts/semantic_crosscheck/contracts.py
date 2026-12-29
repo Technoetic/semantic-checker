@@ -281,6 +281,7 @@ def _collect_measure_and_ontology(cfg: Any, out: dict[str, str]) -> None:
             "date_column": m.date_column,
             "closure_join": m.closure_join,
             "node": m.node,
+            **m.extras,                     # only when set, so a lock written before the settings existed stays valid
         })
     ont = getattr(cfg, "ontology", None)
     if ont is not None and getattr(ont, "hierarchy", ""):
@@ -348,6 +349,7 @@ def _collect_gold_declarations(cfg: Any, out: dict[str, str], gold_paths: dict[s
             "param_sets": _scalar_token(gold.param_sets),
             "pair_domain": _scalar_token(getattr(gold, "pair_domain", None)),
             "expect_digests": expect_digests,
+            **({"decimals": _scalar_token(gold.decimals)} if gold.decimals else {}),
         })
         gold_paths[gold.id] = rel_sql
 

@@ -30,8 +30,11 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   `param_sets`). Rows are matched on the key and every mapped column must be identical in the form of
   its Cube member type: `string` columns as exact text (`'1.10'` is not `'1.1'`), `number` columns as
   exact decimals (`2.50` is `2.5`), `time` columns as UTC timestamps (a date is its midnight) and
-  `boolean` columns as booleans. Duplicate keys fail and `zero_if_null` is the only declared equivalence.
-- V3 checks query shapes derived from the model: totals against SQL, additivity over the ontology class
+  `boolean` columns as booleans. Duplicate keys fail. Only what the gold
+  query declares is let through: `zero_if_null`, and since v0.68.0 `decimals` for a column that its SQL rounds (one NOT
+  PROVEN line each).
+- V3 checks query shapes derived from the model: totals against SQL (those of an `avg` or `ratio` up to one part in
+  10^9, because the digits of a division depend on how it is written; every other total exactly), additivity over the ontology class
   column of every cube joined to the measure through many-to-one or one-to-one steps only (the node cube,
   and the closure's ancestor and descendant copies for `qty` and `pairs`), with the NULL group compared
   against independent SQL over the measure source (an anti-join when Cube starts from the measure's cube;
@@ -43,11 +46,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   `verify.seed`, counted and drawn in one read-only snapshot) and says so in not proven, with the
   sample's detection bound (detail `d95_keys`, `d95_rate`): a mismatch affecting at least that many
   keys is detected with 95% probability if the mismatching keys are independent of the sample order;
-  fewer can be missed. A sample never compares the NULL key group (keys that are NULL), which its equals
-  filter leaves out; since 0.9.0, not proven says so. Since 0.10.0, sampled V3 and V4 replay
-  require every requested key in the together and every alone answer. Without a confirmed mismatch or duplicate,
-  incomplete answers are `not_run` (`keys_not_answered`); no d95 bound is reported and requested keys are not
-  described as compared. Since 0.9.0, with
+  fewer can be missed. A sample never compares the NULL key group (keys that are NULL); not proven says so. An answer
+  that leaves out a requested key makes the test `not_run` (`keys_not_answered`), without a detection bound, unless it
+  fails. Since 0.9.0, with
   `verify.pair_key_budget` (default 2000) raised to at least the key count, the pair test compares every
   key instead, in chunks of 2,000 keys from one read-only snapshot plus the NULL key group (detail
   `mode`, `chunks`, `compared_keys`, `answered_keys`, `total_keys`, `null_key_group`, `elapsed_ms`; no
@@ -61,9 +62,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   is read in PostgreSQL with the measure's `where_sql` (in the key-read snapshot and again after the Cube
   queries). The pair test's own status and V4 are unchanged, also when the witness fails; V4 replays run
   no witness. Pair tests of at most 2,000 keys compare every key unfiltered and get no witness check.
-  Since 0.25.0 a pair test that passes without comparing a key (an unfiltered test whose together answer held
-  no key; its alone answers may still hold keys) carries `empty: true`, and one NOT PROVEN line names up to ten
-  such tests and counts the rest; its status stays a pass, in both `verify.gold_observation` modes.
+  A pair test that passes without comparing a key carries `empty: true` (since 0.25.0), and a NOT PROVEN line names
+  such tests.
 - V4 patches copies of the model and serves each mutant in a fresh Cube process. Only suite items that
   pass against the unmutated model are replayed (V1, the first `verify.mutant_bindings` bindings per
   stratum, V3), and the authoritative result is the first item that does not pass. Default `verify.mutant_observation =
@@ -74,6 +74,10 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
   data; a witness of 0 means the mutant is equivalent here and goes to not proven. V4 is the slowest
   part: before each mutant it prints a line such as `V4 12/47 measure_agg_to_max:on_hand` on stderr,
   unless `--quiet`.
+- Since v0.68.0 the kinds `avg`, `count_distinct`, `combine` and `ratio` and the settings `filter_not`, `filter_range` and
+  `timezone` have [operators of their own](../skills/semantic-crosscheck/references/config.md#operators-for-the-kinds-and-settings-of-0680),
+  for example a term left out, a ratio upside down or days in UTC. They run when a measure needs them. None reads
+  another column: a NOT PROVEN line names the averages and distinct counts for which only a gold query shows a wrong one.
 - Since 0.23.0 the suite runs the items of authored gold queries first, then the items of gold queries whose SQL
   contains generated text, then V3, and each V4 check with `killed_by` also records `detection`, `facet` and
   `gold_comparing`. A passing `v4:<operator>:<target>` means a replayed suite item failed against the mutant, and
@@ -98,15 +102,11 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
 - `--only` and `--gold` leave a `not_run` check for every part (`scope:v1` ... `scope:v4`) and every gold
   query (`scope:gold:<id>`) they skip, so a narrowed run exits 1.
 - Since v0.62.0, `--challenge FILE` checks the challenge spec sha256 against `[challenge] sha256` before
-  verification starts (exit 2 on mismatch) and adds `challenge:sources` and `challenge:statement` checks.
-  Related offline diagnostics: `sxc.py challenge build|verify|manifest --config crosscheck.toml --out .sxc`,
-  `sxc.py signature --config crosscheck.toml --catalog catalog.json --out .sxc` and
-  `sxc.py pairs --config crosscheck.toml --out .sxc`.
-- Since 0.43.0, caller-enforced CLI overrides `--require-gold-observation` (forces
-  `verify.gold_observation = "require"`) and `--check-deployed` (forces
-  `verify.gold_lineage.check_deployed = true`; exits 2 if `[verify.gold_lineage]` is absent from
-  `crosscheck.toml`) let CI or operators tighten enforcement without trusting project config defaults.
-  When either flag is passed, `verify/result.json` records `evidence.caller_overrides`. See
+  verification starts (exit 2 on mismatch) and adds `challenge:sources` and `challenge:statement` checks: see
+  [the challenge contract](../docs/challenge-contract.md).
+- Since 0.43.0, whatever `crosscheck.toml` says, `--require-gold-observation` sets
+  `verify.gold_observation = "require"` and `--check-deployed` sets `verify.gold_lineage.check_deployed = true`
+  (exit 2 without `[verify.gold_lineage]`). `verify/result.json` then records `evidence.caller_overrides`. See
   [gold lineage](../docs/gold-lineage.md).
 - `verify.mutation_operators` is checked before anything runs: an unknown operator or an empty list is exit 2, also with
   `--only v1`.
@@ -221,11 +221,11 @@ stages on a quiet copy of the database before you change the configuration or th
   for a known and accepted gap, list the check id in `verify.accepted_gaps`; never drop the operator. With suite
   items left out such a kill is `not_run` (`suite_incomplete`): make every gold query and closure run first.
   `gold_evidence:<element>` fails with the reason of the first facet without authored evidence (`no_values`,
-  `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`) or is `not_run` (`gold_not_run`,
-  `not_in_model`); `v1:<gold>` is `not_run` (`no_rows_compared`) when every comparison of that gold query had zero
+  `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`, `not_detected`) or is `not_run` (`gold_not_run`,
+  `not_in_model`, `no_effect_on_data`); `v1:<gold>` is `not_run` (`no_rows_compared`) when every comparison of that gold query had zero
   rows on both sides.
-- A NOT PROVEN line starts with `verify.mutation_operators leaves out`: the configuration selects fewer than the nine
-  operators, so this result does not say whether the suite would notice changes of the other kinds. Show the line with
+- A NOT PROVEN line starts with `verify.mutation_operators leaves out`: the configuration selects fewer operators
+  than it has, so this result does not say whether the suite would notice changes of the other kinds. Show the line with
   the verdict; the complete list belongs in the configuration that decides about a model
   ([a shorter list for frequent checks](../skills/semantic-crosscheck/references/config.md#frequent-checks-with-a-shorter-operator-list)).
 - `error` on V1 to V3: the detail names the error type, SQLSTATE or HTTP status (a V2 stratum check counts

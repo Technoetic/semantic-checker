@@ -22,10 +22,13 @@ other text is exact.
 
 key(v) is the form of key values in RDF IRIs and key sets: text exactly, any other value in its untyped form, so two
 different text keys never share a form.
+
+within(a, b, decimals) is the only tolerance, and only where a person wrote `decimals` for a gold column that the gold SQL
+rounds: verify, expect and check-model use it, so the three judge the same two values alike.
 """
 
 import datetime as _dt
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 import re
 
 KINDS = ("string", "number", "time", "boolean")
@@ -165,8 +168,35 @@ def canon(v, kind: str | None = None):
     return typed(v)
 
 
-def same(a, b, kind: str | None = None) -> bool:
-    return canon(a, kind) == canon(b, kind)
+def number(value) -> Decimal | None:
+    """The canonical text of a finite number as a number again; None for any other value."""
+    if not isinstance(value, str):
+        return None
+    try:
+        found = Decimal(value)
+    except ArithmeticError:
+        return None
+    return found if found.is_finite() else None
+
+
+def half_unit(decimals: int) -> Decimal:
+    """The largest difference that `decimals` allows: half a unit of the last decimal."""
+    return Decimal(5).scaleb(-decimals - 1)
+
+
+def within(a, b, decimals: int | None) -> bool:
+    """Whether two canonical values are equal, or two numbers that differ by no more than `decimals` allows."""
+    if a == b:
+        return True
+    a, b = number(a), number(b)
+    if decimals is None or a is None or b is None:
+        return False
+    with localcontext(prec=200):
+        return abs(a - b) <= half_unit(decimals)
+
+
+def same(a, b, kind: str | None = None, decimals: int | None = None) -> bool:
+    return within(canon(a, kind), canon(b, kind), decimals)
 
 
 def key(v):

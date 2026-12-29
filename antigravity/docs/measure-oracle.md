@@ -67,7 +67,9 @@ folding, locale collation or numeric conversion. NULL never qualifies an `eq`,
 `aggregation` is `sum` or `count`. SUM accepts integer/numeric source fields,
 ignores NULLs, and returns NULL for empty/all-NULL selections. COUNT counts
 non-NULL values of the declared column, including for text/boolean fields; an
-empty selection returns zero. COUNT(*) is not supported.
+empty selection returns zero. COUNT(*) is not supported. A query on an `avg`, `count_distinct`, `combine` or `ratio`
+measure, or a `time_window` on a measure with a `timezone`, is `not_run` (`unsupported_measure_kind`, since 0.68.0):
+compare such a measure with a gold query in `verify`.
 
 The Cube query is authored separately and is passed to the existing Cube
 client. It contains exactly one `measures` member and optional flat `filters`.

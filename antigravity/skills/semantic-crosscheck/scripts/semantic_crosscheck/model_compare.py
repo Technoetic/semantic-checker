@@ -9,15 +9,15 @@ import datetime as _dt
 import hashlib
 import re
 import time
-import zoneinfo
 from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from . import canon, db
+from . import canon, db, periods
 from .compare import GoldRowLimitError, MissingMember, _index, error_detail, has_value
 from .cube_client import CubeError
 from .model_config import PARAMETER, WHOLE_PARAMETER, GoldFile, Members, near, refuse
+from .periods import period_start
 from .sql_anti_cheat import AntiCheatError, _consume_block_comment
 
 
@@ -116,18 +116,9 @@ class GoldSql:
 
 
 def server_clock(conn, entry: GoldFile, rows: list[dict], tz: _dt.tzinfo) -> dict:
-    """What the clock of the server shows for the key moments that start no period in the time zone of the query.
-
-    date_trunc('month', <date>) is a month, but PostgreSQL returns it as the moment of midnight in the time zone of the
-    session. PostgreSQL itself turns it back, so that Python needs no data about that time zone."""
-    moments = {row[column] for row in rows for column, target in entry.map.items() if target.granularity
-               and _has_zone(row.get(column)) and not _is_start(_local(row[column], tz), target.granularity)}
-    if not moments:
-        return {}
-    moments = sorted(moments)
-    shown = conn.run("SELECT CAST(moment AS timestamp) FROM unnest(CAST(:moments AS timestamptz[])) WITH ORDINALITY "
-                     "AS sxc_moments(moment, n) ORDER BY n", moments=[moment.isoformat() for moment in moments])
-    return {moment: row[0] for moment, row in zip(moments, shown)}
+    """periods.server_clock() of the keys that are cut to a granularity."""
+    return periods.server_clock(conn, ((row.get(column), target.granularity) for row in rows
+                                       for column, target in entry.map.items() if target.granularity), tz)
 
 
 def as_text(value) -> str:
@@ -265,84 +256,12 @@ def cube_error(client, e: BaseException) -> dict:
 
 
 # ---- canonical rows -----------------------------------------------------------------------------------------------
-_LABELS = {
-    "year": re.compile(r"(\d{4})\Z"),
-    "quarter": re.compile(r"(\d{4})[-/. ]?Q([1-4])\Z", re.IGNORECASE),
-    "month": re.compile(r"(\d{4})[-/.]?(\d{2})\Z"),
-    "week": re.compile(r"(\d{4})-?W(\d{2})\Z", re.IGNORECASE),
-}
-_DAY = re.compile(r"(\d{4})[-/.]?(\d{2})[-/.]?(\d{2})\Z")
-_HOUR = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2})\Z")
-
-
 def zone(name: str) -> _dt.tzinfo:
-    if name == "UTC":
-        return _dt.timezone.utc
     try:
-        return zoneinfo.ZoneInfo(name)
-    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        return periods.zone(name)
+    except LookupError:
         refuse("[model] timezone", f"Python knows no time zone {name}; check the name, or install the package tzdata "
                                    "where the system has no time zone data")
-
-
-def _label_start(text: str, granularity: str) -> _dt.date | None:
-    """First day of a period written as text, such as 2026-01, 2026-Q1 or 2026-W05."""
-    if found := _DAY.match(text):
-        return _dt.date(*map(int, found.groups()))
-    found = _LABELS[granularity].match(text) if granularity in _LABELS else None
-    if not found:
-        return None
-    year, part = int(found[1]), int(found[2]) if granularity != "year" else 1
-    if granularity == "week":
-        return _dt.date.fromisocalendar(year, part, 1)
-    return _dt.date(year, {"quarter": 3 * part - 2}.get(granularity, part), 1)
-
-
-def _has_zone(value) -> bool:
-    return isinstance(value, _dt.datetime) and value.tzinfo is not None
-
-
-def _local(value, tz: _dt.tzinfo):
-    """A moment as the clock of the query's time zone shows it; everything else as it is."""
-    return value.astimezone(tz).replace(tzinfo=None) if _has_zone(value) else value
-
-
-_MONTHS = {"month": 1, "quarter": 3, "year": 12}
-
-
-def _is_start(moment, granularity: str) -> bool:
-    """Whether a period of this length starts at this moment of a clock."""
-    if not isinstance(moment, _dt.datetime) or moment.minute or moment.second or moment.microsecond:
-        return False
-    if granularity == "hour":
-        return True
-    if moment.hour or (granularity == "week" and moment.weekday()):
-        return False
-    return granularity not in _MONTHS or (moment.day == 1 and (moment.month - 1) % _MONTHS[granularity] == 0)
-
-
-def period_start(value, granularity: str, tz: _dt.tzinfo, clock: dict | None = None) -> str | None:
-    """The start of the period a key value names, in the time zone of the query. A value that names none keeps a form
-    that equals no period, so it is reported and never matched by chance.
-
-    clock (server_clock): a moment that starts a period only on the clock of the server names that period."""
-    if value is None:
-        return None
-    shown = (clock or {}).get(value) if _has_zone(value) else None
-    value = shown if _is_start(shown, granularity) else _local(value, tz)
-    if isinstance(value, _dt.date):
-        return canon.canon(value, "time")
-    text = str(value).strip()
-    try:
-        if isinstance(value, (Decimal, float)) and value % 1 == 0:         # EXTRACT(year ...) gives 2026.0
-            text = str(int(value))
-        start = _label_start(text, granularity)
-        if start is None and (found := _HOUR.match(text)):
-            text = f"{found[1]}T{found[2]}:00"
-    except (ValueError, ArithmeticError):
-        start = None
-    form = canon.canon(start or text, "time")
-    return form if isinstance(form, str) and "T" in form else f"no {granularity}: {text}"
 
 
 LOCAL_TIME = "local time"      # Cube returns a time dimension in the time zone of the query, but a time measure in UTC
@@ -374,7 +293,7 @@ def canonical_rows(rows: list[dict], names: dict, kinds: dict, entry: GoldFile, 
             if entry.map[column].granularity:
                 value = period_start(value, entry.map[column].granularity, tz, clock)
             elif kinds[column] == LOCAL_TIME:
-                value = canon.canon(_local(value, tz), "time")
+                value = canon.canon(periods.local(value, tz), "time")
             else:
                 value = canon.canon(value, kinds[column])
             out[column] = "0" if value is None and entry.null_is_zero and column in entry.measures else value
@@ -383,36 +302,10 @@ def canonical_rows(rows: list[dict], names: dict, kinds: dict, entry: GoldFile, 
 
 
 # ---- the comparison -----------------------------------------------------------------------------------------------
-def number(value) -> Decimal | None:
-    """The canonical text of a finite number as a number again."""
-    if not isinstance(value, str):
-        return None
-    try:
-        found = Decimal(value)
-    except ArithmeticError:
-        return None
-    return found if found.is_finite() else None
-
-
 def _holds(value) -> bool:
     """compare.has_value() of a canonical value: not NULL, not 0 and not an empty text."""
-    exact = number(value)
+    exact = canon.number(value)
     return has_value(value if exact is None else exact)
-
-
-def _half_unit(decimals: int) -> Decimal:
-    """The largest difference that `decimals` allows: half a unit of the last decimal."""
-    return Decimal(5).scaleb(-decimals - 1)
-
-
-def _same(gold, cube, decimals: int | None) -> bool:
-    if gold == cube:
-        return True
-    a, b = number(gold), number(cube)
-    if decimals is None or a is None or b is None:
-        return False
-    with localcontext(prec=200):
-        return abs(a - b) <= _half_unit(decimals)
 
 
 def _shown_decimals(value: Decimal) -> int:
@@ -469,8 +362,8 @@ class Tally:
 
     def _tells(self, column: str, row: dict) -> bool:
         """Whether a gold value can show a mistake: it holds something, and `decimals` can tell it from 0."""
-        exact, decimals = number(row[column]), self.entry.decimals.get(column)
-        if exact is not None and decimals is not None and abs(exact) <= _half_unit(decimals):
+        exact, decimals = canon.number(row[column]), self.entry.decimals.get(column)
+        if exact is not None and decimals is not None and abs(exact) <= canon.half_unit(decimals):
             return False
         return _holds(row[column])
 
@@ -490,17 +383,17 @@ class Tally:
         self.rows += 1
         for column, pairs in self.differing.items():
             decimals = self.entry.decimals.get(column)
-            if not _same(gold[column], cube[column], decimals):
+            if not canon.within(gold[column], cube[column], decimals):
                 pairs.append((gold[column], cube[column]))
             elif decimals is not None and gold[column] != cube[column]:
                 self.within[column] += 1
-                self.finer[column] += _shown_decimals(number(gold[column])) > decimals
+                self.finer[column] += _shown_decimals(canon.number(gold[column])) > decimals
 
     def _add_totals(self, gold: list[dict], cube: list[dict]) -> None:
         with localcontext(prec=200):
             for column, totals in self.totals.items():
                 for side, rows in enumerate((gold, cube)):
-                    totals[side] += sum(number(row[column]) or 0 for row in rows)
+                    totals[side] += sum(canon.number(row[column]) or 0 for row in rows)
 
     def without_values(self) -> list[str]:
         """The measures of which no gold row had a value; the file itself when it maps dimensions only and has no gold
@@ -557,17 +450,17 @@ def looks_like(tally: Tally, column: str, agg: str | None, two_cubes: bool) -> s
         return ""
     if all({g, c} == {None, "0"} for g, c in pairs):
         return "NULL on one side and 0 on the other (set null_is_zero = true when both mean the same)"
-    numbers = [(g, c) for g, c in ((number(g), number(c)) for g, c in pairs) if g is not None and c is not None]
+    numbers = [(g, c) for g, c in ((canon.number(g), canon.number(c)) for g, c in pairs) if g is not None and c is not None]
     pairs = numbers
     shown = max((_shown_decimals(g) for g, _ in pairs), default=0)
     if fits(lambda g, c: g and (_shown_decimals(g) or _shown_decimals(c))          # whole numbers are never rounding
-            and abs(c - g) <= max(_half_unit(shown), abs(g) * Decimal("1e-12"))):
+            and abs(c - g) <= max(canon.half_unit(shown), abs(g) * Decimal("1e-12"))):
         return f"rounding (give the decimals of the gold value: decimals = {{ {column} = {min(shown, 6)} }})"
     both_ways = any(c < g for g, c in pairs) and any(c > g for g, c in pairs)
     if both_ways and _by_period(entry) and _moved(*tally.totals[column], bool(entry.dates)):
         tally.moved = True
         return _other_period(entry)
-    tolerance = _half_unit(entry.decimals[column]) if column in entry.decimals else Decimal(0)
+    tolerance = canon.half_unit(entry.decimals[column]) if column in entry.decimals else Decimal(0)
     for factor, name in FACTORS.items():
         if fits(lambda g, c: _is_factor(g, c, factor, tolerance)):
             return f"one constant factor of {name} (a unit or a sign)"
@@ -600,7 +493,7 @@ def _moved(gold: Decimal, cube: Decimal, window: bool) -> bool:
 
 def _direction(pairs: list[tuple]) -> str:
     """In how many of the differing rows Cube is lower, higher or NULL."""
-    numbers = [(number(g), number(c)) for g, c in pairs]
+    numbers = [(canon.number(g), canon.number(c)) for g, c in pairs]
     counts = {"lower": sum(1 for g, c in numbers if g is not None and c is not None and c < g),
               "higher": sum(1 for g, c in numbers if g is not None and c is not None and c > g),
               "NULL": sum(1 for g, c in pairs if c is None)}

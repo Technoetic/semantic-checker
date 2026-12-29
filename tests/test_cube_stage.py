@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import pgfixture
-from semantic_crosscheck import closure, config, cube_gen, cube_run, db, ident, stage_cube
+from semantic_crosscheck import closure, config, cube_gen, cube_run, db, ident, measure_checks, stage_cube
 from semantic_crosscheck.cube_client import CubeError
 from semantic_crosscheck.result import EXIT_CONFIG, StageError
 
@@ -51,7 +51,7 @@ class CubeStageTest(unittest.TestCase):
         expected = {"cube:model", "cube:meta"} | {f"cube:gold_members:{g.id}" for g in self.cfg.gold}
         self.assertEqual(set(statuses), expected)
         self.assertEqual(res.status, "pass", statuses)
-        self.assertEqual(res.not_proven, [])
+        self.assertEqual(res.not_proven, [measure_checks.SPELLING_NOTE], "the demo filters over text, and no row spells it otherwise")
 
         model = cube_gen.load_model(out)
         public, everything = stage_cube.public_members(model), cube_gen.members(model)

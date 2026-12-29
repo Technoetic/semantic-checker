@@ -326,18 +326,26 @@ violate `class` or bound rules (SHACL treats a missing value as no value).
 ## `[measures.<name>]`
 
 Aggregated values per node key, exposed as the Cube cube `m_<name>` with the dimension `key` and the
-measure `value`.
+measure `value`. Since 0.68.0 a measure is either computed from one column of one table (`sum`, `count`, `min`, `max`, `avg`,
+`count_distinct`) or made of other measures (`combine`, `ratio`); see [What a measure can be](#what-a-measure-can-be).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `entity` | string | required | Entity holding the rows to aggregate. |
-| `column` | string | required | Column to aggregate. Use a `numeric` or integer column for amounts: the last digits of a `real` or `double precision` value differ between Cube and PostgreSQL and with the order of addition, and `verify` has no tolerance. Such a column is not refused, but its `sum`, `min` or `max` can fail V1, V2, `v3:total` and `v3:additive` on correct data. Cast it to `numeric` in a view and use that view as the entity. |
-| `agg` | string | required | `"sum"`, `"count"`, `"min"` or `"max"`. Since v0.67.0 `build` stops with exit 2 when PostgreSQL has no such aggregate for the type of `column`, for example a sum over text. |
-| `by` | string | required | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. Since v0.67.0 `build` stops with exit 2 when PostgreSQL cannot compare it with the key of `node`, for example an integer with a text key; types it can compare may differ. |
-| `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings or integers; each list is non-empty. Since v0.67.0 a value with a backslash, `{`, `}`, a line break or U+0000 is refused (exit 2) here and in `filter_normalized`, because Cube passes another text on to PostgreSQL and would select other rows: filter on another column, for example one that a view over the table adds. |
+| `entity` | string | `""` | Entity holding the rows to aggregate. Required, like `column` and `by`, unless `agg` is `"combine"` or `"ratio"`: those two take everything about tables from the measures they name and refuse the key. |
+| `column` | string | `""` | Column to aggregate. Use a `numeric` or integer column for amounts: the last digits of a `real` or `double precision` value differ between Cube and PostgreSQL and with the order of addition, and `verify` has no tolerance except in a column for which the gold query names `decimals`. Such a column is not refused, but its `sum`, `min` or `max` can fail V1, V2, `v3:total` and `v3:additive` on correct data. Cast it to `numeric` in a view and use that view as the entity. |
+| `agg` | string | required | `"sum"`, `"count"`, `"min"`, `"max"` and, since 0.68.0, `"avg"`, `"count_distinct"`, `"combine"` or `"ratio"`. Since v0.67.0 `build` stops with exit 2 when PostgreSQL has no such aggregate for the type of `column`, for example a sum over text. |
+| `by` | string | `""` | Grain column; its values are node keys. Rows with a NULL grain are not part of the measure. Since v0.67.0 `build` stops with exit 2 when PostgreSQL cannot compare it with the key of `node`, for example an integer with a text key; types it can compare may differ. |
+| `terms` | table of numbers | `{}` | Since 0.68.0, for `agg = "combine"`: at least two `sum` or `count` measures, each with a factor other than 0, for example `{ revenue = 1, cost = -1 }`. |
+| `numerator` | string | `""` | Since 0.68.0, for `agg = "ratio"`: a `sum`, `count` or `combine` measure. |
+| `denominator` | string | `""` | Since 0.68.0, for `agg = "ratio"`: a `sum`, `count` or `combine` measure, another one than the numerator. |
+| `scale` | number | `1` | Since 0.68.0, for `agg = "ratio"`: the quotient is multiplied by it, for example `100` for percent. Above 0. |
+| `filter` | table of lists | `{}` | Exact match on raw values, for example `{ status = ["FIRM"] }`. Values are strings, integers or, since 0.68.0, `true` and `false` for a boolean column (`{ is_gift = [true] }`); each list is non-empty. When a row holds a value in another spelling (capital letters, blanks around it), `cube` prints a `WARN` line with the number of such rows. Since v0.67.0 a value with a backslash, `{`, `}`, a line break or U+0000 is refused (exit 2) here, in `filter_not` and in `filter_normalized`, because Cube passes another text on to PostgreSQL and would select other rows: filter on another column, for example one that a view over the table adds. |
 | `filter_normalized` | table of lists | `{}` | Match on `upper(btrim(column))`. Values must already be upper-case and trimmed strings. A column cannot be in both filters. |
-| `date_column` | string | `""` | Makes the measure row-level with a time dimension `ts`, for date-window gold queries. Date and timestamp-without-time-zone columns are exposed as UTC timestamps. Such a measure is never joined to an entity or a closure: a gold query can combine it with its own `key` and `ts` only, not with a column of an entity (HTTP 400). Use a measure without `date_column` for that. |
-| `closure_join` | string | `""` | `"ancestor"` or `"descendant"`: join the measure to that end of the closure cube. Needs exactly one hierarchy; not allowed with `date_column`. |
+| `filter_not` | table of lists | `{}` | Since 0.68.0. Leaves out the rows with one of these values, like SQL `<>`: rows in which the column is NULL are left out as well. Values as in `filter`. A column in `filter_not` cannot be in `filter` or `filter_normalized`. |
+| `filter_range` | table of tables | `{}` | Since 0.68.0. Bounds on number, date and timestamp columns, for example `{ amount = { min_exclusive = 0 }, price = { min_inclusive = "0.50", max_exclusive = 100 } }`: at most one of `min_inclusive` and `min_exclusive`, at most one of `max_inclusive` and `max_exclusive`, at least one of the four. A bound is a number, a number as text (exact) or a day. A day on a timestamp column is the whole day, so `max_inclusive = "2026-01-31"` keeps every moment of 31 January. Rows with NULL are left out. |
+| `date_column` | string | `""` | Makes the measure row-level with a time dimension `ts`, for gold queries about a date window or, since 0.68.0, about days, weeks, months, quarters or years. Date and timestamp-without-time-zone columns are exposed as UTC timestamps. Such a measure is never joined to an entity or a closure: a gold query can combine it with its own `key` and `ts` only, not with a column of an entity (HTTP 400). Use a measure without `date_column` for that. |
+| `timezone` | string | `""` | Since 0.68.0. The time zone whose days a `date_column` of type `timestamp with time zone` has, for example `"Asia/Seoul"`; days in `filter_range` are days of this zone too. The name must be known to Python and to PostgreSQL. Without it the days are days in UTC, and `cube` says so in a not_proven line. |
+| `closure_join` | string | `""` | `"ancestor"` or `"descendant"`: join the measure to that end of the closure cube. Needs exactly one hierarchy; not allowed with `date_column`, nor with `avg`, `count_distinct` and `ratio`, whose values of several keys do not add up. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
 | `node` | string | `""` | Entity whose key `by` refers to. Defaults to the node entity of the only hierarchy. The measure is joined to it unless it has a `date_column`. |
 
@@ -361,6 +369,183 @@ in it. NULL adds nothing to a sum and is not counted, and it is neither a minimu
 it was; an item without orders now answers NULL (`0` for `count`) instead of nothing. A filter on the aggregated column
 itself leaves NULL out: write that condition into the view and not into the measure. Leave the gold SQL on the table.
 
+### What a measure can be
+
+"Several keys together" is what a query by another column gives, for example by the class of the node, and the grand
+total. Cube computes it from the rows, not from the values of the keys.
+
+| `agg` | The value of one key | Several keys together | Example |
+|---|---|---|---|
+| `sum` | sum of the column | adds up | revenue |
+| `count` | number of rows in which the column is not NULL | adds up | order lines |
+| `min`, `max` | smallest, largest value | the smallest, the largest of all | last order |
+| `avg` | average of the values that are not NULL | sum of all values divided by their number, not the average of the averages | average price |
+| `count_distinct` | number of different values that are not NULL | a value counts once, however many keys have it | customers |
+| `combine` | sums and differences of `sum` and `count` measures, each times its factor | adds up | gross profit |
+| `ratio` | numerator divided by denominator, times `scale` | ratio of the sums, not the average of the ratios | margin in percent |
+
+In `combine` a missing part counts as 0; when every part is missing, the value is NULL. In `ratio` a missing numerator is 0
+when the denominator has a value. A denominator that is 0 or missing gives NULL.
+
+The measures that a `combine` or `ratio` names have the same `node`, the same `timezone`, and all of them or none a
+`date_column`. Filters belong to them, so a share of filtered rows is a `ratio` of two counts.
+
+```toml
+[measures.revenue]
+entity = "order_line"
+column = "amount"
+agg = "sum"
+by = "product_id"
+filter_not = { entry_type = ["TRANSFER"] }
+
+[measures.cost]
+entity = "order_line"
+column = "cost"
+agg = "sum"
+by = "product_id"
+filter_not = { entry_type = ["TRANSFER"] }
+
+[measures.gross_profit]
+agg = "combine"
+terms = { revenue = 1, cost = -1 }
+
+[measures.margin_pct]
+agg = "ratio"
+numerator = "gross_profit"
+denominator = "revenue"
+scale = 100
+
+[[gold]]
+id = "margin"
+sql = "gold/margin.sql"
+key = "product_id"
+cube_query = { dimensions = ["product.product_id"], measures = ["m_gross_profit.value", "m_margin_pct.value"] }
+map = { product_id = "product.product_id", gross_profit = "m_gross_profit.value", margin_pct = "m_margin_pct.value" }
+zero_if_null = ["gross_profit"]
+decimals = { margin_pct = 2 }
+```
+
+Cube answers with a row for every product, also for one without order lines, so the gold SQL starts from the table of the
+products:
+
+```sql
+-- gold/margin.sql
+SELECT p.product_id,
+       coalesce(sum(o.amount), 0) - coalesce(sum(o.cost), 0) AS gross_profit,
+       round(100 * (coalesce(sum(o.amount), 0) - coalesce(sum(o.cost), 0)) / nullif(sum(o.amount), 0), 2) AS margin_pct
+FROM bake.product p
+LEFT JOIN bake.order_line o ON o.product_id = p.product_id AND o.entry_type <> 'TRANSFER'
+GROUP BY p.product_id
+```
+
+### Days, months and running totals
+
+A measure with a `date_column` can be compared by period and up to a day. With `timezone` its days begin at midnight on
+the clock of that zone. Weeks begin on Monday, as in PostgreSQL's `date_trunc('week', ...)`. A period that `dateRange` cuts
+holds only the days inside the range.
+
+```toml
+[measures.sales_by_day]
+entity = "order_line"
+column = "amount"
+agg = "sum"
+by = "product_id"
+date_column = "ordered_at"
+timezone = "Asia/Seoul"
+
+[[gold]]
+id = "sales_by_month"
+sql = "gold/sales_by_month.sql"
+key = ["product_id", "month"]
+map = { product_id = "m_sales_by_day.key", month = "m_sales_by_day.ts.month", amount = "m_sales_by_day.value" }
+param_sets = [{ date_from = "2026-01-01", date_to = "2026-03-31" }]
+[gold.cube_query]
+dimensions = ["m_sales_by_day.key"]
+measures = ["m_sales_by_day.value"]
+timeDimensions = [{ dimension = "m_sales_by_day.ts", granularity = "month", dateRange = [":date_from", ":date_to"] }]
+
+[[gold]]
+id = "sales_until"
+sql = "gold/sales_until.sql"
+key = "product_id"
+map = { product_id = "m_sales_by_day.key", amount = "m_sales_by_day.value" }
+param_sets = [{ until = "2026-01-31" }, { until = "2026-02-28" }]
+[gold.cube_query]
+dimensions = ["m_sales_by_day.key"]
+measures = ["m_sales_by_day.value"]
+filters = [{ member = "m_sales_by_day.ts", operator = "beforeOrOnDate", values = [":until"] }]
+```
+
+```sql
+-- gold/sales_by_month.sql
+SELECT o.product_id, date_trunc('month', o.ordered_at AT TIME ZONE 'Asia/Seoul') AS month, sum(o.amount) AS amount
+FROM bake.order_line o
+WHERE o.product_id IS NOT NULL
+  AND (o.ordered_at AT TIME ZONE 'Asia/Seoul')::date BETWEEN CAST(:date_from AS date) AND CAST(:date_to AS date)
+GROUP BY 1, 2
+```
+
+```sql
+-- gold/sales_until.sql
+SELECT o.product_id, sum(o.amount) AS amount
+FROM bake.order_line o
+WHERE o.product_id IS NOT NULL AND (o.ordered_at AT TIME ZONE 'Asia/Seoul')::date <= CAST(:until AS date)
+GROUP BY o.product_id
+```
+
+`sales_until` is a running total: everything up to and including a day.
+
+### What still needs a view
+
+A measure reads single columns of one table. Everything else goes into a view that has one row for each row of the measured
+table; the entity then names the view as its `table`.
+
+| What you want to measure | What the view adds |
+|---|---|
+| a value from another table, such as a price from a price list | the column, joined by the key of the other table |
+| another unit whose factor is in another table, such as pieces in kilograms | the value times the joined factor |
+| an expression over several columns of a row, such as `pieces * unit_price` | the expression as a column |
+| a grain of several columns, such as shop and product | the columns joined into one text, in the view of the rows and in a view of the node table |
+| a filter that compares two columns or reads a column of another table | the comparison as a boolean column, or the joined column |
+
+Write the gold SQL over the tables, not over the view: a join in the view that repeats rows or loses them then fails.
+
+```sql
+-- once in the database, by the owner of the tables
+CREATE VIEW bake.order_line_kg AS
+SELECT l.line_id, l.product_id, l.pieces * p.kg_per_piece AS kg
+FROM bake.order_line l
+LEFT JOIN bake.product p ON p.product_id = l.product_id
+```
+
+```toml
+[entities.order_line_kg]
+table = "bake.order_line_kg"
+key = ["line_id"]
+
+[measures.kg]
+entity = "order_line_kg"
+column = "kg"
+agg = "sum"
+by = "product_id"
+
+[[gold]]
+id = "kg"
+sql = "gold/kg.sql"
+key = "product_id"
+cube_query = { dimensions = ["product.product_id"], measures = ["m_kg.value"] }
+map = { product_id = "product.product_id", kg = "m_kg.value" }
+```
+
+```sql
+-- gold/kg.sql
+SELECT p.product_id, p.kg_per_piece * (SELECT sum(l.pieces) FROM bake.order_line l WHERE l.product_id = p.product_id) AS kg
+FROM bake.product p
+```
+
+Not available: medians and percentiles, a value compared with that of an earlier period, and distinct counts over a moving
+window. Growth between two fixed periods is a `ratio` or `combine` of two measures with a `filter_range` each.
+
 ## `[ontology]`
 
 Optional. When present, `reason` builds an OWL ontology for one hierarchy (and `report` then requires
@@ -370,7 +555,7 @@ Optional. When present, `reason` builds an OWL ontology for one hierarchy (and `
 |---|---|---|---|
 | `iri` | string | `"https://example.org/sxc#"` | Base IRI for classes, properties, rows and shapes; an http(s) IRI ending with `#` or `/`. Since 0.67.0 only ASCII characters: Java writes HermiT's answer in the character set of the system, so where that is not UTF-8, as on most Windows systems, other letters were lost and correct rows failed the V5 checks. Any other letter is exit 2, and the message gives the percent-encoded form to write instead (`https://example.org/%ED%92%88%EB%AA%A9#`); for letters in the host name, which would need punycode, it gives a general example. `)(` is exit 2 too: owlready2 splits HermiT's answer there. |
 | `hierarchy` | string | required | Hierarchy modelled in OWL. |
-| `class_column` | string | `""` | Column of the node entity holding the class value. V3 `additive` tests group the sum/count measures by it on every cube Cube joins through many-to-one or one-to-one steps (the node cube and the closure's ancestor and descendant copies); without it there are none. |
+| `class_column` | string | `""` | Column of the node entity holding the class value. V3 `additive` tests group the measures that add up by it on every cube Cube joins through many-to-one or one-to-one steps (the node cube and the closure's ancestor and descendant copies); without it there are none. |
 | `classes` | table of strings | `{}` | Column value to OWL class name, for example `{ raw = "RawMaterial" }`. Names match `^[A-Za-z_][A-Za-z0-9_]*$` and are distinct; the classes are pairwise disjoint subclasses of the node class. Since 0.67.0 `reason` lists a value that no item has, and the number of items without any of the values, as not proven. |
 | `no_children` | list of strings | `[]` | Class values (keys of `classes`) whose items must not have children; each becomes the axiom `C SubClassOf not (<h> some Thing)`. A value may appear only once. The rule meets no row when no item has the value; `reason` then lists it as not proven (since 0.67.0). |
 | `defined` | list of tables | `[]` | Defined classes, written as `[[ontology.defined]]` entries (below). |
@@ -410,7 +595,7 @@ Defined classes compared with their SQL definition (`v5:defined:<name>`).
 | `gold_lineage` | table | none | Set `ddl` to a config-relative SQL file of reviewed views and `base_tables` to verified schema-qualified physical tables. Optional `check_deployed = true` also compares direct relation dependencies with the PG17 catalog during verify. Unresolved paths lose authored credit. See [Gold view lineage](../../../docs/gold-lineage.md). |
 | `sweep_k` | integer | `40` | Parameter values per gold query in V2, spread over its strata (k = ceil(sweep_k / strata) per stratum). At least 1. |
 | `seed` | integer | `7` | Seed of the deterministic sampling order `md5(id \|\| seed), id` (strata and the 2,000-key sample of large V3 pair tests). Any integer. |
-| `mutation_operators` | string or list | `"default"` | `"default"` or a list of V4 operator names: `closure_depth_shift`, `closure_path_count_one`, `closure_qty_single_path`, `measure_filter_drop`, `measure_normalization_drop`, `measure_agg_to_max`, `dated_shift_one_day`, `closure_join_swap`, `closure_end_swap`. An unknown name is exit 2 as soon as the verify stage starts, before any check runs. A shorter list is allowed, and verify and report name the operators it leaves out in one not_proven line (since 0.67.0 in disclose mode too). An empty list is exit 2 since 0.67.0, because a run without V4 would pass; to leave V4 out of one run use `verify --only v1,v2,v3`, which never passes. |
+| `mutation_operators` | string or list | `"default"` | `"default"` or a list of V4 operator names: `closure_depth_shift`, `closure_path_count_one`, `closure_qty_single_path`, `measure_filter_drop`, `measure_normalization_drop`, `measure_agg_to_max`, `dated_shift_one_day`, `closure_join_swap`, `closure_end_swap`. An unknown name is exit 2 as soon as the verify stage starts, before any check runs. A shorter list is allowed, and verify and report name the operators it leaves out in one not_proven line (since 0.67.0 in disclose mode too). An empty list is exit 2 since 0.67.0, because a run without V4 would pass; to leave V4 out of one run use `verify --only v1,v2,v3`, which never passes. A measure with a kind or setting of 0.68.0 has operators of its own, in the table below. |
 | `mutant_bindings` | integer | `3` | Bindings per stratum replayed against each mutant. At least 1. |
 | `mutant_observation` | string | `"first"` | Since 0.24.0. `"first"` retains early stopping. Opt-in `"all"` observes every selected baseline-passing suite item within `mutant_max_items`, while keeping the first non-pass authoritative result. Writes diagnostic-only `verify/mutation-matrix.json`; errors and not-run cells are not detections. Increased execution cost; no report authority. Any other value is exit 2. |
 | `mutant_max_items` | integer | `10000` | Logical replay items per mutant, counting each pair chunk and NULL group separately. At least 1; one error retry is within the same item. Without an earlier non-pass, exhaustion is `not_run` (`suite_budget`). In optional `all` observation an earlier non-pass remains authoritative when the later budget exhausts; the receipt is partial. Unexecuted items remain in `verify/mutation-coverage.json`. |
@@ -427,6 +612,25 @@ Defined classes compared with their SQL definition (`v5:defined:<name>`).
 | `accepted_gaps` | list of strings | `[]` | Since 0.23.0. Known gaps of authored evidence. Each entry names an element (`measures.<m>`, `hierarchies.<h>`, or `ontology.class_column` when it is set), one of its facets (for example `m_<m>.value`, `m_<m>.ts`, `<node>+m_<m>`, `<h>_closure.qty`, `<h>_descendant.*`, `<entity>.<class_column>`), or a V4 check `v4:<operator>:<target>` of an operator on a target it applies to; anything else is exit 2 (the message gives the entry's position, not the entry). A facet without authored evidence that is listed here (or whose element is) is `accepted` in `verify/result.json` and gets the not_proven line "accepted by verify.accepted_gaps, so this is not proven" instead of the gap line. In disclose mode it changes one status only: a measure listed as `measures.<m>` or `m_<m>.value` no longer makes `gold_values` `not_run` (since 0.67.0; `[[gold]]` below). In require mode (`gold_observation`) a listed kill stays `pass` as well, and a listed facet is not a gap. |
 | `gold_observation` | string | `"disclose"` | Since 0.23.0. `"disclose"` (the default) only discloses what authored evidence covers (the not_proven lines and the `evidence` key of `verify/result.json`) and changes no status; the check `gold_values` belongs to both modes. `"require"` (opt-in) turns those disclosures into statuses, and only ever a pass into a fail or not_run: a `v4:<operator>:<target>` mutant that only a check between generated layers (or of no known kind) killed is `fail` (`generated_only`, `unattributed`), or `not_run` (`suite_incomplete`) when suite items were left out; on full-scope runs every measure, hierarchy and `ontology.class_column` gets a check `gold_evidence:<element>`; a passing `v1:<gold>` of a gold query whose every comparison had zero rows is `not_run` (`no_rows_compared`). `accepted_gaps` keeps a listed kill passing and a listed gap from failing. Any other value is exit 2. |
 | `doctor_observation` | string | `"disclose"` | Since 0.26.0. `"disclose"` (the default) leaves `doctor` optional in `report` (recording a `not_proven` note when `doctor` did not run, while still failing if a present `doctor` result failed). `"require"` (opt-in; also available per run as `sxc.py report --require-doctor`) adds `doctor` to the required stages of `report` and checks its recorded `config_sha256`, `engine_sha256` and `revision_query_sha256`, so a missing, unconfigured, stale or non-passing `doctor` result prevents `report` from passing. Any other value is exit 2. |
+
+### Operators for the kinds and settings of 0.68.0
+
+They run by default as soon as a measure has the kind or the setting, and `mutation_operators` can name them.
+
+| Operator | What it changes |
+|---|---|
+| `measure_distinct_to_count` | a `count_distinct` measure counts every row |
+| `measure_average_of_averages` | an `avg` or `ratio` over several keys becomes the average of the values of the keys |
+| `measure_average_counts_nulls` | an `avg` also divides by the rows whose value is NULL |
+| `measure_parts_swap` | a `ratio` is turned upside down |
+| `measure_scale_drop` | a `ratio` loses its `scale` |
+| `measure_part_filter_drop` | one part of a `combine` or `ratio` loses its filters |
+| `measure_term_drop` | a `combine` loses one term |
+| `measure_term_sign` | one term of a `combine` has the opposite sign |
+| `measure_filter_not_drop` | a column of `filter_not` is no longer filtered |
+| `measure_range_drop` | a column of `filter_range` is no longer filtered |
+| `measure_range_edge` | a bound of `filter_range` includes its limit instead of leaving it out, or the other way round |
+| `dated_days_in_utc` | the days of a measure with a `timezone` are days in UTC |
 
 ### How large a hierarchy may be
 
@@ -522,9 +726,10 @@ otherwise a shared mistake goes unnoticed.
 | `id` | string | required | Identifier, unique among gold queries. |
 | `sql` | string | required | Path of the SQL file, relative to `crosscheck.toml`, read as UTF-8 with or without a byte order mark. One statement; parameters are written `:name` and bound as values (`stream` and `types` are reserved names); the query runs in a read-only transaction. |
 | `key` | string or list of strings | required | Gold column(s) forming a unique row key. Each must be in `map`. |
-| `cube_query` | table | `{}` | The Cube query: `dimensions`, `measures`, `filters`, `timeDimensions` (a `dateRange`, no `granularity`). Every string equal to `:<param>` is replaced by the binding, also inside lists. |
-| `map` | table of strings | required | Gold column to Cube member. Must cover exactly the `cube_query` dimensions and measures. Each column is compared in the form of its member's Cube type: `string` as exact text, `number` as an exact decimal, `time` as a UTC timestamp, `boolean` as a boolean. |
+| `cube_query` | table | `{}` | The Cube query: `dimensions`, `measures`, `filters`, `timeDimensions` (a `dateRange` and, since 0.68.0, a `granularity`: `day`, `week`, `month`, `quarter` or `year`). Every string equal to `:<param>` is replaced by the binding, also inside lists. |
+| `map` | table of strings | required | Gold column to Cube member. Must cover exactly the `cube_query` dimensions and measures, and every time dimension with a `granularity`, written with it: `m_sales_by_day.ts.month`. Such a gold column is a date or a timestamp at the start of the period. Each column is compared in the form of its member's Cube type: `string` as exact text, `number` as an exact decimal, `time` as a UTC timestamp, `boolean` as a boolean. |
 | `zero_if_null` | list of strings | `[]` | Gold columns the gold SQL coalesces to 0; a Cube NULL counts as 0 there. The only declared equivalence. It does not turn a NULL into a value: a measure that is NULL in every answer makes `gold_values` `not_run` (below). |
+| `decimals` | table of integers | `{}` | Since 0.68.0. The number of decimals, 0 to 20, to which the gold SQL rounds a column, for example `{ margin_pct = 2 }`. Two values are then the same when they differ by at most half a unit of the last decimal (0.005 for 2). Required for every column that shows an `avg` or `ratio` measure, because the last digits of a division depend on how it is written; allowed for every other number that is not part of `key`. Each gives a not_proven line, `gold:margin margin_pct: compared to 2 decimals`. All other columns are compared exactly. |
 | `params` | table | `{}` | At most one swept parameter, as `[gold.params.<name>]` with exactly one of `strata` (list of `top`, `mid`, `leaf`, `leaf_parent`, `deep`, `shared`, `empty`; optional `hierarchy`), `values_of` (`"entity.column"`: every distinct non-null value) or `values` (explicit list). |
 | `param_sets` | list of tables | `[]` | Explicit bindings for multi-parameter queries, for example `[{ date_from = "2026-01-01", date_to = "2026-03-31" }]`. Not together with `params`. |
 | `pair_domain` | table | none | Independent finite `values` per parameter, optional partial `exclude` assignments and optional `triples` of three named axes. V2 reports coverage and observed outcomes for the supplied `param_sets`. [Configuration and limits](../../../docs/parameter-pair-coverage.md) |
@@ -544,7 +749,7 @@ least one comparison (`gold_values`). A measure over an empty table, or whose `f
 none: Cube answers NULL, the gold SQL coalesces to 0, and `zero_if_null` calls the two equal. The check is then
 `not_run` (`no_values_compared`) and names the measures; it is also `not_run` (`no_rows_compared`) when no comparison of
 the run had a row. A 0 that Cube returns is a value, because the measure had rows and they add up to 0; for
-`agg = "count"` a 0 is none. Check the filter and the rows of a named measure, add a parameter set that reaches some,
+`agg = "count"`, `"count_distinct"` and `"ratio"` a 0 is none. Check the filter and the rows of a named measure, add a parameter set that reaches some,
 or accept the state with `measures.<m>` in `verify.accepted_gaps`, which leaves a not_proven line.
 
 Since 0.23.0 verify reads each gold SQL file for text copied from the generated layers: the output schema used as a
@@ -648,7 +853,7 @@ has exactly one of `doi` (bare `10.…/…`), `url` (`https://`) or `artifact` (
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `derived_from` | string | `""` | Optional parent universe id (no cycles); at least one universe has no `derived_from`. |
-| `decisions` | table | `{}` | Decision id to non-excluded option id; inherited from `derived_from` and every decision must be filled. Option `overrides` paths are closed: `measures.<m>.agg|closure_join`, `hierarchies.<h>.on_cycle|max_depth`, `shapes.<id>.severity`, `verify.seed|sweep_k|mutant_bindings|mutant_max_items|shacl_pairs|existence_witness`. |
+| `decisions` | table | `{}` | Decision id to non-excluded option id; inherited from `derived_from` and every decision must be filled. Option `overrides` paths are closed: `measures.<m>.agg|closure_join`, `hierarchies.<h>.on_cycle|max_depth`, `shapes.<id>.severity`, `verify.seed|sweep_k|mutant_bindings|mutant_max_items|shacl_pairs|existence_witness`. An option changes `agg` only between `sum`, `count`, `min` and `max`. Since 0.68.0 a universe in which a part of a `combine` or `ratio` is no longer a `sum` or `count` is exit 2 in every stage that runs with it. |
 
 ### `[census]`
 
