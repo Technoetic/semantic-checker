@@ -144,7 +144,7 @@ PostgreSQL은 17부터 지원하고, `check-model`만 13부터 지원합니다. 
 | `guardrail` | 설정, gold SQL, 저장된 단계 결과 | 없음: 미리 정한 검사를 그 설정으로 실행했는지 확인 | 먼저 실행한 `build`·`reason`·`cube`·`verify` | `experimental` |
 | `report-audit` | `report`가 쓴 파일과 저장된 단계 결과 | 없음: 보고서가 저장된 결과와 같은지 확인 | 먼저 실행한 `report` | `experimental` |
 | `challenge` | 설정의 `[challenge]`와 저장된 단계 결과 | 없음: 설정에서 나와야 할 검사가 결과에 모두 있는지 확인 | 먼저 실행한 `build`·`reason`·`cube`·`verify`·`report` | `experimental` |
-| `pairs` | 저장된 단계 결과와 산출물 | 없음: 같은 설정·gold SQL·플러그인에서 나왔고 그 뒤 바뀌지 않았는지 확인 | `[pairs] bind = true`로 먼저 실행한 단계 | `experimental` |
+| `pairs` | 저장된 단계 결과와 산출물 | 없음: 같은 설정·gold SQL·검증 엔진에서 나왔고 그 뒤 바뀌지 않았는지 확인 | `[pairs] bind = true`로 먼저 실행한 단계 | `experimental` |
 | `oracle-ledger` | 외부 검사 도구의 실행 기록(JSON, 직접 작성) | 없음: 기록된 재시도와 판정이 서로 맞는지 확인 | 없음 | `experimental` |
 | `shacl12-profile` | SHACL 1.2 선언(JSON, 직접 작성) | 없음: 적어 준 선언에 빠진 정의나 돌고 도는 import가 없는지 확인 | 없음 | `experimental` |
 | `mapping-evidence` | 매핑을 평가한 기록(JSON, 직접 작성) | 없음: 적어 준 기록에 빠진 대상이나 모호한 답이 없는지 확인 | 없음 | `experimental` |

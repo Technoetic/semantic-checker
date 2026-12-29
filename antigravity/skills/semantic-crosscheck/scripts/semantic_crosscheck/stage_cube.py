@@ -12,7 +12,7 @@ to the data.
   cube:filter_spelling:<measure>:<column>   a passed check with severity = warning: that many rows are left out of the
                              measure, or stay in it, only because the exact filter knows no other spelling of its value;
                              made only when there are such rows (measure_checks, which also writes the not_proven lines about
-                             sums over floating point numbers and about days in UTC)
+                             floating point numbers and about days in UTC)
   cube:meta                  /meta of the running adapter lists exactly the public members of the model
                              (a primary-key dimension without public: true is hidden and must not be listed);
                              whatever its outcome, its detail records the Cube version and the SQL planner the
