@@ -1290,6 +1290,11 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
                 return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has a date_column, and such a "
                         f"measure is never joined to {other}. Use a measure without date_column in this query ({ref}), then "
                         "rerun build, cube and verify")
+            m = cfg.measures[measure.removeprefix("measures.")]
+            if setting == "node" and m.node and not m.node_defaulted:
+                return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): node of {measure} is {m.node}, so it is not "
+                        f"joined to {other}. Correct node and by ({m.by}) of {measure} or take its member out of {ref}, then "
+                        "rerun build, cube and verify")
             return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): {measure} has no {setting} that joins it "
                     f"to {other}. Add {setting} to {measure} or take its member out of {ref}, then rerun build, cube and "
                     "verify")
