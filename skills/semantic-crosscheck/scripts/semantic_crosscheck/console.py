@@ -90,7 +90,7 @@ def warnings_md(found: list[dict]) -> list[str]:
     spelled = [w for w in found if w["id"].startswith("cube:filter_spelling:")]
     said = ["Rows violate these rules, which pass because of `severity = \"warning\"`."] if len(spelled) < len(found) else []
     said += ["Rows hold a value of these filters in another spelling, and `filter` and `filter_not` compare text exactly. If "
-             "such rows are meant too, use `filter_normalized`, or add the spellings to `filter_not`."] if spelled else []
+             "such rows are meant too, use `filter_normalized`, or list the spellings in `filter` or `filter_not`."] if spelled else []
     return ["## Warnings", "", *said, "",
             *(f"- {w['stage']}: `{w['id']}`, see `{w['config_ref']}`: violations={w['violations']}" for w in found)]
 

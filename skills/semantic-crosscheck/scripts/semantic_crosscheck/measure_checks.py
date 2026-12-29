@@ -6,10 +6,10 @@ them, read in READ ONLY transactions of a connection of its own.
   days in UTC                          a moment (timestamp with time zone) belongs to the day that it has in UTC unless the
                                        measure names a timezone: one not_proven line names the measures without one
   other spellings of a filter value    filter and filter_not compare text exactly. One query per measure counts the rows that
-                                       this alone keeps out of the measure or leaves in it, because upper(btrim(value)) is a
-                                       value of the filter. Rows found: a passed check with severity = warning for that column
-                                       (cube:filter_spelling:<measure>:<column>). None anywhere: one not_proven line, because
-                                       then no check of any stage can show whether such rows should count
+                                       this alone keeps out of the measure or leaves in it, because the trimmed value in
+                                       capital letters is one of the filter. Rows found: a passed check with severity = warning
+                                       for that column (cube:filter_spelling:<measure>:<column>). None anywhere: one not_proven
+                                       line, because then no check of any stage can show whether such rows should count
 
 No status depends on this module. Results hold names of the configuration and counts, never a value.
 """
@@ -56,22 +56,28 @@ def _type_lines(measures: list, types: dict) -> list[str]:
             if found]
 
 
+def _any_spelling(name: str, values: list) -> str:
+    """Whether a column holds one of these values in any spelling. Python and the server can write a capital letter in two ways
+    (ß becomes SS or stays, a database with locale C knows only a to z), so the form of either counts."""
+    forms = dict.fromkeys(form for v in (value.strip() for value in values)
+                          for form in (cube_gen._lit(v.upper()), f"upper({cube_gen._lit(v)})", f"upper({cube_gen._lit(v.lower())})"))
+    return f"upper(btrim({name})) IN ({', '.join(forms)})"
+
+
 def spelling_sql(cfg, m, types: dict) -> tuple[list, str]:
     """The text columns that a measure filters exactly, as (setting, column), and the query that counts for each the rows
     whose value has another spelling. Every other clause of the measure stays, so only rows that would count are counted."""
     texts = [(key, column) for key in ("filter", "filter_not") for column, values in getattr(m, key).items()
              if types.get(column) in SPELLED and all(isinstance(v, str) for v in values)]
-    upper = {column: [v.strip().upper() for v in getattr(m, key)[column]] for key, column in texts}
-    loose = replace(m, filter={c: v for c, v in m.filter.items() if ("filter", c) not in texts},
-                    filter_normalized={**m.filter_normalized, **{c: upper[c] for key, c in texts if key == "filter"}})
+    where = [cube_gen.where_sql(replace(m, filter={c: v for c, v in m.filter.items() if ("filter", c) not in texts}))]
     counts = []
     for key, column in texts:
-        name = f"t.{ident.quote(column)}"
-        exact = f"{name} IN ({', '.join(cube_gen._lit(v) for v in getattr(m, key)[column])})"
-        same = f"upper(btrim({name})) IN ({', '.join(cube_gen._lit(v) for v in upper[column])})"
-        counts.append(f"count(*) FILTER (WHERE {same} AND NOT {exact})")
+        name, values = f"t.{ident.quote(column)}", getattr(m, key)[column]
+        same = _any_spelling(name, values)
+        counts.append(f"count(*) FILTER (WHERE {same} AND NOT {name} IN ({', '.join(cube_gen._lit(v) for v in values)}))")
+        where += [same] if key == "filter" else []
     return texts, (f"SELECT {', '.join(counts)} FROM {ident.qualified(cfg.entities[m.entity].table)} t "
-                   f"WHERE {cube_gen.where_sql(loose)}")
+                   f"WHERE {' AND '.join(where)}")
 
 
 def _spellings(cfg, conn, measures: list, types: dict, res) -> list[str]:

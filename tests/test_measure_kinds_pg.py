@@ -31,7 +31,7 @@ from urllib.parse import urlparse, urlunparse
 import bakeryworld as bakery
 import pgfixture
 import sxc
-from semantic_crosscheck import config, cube_gen, cube_run, evidence, next_step, periods
+from semantic_crosscheck import config, cube_gen, cube_run, evidence, measure_checks, next_step, periods
 from semantic_crosscheck.result import Result
 from test_docs_kinds import examples
 
@@ -280,6 +280,37 @@ rows = [{ product_id = "P1", period = "2026-01-01", shown = 10 }, { product_id =
         self.assertEqual([line for line in result["not_proven"] if "decimals" in line],
                          ["expect gold:margin margin_pct: compared to 2 decimals", "expect gold:lines avg_price: compared to 2 decimals",
                           "expect gold:lines gift_share: compared to 4 decimals"])
+
+
+@unittest.skipUnless(pgfixture.available(), "needs SXC_TEST_ADMIN_DSN")
+class SpellingTest(unittest.TestCase):
+    """Rows in another spelling of a filter value are found whatever the server makes of capital letters: for most of them ß has
+    none, and a database with locale C knows those of a to z only."""
+    ROWS = ("Außen", "AUßEN", "außen", " Außen ", "Gebühr", "GEBÜHR", "gebühr", " Gebühr ", "Sale", "SALE", "sale", "sales", None)
+
+    def test_capital_letters_that_the_server_does_not_know(self):
+        folder = Path(tempfile.mkdtemp(prefix="sxc_t_kinds_spelled_"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        for number, locale in enumerate(("", " TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C'")):
+            name = pgfixture.run_name(f"sxc_t_kinds_spelled{number}")
+            admin = pgfixture._admin()
+            try:
+                admin.run(f'CREATE DATABASE "{name}"{locale}')
+            finally:
+                admin.close()
+            self.addCleanup(pgfixture._drop, [name], [])
+            admin = pgfixture._admin(name)
+            self.addCleanup(admin.close)
+            admin.run("CREATE SCHEMA bake")
+            admin.run("CREATE TABLE bake.order_line (product_id text, entry_type text)")
+            admin.run("INSERT INTO bake.order_line SELECT 'P', unnest(CAST(:rows AS text[]))", rows=list(self.ROWS))
+            for values, wanted in ((["Außen"], 3), (["Gebühr"], 3), (["GEBÜHR"], 3), (["Sale"], 2), (["Sale", "außen"], 5), (["sales"], 0)):
+                for setting in ("filter", "filter_not"):
+                    with self.subTest(locale=locale or "that of the server", setting=setting, values=values):
+                        entry = f'column = "product_id"\nagg = "count"\n{setting} = {{ entry_type = {json.dumps(values, ensure_ascii=False)} }}\n'
+                        cfg = config.load(bakery.write(folder, bakery.text({"m": 'entity = "order_line"\nby = "product_id"\n' + entry}, {})))
+                        _texts, sql = measure_checks.spelling_sql(cfg, cfg.measures["m"], {"entry_type": "text"})
+                        self.assertEqual(admin.run(sql), [[wanted]])
 
 
 if __name__ == "__main__":
