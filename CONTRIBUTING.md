@@ -75,6 +75,8 @@ that it still catches what it should.
   so that one pull request changes both. These cases need a hand edit on the branch of the pull request
   (`gh pr checkout <number>`, edit, `python tools/build_antigravity_package.py build`, commit and push):
   - it changed one side only: the build command alone repairs that;
+  - it left a lock file of `requirements/` behind (`python tools/lock_requirements.py check` names the difference): run
+    `python tools/lock_requirements.py update`;
   - it updates a direct package, Python or npm: change its row in `THIRD_PARTY.md`;
   - it updates a package that `tools/npm-advisories.json` names: delete or correct the entry, and correct the number of
     entries in `THIRD_PARTY.md`, "Known npm advisories";
