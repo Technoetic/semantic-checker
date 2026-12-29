@@ -181,7 +181,8 @@ exit 3, so one run lists everything to fix.
   - what stands above grants: superuser, CREATEROLE, owner of the database, and the predefined roles
     `pg_execute_server_program` and `pg_write_server_files`;
   - tables that no entity names and only gold SQL reads (`privileges:no_write_gold:<gold>`): the server prepares
-    the query and never runs it, and the locks that preparing takes name every table and view it refers to.
+    the query and never runs it, and the locks that preparing takes name every table and view it refers to. The same
+    for tables that only the `sql_violation` of a shape reads (`privileges:no_write_shape:<shape>`).
 
   A pass therefore means that none of these ways was found, not that there is none: one `not_proven` line names
   what no catalog query decides (other views, rules, triggers, foreign keys with CASCADE or SET NULL and foreign
@@ -468,6 +469,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | doctor | `privileges:select:<entity>` | USAGE on the schema and SELECT on the table | `fail` (a missing table gets a load hint, not a grant hint) |
 | doctor | `privileges:no_write:<entity>` | no write privilege, no ownership or owner membership of the table or its schema, no CREATE on the schema; since v0.67.0 also no MAINTAIN on a materialized view, none for a role that the session can switch to or give itself, on a related table or through a SECURITY DEFINER function, and no attribute above grants (section 3) | `fail` (detail `held`, `member_of_owner`, `schema_owner`, `schema_create`; since v0.67.0 also `role_attributes`, `by_set_role`, `related_tables`, `definer_functions`, each only when it is a finding); `not_run` (`table_missing`) |
 | doctor | `privileges:no_write_gold:<gold>` | since v0.67.0, only for a gold query that reads a table no entity names: the same for these tables | `fail` (detail `tables`, `held` and the same findings); a query that PostgreSQL cannot prepare has a `not_proven` line instead |
+| doctor | `privileges:no_write_shape:<shape>` | since v0.67.0, only for a shape whose `sql_violation` reads a table no entity names: the same for these tables | `fail` (detail `tables`, `held` and the same findings); a condition that PostgreSQL cannot prepare has a `not_proven` line instead |
 | doctor | `output_schema` | the output schema exists with CREATE and USAGE, or the role may create it | `fail` |
 | doctor | `database` | never passes | `error`: a catalog query failed (exception type, SQLSTATE) |
 | doctor | `maturity:<level>` | since v0.64.0, opt-in `--maturity`: stage maturity registry listing (`stable`/`beta`/`experimental` stage names) | descriptive pass only; a label states interface stability, not a quality grade |
