@@ -27,8 +27,8 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" grain --config 
    `--universe ID` for one `[universes.<id>]` selection.
 3. Exit codes: 0 pass; 1 a check failed, had an error or did not run; 2 a wrong option or input; 3 a program, a package or
    a database is missing. Six stages then end with 1 and `not_run` checks instead: `plan-compare` and `tlp` without a
-   database, `morph-kgc`, `odcs`, `ontop` and `robot` without their program. After exit code 2 an older result file can
-   still be there.
+   database, `morph-kgc`, `odcs`, `ontop` and `robot` without their program. A database connection that is lost while a
+   stage runs ends every stage with 3 (since v0.68.0). After exit code 2 an older result file can still be there.
 
 Rules for all of them:
 
