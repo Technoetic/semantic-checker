@@ -115,6 +115,7 @@ jobs:
         run: |
           python - <<'EOF'
           import hashlib
+          import http.client
           import io
           import os
           from pathlib import Path
@@ -123,9 +124,18 @@ jobs:
 
           from semantic_crosscheck.tool_versions import JENA_ARCHIVE_SHA512, JENA_VERSION
 
-          url = f"https://archive.apache.org/dist/jena/binaries/apache-jena-{JENA_VERSION}.zip"
-          with urllib.request.urlopen(url, timeout=60) as response:
-              archive = response.read(64 * 1024 * 1024 + 1)
+          # Both servers keep every version. It does not matter which one answers: the checksum below decides.
+          archive = None
+          for folder in (f"https://repo1.maven.org/maven2/org/apache/jena/apache-jena/{JENA_VERSION}",
+                         "https://archive.apache.org/dist/jena/binaries"):
+              try:
+                  with urllib.request.urlopen(f"{folder}/apache-jena-{JENA_VERSION}.zip", timeout=60) as response:
+                      archive = response.read(64 * 1024 * 1024 + 1)
+                  break
+              except (OSError, http.client.HTTPException) as error:
+                  print(f"{folder}: {type(error).__name__}")
+          if archive is None:
+              raise SystemExit("no server gave the Jena archive")
           # Not assert: python -O would strip the checks and extract an unverified archive.
           if len(archive) > 64 * 1024 * 1024:
               raise SystemExit("Jena archive exceeds the download limit")

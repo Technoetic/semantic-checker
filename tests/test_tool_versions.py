@@ -4,6 +4,7 @@ The workflow must take them from there, and a document may name another version 
 """
 
 import hashlib
+import http.client
 import io
 import os
 import re
@@ -13,6 +14,7 @@ import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -76,13 +78,20 @@ class DocumentTest(unittest.TestCase):
 class WorkflowStepTest(unittest.TestCase):
     """The download steps run only in CI, so their Python runs here with small archives of our own."""
 
-    def run_step(self, name, archive, **pins):
-        asked = []
+    def run_step(self, name, archive, failing=(), **pins):
+        asked, failing = [], list(failing)
+
+        def urlopen(url, timeout):
+            asked.append(url)
+            if failing:
+                raise failing.pop(0)
+            return io.BytesIO(archive)
+
         with tempfile.TemporaryDirectory() as tmp:
             environment = Path(tmp) / "environment"
             with mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp, "GITHUB_ENV": str(environment)}), \
                     mock.patch.multiple(tool_versions, **pins), mock.patch("builtins.print"), \
-                    mock.patch.object(urllib.request, "urlopen", lambda url, timeout: asked.append(url) or io.BytesIO(archive)):
+                    mock.patch.object(urllib.request, "urlopen", urlopen):
                 exec(compile(step(name), name, "exec"), {"__name__": "step"})
             files = sorted(path.relative_to(tmp).as_posix() for path in Path(tmp).rglob("*") if path.is_file())
             return asked, files, environment.read_text(encoding="utf-8").replace(tmp, "").replace("\\", "/")
@@ -100,10 +109,17 @@ class WorkflowStepTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Jena archive checksum mismatch"):
             self.run_step(name, packed.getvalue(), JENA_VERSION="9.8.7")
         good = dict(JENA_VERSION="9.8.7", JENA_ARCHIVE_SHA512=hashlib.sha512(packed.getvalue()).hexdigest())
-        self.assertEqual(self.run_step(name, packed.getvalue(), **good), (
-            ["https://archive.apache.org/dist/jena/binaries/apache-jena-9.8.7.zip"],
-            ["environment", "sxc-jena/apache-jena-9.8.7/lib/jena-shacl-9.8.7.jar"],
-            "SXC_JENA_HOME=/sxc-jena/apache-jena-9.8.7\n"))
+        central = "https://repo1.maven.org/maven2/org/apache/jena/apache-jena/9.8.7/apache-jena-9.8.7.zip"
+        apache = "https://archive.apache.org/dist/jena/binaries/apache-jena-9.8.7.zip"
+        rest = (["environment", "sxc-jena/apache-jena-9.8.7/lib/jena-shacl-9.8.7.jar"],
+                "SXC_JENA_HOME=/sxc-jena/apache-jena-9.8.7\n")
+        self.assertEqual(self.run_step(name, packed.getvalue(), **good), ([central], *rest))
+        # One server that does not answer stops neither the tests nor a release. The checksum decides for both.
+        for error in (urllib.error.URLError("unreachable"), TimeoutError(), http.client.IncompleteRead(b"")):
+            with self.subTest(type(error).__name__):
+                self.assertEqual(self.run_step(name, packed.getvalue(), [error], **good), ([central, apache], *rest))
+        with self.assertRaisesRegex(SystemExit, "no server gave the Jena archive"):
+            self.run_step(name, packed.getvalue(), [TimeoutError(), TimeoutError()], **good)
 
     def test_the_w3c_suite_is_extracted_only_with_the_pinned_checksum(self):
         packed = io.BytesIO()

@@ -401,7 +401,8 @@ conformance.
 ## Runtime verification
 
 CI downloads Apache Jena 6.3.0 from
-[archive.apache.org](https://archive.apache.org/dist/jena/binaries/), extracts it
+[Maven Central](https://repo1.maven.org/maven2/org/apache/jena/apache-jena/), or from
+[archive.apache.org](https://archive.apache.org/dist/jena/binaries/) when that does not answer. It extracts the file
 only when its SHA-512 is the published one, and runs it on an OpenJDK 21 build:
 
 ```text
