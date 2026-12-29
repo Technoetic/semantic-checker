@@ -402,8 +402,9 @@ def error_detail(e: BaseException, gold=None) -> dict:
     d: dict = {"error": type(e).__name__}
     if isinstance(e, UnboundParameter):
         d["parameter"] = e.args[0]
-        without = [j for j, names in enumerate(gold.param_sets) if e.args[0] not in names] if gold is not None else []
-        if without and len(without) < len(gold.param_sets):      # declared, but not in every entry
+        sets = gold.param_sets if gold is not None else []
+        without = [j for j, names in enumerate(sets) if e.args[0] not in names]
+        if without and len(without) < len(sets):      # declared, but not in every entry
             d["param_sets_without"] = without
     if isinstance(e, GoldMetadataError) and e.missing:
         d["gold_columns_missing"] = e.missing
