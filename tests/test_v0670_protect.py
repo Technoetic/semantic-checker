@@ -875,6 +875,27 @@ class ModelFolderTest(unittest.TestCase):
                 change()
                 self.assert_written(after)
 
+    def test_a_run_that_was_interrupted_does_not_stop_the_next_one(self):
+        """model.json is written first: the new files are known then, although the last result does not name them."""
+        after, written = {"cubes": [{**self.model["cubes"][0], "title": "changed"}, *self.model["cubes"][1:]]}, []
+        write = Path.write_text
+
+        def write_one_model_file(path, *args, **kwargs):
+            if written:
+                raise OSError(28, "No space left on device")
+            write(path, *args, **kwargs)
+            written.extend([path.name] if path.suffix == ".yml" else [])
+
+        self.assert_written()
+        with mock.patch.object(Path, "write_text", write_one_model_file), self.assertRaises(OSError):
+            cube_gen.write_model(after, self.folder)
+        self.assertEqual([p.name for p in self.folder.iterdir()], [f"{self.first}.yml"])
+        self.assertEqual(cube_gen.other_files(self.folder, stage_cube.recorded_files(self.out)), [])
+        mine = self.put("mine.yml")
+        self.assert_stopped("mine.yml", model=after)
+        mine.unlink()
+        self.assert_written(after)
+
     def test_other_files_beside_the_model_stay(self):
         """As before: only .yml and .yaml files are a model of their own for Cube beside the generated one."""
         self.put("README.md")
