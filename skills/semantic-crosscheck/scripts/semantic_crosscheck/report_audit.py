@@ -633,7 +633,7 @@ def _derive(cfg, out: Path, view: dict) -> dict:
                                         "disallowed": disallowed, "passed": not disallowed}
         if disallowed:
             derived["status"] = _worst(derived["status"], "fail")
-            if not any(s.get("status") not in ("pass", None) for s in stages.values()):
+            if overall == "pass":       # as report: another stage that did not pass keeps its own next step
                 derived["next_safe_action"] = (
                     f"resolve disallowed assumptions ({', '.join(disallowed)}) or explicitly allow them with "
                     "--permitted-assumptions, then rerun report")

@@ -138,7 +138,120 @@ class ChallengeTest(DemoCase):
                 code, text, res = self.verified(leave_out=(missing,))
                 statement = res["by_id"]["challenge:statement"]
                 self.assertEqual((code, statement["status"], statement["detail"]["missing_ids"]), (1, "fail", [missing]))
-                self.assertIn(f"next: these checks are not in the stage results: {missing}", text)
+                self.assertIn(f"next: these checks were left out or are not in the stage results: {missing}", text)
+
+    def narrowed(self, stage, keep, *left_out, reason="excluded_by_only"):
+        """The result of a stage as an option that narrows it leaves it: `keep` says which checks ran."""
+        path = self.out / stage / "result.json"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        res = Result(stage, inputs=doc["inputs"])
+        for check in doc["checks"]:
+            if keep(check["id"]):
+                res.add(check["id"], check["status"], check["config_ref"], **check["detail"])
+        for check_id in left_out:
+            res.add(check_id, "not_run", reason=reason)
+        res.write(self.out)
+
+    def test_a_part_that_an_option_left_out_is_named(self):
+        """`verify --only v1` made every expected v1 check, so the stage passed although V2, V3 and V4 had not run."""
+        self.pinned()
+        first = "v1:q01_explosion"
+        others = [f"v1:{g.id}" for g in self.cfg.gold if g.id != "q01_explosion"]
+        rules = [f"reason/shacl:{s.id}" for s in self.cfg.shapes if not s.sql_violation]
+        for case, narrow, missing in (
+                ("verify --only v1", ("verify", lambda c: c.startswith("v1:"), "scope:v2", "scope:v3", "scope:v4"),
+                 ["verify/scope:v2", "verify/scope:v3", "verify/scope:v4"]),
+                ("verify --only v2", ("verify", lambda c: False, "scope:v1", "scope:v3", "scope:v4"),
+                 [f"verify/{c}" for c in (first, *others, "scope:v1", "scope:v3", "scope:v4")]),
+                ("reason --only owl", ("reason", lambda c: not c.startswith("shacl:"), "scope:shacl"), [*rules, "reason/scope:shacl"]),
+                ("reason --only shacl", ("reason", lambda c: c.startswith("shacl:"), "scope:owl"), ["reason/scope:owl"])):
+            with self.subTest(case=case):
+                self.assertEqual(self.verified()[0], 0)
+                self.narrowed(*narrow)
+                code, text = self.stage("challenge", "verify")
+                detail = self.result("challenge")["by_id"]["challenge:statement"]["detail"]
+                self.assertEqual((code, sorted(detail["missing_ids"]), detail["missing_check_id"]), (1, sorted(missing), len(missing)))
+                self.assertIn("next: these checks were left out or are not in the stage results: ", text)
+                self.assertIn("without --only, --gold and --hierarchy, then rerun `sxc.py challenge verify`", text)
+        with self.subTest(case="verify --gold q01_explosion"):          # each query once, as the check it did not get
+            self.verified()
+            self.narrowed("verify", lambda c: c not in others, *(f"scope:gold:{c[3:]}" for c in others), reason="excluded_by_gold")
+            self.assertEqual(self.stage("challenge", "verify")[0], 1)
+            self.assertEqual(self.result("challenge")["by_id"]["challenge:statement"]["detail"]["missing_ids"],
+                             [f"verify/{c}" for c in others])
+        with self.subTest(case="build --hierarchy another"):
+            self.verified()
+            self.narrowed("build", lambda c: not c.startswith("closure:"), "closure:has_component", reason="excluded_by_option")
+            self.assertEqual(self.stage("challenge", "verify")[0], 1)
+            self.assertEqual(self.result("challenge")["by_id"]["challenge:statement"]["detail"]["missing_ids"],
+                             ["build/closure:has_component"])
+
+    def test_a_check_that_ran_and_did_not_pass_is_not_missing(self):
+        """The stage does not judge results: that is what report does."""
+        self.pinned()
+        self.verified()
+        for check_id, status, reason in (("v4:measure_agg_to_max:on_hand", "fail", "survived"), ("v1:q01_explosion", "fail", ""),
+                                         ("v3:closure_oracle:has_component", "not_run", "oracle_limit"),
+                                         ("v4:dated_shift_one_day:firm_open_dated", "not_run", "suite_incomplete")):
+            with self.subTest(check=check_id):
+                self.pipeline()
+                path = self.out / "verify" / "result.json"
+                res = Result("verify", inputs=json.loads(path.read_text(encoding="utf-8"))["inputs"])
+                for g in self.cfg.gold:
+                    if f"v1:{g.id}" != check_id:
+                        res.add(f"v1:{g.id}", "pass")
+                res.add(check_id, status, reason=reason)
+                res.write(self.out)
+                self.assertEqual(self.stage("challenge", "verify")[0], 0)
+
+    def test_a_catalog_that_is_not_there_stops_the_stage(self):
+        """`--catalog typo.json` was ignored: the stage passed and said that no catalog snapshot was supplied."""
+        self.pinned()
+        self.verified()
+        folder = self.project / "folder"
+        folder.mkdir()
+        for action in ("build", "verify"):
+            for value, step in ((self.project / "typo.json", "--catalog: there is no such file or directory. Check the path"),
+                                (folder, "--catalog: refused."), ("", "")):
+                with self.subTest(action=action, value=str(value)[-9:]):
+                    code, text = self.stage("challenge", action, "--catalog", value)
+                    self.assertEqual(code, 2, text)
+                    self.assertIn(f"next: {step}", text)
+        self.assertEqual(self.stage("challenge", "verify")[0], 0)                     # without the option nothing changes
+        gold = {g.id: {"columns": [{"name": name, "type": "text", "nullable": False} for name in g.map]} for g in self.cfg.gold}
+        catalog = self.file("catalog.json", json.dumps({"schema_version": 1, "gold": gold}))
+        for action in ("build", "verify"):
+            code, text = self.stage("challenge", action, "--catalog", catalog)
+            self.assertEqual(code, 0, text)
+
+    def test_a_mistake_in_the_challenge_file_is_not_called_one_of_crosscheck_toml(self):
+        """crosscheck.toml holds only `spec` and `sha256`; the message named entries that it does not have."""
+        column = 'columns = [{ name = "part_id", type = "text", nullable = false }]'
+        gold = f'[[statement.gold]]\nid = "q03_stock"\nkey = ["part_id"]\n{column}\n'
+        cases = {"right": (gold, ""),
+                 "plain column names": (gold.replace(column, 'columns = ["part_id"]'),
+                                        " at statement.gold[0]: each column needs exactly name, type and nullable"),
+                 "an unknown dependency": ('[[dependencies]]\nname = "secret"\n',
+                                           " at dependencies[0]: name must be a unique dependency from the closed list"),
+                 "an unknown assumption": ('allowed_assumptions = ["secret"]\n', ": allowed_assumptions names an unknown assumption code"),
+                 "no TOML": ("secret = [", ": it is no valid TOML")}
+        for number, (case, (text, words)) in enumerate(cases.items()):
+            with self.subTest(case=case):
+                self.fresh(f"spec{number}")
+                spec = self.file("challenge.toml", "schema_version = 1\n" + text)
+                self.edit(append=f'\n[challenge]\nspec = "challenge.toml"\nsha256 = "{hashlib.sha256(spec.read_bytes()).hexdigest()}"\n')
+                code, shown = self.stage("challenge", "build")
+                self.assertEqual(code, 2 if words else 0, shown)
+                if words:
+                    self.assertIn(f"next: the file of [challenge] spec is refused{words}. Correct it and write its new SHA-256 into "
+                                  "[challenge] sha256, then rerun the stage\n", shown)
+                    self.assertNotIn("in crosscheck.toml is refused", shown)
+                self.assertNotIn("secret", shown)
+        self.edit((hashlib.sha256(spec.read_bytes()).hexdigest(), "ab"))                # this one is in crosscheck.toml
+        self.assertIn("next: [challenge.sha256] in crosscheck.toml is refused: ", self.stage("challenge", "build")[1])
+        page = (pgfixture.ROOT / "docs" / "challenge-contract.md").read_text(encoding="utf-8")
+        example = next(block for block in page.split("```toml\n")[1:] if "[[statement.gold]]" in block).split("```")[0]
+        challenge_contract.parse_challenge(example.encode("utf-8"), config.load(DEMO / "crosscheck.toml"))
 
     def test_property_pairs_are_expected_only_where_reason_compares_them(self):
         want = lambda: challenge_contract.expected_statement(self.cfg)["required"]["reason"]   # noqa: E731
@@ -372,6 +485,50 @@ class ImpactTest(DemoCase):
         self.assertEqual(self.lists("report"), (["reason", "cube", "verify"], ["build"]))
         text = (self.out / "report.md").read_text(encoding="utf-8")
         self.assertIn("- Must rerun stages: reason, cube, verify\n", text)
+
+    def test_the_gold_queries_that_read_a_changed_entry_are_named(self):
+        """Until this release only a changed [[gold]] entry was: after a change of a measure, exactly the checks failed that
+        impact had not named."""
+        composed = ('\n[measures.free_stock]\nagg = "combine"\nterms = { on_hand = 1, consigned = -1 }\n'
+                    '\n[measures.free_share]\nagg = "ratio"\nnumerator = "free_stock"\ndenominator = "on_hand"\n'
+                    + "".join(f'\n[[gold]]\nid = "{gid}"\nsql = "gold/q03_stock.sql"\nkey = "part_id"\n'
+                              'decimals = { x = 2 }\n[gold.cube_query]\n'
+                              f'dimensions = ["part.part_id"]\nmeasures = ["{member}"]\n[gold.map]\npart_id = "part.part_id"\n'
+                              f'x = "{member}"\n' for gid, member in (("q06_free", "m_free_stock.value"), ("q07_share", "m_free_share.value"))))
+        looked_up = (('key = ["order_id"]\n', 'key = ["order_id"]\nlookup = { part = "part_id" }\n'),
+                     ('filter = { status = ["FIRM"] }\ndate_column', 'filter = { status = ["FIRM"], "part.part_class" = ["raw"] }\ndate_column'))
+        closure = ["q01_explosion", "q02_where_used", "q04_depth_histogram"]
+        stock = ["q03_stock", "q06_free", "q07_share"]
+        cases = {
+            "a part of a sum and of a ratio": (('location_id = ["CONSIGN"]', 'location_id = ["X"]'), stock),
+            "a measure": (('location_id = ["MAIN", "SUB"]', 'location_id = ["MAIN"]'), stock),
+            "a composed measure": (("consigned = -1", "consigned = -2"), ["q06_free", "q07_share"]),
+            "a measure joined to the closure": (('filter = { status = ["FIRM"] }\nclosure_join', 'filter = { status = ["X"] }\nclosure_join'),
+                                                ["q02_where_used"]),
+            "the table of measures": (('table = "sxc_demo.stock"', 'table = "sxc_demo.stock_new"'), stock),
+            "the table that a measure looks up": (('table = "sxc_demo.part"', 'table = "sxc_demo.part_new"'),
+                                                  sorted([*closure, *stock, "q05_firm_window"])),
+            "the lines of a hierarchy": (('table = "sxc_demo.bom_line"', 'table = "sxc_demo.lines"'), closure),
+            "a hierarchy": (("max_depth = 32", "max_depth = 16"), closure),
+            "a gold query": (('zero_if_null = ["on_hand", "consigned"]', 'zero_if_null = ["on_hand"]'), ["q03_stock"]),
+            "a rule": (("min_exclusive = 0", "min_exclusive = 1"), []),
+            "the ontology": (('no_children = ["raw"]', "no_children = []"), []),
+            "nothing": (None, []),
+        }
+        for number, (name, (change, golds)) in enumerate(cases.items()):
+            with self.subTest(change=name):
+                self.fresh(f"g{number}")
+                self.edit(*looked_up, append=composed)
+                before = self.changed(change)
+                code, text = self.stage("impact", "--config-new", self.cfg_path, config=before)
+                self.assertEqual(code, 0, text)
+                detail = self.result("impact")["by_id"]["impact:config"]["detail"]
+                self.assertEqual(detail["gold_ids"], golds)
+                self.assertEqual([p for p in detail["check_id_prefixes"] if p.startswith(("v1:", "v2:"))],
+                                 [f"v1:{g}" for g in golds] + [f"v2:{g}:" for g in golds])
+                self.assertIn("NOT PROVEN  impact: the check ids and gold ids are those that a changed measure, entity, hierarchy, rule, "
+                              "ontology or gold entry can concern, from a fixed list", text)
+                self.assertIn("a change of [source], [cube] or [verify] can concern all of them", text)
 
     def test_a_changed_rule_names_the_checks_that_exist_for_it(self):
         for rule, change, wanted in (
