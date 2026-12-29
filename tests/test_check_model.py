@@ -34,7 +34,8 @@ FACTS = {
     "cubes": [cube("stock"), cube("orders"), cube("overview", view=True), cube("remote", source="lake"), cube("private")],
     "members": [
         member("stock.id", public=False), member("stock.item_id"), member("stock.secret", public=False), member("stock.counted_on", type_="time"),
-        member("stock.on_hand", "measure", "number", agg="sum"), member("stock.main_only", "segment", None),
+        member("stock.on_hand", "measure", "number", agg="sum"), member("stock.mean", "measure", "number", agg="avg"),
+        member("stock.main_only", "segment", None),
         member("orders.item_id"), member("orders.count", "measure", "number", agg="count"),
         member("overview.on_hand", "measure", "number", agg="sum", alias="stock.on_hand"),
         member("remote.item_id"), member("private.id", public=False),
@@ -410,6 +411,29 @@ class Values(unittest.TestCase):
         lost = [("2026-01-01T00:00:00.000", 9), ("2026-02-01T00:00:00.000", 19), ("2026-03-01T00:00:00.000", 29)]
         self.assertIn("stock.counted_on puts the rows into another period", self.tally(body, (gold, moved))[1][1])
         self.assertIn("leaves rows out", self.tally(body, (gold, lost))[1][1])
+
+    def test_only_a_measure_that_adds_up_shows_that_rows_moved(self):
+        """The averages of some periods add up to almost the same total whatever is wrong with them."""
+        times = [f"2026-0{month}-01T00:00:00.000" for month in (1, 2, 3)]
+        body = """[gold.a]
+map = { m = "stock.counted_on.month", on_hand = "stock.on_hand", mean = "stock.mean" }
+dates = { "stock.counted_on" = ["2026-01-01", "2026-03-31"] }
+"""
+        gold = [("2026-01", 10, 40), ("2026-02", 20, 41), ("2026-03", 30, 42)]
+        def hints(sums, means, agg):
+            members = [{**m, "agg": agg} if m["name"] == "stock.mean" else m for m in FACTS["members"]]
+            with mock.patch.dict(FACTS, members=members):
+                total, lines = self.tally(body, (gold, list(zip(times, sums, means))))
+            return total, [line for line in lines if "another period" in line]
+        for agg in ("avg", "min", "max", "number"):
+            with self.subTest(agg=agg):
+                total, lines = hints((10, 20, 30), (39, 42, 42.5), agg)               # rows of the average are wrong, none moved
+                self.assertEqual((total.failed, lines, compare.key_suspects(total)), (1, [], []))
+                total, lines = hints((12, 23, 25), (39, 42, 42.5), agg)               # the sum shows that rows moved
+                self.assertEqual((len(lines), compare.key_suspects(total)), (1, ["stock.counted_on"]))
+        for agg in compare.ADDITIVE:
+            with self.subTest(agg=agg):
+                self.assertEqual(len(hints((10, 20, 30), (39, 42, 42.5), agg)[1]), 1)
 
     BODY = """[gold.a]
 map = { m = "stock.counted_on.month", item_id = "stock.item_id", on_hand = "stock.on_hand" }

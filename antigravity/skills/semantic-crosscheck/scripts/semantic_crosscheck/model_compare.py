@@ -457,7 +457,7 @@ def looks_like(tally: Tally, column: str, agg: str | None, two_cubes: bool) -> s
             and abs(c - g) <= max(canon.half_unit(shown), abs(g) * Decimal("1e-12"))):
         return f"rounding (give the decimals of the gold value: decimals = {{ {column} = {min(shown, 6)} }})"
     both_ways = any(c < g for g, c in pairs) and any(c > g for g, c in pairs)
-    if both_ways and _by_period(entry) and _moved(*tally.totals[column], bool(entry.dates)):
+    if agg in ADDITIVE and both_ways and _by_period(entry) and _moved(*tally.totals[column], bool(entry.dates)):
         tally.moved = True
         return _other_period(entry)
     tolerance = canon.half_unit(entry.decimals[column]) if column in entry.decimals else Decimal(0)
@@ -487,7 +487,7 @@ def _other_period(entry: GoldFile) -> str:
 
 
 def _moved(gold: Decimal, cube: Decimal, window: bool) -> bool:
-    """Equal totals although rows differ. A date window cuts the days that moved over its edge, so 2 % may be missing."""
+    """Equal totals of a measure in ADDITIVE although rows differ. A date window cuts the days that moved over its edge, so 2 % may be missing."""
     return bool(gold) and abs(gold - cube) <= (abs(gold) / 50 if window else abs(gold) * Decimal("1e-9"))
 
 
