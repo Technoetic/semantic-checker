@@ -27,8 +27,7 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
 
 - V1 runs the first binding of each gold query; V2 runs every sampled binding per stratum (`top`,
   `mid`, `leaf`, `leaf_parent`, `deep`, `shared`, `empty`, explicit `values`, `values_of` or
-  `param_sets`); since 0.68.0 not proven says how many values of a larger stratum it compared.
-  Rows are matched on the key and every mapped column must be identical in the form of
+  `param_sets`). Rows are matched on the key and every mapped column must be identical in the form of
   its Cube member type: `string` columns as exact text (`'1.10'` is not `'1.1'`), `number` columns as
   exact decimals (`2.50` is `2.5`), `time` columns as UTC timestamps (a date is its midnight) and
   `boolean` columns as booleans. Duplicate keys fail and `zero_if_null` is the only declared equivalence.
