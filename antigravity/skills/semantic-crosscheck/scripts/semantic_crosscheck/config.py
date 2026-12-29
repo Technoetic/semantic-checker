@@ -691,10 +691,10 @@ def loads(raw: bytes, path: str | Path) -> Config:
 def _repeats(words: str, value) -> int:
     """How much of a value of the file the text of a refusal holds: 2 for all of it, 1 for one part of a.b, 0 for nothing."""
     if not isinstance(value, str):
-        return 2 * words.endswith(f", got {value!r}")
+        return 2 * words.endswith((f", got {value!r}", f"({value!r})"))
     own = {*AGGS, *DEFINED_KINDS, *STRATA, *([""] if "must be ''" in words else [])}      # words of the text itself
     if (value not in own and repr(value) in words or words.endswith(f": {value}")
-            or len(value) > 2 and not value.isidentifier() and value in urllib.parse.unquote(words)):
+            or len(value) > 2 and not value.isidentifier() and urllib.parse.unquote(value) in urllib.parse.unquote(words)):
         return 2
     return int(any(repr(part) in words for part in {*value.split(".")} - own))
 
