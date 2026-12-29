@@ -150,8 +150,12 @@ Exit codes: 0 every check passed, 1 something failed or was not compared, 2 conf
   `NOT PROVEN` line names these cases, and `summary.md` counts them.
 - **The model was asked without its surroundings.** `cube.js` and `cube.py`, access policies and the security context are
   not used, and pre-aggregations are switched off: every query reads the source tables. A stale or wrong
-  pre-aggregation is not found here. A cube that reads `COMPILE_CONTEXT` cannot be checked at all: its members, key and
-  joins end as `ERROR`, which says nothing against the model.
+  pre-aggregation is not found here. `COMPILE_CONTEXT` is empty here. A JavaScript or `{COMPILE_CONTEXT...}` part of
+  a member, a key or a join that reads it ends as `ERROR`, which says nothing against the model, and the other cubes are
+  checked. Jinja that reads a value in it (`{{ COMPILE_CONTEXT.securityContext.site }}`), or JavaScript that reads it at
+  the top of a file, stops the whole model as `ERROR`. Two forms of Jinja are not recognised: a name set from it and read
+  in another line ends as `FAIL`, and `{{ COMPILE_CONTEXT.site }}` or an `if` on `COMPILE_CONTEXT.securityContext` alone
+  is taken as empty without a message.
 - **`null_is_zero`, `ignore_zero_rows`, `decimals` and `where` hide differences on purpose.** Use them where the
   business meaning says that both forms are the same, and not to make a check pass.
 - Cubes of another data source, joins that do not carry the name of a cube, and hidden members are not checked by

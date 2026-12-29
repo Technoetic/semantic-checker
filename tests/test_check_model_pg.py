@@ -381,6 +381,19 @@ cube(`orders`, {""")
         self.assertIn("orders.gone (orders.js:17) [42703]", text)
         self.assertIn("model:members: compare the SQL of these members", text)
 
+    def test_jinja_that_reads_compile_context_is_not_called_wrong(self):
+        """Cube renders a YAML file as a whole, so nothing of the model can be checked; another undefined name stays a mistake."""
+        before = "sql_table: sxc_demo.stock"
+        for name, status, words in (("COMPILE_CONTEXT.securityContext.site", "error", "no mistake of the model"),
+                                    ("nobody.site", "fail", "repair the place that Cube names")):
+            after = f"sql: \"SELECT * FROM sxc_demo.stock WHERE location_id <> '{{{{ {name} }}}}'\""
+            self.change("model/parts.yml", before, after)
+            before = after
+            code, checks, text = self.run_stage("--config", str(self.config))
+            self.assertEqual((code, self.result["status"], checks["model:compile"][0]), (1, status, status), text)
+            self.assertIn("undefined value in parts.yml:30", text)
+            self.assertIn(words, self.result["next_safe_action"])
+
     def test_a_role_without_rights_is_sent_to_the_grant(self):
         def run(sql):
             admin = pgfixture._admin(self.fixture.name)

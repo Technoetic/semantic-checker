@@ -104,11 +104,22 @@ def read_facts(cfg, run_dir: Path, extra_env: dict) -> dict:
 # Node's words for a require() or a file access that finds nothing: the copy holds the model folder only, without the
 # packages and the other files of the user's Cube project.
 _MISSING = re.compile(r"\bCannot find (?:module|package) |\bENOENT\b")
+_UNDEFINED = re.compile(r"undefined value in (.+):(\d+)")
+_JINJA_TAG = re.compile(r"\{#.*?#\}|\{\{.*?\}\}|\{%.*?%\}", re.DOTALL)
 
 
-def needs_more(text: str) -> dict:
-    """The reason when Cube refuses something for lack of the user's own Cube project; empty when the model is wrong."""
-    if "COMPILE_CONTEXT can't be used" in text:
+def _jinja_reads_context(text: str, files: dict[str, bytes]) -> bool:
+    """Whether Jinja stopped at a line of which a tag reads COMPILE_CONTEXT: there it is empty, and Cube's message names no variable."""
+    found = _UNDEFINED.fullmatch(text)
+    source = files.get(found[1].replace("\\", "/"), b"").decode("utf-8", "replace") if found else ""
+    return any(source.count("\n", 0, tag.start()) < int(found[2]) <= source.count("\n", 0, tag.end()) + 1
+               and not tag[0].startswith("{#") and re.search(r"\bCOMPILE_CONTEXT\b", tag[0]) for tag in _JINJA_TAG.finditer(source))
+
+
+def needs_more(text: str, files: dict[str, bytes] | None = None) -> dict:
+    """The reason when Cube refuses something for lack of the user's own Cube project; empty when the model is wrong. files
+    are those of the model, for an error of the whole model."""
+    if "COMPILE_CONTEXT can't be used" in text or _jinja_reads_context(text, files or {}):
         return {"reason": "needs_compile_context"}
     return {"reason": "needs_more_than_the_model_folder"} if _MISSING.search(text) else {}
 

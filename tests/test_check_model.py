@@ -633,6 +633,24 @@ class CompileContext(unittest.TestCase):
         self.assertEqual(model_facts.needs_more("Cannot find module 'left-pad'"), {"reason": "needs_more_than_the_model_folder"})
         self.assertEqual(model_facts.needs_more("a.js Errors:\nCOMPILE_CONTEXTS is not defined"), {})
 
+    def test_jinja_that_reads_it(self):
+        """Cube says only "undefined value in <file>:<line>"; what stands in the Jinja tags of this line decides."""
+        def reason(line, source, name="sub\\t.yml"):
+            return model_facts.needs_more(f"undefined value in {name}:{line}", {"sub/t.yml": source.encode()}).get("reason")
+        read = "COMPILE_CONTEXT.securityContext.tenant"
+        for line, source in ((2, f"cubes:\nsql: x = '{{{{ {read} }}}}'"), (1, f"{{% set tenant = {read} %}}\n"),
+                             (2, f"cubes:\n{{%- if {read} == 't1' %}}\n{{% endif %}}"), (2, f"{{% set tenant =\n  {read} %}}\n"),
+                             (2, "{% if COMPILE_CONTEXT.a[\n'b'] %}\n{% endif %}")):
+            with self.subTest(source=source):
+                self.assertEqual(reason(line, source), "needs_compile_context")
+                self.assertEqual(reason(line, source, "sub/t.yml"), "needs_compile_context")
+        for line, source in ((1, "sql: '{{ nobody.x }}'"), (1, "sql: '{{ nobody.x }}' -- COMPILE_CONTEXT"), (1, "{{ COMPILE_CONTEXTS.a.b }}"),
+                             (1, f"{{{{ nobody.x }}}}\n{{{{ {read} }}}}"), (2, f"{{{{ {read} }}}}\n{{{{ nobody.x }}}}"),
+                             (1, f"{{# {{{{ {read} }}}} #}} {{{{ nobody.x }}}}"), (9, f"{{{{ {read} }}}}")):
+            with self.subTest(source=source):
+                self.assertIsNone(reason(line, source))
+        self.assertIsNone(reason(1, f"{{{{ {read} }}}}", "other.yml"))
+
 
 class NotProven(unittest.TestCase):
     def test_every_version_that_was_not_tried_is_named(self):

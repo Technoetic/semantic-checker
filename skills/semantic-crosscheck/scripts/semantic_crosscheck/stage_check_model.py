@@ -126,7 +126,7 @@ class Run:
             self._check_server()
             self.facts = model_facts.read_facts(self.runner, self.folder, self.extra_env)
             if "compile_error" in self.facts:
-                more = model_facts.needs_more(self.facts["compile_error"])
+                more = model_facts.needs_more(self.facts["compile_error"], self.files)
                 self.res.add("model:compile", "error" if more else "fail", "", cube=self.facts["compile_error"], **more)
             else:
                 self._check_compiled()
