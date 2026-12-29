@@ -100,7 +100,7 @@ def float_notes(cfg, model: dict, res=None, differing: dict | None = None) -> di
     notes = {}
     for m in cfg.measures.values():
         inexact = [t for t in m.sources if m.agg != "ratio" and meta.get(members[t.name], {}).get("sxc_type")]
-        if inexact and apart.get(members[m.name], 0.0) <= max(LAST_DIGITS[meta[members[t.name]]["sxc_type"]] for t in inexact):
+        if inexact and apart.get(members[m.name], 0.0) <= max(LAST_DIGITS.get(meta[members[t.name]]["sxc_type"], 0.0) for t in inexact):
             notes[members[m.name]] = note(min(inexact, key=lambda t: bool(t.factor or t.divisor)))
     for h in cfg.hierarchies.values():
         if any(c.id == f"v3:closure_oracle:{h.name}" and c.detail.get("reason") == "unsupported_quantity"

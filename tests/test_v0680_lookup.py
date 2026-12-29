@@ -446,7 +446,8 @@ class BuildChecks(unittest.TestCase):
     def test_the_next_step_names_the_lookup_that_finds_no_factor(self):
         """A wrong key column finds no row or another one, while the table of the factor is complete. So the lookup comes before the table."""
         unit, target = 'factor = "unit.minutes"\n', 'divisor = "target.minutes"\n'
-        cfg = load({"hours": RUN + unit, "avg_hours": RUN.replace('"sum"', '"avg"') + unit, "shown": RUN + unit + target, "own": RUN + 'factor = "quantity"\n',
+        cfg = load({"hours": RUN + unit, "avg_hours": RUN.replace('"sum"', '"avg"') + unit, "shown": RUN + unit + target,
+                    "own": RUN + 'factor = "quantity"\ndivisor = "line_no"\n', "half": RUN + 'factor = "quantity"\n',
                     "far": 'entity = "order_line"\nby = "product_id"\ncolumn = "product.weight_g"\nagg = "sum"\nfactor = "buyer.customer_id"\n'})
 
         def said(**details) -> list:
@@ -476,9 +477,12 @@ class BuildChecks(unittest.TestCase):
         self.assertEqual(said(far={"no_factor": 3}), [
             f"measures.far: buyer.customer_id is NULL for 3 row(s) that have a product.weight_g: correct by of {ways} if it names the wrong column, "
             f"complete customer_id in shop.customer (entities.customer){rest('far')}"])
-        # the neighbour: no lookup finds a factor of the own table
-        self.assertEqual(said(own={"no_factor": 3}), [
-            f"measures.own: quantity is NULL for 3 row(s) that have a run_time: complete quantity in shop.capacity_entry (entities.capacity_entry){rest('own')}"])
+        # the neighbour: no lookup finds a factor or a divisor of the own table, whose words stay as they were
+        table = "in shop.capacity_entry (entities.capacity_entry)"
+        self.assertEqual(said(own={"no_factor": 3, "no_divisor": 2}, half={"no_factor": 3}), [
+            "measures.own: quantity is NULL for 3 row(s) that have a run_time and line_no is NULL or 0 for 2 row(s) that have a run_time: complete "
+            f"quantity {table} and line_no {table}{rest('own')}",
+            f"measures.half: quantity is NULL for 3 row(s) that have a run_time: complete quantity {table}{rest('half')}"])
 
     def test_the_rows_without_a_factor_are_counted_in_one_query(self):
         cfg = load({"both": RUN + 'factor = "line.unit_cost"\ndivisor = "target.minutes"\n', "own": RUN + 'factor = "quantity"\n',

@@ -288,7 +288,8 @@ def _without(cfg, c, told: dict) -> str:
     """What to do about a failed factor check. The number is missing in its table, or a lookup finds no row or a wrong one: then its by comes
     first, that of the factor or divisor before those from which it goes on and before that of the column, which decides which rows
     have a value. A filter is for rows that have none on purpose. told: (lookups, tables) -> the measure whose clause named them."""
-    m, said, tables, behind = cfg.measures[c.id.removeprefix(FACTOR)], [], {}, {}
+    m, said, behind = cfg.measures[c.id.removeprefix(FACTOR)], [], {}
+    todo: dict[str, dict] = {"complete": {}, "add the missing rows to": {}}
     for setting, wrong in (("factor", "is NULL"), ("divisor", "is NULL or 0")):
         count, lost = c.detail[f"no_{setting}"], c.detail.get(f"no_{setting}_row", 0)
         if not count:
@@ -298,18 +299,19 @@ def _without(cfg, c, told: dict) -> str:
         finds = f"entities.{m.entity}.lookup.{column.rpartition('.')[0]} finds no row"
         said.append(f"{column} {wrong} for {count} row(s) that have a {m.column}"
                     + (f", for which {finds}" if lost == count else f", and for {lost} of them {finds}" if lost else ""))
-        tables[f"add the missing rows to {held.table} (entities.{held.name})" if lost == count else
-               f"complete {name} in {held.table} (entities.{held.name})"] = None
+        table = f"{held.table} (entities.{held.name})"
+        todo["add the missing rows to" if lost == count else "complete"][table if lost == count else f"{name} in {table}"] = None
         behind.update({found.name: ", ".join(found.by) for found in reversed(cfg.entities[m.entity].joined([column])) if not found.only_row})
+    places = [f"{what} {' and '.join(tables)}" for what, tables in todo.items() if tables]
     if behind:
         behind.update({found.name: ", ".join(found.by) for found in reversed(cfg.entities[m.entity].joined([m.column]))
                        if not found.only_row and found.name not in behind})
-        first = told.setdefault((m.entity, *behind, *tables), m.name)
+        first = told.setdefault((m.entity, *behind, *places), m.name)
         if first != m.name:
             return f"measures.{m.name}: {' and '.join(said)}: as for measures.{first}"
         *others, last = [f"entities.{m.entity}.lookup.{name} ({held})" for name, held in behind.items()]
-        tables = {f"correct by of {', '.join(others)}{' or ' if others else ''}{last} if it names the wrong column": None, **tables}
-    return (f"measures.{m.name}: {' and '.join(said)}: {', '.join(tables)}, or leave out with a filter in {c.config_ref} the rows "
+        places = [f"correct by of {', '.join(others)}{' or ' if others else ''}{last} if it names the wrong column", *places]
+    return (f"measures.{m.name}: {' and '.join(said)}: {', '.join(places)}, or leave out with a filter in {c.config_ref} the rows "
             "that have none on purpose")
 
 
