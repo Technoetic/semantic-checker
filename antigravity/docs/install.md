@@ -136,7 +136,9 @@ codex plugin list
 
 **Antigravity CLI.** 갱신 절차는 [Antigravity CLI 사용 안내](antigravity.md)에 있습니다.
 
-**바꾼 다음.** 저장된 결과가 있으면 `report`를 실행합니다. 검사 단계가 쓰는 파일이 새 버전에서 달라졌으면 `report`가 오래된 결과와 다시 실행할 단계를 순서대로 알려 줍니다. 달라진 것이 없으면 이전 결과가 그대로 유효합니다. v0.67.0 이하에서 만든 결과는 모두 오래된 결과입니다. 어떤 파일이 해당하는지는 [설정 레퍼런스](../skills/semantic-crosscheck/references/config.md#what-the-engine-fingerprint-covers)에 있습니다.
+**바꾼 다음.** 저장된 결과가 있으면 `report`를 실행합니다. 검사 단계가 쓰는 파일이 새 버전에서 달라졌으면 `report`가 오래된 결과와 다시 실행할 단계를 순서대로 알려 줍니다. 달라진 것이 없으면 이전 결과가 그대로 유효합니다. v0.67.0 이하에서 만든 `build`·`reason`·`cube`·`verify`의 결과는 모두 오래된 결과입니다. 어떤 파일이 해당하는지는 [설정 레퍼런스](../skills/semantic-crosscheck/references/config.md#what-the-engine-fingerprint-covers)에 있습니다.
+
+`doctor`는 새 버전에서 다시 실행합니다. 이전 버전에서 통과한 `doctor`의 결과는 `report`가 그대로 통과로 세고 알려 주지 않습니다. `report --require-doctor`로 실행하면 오래된 `doctor` 결과도 알려 줍니다.
 
 `cube-install`은 Cube 어댑터의 파일이나 Cube 버전이 달라졌을 때만 다시 실행합니다. 이때는 Cube를 실행하는 단계가 멈추고 `cube-install`을 다시 실행하라고 알려 줍니다. `doctor --require cube`로 미리 확인할 수 있습니다. 두 가지 모두 릴리스 노트에도 적습니다.
 

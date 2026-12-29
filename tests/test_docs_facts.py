@@ -32,7 +32,7 @@ import test_docs_catalogue as catalogue
 from test_docs_cli import COMMAND_DOC, STAGE_PAGE, load_text, stage_options, stage_parsers, with_value
 
 from semantic_crosscheck import (bom_exhaustive, canon, config, cube_client, cube_install, cube_run, db, doctor, evidence,
-                                 metamorphic, mutate, origin, provenance, runtime_provenance, shacl_check, stage_check_model)
+                                 metamorphic, mutate, origin, provenance, report, runtime_provenance, shacl_check, stage_check_model)
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL
 
 ROOT = pgfixture.ROOT
@@ -686,6 +686,20 @@ class ReportTest(unittest.TestCase):
         for page in (TROUBLE, DATA_VERSIONS):
             with self.subTest(document=page.name):
                 self.assertIn("(reference/results.md#changed-after-the-check)", read(page))
+
+
+    def test_the_old_results_that_an_update_leaves_unnoticed(self):
+        """install.md said that every result of an earlier version is stale, while report counts an old doctor as a pass."""
+        old = {stage: {"status": "pass", "checks": [], "inputs": {"engine_sha256": "0"}} for stage in report.PIPELINE}
+        noticed = [stage for stage in report.PIPELINE if stage in report.staleness(old, {"engine_sha256": "1"})]
+        self.assertEqual(noticed, ["build", "reason", "cube", "verify"])
+        self.assertIn("doctor", report.staleness(old, {"engine_sha256": "1"}, require_doctor=True))
+        update = read(INSTALL).split("**바꾼 다음.**", 1)[1].split("\n<a id", 1)[0]
+        self.assertIn(f"v0.67.0 이하에서 만든 {'·'.join(f'`{s}`' for s in noticed)}의 결과는 모두 오래된 결과입니다", update)
+        self.assertIn("`doctor`는 새 버전에서 다시 실행합니다", update)
+        fingerprint = " ".join(read(CONFIG_MD).split("### What the engine fingerprint covers", 1)[1].split("\n### ", 1)[0].split())
+        self.assertIn("finds the results of `build`, `reason`, `cube` and `verify` of an earlier version stale", fingerprint)
+        self.assertIn("so run `doctor` again after an update", fingerprint)
 
 
 class TimeFormTest(unittest.TestCase):
