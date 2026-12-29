@@ -503,18 +503,36 @@ def _direction(pairs: list[tuple]) -> str:
     return f", Cube is {', '.join(f'{name} in {count}' for name, count in named)}" if named else ""
 
 
+def _used(entry: GoldFile) -> list[str]:
+    return [target.member for target in entry.map.values()] + [*entry.filter, *entry.dates, *entry.segments]
+
+
 def cubes_of(entry: GoldFile, members: Members) -> set[str]:
     """The cubes whose members a gold file is compared with, also behind views and in filters."""
-    used = [target.member for target in entry.map.values()] + [*entry.filter, *entry.dates, *entry.segments]
-    return {members.origin(name).split(".")[0] for name in used}
+    return {members.origin(name).split(".")[0] for name in _used(entry)}
 
 
-def joins_between(cubes: set[str], joins: list[dict]) -> list[str]:
-    """The joins of a query on these cubes, also through cubes in between: the shortest ways from one cube to all others,
-    which is how Cube looks for them. Nothing when no cube reaches the others."""
-    steps: dict[str, list[str]] = {}
-    for join in joins:
-        steps.setdefault(join["from"], []).append(join["to"])
+def view_joins(entry: GoldFile, members: Members) -> tuple[list[str], list[str]]:
+    """The joins that the join_path of a view brings with the members that are used, and the files of these views."""
+    used = {name: members.by_name[name]["joins"] for name in _used(entry) if members.by_name[name].get("joins")}
+    return (sorted({join for joins in used.values() for join in joins}),
+            sorted({members.cubes[name.split(".")[0]]["file"] for name in used}))
+
+
+def joins_between(cubes: set[str], joins: list[dict], asked: list[str] = ()) -> list[str]:
+    """The joins of a query on these cubes, also through cubes in between: those that a view asks for (view_joins), and
+    for the rest the shortest ways from one cube to all others, which is how Cube looks for them. Nothing when no cube
+    reaches the others, or when views ask for two ways to one cube, of which Cube takes one."""
+    reached = [join.split(".")[1] for join in asked]
+    if len(set(reached)) < len(reached):
+        return []
+    joined = {cube for join in asked for cube in join.split(".")}
+    if asked and cubes <= joined:
+        return sorted(asked)
+    cubes, steps = cubes | joined, {}
+    for start, end in ((join["from"], join["to"]) for join in joins):
+        if f"{start}.{end}" in asked or (end not in reached and f"{end}.{start}" not in asked):
+            steps.setdefault(start, []).append(end)
     ways = []
     for root in sorted(cubes):
         came, queue = {root: ""}, [root]
@@ -546,9 +564,9 @@ def also_used(entry: GoldFile) -> list[tuple[str, str]]:
             for name in names]
 
 
-def describe(tally: Tally, members: Members, place, joins: list[str]) -> list[str]:
+def describe(tally: Tally, members: Members, place, joins: list[str], views: list[str] = ()) -> list[str]:
     """The lines below "FAIL gold:<file>". place(member) gives the file and line of a member's definition; joins are the
-    joins between the cubes of the query."""
+    joins between the cubes of the query, and views the files whose join_path chose another way than the shortest."""
     entry, lines = tally.entry, []
     for column, pairs in tally.differing.items():
         if not pairs:
@@ -558,7 +576,7 @@ def describe(tally: Tally, members: Members, place, joins: list[str]) -> list[st
         shown = f"{member} -> {origin}" if origin != member else member
         lines.append(f"{column} <- {shown} ({place(member)}): {len(pairs)} of {tally.rows} rows differ"
                      f"{_direction(pairs) if column in entry.measures else ''}")
-        cause = looks_like(tally, column, members.by_name[member]["agg"], len(cubes_of(entry, members)) > 1)
+        cause = looks_like(tally, column, members.by_name[member]["agg"], bool(joins) or len(cubes_of(entry, members)) > 1)
         if cause:
             lines.append(f"looks like: {cause}")
     keys = ", ".join(entry.key) or "no key: one row expected"
@@ -573,7 +591,8 @@ def describe(tally: Tally, members: Members, place, joins: list[str]) -> list[st
     if tally.only_gold or tally.only_cube:
         lines += [f"key {column} <- {entry.map[column].key} ({place(entry.map[column].member)})" for column in entry.key]
     if joins:
-        lines.append(f"joins in this query: {', '.join(joins)}")
+        chosen = f" (join_path in {', '.join(views)})" if views else ""
+        lines.append(f"joins in this query: {', '.join(joins)}{chosen}")
     others = [f"{role} {name} ({place(name)})" for role, name in also_used(entry)]
     if others:
         lines.append(f"also used in this query: {', '.join(others)}")

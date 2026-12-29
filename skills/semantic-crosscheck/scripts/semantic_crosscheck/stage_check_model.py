@@ -201,9 +201,12 @@ class Run:
         problem = self._compare_cases(entry, sql, tally)
         detail = tally.details()
         if tally.failed:
-            detail["joins"] = model_compare.joins_between(model_compare.cubes_of(entry, self.members), self.facts["joins"])
+            cubes, joins = model_compare.cubes_of(entry, self.members), self.facts["joins"]
+            asked, views = model_compare.view_joins(entry, self.members)
+            detail["joins"] = model_compare.joins_between(cubes, joins, asked)
+            views = views if detail["joins"] != model_compare.joins_between(cubes, joins) else []
             detail["joins_without_rows"] = [join for join in detail["joins"] if self.empty_joins.get(join)]
-            detail["differences"] = model_compare.describe(tally, self.members, self._place, detail["joins"])
+            detail["differences"] = model_compare.describe(tally, self.members, self._place, detail["joins"], views)
             detail["key_members"] = model_compare.key_suspects(tally)
             detail["also_used"] = [name for _, name in model_compare.also_used(entry)]
         if problem:

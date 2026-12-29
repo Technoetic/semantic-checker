@@ -78,6 +78,12 @@ async function facts() {
     return dated.error ? alone : dated;
   };
 
+  // The joins that a member of a view brings into a query. The view's join_path decides them, not the shortest way.
+  const joinsOf = (kind, name) => {
+    const found = attempt(() => (newQuery({ measures: [], dimensions: [], [`${kind}s`]: [name] }).join || {}).joins || []);
+    return found.error ? {} : { joins: found.map((join) => `${join.originalFrom}.${join.originalTo}`) };
+  };
+
   // The rows of one cube and its primary key, as one side of a check.
   const side = (query, cube) => ({
     table: plain(query, query.cubeSql(cube)),
@@ -117,7 +123,7 @@ async function facts() {
         const short = member.name.slice(config.name.length + 1);
         const alias = member.aliasMember || ((definition[`${kind}s`] || {})[short] || {}).aliasMember;
         members.push({ name: member.name, kind, public: true, type: member.type || null,
-          agg: member.aggType || null, alias: alias || null, ...source });
+          agg: member.aggType || null, alias: alias || null, ...(view ? joinsOf(kind, member.name) : {}), ...source });
       }
     }
   }

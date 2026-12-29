@@ -146,6 +146,36 @@ class CheckModel(unittest.TestCase):
         self.assertIn("correct the condition of the join parts.stock, which connects no rows at all",
                       self.run_stage("--config", str(self.config))[2])
 
+    def test_the_joins_of_a_view_are_those_of_its_join_path(self):
+        """Two ways lead from parts to stock. The view goes the longer one, so the direct join is in no query."""
+        first = "gold:01_on_hand_by_part"
+        self.change("model/parts.yml", "    joins:\n", "    joins:\n      - name: links\n        relationship: one_to_one\n"
+                    "        sql: \"{CUBE.part_id} = {links.part_id}\"\n")
+        (self.root / "model" / "links.yml").write_text("""cubes:
+  - name: links
+    sql: SELECT part_id FROM sxc_demo.part
+    joins:
+      - name: stock
+        relationship: one_to_many
+        sql: "{CUBE}.part_id = {stock.part_id}"
+    dimensions:
+      - {name: part_id, sql: part_id, type: string, primary_key: true, public: true}
+""", encoding="utf-8")
+        self.change("model/parts.yml", "\"{CUBE.part_id} = {stock.part_id}\"", "\"{CUBE.part_id} = {stock.location}\"")
+        self.change("model/parts.yml", "IN ('MAIN', 'SUB')", "IN ('MAIN')")
+        self.change("model/views.yml", "join_path: parts.stock", "join_path: parts.links.stock")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(checks[first][1]["joins"], ["links.stock", "parts.links"], text)
+        self.assertIn("joins in this query: links.stock, parts.links (join_path in views.yml)\n", text)
+        self.assertNotIn("connects no rows at all", text)              # parts.stock connects none and is not in the query
+        self.change("model/links.yml", "{stock.part_id}", "{stock.location}")
+        self.assertIn("correct the condition of the join links.stock, which connects no rows at all",
+                      self.run_stage("--config", str(self.config))[2])
+        self.change("model/views.yml", "join_path: parts.links.stock", "join_path: parts.stock")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        self.assertIn("joins in this query: parts.stock\n", text)
+        self.assertEqual(checks[first][1]["joins_without_rows"], ["parts.stock"])
+
     def test_without_a_mapping_there_is_no_pass(self):
         code, checks, _ = self.run_stage("--model", str(self.root / "model"), "--gold", str(self.root / "reports"),
                                          "--out", str(self.out))

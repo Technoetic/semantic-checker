@@ -500,6 +500,29 @@ class Joins(unittest.TestCase):
         self.assertEqual(between(["driver", "fines"], *chain), [])          # visit reaches both, but no cube of the query does
         self.assertEqual(between(["a", "b"], "a.b", "b.a"), ["a.b"])
 
+    def test_the_join_path_of_a_view_decides_the_way(self):
+        joins = [dict(zip(("from", "to"), join.split("."))) for join in
+                 ("visits.clinics", "visits.vets", "clinics.vets", "clinics.visits", "visits.animals", "lines.visits")]
+        def between(cubes, *asked):
+            return compare.joins_between(set(cubes), joins, list(asked))
+        longer = ("visits.clinics", "clinics.vets")
+        self.assertEqual(between(["visits", "vets"]), ["visits.vets"])                       # no view: the shortest way
+        self.assertEqual(between(["visits", "vets"], "visits.vets"), ["visits.vets"])
+        self.assertEqual(between(["visits", "vets"], *longer), ["clinics.vets", "visits.clinics"])
+        self.assertEqual(between(["vets"], *longer), ["clinics.vets", "visits.clinics"])     # the view starts at visits
+        # Members of a cube beside those of the view: the rest of the way is the shortest one.
+        self.assertEqual(between(["visits", "vets", "animals"], *longer), ["clinics.vets", "visits.animals", "visits.clinics"])
+        self.assertEqual(between(["lines", "vets"], *longer), ["clinics.vets", "lines.visits", "visits.clinics"])
+        # Two ways to one cube in one query: Cube takes one of them, and which one is not known here.
+        self.assertEqual(between(["visits", "vets"], "visits.vets", *longer), [])
+
+    def test_the_joins_that_the_members_of_a_view_need(self):
+        members = [{**m, "joins": ["parts.stock"]} if m["name"] == "overview.on_hand" else m for m in FACTS["members"]]
+        members = mc.Members({**FACTS, "members": members})
+        entry = resolved(MAP.replace("stock.on_hand", "overview.on_hand"))
+        self.assertEqual(compare.view_joins(entry, members), (["parts.stock"], ["cubes/overview.yml"]))
+        self.assertEqual(compare.view_joins(resolved(MAP), members), ([], []))
+
 
 class NextSteps(unittest.TestCase):
     """What to do has to fit the reason: a check that could not run says nothing about a key or a relationship."""
