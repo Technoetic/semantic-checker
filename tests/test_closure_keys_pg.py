@@ -138,6 +138,26 @@ class KeyTypesPgTest(unittest.TestCase):
         said = self.refused(*self.hierarchy("sxc_demo.citext", "sxc_demo.citext"))
         self.assertIn(f"a view that casts both to text in one spelling, for example lower(parent::text){self.JOINED}", said)
 
+    def test_a_node_key_of_a_refused_type_is_no_type_to_cast_to(self):
+        """Both columns with the type of such a key are the next refusal, so the warning asks for text on every side at once."""
+        plain, one_spelling = "", " in one spelling, for example lower(parent::text)"
+        cases = {"sxc_demo.kind": plain, "double precision": plain, "text COLLATE sxc_demo.any_case": f'{one_spelling} COLLATE "C"'}
+        if self.admin.run("SELECT 1 FROM pg_available_extensions WHERE name = 'citext'"):
+            self.admin.run("CREATE EXTENSION IF NOT EXISTS citext SCHEMA sxc_demo")
+            cases["sxc_demo.citext"] = one_spelling
+        for kind, spelling in cases.items():
+            with self.subTest(kind=kind):
+                self.admin.run("DROP TABLE IF EXISTS sxc_demo.item")
+                self.admin.run(f"CREATE TABLE sxc_demo.item (nr {kind})")
+                cfg, h = self.hierarchy("text", "character varying(9)")
+                cfg.entities["part"] = Entity("part", "sxc_demo.item", ["nr"])
+                reason = (" with a collation that takes different texts for equal" if "any_case" in kind
+                          else ", which Python cannot compare as PostgreSQL does")
+                self.assertEqual(self.refused(cfg, h),
+                                 "hierarchies.tree: verify will end as NOT_RUN, because parent of sxc_demo.line has the type text, child "
+                                 f"the type character varying(9) and sxc_demo.item.nr the type {kind.split(' COLLATE')[0]}{reason}. Point "
+                                 f"[entities.line] to a view that casts both to text{spelling}{self.JOINED}")
+
     def test_the_view_that_the_warning_asks_for_is_judged(self):
         self.hierarchy("text", "character varying(9)")
         self.admin.run("CREATE VIEW sxc_demo.line_text AS SELECT CAST(parent AS text) AS parent, CAST(child AS text) AS child, qty "

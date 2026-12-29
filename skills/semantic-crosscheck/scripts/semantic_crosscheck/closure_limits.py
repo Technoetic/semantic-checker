@@ -8,7 +8,7 @@ Everything here is advice. It reads counts, column names and type names, no chec
 changes no status.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import closure_oracle, compare, config, db, ident, naming
 
@@ -87,24 +87,35 @@ def too_large(cfg, h, counted: dict) -> Obstacle | None:
 
 
 # ---- keys --------------------------------------------------------------------------------------------
+def _declared(conn, table: str, *columns: str) -> dict:
+    """{column: its type in the table, with the type under a domain} for one or two columns."""
+    return {name: declared if declared == base else f"{declared} over {base}"
+            for name, declared, base in conn.run(DECLARED_SQL, table=table, parent=columns[0], child=columns[-1])}
+
+
 def other_keys(conn, cfg, h, ends) -> Obstacle | None:
     """What keeps Python from comparing the keys of h as PostgreSQL does; `ends` are its closure_oracle.key_types. None
     when it can, or when a column is missing (build names that)."""
     if None in ends or closure_oracle.common_type(ends):
         return None
-    entity = cfg.entities[h.edge]
-    types = {}
-    for name, declared, base in conn.run(DECLARED_SQL, table=entity.table, parent=h.parent, child=h.child):
-        types[name] = declared if declared == base else f"{declared} over {base}"
+    entity, node = cfg.entities[h.edge], cfg.entities[h.node]
+    types = _declared(conn, entity.table, h.parent, h.child)
     parent, child = types.get(h.parent, "unknown"), types.get(h.child, "unknown")
     if parent == child:
         why = f"{h.parent} and {h.child} of {entity.table} have the type {parent}"
     else:
         why = f"{h.parent} of {entity.table} has the type {parent} and {h.child} the type {child}"
     view = f"point [entities.{h.edge}] to a view that casts both"
+    if ends[0][0] != ends[1][0]:
+        key = node.key[0]
+        own = closure_oracle.key_types(conn, node.table, replace(h, parent=key, child=key))
+        if None not in own and not closure_oracle.common_type(own):         # both with the type of this key: the next refusal
+            declared = _declared(conn, node.table, key)[key]
+            why = (f"{h.parent} of {entity.table} has the type {parent}, {h.child} the type {child} and {node.table}.{key} the "
+                   f"type {declared}")
+            ends, parent = [(own[0][0], all(exact for _kind, exact in [*ends, *own]))] * 2, f"{parent} {declared}"
     (kind, exact), (other, other_exact) = ends
     if kind != other:
-        node = cfg.entities[h.node]
         return Obstacle(why, f"{view} to the type of {node.table}.{node.key[0]}")
     joined = (f", do the same with the columns compared with them (the key of entities.{h.node}, by of its measures), and read "
               "the views in the gold SQL too")
