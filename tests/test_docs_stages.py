@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from semantic_crosscheck import stage_maturity
+from semantic_crosscheck import config, report, stage_maturity
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS
 from test_docs_cli import COMMAND_DOC, COMMANDS, STAGE_PAGE, parses, read, stage_parsers
 from test_docs_facts import refuse_config
@@ -91,6 +91,23 @@ class SkillTest(unittest.TestCase):
         self.assertEqual(sorted(alone), sorted(sxc.GROUPS["useful on its own"]))
         codes = re.findall(r"(?m)^\| (\d) \|", sections["Reading a result"])
         self.assertEqual([int(code) for code in codes], [EXIT_PASS, EXIT_FAIL, EXIT_CONFIG, EXIT_ENV])
+
+    def test_it_names_every_stage_that_report_can_require(self):
+        with tempfile.TemporaryDirectory(prefix="sxc_t_required_") as folder:
+            project = Path(folder) / "demo"
+            shutil.copytree(ROOT / "demo", project, ignore=shutil.ignore_patterns(".sxc"))
+            path = project / "crosscheck.toml"
+            table = '\n[semantic_preflight]\ncontract = "contract.json"\nplan = "plan.json"\n'
+            path.write_text(read(path) + table, encoding="utf-8", newline="\n")
+            required = report.required_stages(config.load(path))
+        self.assertEqual(set(required), {"build", "reason", "cube", "verify", "semantic_preflight"})
+        sections = self.sections()
+        needs = [bullet for bullet in re.split(r"(?m)^- ", sections["Reading a result"])
+                 if re.search(r"`report`\W+(?:(?:also )?requires|passes only when)\b", bullet)]
+        for stage in required:
+            with self.subTest(stage=stage):
+                self.assertIn(f"`{stage.replace('_', '-')}`", " ".join(needs))
+        self.assertIn("`[semantic_preflight]`", sections["Single stages"])
 
 
 class CommandsTest(unittest.TestCase):

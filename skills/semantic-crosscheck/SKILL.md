@@ -137,6 +137,8 @@ of them.
 - `report` prints EVIDENCE lines after the NOT PROVEN lines (checks by kind of evidence, elements that no gold SQL
   covers). Show them with the verdict; they never change it. `verify.gold_observation = "require"` turns these gaps into
   statuses.
+- With a `[semantic_preflight]` table `report` also requires `semantic-preflight`, run for the same configuration with the
+  contract and the plan that the table names.
 - SQL and Cube read in separate sessions without a common snapshot: do not load data during a run. With
   `source.data_revision_sql_file` the owner of the data binds results to a revision, which has to advance with every
   change and is never used again ([references/config.md](references/config.md)).
@@ -159,8 +161,9 @@ of them.
 
 ## Single stages
 
-These run on their own, only when the user's question needs them. Their results do not count for `report`, replace none of
-the checks V1 to V5 and remove no NOT PROVEN line.
+These run on their own, only when the user's question needs them. Their results count for `report` only when the table
+`[semantic_preflight]` or an option of `report` includes one. They replace none of the checks V1 to V5 and remove no NOT
+PROVEN line.
 
 - `check-model`: compare an existing Cube model with the data and the user's SQL
   ([xc-check-model](../../commands/xc-check-model.md)).
