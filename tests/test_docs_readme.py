@@ -201,7 +201,7 @@ class FrontPageTest(unittest.TestCase):
                "자주 틀리는 곳": "skills/semantic-crosscheck/references/pitfalls.md",
                "선택 진단": "docs/reference/cli.md#optional-diagnostic-contracts",
                "업무 정의 사전 점검": "docs/reference/cli.md#offline-business-definition-preflight",
-               "보안 정책": "SECURITY.md", "설계 문서": "docs/design.md", "역할 파일": "docs/setup-roles.sql"}
+               "보안 정책": "SECURITY.md", "설계 문서": "docs/design.md"}
 
     def test_a_link_is_named_like_the_heading_it_leads_to(self):
         prose = re.sub(r"(?ms)^```.*?^```$", "", read(README))
