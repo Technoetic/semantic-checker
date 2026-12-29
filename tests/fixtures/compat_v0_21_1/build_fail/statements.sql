@@ -170,7 +170,7 @@ RELEASE SAVEPOINT sxc_shape
 SAVEPOINT sxc_shape
 -- params {}
 -- statement 47
-SELECT EXISTS (SELECT 1 FROM "sxc_demo"."bom_line" t JOIN "sxc_demo"."part" c ON c."part_id" = t."child_id")
+SELECT EXISTS (SELECT 1 FROM "sxc_demo"."bom_line" t JOIN "sxc_demo"."part" c ON c."part_id" = t."child_id") OR NOT EXISTS (SELECT 1 FROM "sxc_demo"."part")
 -- params {}
 -- statement 48
 RELEASE SAVEPOINT sxc_shape

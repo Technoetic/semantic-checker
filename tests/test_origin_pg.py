@@ -498,6 +498,16 @@ class PassBelongsToItsData(OriginCase):
         finally:
             conn.close()
 
+    def test_work_on_the_review_file_is_still_a_pass(self):
+        review = self.out / "build" / "fk_review.sql"
+        text = review.read_text(encoding="utf-8")
+        self.assertNotIn(origin.FOR_REVIEW, self.recorded("build")["files"])
+        for name, do in (("edited", lambda: review.write_text(text + "-- agreed with the owner\n", encoding="utf-8")), ("removed", review.unlink),
+                         ("written by hand", lambda: review.write_text("-- to be discussed\n", encoding="utf-8"))):
+            with self.subTest(name):
+                do()
+                self.assert_pass()
+
     def test_edited_generated_files_are_no_pass(self):
         yaml = next((self.out / "cube" / "model").glob("m_on_hand.yml"))
         text = yaml.read_text(encoding="utf-8")
@@ -508,7 +518,7 @@ class PassBelongsToItsData(OriginCase):
                 ("one more Cube file", lambda: (yaml.parent / "extra.js").write_text("cube('extra', {})", encoding="utf-8"),
                  lambda: (yaml.parent / "extra.js").unlink(), "cube/model/extra.js", ("cube", "verify")),
                 ("a Cube file with another name", lambda: (yaml.parent / "secret of someone.yml").write_text("x", encoding="utf-8"),
-                 lambda: (yaml.parent / "secret of someone.yml").unlink(), origin.OTHER_FILES, ("cube", "verify")),
+                 lambda: (yaml.parent / "secret of someone.yml").unlink(), origin.OTHER_YAML, ("cube", "verify")),
                 ("a removed Cube file", yaml.unlink, lambda: yaml.write_text(text, encoding="utf-8", newline="\n"),
                  "cube/model/m_on_hand.yml", ("cube", "verify")),
                 ("a file of build", lambda: shapes.write_bytes(shapes.read_bytes() + b"\n"),
@@ -521,6 +531,9 @@ class PassBelongsToItsData(OriginCase):
                     undo()
                 self.assertEqual(found["next_safe_action"].split(" (")[1].split(")")[0],
                                  "cube, verify" if stages[0] == "cube" else "build, reason, cube, verify")
+                # cube stops at the first three of these and writes the others again
+                self.assertEqual(found["next_safe_action"].startswith(f"move {label} out of cube/model/, because cube stops"),
+                                 name in ("a Cube file", "a Cube file with another name"), found["next_safe_action"])
         self.assert_pass()
 
 
@@ -823,6 +836,12 @@ class ReportAudit(OriginCase):
         self.assertEqual((code, saved["status"]), (1, "fail"))
         self.assertIn("dominator:stale:build", saved["checks"][3]["detail"]["finding_ids"])
         self.assert_stale("data_changed", "entities.stock")
+        self.assertEqual(self.audit()[0], 0)
+
+    def test_audit_derives_what_has_to_be_moved_out_of_the_model(self):
+        (self.out / "cube" / "model" / "mine.yml").write_text("cubes: []\n", encoding="utf-8")
+        found = self.assert_stale("generated_files_changed", "cube/model/mine.yml", stages=("cube", "verify"))
+        self.assertTrue(found["next_safe_action"].startswith("move cube/model/mine.yml out of cube/model/"), found["next_safe_action"])
         self.assertEqual(self.audit()[0], 0)
 
     def test_audit_without_the_variable(self):

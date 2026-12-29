@@ -40,8 +40,9 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" report --config
 ## How the verdict is formed
 
 - **Required stages** are `build`, `cube` and `verify`, plus `reason` when the configuration has an
-  `[ontology]` or a shape that `reason` can compare. When every shape has an `sql_violation` there is nothing
-  to compare, and a NOT PROVEN line per shape says that it is checked only in SQL (since v0.67.0; with
+  `[ontology]` or a shape that `reason` can compare. Without either, for example when every shape has an
+  `sql_violation`, there is nothing to compare: `build` then names `cube` as the next stage, and a NOT PROVEN line per
+  shape says that it is checked only in SQL, whether or not `reason` was run (since v0.67.0; with
   `verify.shacl_pairs = true` a property pair is compared).
   Each gets a `stage:<name>` check with its status recomputed from its
   checks, so an edited `status` alone cannot make a result look better. The files are not signed: anybody who can
@@ -135,7 +136,7 @@ stages it depends on and passed.
   |---|---|---|
   | `data_changed` | rows, or a view, that the stage read (`names`: the entries) | run every stage again from `build` on |
   | `generated_tables_changed` | a closure table or a generated view was changed or removed by something other than `build` | run every stage again from `build` on |
-  | `generated_files_changed` | a file in `build/` or `cube/model/` was edited or removed, or one was added to `cube/model/` | run the named stage and the later ones again; move an edited or added `.yml` or `.yaml` file out of `cube/model/` first, because `cube` does not replace it; change `crosscheck.toml`, not the generated file |
+  | `generated_files_changed` | a file in `build/` or `cube/model/` was edited or removed, or one was added to `cube/model/`; `build/fk_review.sql` does not count, because no stage reads it | run the named stage and the later ones again; move an edited or added `.yml` or `.yaml` file out of `cube/model/` first, as the `next:` line says, because `cube` does not replace it; change `crosscheck.toml`, not the generated file |
   | `database_changed` | the stages ran on another database than the one the variable names now, or not all on the same one | correct the variable and rerun `report`, or run every stage on the database you mean |
   | `database_unreachable` | the variable is set, but no connection is possible | start the server or correct the variable, then rerun `report` |
   | `data_unverified` | the data could not be read to compare it (time limit, missing right), or a result does not record it | raise `source.statement_timeout_ms`, grant SELECT, or set `source.data_fingerprint = "disclose"`; then run every stage again from `build` on |

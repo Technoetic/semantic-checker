@@ -265,7 +265,7 @@ class KeyOfAClassShapeTest(unittest.TestCase):
                          "path (child_id) of shapes[0] child_exists first; " + self.NEXT)
         self.assertEqual((self.detail["violations"], self.detail["no_key_found"]), (9, True))
         self.assertEqual(self.conn.asked, ['SELECT EXISTS (SELECT 1 FROM "sxc_demo"."bom_line" t JOIN "sxc_demo"."part" c ON '
-                                           'c."part_id" = t."child_id")'])
+                                           'c."part_id" = t."child_id") OR NOT EXISTS (SELECT 1 FROM "sxc_demo"."part")'])
 
     def test_a_few_missing_items_are_a_matter_of_the_data(self):
         for found in (True, "57014"):          # a question that cannot be answered changes nothing

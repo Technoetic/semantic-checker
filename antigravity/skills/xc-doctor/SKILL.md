@@ -64,9 +64,9 @@ source table), `privileges:no_write:<entity>` (doctor found no way for it to cha
 DELETE, TRUNCATE or TRIGGER, not the owner of the table or of its schema nor a member of either owner's
 role, no CREATE on the schema; since v0.67.0 also no MAINTAIN on a materialized view and none through the ways
 listed below),
-`privileges:no_write_gold:<gold>` (since v0.67.0, the same for tables that this gold query reads and no
-entity names; only such queries have this check), `output_schema` (it can create objects in the output
-schema, or create that schema), plus
+`privileges:no_write_gold:<gold>` and `privileges:no_write_shape:<shape>` (since v0.67.0, the same for tables that
+this gold query or the `sql_violation` of this shape reads and no entity names; only such queries and shapes have the
+check), `output_schema` (it can create objects in the output schema, or create that schema), plus
 `reason:owlready2`, `reason:pyshacl`, `reason:java`, `cube:node`, `cube:adapter` and `cube:native` for the
 required components. The `next:` line then reads `ready: run sxc.py build`. doctor looks at tables and rights, not at
 columns: `build` stops with exit 2 when a column that the configuration names does not exist.
@@ -99,7 +99,8 @@ privileges `MAINTAIN` and `REFERENCES`, which change no rows of a table. Such a 
 changed key on to the table that refers to it, so a check role that may change the referenced table also changes a
 source table that refers to it. The other `SECURITY DEFINER` functions of such owners (no writing statement in the
 text, `STABLE` or `IMMUTABLE`, run only as triggers, part of an extension) are counted in a second line, because what
-they call is not followed, and gold queries that PostgreSQL cannot prepare are named in a third.
+they call is not followed. Gold queries that PostgreSQL cannot prepare are named in a line of their own, and so are
+the shapes whose `sql_violation` it cannot prepare: doctor does not know which tables only they read.
 
 ## Failures
 
@@ -116,6 +117,7 @@ using a more privileged role.
 | `privileges:select:<entity>` | When the table does not exist: for the demo run [/xc-demo](../xc-demo/SKILL.md) first; otherwise check `entities.<name>.table` or load the data. When it exists: grant `USAGE` on the schema and `SELECT` on the table to the check role ([docs/setup-roles.sql](../../docs/setup-roles.sql)). Since v0.32.0 the detail also records `row_security`, `force_row_security`, `bypass_rls` and `unique_nulls_not_distinct`; when PostgreSQL row-level security is enabled (`relrowsecurity=true`), a `not_proven` line warns that visible rows for the check role can differ from Cube or another role. |
 | `privileges:no_write:<entity>` | The check role could change a source table: the detail lists `held` privileges, `member_of_owner`, `schema_owner` and `schema_create`. Revoke `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` and `TRIGGER` and `CREATE` on the schema, make another role own the tables and the schema (and remove the check role's membership in those owners), or point `source.dsn_env` at a read-only role, before running any other stage. Since v0.67.0 the detail adds what leads there from elsewhere: `role_attributes` (take the attribute, the ownership of the database or the predefined role away), `MAINTAIN` in `held` (a materialized view: `REVOKE MAINTAIN ON <view> FROM <check role>`, or `REVOKE pg_maintain FROM <check role>`), `by_set_role` (revoke the membership in the role that holds these privileges), `related_tables` (how many partitions, parents, children or tables under a view it can change: revoke that) and `definer_functions` (how many functions: `REVOKE EXECUTE ON FUNCTION ... FROM PUBLIC`). [Which object is it?](#which-object-is-it) lists them. It is `not_run` (`table_missing`) while the table does not exist. |
 | `privileges:no_write_gold:<gold>` | The same for the tables that only this gold query reads (`tables` counts them, `held` lists the check role's own privileges and ownership). |
+| `privileges:no_write_shape:<shape>` | The same for the tables that only the `sql_violation` of this shape reads. `build` reads them in a write transaction, so the check role must not be able to change them either. |
 | `output_schema` | The check role must own (or have `CREATE` and `USAGE` on) `source.output_schema`, or be allowed to create it; the schema must differ from the source schemas. |
 | `database` | `error`: a catalog query failed; the detail has the SQLSTATE. Check the server log. |
 | `reason:*` | Run the pip command doctor prints (`<PLUGIN_ROOT>/requirements/reason.txt` by absolute path). Install Java 11 or later and put `java` on `PATH`, or set `SXC_JAVA` to the absolute path of the `java` executable (a relative path is refused). |

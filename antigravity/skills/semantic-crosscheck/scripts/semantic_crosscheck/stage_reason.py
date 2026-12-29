@@ -1015,10 +1015,10 @@ def next_action(cfg, res: Result) -> str:
         return _error_action(errors[0], cfg)
     checks = [c for c in res.checks if not c.id.startswith("scope:")]
     narrowed = len(checks) < len(res.checks)
-    only_sql = cfg.shapes and not cfg.ontology.hierarchy and len(shapes.only_in_sql(cfg)) == len(cfg.shapes)
-    if only_sql and not checks and not narrowed:
-        return ("nothing was compared: every [[shapes]] entry has an sql_violation, which has no SHACL form, and there is no "
-                "[ontology]. report does not ask for reason then: run `sxc.py cube`")
+    if not checks and not shapes.reason_compares(cfg):
+        return ("nothing was compared: " + ("every [[shapes]] entry has an sql_violation, which has no SHACL form, and there is no "
+                                            "[ontology]" if cfg.shapes else "there is no [[shapes]] entry and no [ontology]")
+                + ". report does not ask for reason then: run `sxc.py cube`")
     if not checks:
         return ("nothing was compared (see not_proven): add [[shapes]] with a SHACL form or an [ontology] section, or "
                 "raise the verify limits, then rerun reason" + (" without --only" if narrowed else ""))

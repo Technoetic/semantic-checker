@@ -21,6 +21,7 @@ With a configuration it also checks the privileges of the check role (design sec
                                   catalogs cannot tell is one NOT PROVEN line
   privileges:no_write_gold:<gold> the same for tables that this gold query reads and no entity names; only such queries
                                   have this check
+  privileges:no_write_shape:<shape>   the same for tables that only the sql_violation of this shape reads
   output_schema                   the output schema exists with CREATE and USAGE, or the role may create it
 It also counts the lines and nodes of every hierarchy it can read and looks at the types of its keys. A hierarchy that
 verify will not be able to re-calculate gets a WARN line (closure_limits.py), which changes no status.
@@ -798,8 +799,14 @@ HOLDS_ITSELF = ("the check role can change source tables: revoke INSERT, UPDATE,
                 "membership in those owners), or point source.dsn_env at a read-only role")
 
 
+# SQL of the configuration that may read tables without an entity: the check, the section, one entry, several, their tables
+_SQL_READERS = (("no_write_gold", "gold", "gold query", "gold queries", write_access.gold_tables),
+                ("no_write_shape", "shapes", "the sql_violation of shape", "sql_violation of the shapes", write_access.shape_tables))
+
+
 def _no_write(conn, cfg, rows: dict, res: Result, hints: dict, server_version_num: int):
-    """privileges:no_write:<entity> and privileges:no_write_gold:<gold>, and what they leave open as NOT PROVEN lines."""
+    """privileges:no_write:<entity>, privileges:no_write_gold:<gold> and privileges:no_write_shape:<shape>, and what they
+    leave open as NOT PROVEN lines."""
     attributes = write_access.role_attributes(conn, server_version_num)
     access = write_access.to_tables(conn, server_version_num, {n: [r["relation_oid"]] for n, r in rows.items()
                                                                 if r["table_exists"]})
@@ -820,33 +827,36 @@ def _no_write(conn, cfg, rows: dict, res: Result, hints: dict, server_version_nu
                 text = write_access.refresh_hint(f"the materialized view {table}", table)
             hints.setdefault(cid, text)
     covered = frozenset().union(*(a.covered for a in access.values()))
-    read, unknown = write_access.gold_tables(conn, cfg)
-    only_gold = {gold: [oid for oid in oids if oid not in covered] for gold, oids in read.items()}
-    more = write_access.to_tables(conn, server_version_num, only_gold)
-    for i, gold in enumerate(cfg.gold):
-        if gold.id not in more:
-            continue
-        found, others = more[gold.id], write_access.findings(attributes, more[gold.id])
-        cid, ref = f"privileges:no_write_gold:{gold.id}", f"gold[{i}] {gold.id}"
-        res.add(cid, _st(not (found.own or others)), ref, tables=found.tables, held=",".join(found.own), **others)
-        if found.own or others:
-            place = f"the {found.tables} table(s) that only gold query {gold.id} reads"
-            if found.own == (write_access.MAINTAIN,) and not attributes:
-                hints.setdefault(cid, write_access.refresh_hint(f"a materialized view that only gold query {gold.id} reads",
-                                                                "<materialized view>"))
-            hints.setdefault(cid, write_access.hint(place, others) if attributes or set(found.own) <= set(found.by_set_role) else
-                             f"the check role can change {place}: revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on "
-                             "them, CREATE on their schema and any ownership, or point source.dsn_env at a read-only role")
+    more, unknown = [], []
+    for check, section, one, several, tables_of in _SQL_READERS:
+        read, failed = tables_of(conn, cfg)
+        left = write_access.to_tables(conn, server_version_num, {key: [oid for oid in oids if oid not in covered]
+                                                                 for key, oids in read.items()})
+        more += left.values()
+        for i, entry in enumerate(getattr(cfg, section)):
+            if entry.id not in left:
+                continue
+            found, others = left[entry.id], write_access.findings(attributes, left[entry.id])
+            cid, ref, reader = f"privileges:{check}:{entry.id}", f"{section}[{i}] {entry.id}", f"only {one} {entry.id} reads"
+            res.add(cid, _st(not (found.own or others)), ref, tables=found.tables, held=",".join(found.own), **others)
+            if found.own or others:
+                place = f"the {found.tables} table(s) that {reader}"
+                if found.own == (write_access.MAINTAIN,) and not attributes:
+                    hints.setdefault(cid, write_access.refresh_hint(f"a materialized view that {reader}", "<materialized view>"))
+                hints.setdefault(cid, write_access.hint(place, others) if attributes or set(found.own) <= set(found.by_set_role) else
+                                 f"the check role can change {place}: revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on "
+                                 "them, CREATE on their schema and any ownership, or point source.dsn_env at a read-only role")
+        if failed:
+            which = ", ".join(f"{key} (SQLSTATE {code})" if code else key for key, code in failed.items())
+            unknown.append(f"privileges:no_write: PostgreSQL could not prepare the {several} {which}, so doctor does "
+                           "not know which tables only they read. Rerun doctor when these queries run")
     res.not_proven.append(write_access.UNCHECKED)
-    undecided = max((a.undecided_functions for a in (*access.values(), *more.values())), default=0)
+    undecided = max((a.undecided_functions for a in (*access.values(), *more)), default=0)
     if undecided:
         res.not_proven.append(f"privileges:no_write: the check role may use {undecided} SECURITY DEFINER function(s) whose "
                               "owner may change source tables, and their text shows no writing statement (or they are "
                               "STABLE, triggers or part of an extension). What they call was not followed")
-    if unknown:
-        which = ", ".join(f"{gold} (SQLSTATE {code})" if code else gold for gold, code in unknown.items())
-        res.not_proven.append(f"privileges:no_write: PostgreSQL could not prepare the gold queries {which}, so doctor does "
-                              "not know which tables only they read. Rerun doctor when these queries run")
+    res.not_proven += unknown
 
 
 def _temporary(conn, ref: str, res: Result, hints: dict):

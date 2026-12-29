@@ -9,7 +9,8 @@ the relation of every entity for a row (source:rows), to count the keys of the n
 the end how many source tables its views hold in place. The two statements.sql hold as well how build asks for the
 aggregates and joins of the measures (EXPLAIN) and, after violations of child_exists, whether one row finds its part.
 They changed again in v0.68.0, when build began to look whether verify can re-calculate each closure
-(closure_limits.py); nothing else did:
+(closure_limits.py). The three fk_review.sql have two more lines in the head since v0.67.0: the digest by which build
+knows its own file:
 
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py --write     # write the goldens, static/stages.txt excepted
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py             # compare the current code with them

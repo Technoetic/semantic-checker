@@ -32,7 +32,7 @@ flowchart TD
 
 판정 우선순위는 **error → fail → not_run → 모두 pass**입니다. 자원 제한을 넘긴 SHACL·OWL도 `reason=resource_limit`과 명시적 `not_run`을 남깁니다. `--only`·`--gold`·`--hierarchy`·`--rule`로 좁힌 실행을 전체 검증의 완료 근거로 사용하지 않습니다.
 
-`report`는 `build`·`cube`·`verify`를 요구합니다. 설정에 `[ontology]`가 있거나 `reason`이 SHACL로 비교할 수 있는 `[[shapes]]` 항목이 있으면 `reason`도 필요합니다. `[ontology]` 없이 모든 항목이 SHACL로 나타낼 수 없는 `sql_violation`이면 비교할 것이 없으므로 요구하지 않고(0.67.0부터), 그 규칙은 SQL로만 검사했다고 `not_proven`에 적습니다. 의존 단계보다 먼저 실행한 결과는 오래된 것으로 처리합니다: `build`는 `demo` 뒤, `reason`·`cube`는 `build` 뒤, `verify`는 `build`·`cube` 뒤에 실행합니다. 선택 단계인 `doctor`·`demo`도 실행 결과가 실패이면 보고서를 실패시킵니다.
+`report`는 `build`·`cube`·`verify`를 요구합니다. 설정에 `[ontology]`가 있거나 `reason`이 SHACL로 비교할 수 있는 `[[shapes]]` 항목이 있으면 `reason`도 필요합니다. `[ontology]` 없이 모든 항목이 SHACL로 나타낼 수 없는 `sql_violation`이거나 `[[shapes]]` 항목이 없으면 비교할 것이 없으므로 요구하지 않습니다. 0.67.0부터 이때 `build`는 다음 단계로 `cube`를 알려 주고, `report`는 `reason`을 실행했든 안 했든 그런 규칙마다 SQL로만 검사했다고 `not_proven`에 한 번씩 적습니다. 의존 단계보다 먼저 실행한 결과는 오래된 것으로 처리합니다: `build`는 `demo` 뒤, `reason`·`cube`는 `build` 뒤, `verify`는 `build`·`cube` 뒤에 실행합니다. 선택 단계인 `doctor`·`demo`도 실행 결과가 실패이면 보고서를 실패시킵니다.
 
 > [!IMPORTANT]
 > 설정과 gold SQL의 fingerprint가 바뀌면 관련 결과는 `why=inputs_changed`로 오래된 상태가 됩니다. fingerprint는 파일의 모든 바이트로 계산하므로 주석이나 줄 끝 문자(CRLF·LF)만 바뀌어도 해당합니다. 파일을 이전 내용으로 되돌리면 다시 실행하지 않아도 그 결과가 유효합니다. 데이터 버전은 선택 설정 [`source.data_revision_sql_file`](../../skills/semantic-crosscheck/references/config.md#source)로 연결할 수 있지만, **PostgreSQL·Cube의 모든 세션이 하나의 MVCC snapshot을 공유하지는 않습니다.** 한 번의 검증 동안 입력 데이터를 안정적으로 유지해야 합니다.
@@ -46,7 +46,7 @@ flowchart TD
 |---|---|---|
 | `data_changed` | 단계가 읽은 원본 행이나 원본 뷰의 내용 | `build`부터 모든 단계를 다시 실행 |
 | `generated_tables_changed` | 폐포 테이블이나 생성한 뷰를 `build`가 아닌 다른 것이 바꾸거나 지움 | `build`부터 모든 단계를 다시 실행 |
-| `generated_files_changed` | `build/`나 `cube/model/`의 파일을 고치거나 지움, 또는 `cube/model/`에 파일을 더함 | 표시된 단계부터 다시 실행. `cube/model/`에서 고치거나 더한 `.yml`·`.yaml` 파일은 먼저 다른 곳으로 옮김(그대로 두면 `cube`가 멈춤). 생성한 파일이 아니라 `crosscheck.toml`을 고침 |
+| `generated_files_changed` | `build/`나 `cube/model/`의 파일을 고치거나 지움, 또는 `cube/model/`에 파일을 더함. 어느 단계도 읽지 않는 `build/fk_review.sql`은 세지 않으므로 고치거나 지워도 됨 | 표시된 단계부터 다시 실행. `cube/model/`에서 고치거나 더한 `.yml`·`.yaml` 파일은 다음 할 일에 나온 대로 먼저 다른 곳으로 옮김(그대로 두면 `cube`가 멈춤). 생성한 파일이 아니라 `crosscheck.toml`을 고침 |
 | `database_changed` | 지금 변수가 가리키는 DB가 검사한 DB가 아니거나, 단계마다 다른 DB에서 실행함 | 변수를 바로잡고 `report`를 다시 실행하거나, 쓰려는 DB에서 모든 단계를 다시 실행 |
 | `database_unreachable` | DSN 변수는 있는데 DB에 연결할 수 없음 | 서버를 켜거나 변수를 바로잡고 `report`를 다시 실행 |
 | `data_unverified` | 시간 제한이나 권한 때문에 읽지 못해 견줄 수 없거나, 결과에 기록이 없음 | `source.statement_timeout_ms`를 늘리거나 조회 권한을 주거나 `source.data_fingerprint = "disclose"`로 두고, `build`부터 다시 실행 |

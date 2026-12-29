@@ -359,7 +359,8 @@ class ScopeTest(unittest.TestCase):
         res = self.reason(None, cfg)
         self.assertEqual(res.checks, [], "without shapes and ontology neither part records a check, and none is left out")
         self.assertEqual((res.status, res.exit_code()), ("not_run", 1), "a stage that checked nothing is not a pass")
-        self.assertIn("nothing was compared", res.next_safe_action)
+        self.assertEqual(res.next_safe_action, "nothing was compared: there is no [[shapes]] entry and no [ontology]. report "
+                         "does not ask for reason then: run `sxc.py cube`")
 
     def test_reason_with_nothing_but_sql_rules_does_not_ask_for_another_rule(self):
         cfg = demo_cfg()

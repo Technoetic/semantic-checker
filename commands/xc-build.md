@@ -82,10 +82,12 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   has `fk_ddl = "review_only"`, `.sxc/build/fk_review.sql` (foreign keys written for a person to review,
   never executed). `--out DIR` changes the directory; `--quiet` prints only the summary line. In a folder of your
   own build replaces files of the first three names, whoever wrote them. It replaces or deletes `build/fk_review.sql`
-  only while that reads as build wrote it: a file that somebody wrote or worked on stays, and a NOTE line says so.
+  only while every line of it is as build wrote it (the file carries a digest of its lines): a file that somebody
+  wrote or changed in any way stays, and a NOTE line says so.
 - Since v0.67.0 the result also records the database, the source data and the generated tables, views and files
   (`origin`). `report` compares them with the current state, so a later change of the data or a hand edit of a
-  generated table, view or file is no pass: see [/xc-report](xc-report.md), "Failures".
+  generated table, view or file is no pass: see [/xc-report](xc-report.md), "Failures". Only `build/fk_review.sql` can
+  be edited or removed without that, because no stage reads it.
 - Codex: replace `${CLAUDE_PLUGIN_ROOT}` as described in
   [references/codex.md](../skills/semantic-crosscheck/references/codex.md).
 
@@ -125,8 +127,9 @@ views: they are rewritten on every run.
 - `shape:<id>` fails: the data breaks the rule; the detail has the violation count and the view that
   lists the violating keys (`v_shape_<id>` in the output schema). Results hold counts only. Decide with
   the user whether the data or the rule is wrong, and look at the violating rows in the database, not in
-  a result or a message. Do not loosen a rule only to get a pass. `no_key_found` in the detail of a class shape: no row
-  of the table finds its item, so the `next:` line names `entities.<class>.key` too; compare that key with `path` first.
+  a result or a message. Do not loosen a rule only to get a pass. `no_key_found` in the detail of a class shape: the
+  table of the items has rows, but no row of the target finds its item there, so the `next:` line names
+  `entities.<class>.key` too; compare that key with `path` first.
 - `shape:<id>` is `error`: the view could not be built or counted (a broken `sql_violation`
   predicate, a timeout). The detail has the SQLSTATE; the view is dropped and the other views are still
   built. Fix the predicate in `crosscheck.toml` or raise `source.statement_timeout_ms`.

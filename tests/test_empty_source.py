@@ -271,8 +271,10 @@ class EmptyTablePgTest(unittest.TestCase):
         admin = pgfixture._admin(cls.NAME)
         try:
             admin.run("TRUNCATE sxc_demo.stock")
-            admin.run("CREATE VIEW sxc_demo.no_stock AS SELECT * FROM sxc_demo.stock")
-            admin.run(f'GRANT SELECT ON sxc_demo.no_stock TO "{cls.fx.check}"')
+            for view, rows in (("no_stock", "* FROM sxc_demo.stock"), ("no_part", "* FROM sxc_demo.part WHERE false"),
+                               ("part_renamed", "'T-' || part_id AS part_id, part_class, unit, procure, name FROM sxc_demo.part")):
+                admin.run(f"CREATE VIEW sxc_demo.{view} AS SELECT {rows}")
+                admin.run(f'GRANT SELECT ON sxc_demo.{view} TO "{cls.fx.check}"')
             for view, parent, child, where in (
                     ("no_parent", "NULL::text", "child_id", "true"), ("no_child", "parent_id", "NULL::text", "true"),
                     ("no_line", "parent_id", "child_id", "false"),
@@ -293,9 +295,10 @@ class EmptyTablePgTest(unittest.TestCase):
     def setUp(self):
         os.environ["SXC_PG_DSN"] = pgfixture.dsn_for(self.fx.check, self.fx.name)
 
-    def build(self, table_line: str = 'table = "sxc_demo.stock"\n', edges: str = 'table = "sxc_demo.bom_line"\n'):
+    def build(self, table_line: str = 'table = "sxc_demo.stock"\n', edges: str = 'table = "sxc_demo.bom_line"\n',
+              parts: str = 'table = "sxc_demo.part"\n'):
         text = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8").replace('table = "sxc_demo.stock"\n', table_line)
-        text = text.replace('table = "sxc_demo.bom_line"\n', edges)
+        text = text.replace('table = "sxc_demo.bom_line"\n', edges).replace('table = "sxc_demo.part"\n', parts)
         path = self.tmp / "crosscheck.toml"
         path.write_text(text, encoding="utf-8", newline="\n")
         out = Path(tempfile.mkdtemp(dir=self.tmp))
@@ -326,6 +329,23 @@ class EmptyTablePgTest(unittest.TestCase):
         code, _console, checks = self.build('table = "sxc_demo.part"\n'.replace("sxc_demo.part", "sxc_demo.no_stock")
                                             + "allow_empty = true\n")
         self.assertEqual((code, checks["source:rows"]["status"]), (EXIT_PASS, "pass"))
+
+    def test_an_empty_table_of_items_says_nothing_about_its_key(self):
+        """Every line then violates child_exists, but the key of the items is no more likely to be wrong than any other
+        entry. With allow_empty = true the advice about the key was even the first thing to do."""
+        no_part, accepted, key = 'table = "sxc_demo.no_part"\n', "allow_empty = true\n", "entities.part.key"
+        for name, parts, edges, violated, named in (
+                ("no items", no_part, "bom_line", True, False), ("no items, accepted", no_part + accepted, "bom_line", True, False),
+                ("no line either", no_part + accepted, "no_line", False, False),
+                ("items of another name", 'table = "sxc_demo.part_renamed"\n', "bom_line", True, True)):
+            with self.subTest(name):
+                _code, console, checks = self.build('table = "sxc_demo.stock"\n' + accepted,
+                                                    f'table = "sxc_demo.{edges}"\n' + accepted, parts)
+                step = console.partition("next: ")[2]
+                self.assertEqual(checks["shape:child_exists"]["status"], "fail" if violated else "pass", console)
+                self.assertEqual(("no_key_found" in checks["shape:child_exists"]["detail"], key + ": no child_id" in step),
+                                 (named, named), step)
+                self.assertEqual("load rows into sxc_demo.no_part" in step, name == "no items", step)
 
     def test_rows_without_a_complete_edge_leave_a_line(self):
         for view in ("no_parent", "no_child"):

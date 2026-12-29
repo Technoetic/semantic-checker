@@ -220,6 +220,18 @@ class Differences(unittest.TestCase):
         served = {**record("verify"), "files": {"cube/model.json": A, "cube/model/part.yml": C}}
         self.assertEqual(self.judge(results(verify=served), now()), {"verify": ("generated_files_changed", ["cube/model.json"])})
 
+    def test_the_review_file_does_not_count(self):
+        """No stage reads build/fk_review.sql, and a person edits it before applying it. A result can still list it."""
+        built = {"build/build.sql": A, "build/shapes.ttl": B}
+        for listed in ({}, {origin.FOR_REVIEW: C}):
+            saved = results(build={**record("build"), "files": {**built, **listed}})
+            state = {**now()["files"], **built}
+            for name, files in (("removed", state), ("edited", {**state, origin.FOR_REVIEW: A})):
+                self.assertEqual(self.judge(saved, now(files=files)), {}, (name, listed))
+            for name, files in (("build/build.sql", {**state, "build/build.sql": C}), ("build/shapes.ttl", {**state, "build/shapes.ttl": C}),
+                                ("build/shapes.ttl", {k: v for k, v in state.items() if k != "build/shapes.ttl"})):
+                self.assertEqual(self.judge(saved, now(files=files)), {"build": ("generated_files_changed", [name])}, listed)
+
     def test_a_reading_that_failed(self):
         for reason, names in (("statement_timeout", ["entities.stock"]), ("no_privilege", ["entities.part"]), ("connection_lost", [])):
             mine = record("verify", status="unavailable", reason=reason, names=names, relations={})
@@ -327,6 +339,29 @@ class NextStepAndSummary(unittest.TestCase):
                       {s: {**other, "names": ["cube"]} for s in ("build", "reason", "verify")}):      # two databases were checked
             self.assertEqual(origin.next_action(stale, "rerun it"), "rerun it")
 
+    def test_a_model_file_that_cube_does_not_replace_is_moved_out_first(self):
+        files, mine = now()["files"], "cube/model/part.yml"
+
+        def step(changed: dict, **saved) -> str:
+            state = now(files={name: digest for name, digest in {**files, **changed}.items() if digest})
+            return origin.next_action(origin.staleness(results(**saved), state), "rerun it")
+        for name, changed, moved in (
+                ("edited", {mine: A}, mine), ("one more", {"cube/model/x.yml": A}, "cube/model/x.yml"),
+                ("in a subfolder", {"cube/model/more/x.YAML": A}, "cube/model/more/x.YAML"),
+                ("with another name", {origin.OTHER_YAML: A}, origin.OTHER_YAML),
+                ("beside files that cube replaces", {mine: "", "cube/model.json": C, "cube/model/x.js": A, "cube/model/x.yml": A}, "cube/model/x.yml"),
+                ("two", {mine: A, "cube/model/a.yaml": A}, f"cube/model/a.yaml, {mine}")):
+            with self.subTest(name):
+                self.assertEqual(step(changed), f"move {moved} out of cube/model/, because cube stops at a .yml or .yaml file there that it did "
+                                                "not write or that was changed since. Then rerun it")
+        # cube writes these again, or does not look at them
+        for name, changed in (("removed", {mine: ""}), ("model.json", {"cube/model.json": C}), ("no YAML", {"cube/model/x.js": A}),
+                              ("no YAML, with another name", {origin.OTHER_FILES: A}), ("of build", {"build/build.sql": C})):
+            with self.subTest(name):
+                self.assertEqual(step(changed), "rerun it")
+        # verify was served another file than cube left and than there is now
+        self.assertEqual(step({}, verify={**record("verify"), "files": {"cube/model.json": B, mine: A}}), "rerun it")
+
     def test_long_lists_are_cut(self):
         self.assertEqual(origin.listed(["a", "b"]), "a, b")
         self.assertEqual(origin.listed([f"n{i}" for i in range(8)]), "n0, n1, n2, n3, n4 and 3 more")
@@ -359,6 +394,7 @@ class AroundAStage(unittest.TestCase):
 
     def test_files(self):
         for name, text in (("build/build.sql", "a"), ("build/result.json", "b"), ("build/source.json", "c"), ("build/.hidden", "d"),
+                           (origin.FOR_REVIEW, "k"),
                            ("build/sub/x.sql", "e"), ("cube/model.json", "f"), ("cube/result.json", "g"), ("cube/server.log", "h"),
                            ("cube/model/part.yml", "i"), ("cube/model/deep/x.js", "j")):
             path = self.out / name
@@ -369,12 +405,15 @@ class AroundAStage(unittest.TestCase):
         self.assertEqual(sorted(files), ["cube/model.json", "cube/model/deep/x.js", "cube/model/part.yml"])
         self.assertEqual(files["cube/model/part.yml"], hashlib.sha256(b"i").hexdigest())
         # a name that nobody chose for a result file is not written into one, and still counts
-        odd = self.out / "cube" / "model" / "a person's file.yml"
-        odd.write_text("x", encoding="utf-8")
-        before = origin.model_files(self.out)
-        self.assertEqual(sorted(set(before) - set(files)), [origin.OTHER_FILES])
-        odd.write_text("y", encoding="utf-8")
-        self.assertNotEqual(origin.model_files(self.out)[origin.OTHER_FILES], before[origin.OTHER_FILES])
+        for name, label in (("a person's file.yml", origin.OTHER_YAML), ("a person's file.YAML", origin.OTHER_YAML),
+                            ("a person's file.js", origin.OTHER_FILES)):
+            odd = self.out / "cube" / "model" / name
+            odd.write_text("x", encoding="utf-8")
+            before = origin.model_files(self.out)
+            self.assertEqual(sorted(set(before) - set(files)), [label])
+            odd.write_text("y", encoding="utf-8")
+            self.assertNotEqual(origin.model_files(self.out)[label], before[label])
+            odd.unlink()
         self.assertEqual((origin.build_files(self.out / "gone"), origin.model_files(self.out / "gone")), ({}, {}))
 
     def test_other_stages_and_diagnostics_get_no_record(self):
