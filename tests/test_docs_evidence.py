@@ -38,6 +38,7 @@ COMMANDS = ROOT / "commands"
 PACKAGE = catalogue.PACKAGE
 FIELD = re.compile(r"\{[^{}]*\}")
 NEW_SENTENCE = "`detection = authored`"
+SHARED = re.compile(r"(?:shares with `?crosscheck\.toml|같은 실수를 담고 있으면).{0,300}")
 
 
 def read(path: Path) -> str:
@@ -134,6 +135,18 @@ class OldSentencesTest(unittest.TestCase):
                       next(line for line in read(CONCEPTS).split("\n") if line.startswith("| **V4")))
         self.assertIn('<a id="evidence-kinds"></a>\n## 근거의 종류 읽기', read(RESULTS))
         self.assertIn("](docs/reference/results.md#evidence-kinds)", read(README))
+
+    def test_expect_is_not_called_the_only_stage_that_shows_a_shared_mistake(self):
+        """measure-oracle compares Cube with a definition that a person wrote, so it shows one as well (test_measure_oracle:
+        test_authored_predicate_detects_shared_wrong_config_filter)."""
+        texts = {path.name: flat(read(path)) for path in (SKILL, DESIGN, *sorted(REFERENCE.glob("*.md")), *stage_pages())}
+        texts["evidence.py"] = " ".join(sorted(source_templates("evidence")))
+        found = {name: SHARED.findall(text) for name, text in texts.items() if SHARED.search(text)}
+        self.assertLessEqual({"SKILL.md", "design.md", "results.md", "xc-report.md", "evidence.py"}, set(found))
+        for name, sentences in found.items():
+            for sentence in sentences:
+                with self.subTest(document=name):
+                    self.assertIn("measure-oracle", sentence)
 
 
 class RegistryTest(unittest.TestCase):

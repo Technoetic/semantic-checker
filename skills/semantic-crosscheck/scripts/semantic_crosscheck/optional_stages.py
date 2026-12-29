@@ -489,7 +489,7 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                                "(T1-T4)")
 
     s = sub.add_parser("challenge", parents=[common], allow_abbrev=False,
-                       help="build or check a separately written statement of what must hold",
+                       help="list the checks a configuration requires and compare stored results with it",
                        description="openai-bsd independent challenge contract: build expected statement or verify "
                                    "artifacts")
     s.add_argument("action", nargs="?", choices=["build", "verify", "manifest"], default="verify",

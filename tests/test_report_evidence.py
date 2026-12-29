@@ -46,8 +46,8 @@ INTRO = [
 RULES = ("shapes[0] child_exists, shapes[1] qty_positive, shapes[2] stock_nonnegative, shapes[3] open_le_total, "
          "ontology.no_children[0]")
 UNCHECKED_MD = [   # what follows from demo/crosscheck.toml alone (tests/test_report_scope.py)
-    "- Gold queries with authored expected rows: 0 of 5 (separate stage: `expect`). Only such rows can show a mistake that "
-    "the gold SQL shares with crosscheck.toml.",
+    "- Gold queries with authored expected rows: 0 of 5 (separate stage: `expect`). A mistake that the gold SQL shares with "
+    "crosscheck.toml passes the pipeline: such rows can show it, and for one SUM or COUNT `measure-oracle` can.",
     f"- Rules without independent evidence: 5 ({RULES}). Every check of a rule reads the same entry, so a rule that is too "
     "weak or missing passes."]
 UNCHECKED = [

@@ -12,6 +12,7 @@ code where it lists stages and exit codes. No database or network is needed.
 
 import contextlib
 import io
+import json
 import re
 import shutil
 import tempfile
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import pgfixture
 import sxc
-from semantic_crosscheck import stage_maturity
+from semantic_crosscheck import challenge_contract, config, report, stage_maturity
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS
 from test_docs_cli import COMMAND_DOC, COMMANDS, STAGE_PAGE, parses, read, stage_parsers
 from test_docs_facts import refuse_config
@@ -92,6 +93,23 @@ class SkillTest(unittest.TestCase):
         codes = re.findall(r"(?m)^\| (\d) \|", sections["Reading a result"])
         self.assertEqual([int(code) for code in codes], [EXIT_PASS, EXIT_FAIL, EXIT_CONFIG, EXIT_ENV])
 
+    def test_it_names_every_stage_that_report_can_require(self):
+        with tempfile.TemporaryDirectory(prefix="sxc_t_required_") as folder:
+            project = Path(folder) / "demo"
+            shutil.copytree(ROOT / "demo", project, ignore=shutil.ignore_patterns(".sxc"))
+            path = project / "crosscheck.toml"
+            table = '\n[semantic_preflight]\ncontract = "contract.json"\nplan = "plan.json"\n'
+            path.write_text(read(path) + table, encoding="utf-8", newline="\n")
+            required = report.required_stages(config.load(path))
+        self.assertEqual(set(required), {"build", "reason", "cube", "verify", "semantic_preflight"})
+        sections = self.sections()
+        needs = [bullet for bullet in re.split(r"(?m)^- ", sections["Reading a result"])
+                 if re.search(r"`report`\W+(?:(?:also )?requires|passes only when)\b", bullet)]
+        for stage in required:
+            with self.subTest(stage=stage):
+                self.assertIn(f"`{stage.replace('_', '-')}`", " ".join(needs))
+        self.assertIn("`[semantic_preflight]`", sections["Single stages"])
+
 
 class CommandsTest(unittest.TestCase):
     def test_there_are_fourteen_commands(self):
@@ -158,6 +176,18 @@ class HelpTest(unittest.TestCase):
                 self.assertEqual(texts[stage], words[0].lower() + words[1:])
                 self.assertTrue(stage_parsers()[stage].description)
 
+    def test_the_list_of_challenge_is_said_to_come_from_the_configuration(self):
+        """Nobody writes it: `challenge build` derives the checks that have to be there from crosscheck.toml."""
+        cfg = config.load(pgfixture.DEMO_CONFIG)
+        required = challenge_contract.expected_statement(cfg)["required"]
+        self.assertLessEqual({f"v1:{gold.id}" for gold in cfg.gold}, set(required["verify"]))
+        words = next(words for rows in tables().values() for stage, _page, words in rows if stage == "challenge")
+        row = next(row for row in read(ROOT / "docs" / "reference" / "cli.md").split("\n") if row.startswith("| `challenge` |"))
+        for text, wanted, wrong in ((words, "configuration", "separately written"), (row, "설정에서", "따로 적은")):
+            with self.subTest(text=text[:60]):
+                self.assertIn(wanted, text)
+                self.assertNotIn(wrong, text)
+
 
 class PageTest(unittest.TestCase):
     def test_every_page_says_how_to_run_its_stage(self):
@@ -184,6 +214,31 @@ class PageTest(unittest.TestCase):
             for name in FILES.findall(read(page)):
                 with self.subTest(stage=stage, file=name):
                     self.assertTrue((ROOT / name).exists())
+
+    def test_what_is_refused_with_the_configuration_is_not_called_a_failed_check(self):
+        """An option that nobody can select and a universe without a parent stop every stage before its checks."""
+        option = '[decisions.how.options.%s]\n'
+        tables = "\n[decisions.how]\n" + option % "total" + option % "mean" + 'excluded = "a reason"\n'
+        universe = '[universes.late]\nderived_from = "early"\ndecisions = { how = "total" }\n'
+        entry = "[measures.firm_open]\n"
+        cases = (("decisions", (), 'decision = "how.mean"\n', ""), ("decisions", (), 'decision = "how.median"\n', ""),
+                 ("universes", ("--out-root", "."), "", universe))
+        for stage, more, line, extra in cases:
+            with self.subTest(stage=stage, line=line), tempfile.TemporaryDirectory(prefix="sxc_t_refused_") as folder:
+                project, out = Path(folder) / "demo", Path(folder) / "out"
+                shutil.copytree(ROOT / "demo", project, ignore=shutil.ignore_patterns(".sxc"))
+                path = project / "crosscheck.toml"
+                path.write_text(read(path).replace(entry, entry + line, 1) + tables + extra, encoding="utf-8", newline="\n")
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = sxc.main([stage, "--config", str(path), "--out", str(out), *more])
+                checks = json.loads(read(out / stage / "result.json"))["checks"]
+                self.assertEqual((code, [check["id"] for check in checks]), (EXIT_CONFIG, ["stage"]))
+                bullets = [" ".join(part.split()) for part in re.split(r"(?m)^- ", read(STAGE_PAGE[stage]))]
+                row = next(row for row in read(ROOT / "docs" / "design.md").split("\n") if row.startswith(f"| {stage} |"))
+                self.assertTrue([part for part in bullets if part.startswith(f"`{stage}:") and "(exit code 2)" in part])
+                self.assertIn("when the configuration is read (exit 2)", row)
+                self.assertNotRegex(row, r"`fail`(?:/exit 2)? on ")
+                self.assertNotIn("`decisions:selected` fails", " ".join(bullets))
 
     def test_codex_finds_the_page_of_every_stage(self):
         text = read(ROOT / "skills" / "semantic-crosscheck" / "references" / "codex.md")

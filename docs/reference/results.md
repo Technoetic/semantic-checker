@@ -89,7 +89,7 @@ gold SQL에 생성한 텍스트가 그대로 있으면(출력 스키마 이름, 
 - 종류별 검사 수(통과/전체)와, authored 검사 중 양쪽 모두 0행을 비교한 수
 - 변이: 선택한 연산자 수, 사람이 쓴 항목이 검출한 수, 생성 계층끼리의 검사만 검출한 수와 그 검사 ID, 귀속하지 못한 수, `verify.accepted_gaps`로 허용한 수, 살아남은 수, 판정하지 못한 수, 이 데이터에서 동등한 수, 적용할 수 없는 수
 - facet: 사람이 쓴 gold SQL이 값이 있는 행으로 비교한 수, 사람이 쓴 항목의 변이 검출로 더해진 수, 사람이 쓴 근거가 없는 facet과 그 이유
-- 사람이 기대 행(`[[gold.expect]]`, `source = "authored"`)을 적은 gold 질의 수. 이 행은 별도 단계 `expect`가 비교합니다. gold SQL과 `crosscheck.toml`이 같은 실수를 담고 있으면 다른 단계는 모두 통과하므로, 그런 실수는 기대 행으로만 드러납니다
+- 사람이 기대 행(`[[gold.expect]]`, `source = "authored"`)을 적은 gold 질의 수. 이 행은 별도 단계 `expect`가 비교합니다. gold SQL과 `crosscheck.toml`이 같은 실수를 담고 있으면 파이프라인의 단계는 모두 통과합니다. 그런 실수는 둘과 따로 쓴 것에서만 드러나며, 이 기대 행과 SUM·COUNT 하나를 따로 정의하는 `measure-oracle`이 그 예입니다
 - 독립된 근거가 없는 규칙: `[[shapes]]`와 `ontology.no_children` 항목의 수와 이름(다섯 개까지). 한 규칙의 SQL 뷰·SHACL·OWL 검사가 모두 같은 항목을 읽으므로, 규칙이 너무 느슨하거나 빠져 있어도 통과합니다
 - 0행: 양쪽 모두 0행을 비교한 authored 검사(이름이 `empty`인 층의 것은 따로), 모든 비교가 0행이었던 gold 질의, 생성한 텍스트가 있는 gold SQL
 
