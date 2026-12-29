@@ -1330,7 +1330,11 @@ def _not_run_action(c: Check, cfg=None) -> str:
     if why == "no_passing_suite_item":
         return "V4 needs suite items that pass on the unmutated model: fix the V1-V3 checks first, then rerun verify"
     if why == "no_binding":
-        return f"{c.id} has no binding (every stratum is empty): check the params of {c.config_ref} or the data"
+        gold = next((g for g in (cfg.gold if cfg is not None else ()) if c.id == f"v1:{g.id}"), None)
+        strata = [s for param in (gold.params.values() if gold is not None else ()) for s in param.strata or ()]
+        meant = ('; when the hierarchy is meant to be empty, add the stratum "empty" (nodes without children) or give fixed '
+                 "values instead of strata") if strata and "empty" not in strata else ""
+        return f"{c.id} has no binding (every stratum is empty): check the params of {c.config_ref} or the data{meant}"
     if why == "witness_incomplete":
         d = c.detail
         return (f"{c.id} left {d.get('undecided_keys')} key(s) undecided (together_absent {d.get('together_absent')} "

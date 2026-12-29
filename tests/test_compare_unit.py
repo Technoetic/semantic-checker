@@ -572,7 +572,7 @@ class StageVerifyUnitTest(unittest.TestCase):
         self.assertIn("did not run", res.next_safe_action)
         self.assertIn(("conn_close", None), conn.calls)
 
-    def verify_without_bindings(self, only: list[str]):
+    def verify_without_bindings(self, only: list[str], gold=("q01_explosion", "q03_stock")):
         """verify of the two demo gold queries whose sweep reads its values from the data (hierarchy strata and
         values_of) over a connection that returns no rows, so no stratum gets a node id or a value. Returns the
         checks without the scope:* ones, and the result."""
@@ -580,7 +580,7 @@ class StageVerifyUnitTest(unittest.TestCase):
         conn = FakeConn(rows=[])
         with mock.patch.object(stage_verify.db, "connect", return_value=conn), \
                 mock.patch.object(stage_verify.cube_run, "serve", side_effect=AssertionError("Cube must not start")):
-            res = stage_verify.run(self.cfg, argparse.Namespace(only=only, gold=["q01_explosion", "q03_stock"]), self.out)
+            res = stage_verify.run(self.cfg, argparse.Namespace(only=only, gold=list(gold)), self.out)
         return [c for c in res.checks if not c.id.startswith("scope:")], res
 
     def test_gold_without_any_binding_is_not_run_in_v1(self):
@@ -592,6 +592,17 @@ class StageVerifyUnitTest(unittest.TestCase):
                                           "v1:q03_stock: no binding (every stratum is empty)"])
         self.assertEqual(res.next_safe_action, "v1:q01_explosion has no binding (every stratum is empty): check the "
                                                "params of gold[0] q01_explosion or the data")
+
+    def test_the_step_for_an_empty_hierarchy_names_the_stratum_that_still_has_nodes(self):
+        """A hierarchy accepted as empty (allow_empty) could not pass with its strata, and the step named no way out."""
+        q02 = next(g for g in self.cfg.gold if g.id == "q02_where_used")
+        said = "v1:q02_where_used has no binding (every stratum is empty): check the params of gold[1] q02_where_used or the data"
+        way = '; when the hierarchy is meant to be empty, add the stratum "empty" (nodes without children) or give fixed values ' \
+              "instead of strata"
+        for strata, text in ((["shared", "leaf", "top"], said + way), (["shared", "empty"], said)):
+            with self.subTest(strata):
+                next(iter(q02.params.values())).strata = strata
+                self.assertEqual(self.verify_without_bindings(["v1"], ["q02_where_used"])[1].next_safe_action, text)
 
     def test_empty_stratum_passes_v2_and_is_listed_as_not_proven(self):
         checks, res = self.verify_without_bindings(["v2"])
