@@ -163,7 +163,7 @@ v0.66.0 이하에서 올리면 첫 `build`가 종료 코드 2로 한 번 멈추�
 
 | 대상 | 제거 방법 |
 |---|---|
-| Claude Code | `/plugin uninstall semantic-crosscheck@semantic-crosscheck` 후 `/plugin marketplace remove semantic-crosscheck` |
+| Claude Code | `/plugin uninstall semantic-crosscheck@semantic-crosscheck` 후 `/plugin marketplace remove semantic-crosscheck`. 파일의 사본(약 17 MB)은 `~/.claude/plugins/cache/semantic-crosscheck`에 남습니다. Claude Code가 빨라도 14일 뒤에 지웁니다. 마지막 플러그인을 제거한 것이면 다른 플러그인을 설치할 때까지 남습니다([오래된 버전의 정리](https://code.claude.com/docs/en/plugins/loading)). 플러그인을 제거한 뒤에는 이 폴더를 직접 지워도 됩니다. |
 | Codex | `codex plugin remove semantic-crosscheck@semantic-crosscheck-local` 후 `codex plugin marketplace remove semantic-crosscheck-local` |
 | Antigravity CLI | `agy plugin uninstall semantic-crosscheck` |
 | Cube 어댑터 | `SXC_CUBE_HOME`에 지정한 디렉터리 삭제. 기본값은 Windows `%LOCALAPPDATA%\semantic-crosscheck\cube-1.8.47`, 그 외 `$XDG_CACHE_HOME/semantic-crosscheck/cube-1.8.47` 또는 `~/.cache/semantic-crosscheck/cube-1.8.47` |
