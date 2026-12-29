@@ -124,8 +124,9 @@ not signed: a received result folder is no evidence, so run the stages yourself.
 
 ### What the engine fingerprint covers
 
-Every result records `engine_sha256`. `report` does not count a stage whose value is not the one of the installed
-plugin (`why=inputs_changed`, `after` "verification engine"): rerun it. Until 0.67 the value covered all code, so
+Every result that the pipeline makes with a configuration records `engine_sha256`. `report` does not count a stage
+whose value is not the one of the installed plugin (`why=inputs_changed`, `after` "verification engine"): rerun it. Until
+0.67 the value covered all code, so
 every update made every stored result stale. Since 0.68.0 it covers what can change the outcome of the pipeline
 (`doctor`, `demo`, `build`, `reason`, `cube`, `verify`, `report`, `cube-install`):
 
@@ -137,8 +138,15 @@ every update made every stored result stale. Since 0.68.0 it covers what can cha
 
 So an update that changes nothing on the left leaves stored results valid, and one changed character there makes them
 stale, a comment too. The plugin reads the files from its own code; an import whose target cannot be read there makes
-every file count. A stage outside the pipeline that reads the configuration records a value of its own, over its module
-and what that imports. The first `report` after an update to 0.68.0 finds the results of `build`, `reason`, `cube` and
+every file count.
+
+Outside the pipeline, six of the stages that read a configuration record a value of their own, over their module and
+what that imports: `expect`, `data-rules` and `measure-oracle` in the same place, `grain` below
+`inputs.configuration`, `check-model` below `inputs.check_model` and `okf` below `inputs.okf_profile`. A stored result
+of the others does not show which version of the checking code made it; the commitment of `guardrail` holds the value
+of the pipeline.
+
+The first `report` after an update to 0.68.0 finds the results of `build`, `reason`, `cube` and
 `verify` of an earlier version stale. It compares the value of `doctor` only when a doctor result is required
 (`--require-doctor` or `doctor_observation = "require"`) and that of `demo` never, so run `doctor` again after an update.
 
