@@ -76,8 +76,9 @@ def _entry(name: str, path: Path, conn, matcher: _Matcher) -> tuple[list[str], b
     try:
         columns = sql.columns(conn)
     except expected_errors() as e:
-        code = pg_error(e).get("sqlstate", "no SQLSTATE")
-        return [head, f"skip = {_quoted(f'PostgreSQL refuses this statement ({code})')}"], False
+        detail = pg_error(e)
+        why = f"PostgreSQL refuses this statement ({detail.get('sqlstate', 'no SQLSTATE')})"
+        return [head, f"skip = {_quoted(': '.join(filter(None, (why, detail.get('message')))))}"], False
     columns = [column for column in columns if columns.count(column) == 1]
     certain: Counter = Counter()
     mapped = matcher.match(columns, certain)

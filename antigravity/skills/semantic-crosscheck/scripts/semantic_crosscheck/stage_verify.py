@@ -1394,7 +1394,7 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
                                for t in measure.sources for found in t.joined)
         return (f"{c.id} could not run ({why}), because a lookup found more than one row: rerun build and correct what "
                 f"{_cut(list(checks))} name{'s' if len(checks) == 1 else ''}, then rerun build, cube and verify")
-    return (f"{c.id} could not run ({why}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
+    return (f"{c.id} could not run ({db.in_words(why)}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
 
 
@@ -1515,6 +1515,28 @@ def _kill_action(c: Check) -> str:
             f"{c.id} in verify.accepted_gaps, then rerun verify (do not drop the operator)")
 
 
+def _uncompared(c: Check) -> str:
+    """What a surviving mutant of a hierarchy changes, when no authored gold query compares it."""
+    d = c.detail
+    mine = c.status == "fail" and c.id.startswith("v4:") and c.config_ref.startswith("hierarchies.")
+    if not mine or d.get("killed_by") or d.get("gold_comparing"):
+        return ""
+    return re.sub(r"\.\*$", " (any column)", d.get("facet", ""))
+
+
+def _survivor_action(res: Result, c: Check) -> str:
+    """A V4 mutant that no suite item detected. Every member of a hierarchy that no gold query compares is named at once,
+    because each of them needs its own place in a map."""
+    said = f"{c.id} survived: no replayed suite item detects this kind of error in {c.config_ref}"
+    if _uncompared(c):
+        named = _cut(list(dict.fromkeys(filter(None, map(_uncompared, res.checks)))))
+        return (f"{said}, and no authored gold query compares {named}. Return what is named here in a gold query and add it to "
+                f"cube_query and map of that query, {next_step.RERUN} (do not drop the operator)")
+    if c.config_ref.startswith("hierarchies.") and c.detail.get("gold_comparing"):
+        said += f" ({_Verify._readers(c.detail)})"
+    return f"{said}; add a gold query, a mapped column or a stratum that would, then rerun verify (do not drop the operator)"
+
+
 def _element_action(res: Result, c: Check) -> str:
     """require mode: a gold_evidence:<element> check that did not pass, naming the facets it lacks evidence for (from
     the evidence object of the result)."""
@@ -1619,8 +1641,7 @@ def _first_action(res: Result, first: Check | None, cfg, tried: dict | None, flo
     if st == "fail" and first.id.startswith("v4:") and first.detail.get("reason") in ("generated_only", "unattributed"):
         return _kill_action(first)
     if st == "fail" and first.id.startswith("v4:"):
-        return (f"{first.id} survived: no replayed suite item detects this kind of error in {first.config_ref}; add a "
-                "gold query, a mapped column or a stratum that would, then rerun verify (do not drop the operator)")
+        return _survivor_action(res, first)
     if st == "fail" and first.id.startswith("v3w:"):
         d = first.detail
         return (f"{first.id}: Cube's standalone answers left out keys that have qualifying source rows under "
