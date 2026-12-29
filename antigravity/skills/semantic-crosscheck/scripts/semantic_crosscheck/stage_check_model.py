@@ -210,6 +210,9 @@ class Run:
             detail["key_members"] = model_compare.key_suspects(tally)
             detail["also_used"] = [name for _, name in model_compare.also_used(entry)]
         if problem:
+            broken = [item["member"] for c in self.res.checks if c.id == "model:members" for item in c.detail.get("problems", [])]
+            if broken and problem.get("side") == "cube":
+                detail["broken_members"] = broken
             self.res.add(check, "error", reference, **problem, **detail)
         elif not tally.cases:
             self.res.add(check, "not_run", reference, reason="no_parameter_values")

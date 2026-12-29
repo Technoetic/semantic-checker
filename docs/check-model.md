@@ -101,7 +101,7 @@ computes with floating-point numbers, set `decimals`. Cube hides a primary key; 
 | Check | Passes when |
 |---|---|
 | `model:compile` | Cube compiles a copy of the folder |
-| `model:members` | PostgreSQL accepts the SQL of every public dimension, measure and segment (nothing is executed) |
+| `model:members` | PostgreSQL accepts the SQL of every public dimension, measure and segment, and of every time dimension by month (nothing is executed) |
 | `model:key:<cube>` | the primary key is unique and never NULL |
 | `model:join:<from>.<to>` | no row has more partners than `one_to_one`, `one_to_many` or `many_to_one` allows |
 | `gold:<file>` | the gold SQL and Cube return the same rows for every case |

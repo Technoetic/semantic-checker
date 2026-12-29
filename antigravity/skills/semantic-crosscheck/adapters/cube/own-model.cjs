@@ -117,7 +117,9 @@ async function facts() {
           members.push({ name: member.name, kind, public: false });
           continue;
         }
-        const source = { dimension: () => sqlOf({ dimensions: [member.name] }),
+        // A time dimension is asked for twice, as it is and as a period, because Cube adds casts to the second.
+        const period = member.type === 'time' ? [{ dimension: member.name, granularity: 'month' }] : [];
+        const source = { dimension: () => sqlOf({ dimensions: [member.name], timeDimensions: period }),
           measure: () => measureSql(member.name, times),
           segment: () => sqlOf({ segments: [member.name], dimensions: anchor }) }[kind]();
         const short = member.name.slice(config.name.length + 1);

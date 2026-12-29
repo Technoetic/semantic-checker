@@ -546,6 +546,10 @@ class NextSteps(unittest.TestCase):
         self.assertIn("place that Cube names", self.step("model:compile", "fail", cube="a cube: x"))
         self.assertNotIn("where", self.step("gold:a", "error", side="gold", case=1))
         self.assertIn("check where in the mapping", self.step("gold:a", "error", side="gold", case=1, condition="where"))
+        asked = self.step("gold:a", "error", side="cube", case=1, error="CubeError", http_status=400)
+        self.assertTrue(asked.startswith("Cube could not answer; rerun with SXC_CUBE_DEBUG=1"), asked)     # no member is broken
+        asked = self.step("gold:a", "error", side="cube", case=1, error="CubeError", broken_members=["stock.on_hand"])
+        self.assertIn("look first at the members that model:members names, then rerun with SXC_CUBE_DEBUG=1", asked)
 
 
 class ChangedData(unittest.TestCase):

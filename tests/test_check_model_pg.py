@@ -109,6 +109,33 @@ class CheckModel(unittest.TestCase):
         for value in ("PNL-", "RAW-", "SO-0"):
             self.assertNotIn(value, text + json.dumps(self.result))
 
+    def test_a_time_dimension_is_checked_as_a_period_too(self):
+        """Cube writes ::timestamptz behind the expression when a query asks for months, which breaks one without brackets."""
+        before = "`${CUBE}.due_date::timestamp`"
+        for sql, state in (("`${CUBE}.due_date::timestamp AT TIME ZONE 'UTC'`", "22007"), ("`${CUBE}.due`", "42703")):
+            self.change("model/orders.js", before, sql)
+            before = sql
+            code, checks, text = self.run_stage("--config", str(self.config))
+            self.assertEqual((code, checks["model:members"][0], checks["gold:02_firm_open_by_month"][0]), (1, "fail", "error"), text)
+            self.assertIn(f"orders.due_date (orders.js:8) [{state}]", text)
+            self.assertIn("next: gold:02_firm_open_by_month: Cube could not answer; look first at the members that", text)
+        for sql in ("`(${CUBE}.due_date::timestamp AT TIME ZONE 'UTC')`", "`due_date`"):
+            self.change("model/orders.js", before, sql)
+            before = sql
+            code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
+            self.assertEqual((code, checks["model:members"][0]), (0, "pass"), text)
+
+    def test_an_error_of_cube_does_not_send_to_members_that_are_right(self):
+        """The column stands alone in every member and is ambiguous in the join of the query."""
+        (self.root / "model" / "views.yml").unlink()
+        self.change("model/parts.yml", "THEN {CUBE}.qty END", "AND part_id > '' THEN {CUBE}.qty END")
+        text = self.config.read_text(encoding="utf-8")
+        text = text.replace("part_overview.on_hand", "stock.on_hand").replace("part_overview.", "parts.")
+        self.config.write_text(text, encoding="utf-8", newline="\n")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((checks["model:members"][0], checks["gold:01_on_hand_by_part"][0]), ("pass", "error"), text)
+        self.assertIn("next: gold:01_on_hand_by_part: Cube could not answer; rerun with SXC_CUBE_DEBUG=1", text)
+
     def test_null_keys_are_counted_and_a_rollup_does_not_get_in_the_way(self):
         self.change("model/parts.yml", "    sql_table: sxc_demo.stock\n", "    sql: SELECT NULLIF(part_id, (SELECT min(part_id) "
                     "FROM sxc_demo.stock)) AS part_id, location_id, qty FROM sxc_demo.stock\n")
