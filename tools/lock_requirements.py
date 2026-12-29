@@ -187,7 +187,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     for line in lines:
         print(line)
-    print(f"lock files: {len(lines)} difference(s). Run `{UPDATE}`." if lines else
+    print(f"lock files: {len(lines)} difference(s). Run `{UPDATE}`. For a package that only the lock files name, add "
+          "`--upgrade`." if lines else
           "lock files: the versions match requirements/*.txt and each other. That the hashes are right and no indirect "
           "package is missing is proven by the installation in CI.")
     return 1 if lines else 0

@@ -121,6 +121,9 @@ class CheckTest(unittest.TestCase):
         code, out, _err = self.run_main("check")
         self.assertEqual(code, 1)
         self.assertIn("six differs between the lock files: 1.16 ; python_full_version < '3.12' in more.lock.txt, 1.17", out)
+        # `update` keeps the locked version of an indirect package such as six, so `update` alone would change nothing.
+        self.assertTrue(out.endswith("Run `python tools/lock_requirements.py update`. For a package that only the lock files "
+                                     "name, add `--upgrade`.\n"), out[-200:])
         self.assertIn("requirements/alone.txt: there is no lock file alone.lock.txt.", out)
         self.assertIn("requirements/left.lock.txt: there is no requirement file for it.", out)
 
