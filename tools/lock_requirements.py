@@ -10,7 +10,8 @@ later. CI installs from the lock files with `pip install --require-hashes`; the 
     python tools/lock_requirements.py update --upgrade    also moves the indirect packages to their newest versions
 
 `update` needs uv in the version below (`python -m pip install uv==<version>`), because another version may write the
-files differently. Exit codes: 0 the lock files are complete, 1 they do not match, 2 uv is missing or failed.
+files differently. Exit codes: 0 no difference, 1 differences, 2 uv is missing or failed. `check` compares versions; that
+the hashes and the indirect packages are right is proven when CI installs from the lock files.
 """
 from __future__ import annotations
 
@@ -186,7 +187,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     for line in lines:
         print(line)
-    print(f"lock files: {len(lines)} difference(s). Run `{UPDATE}`." if lines else "lock files: complete")
+    print(f"lock files: {len(lines)} difference(s). Run `{UPDATE}`." if lines else
+          "lock files: the versions match requirements/*.txt and each other. That the hashes are right and no indirect "
+          "package is missing is proven by the installation in CI.")
     return 1 if lines else 0
 
 
