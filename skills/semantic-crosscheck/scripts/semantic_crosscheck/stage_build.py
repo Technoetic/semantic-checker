@@ -543,15 +543,15 @@ def _next_action(cfg, res: Result) -> str:
     return "run `sxc.py reason` to cross-check the shapes and the hierarchy with SHACL and OWL, then `sxc.py cube`"
 
 
-def write_files(res: Result, out: Path, executed: list[str], ttl: str | None, fk_sql: str) -> None:
+def write_files(cfg, res: Result, out: Path, executed: list[str], ttl: str | None, fk_sql: str) -> None:
     """build.sql, shapes.ttl and fk_review.sql. Without a text the file of an earlier run goes: it would describe shapes
     whose views are gone, or propose constraints no shape asks for. fk_review.sql is there for a person to work on: one
-    that does not read as build wrote it stays as it is, with a NOTE line."""
+    in which a line differs from what build wrote stays as it is, with a NOTE line (shapes.is_fk_review)."""
     d = Path(out) / "build"
     d.mkdir(parents=True, exist_ok=True)
     (d / "build.sql").write_text(BUILD_SQL_HEADER + "\n" + "\n\n".join(executed) + "\n", encoding="utf-8", newline="\n")
     for name, text in (("shapes.ttl", ttl), ("fk_review.sql", fk_sql or None)):
-        if name == "fk_review.sql" and not _own_fk_review(d / name):
+        if name == "fk_review.sql" and not _own_fk_review(cfg, d / name):
             note(res, "build/fk_review.sql was not written by build or was changed since, so it stays as it is"
                       + (": move it away and rerun build to get the foreign keys of this configuration" if text else ""))
         elif text is None:
@@ -560,10 +560,10 @@ def write_files(res: Result, out: Path, executed: list[str], ttl: str | None, fk
             (d / name).write_text(text, encoding="utf-8", newline="\n")
 
 
-def _own_fk_review(path: Path) -> bool:
-    """Whether build may replace or delete the file: it is not there, or it reads as build writes it."""
+def _own_fk_review(cfg, path: Path) -> bool:
+    """Whether build may replace or delete the file: it is not there, or it is as build wrote it."""
     try:
-        return not path.is_symlink() and (not path.exists() or shapes.is_fk_review(path.read_text(encoding="utf-8")))
+        return not path.is_symlink() and (not path.exists() or shapes.is_fk_review(path.read_text(encoding="utf-8"), cfg))
     except (OSError, ValueError):                # a folder, unreadable, or no UTF-8
         return False
 
@@ -650,7 +650,7 @@ def clean(cfg, args, out: Path) -> Result:
                 objects=[obj.name for obj in refused])
         setattr(res, "_note_lines", [obj.drop_statement() for obj in refused])
         res.next_safe_action = clean_hint(code, [obj.name for obj in refused], scope)
-        write_files(res, out, [f"-- build --clean: SQLSTATE {code}, transaction rolled back (its statements are not recorded)"],
+        write_files(cfg, res, out, [f"-- build --clean: SQLSTATE {code}, transaction rolled back (its statements are not recorded)"],
                     None, "")
     else:
         views = sum(obj.relkind == marks.VIEW for obj in dropped)
@@ -666,7 +666,7 @@ def clean(cfg, args, out: Path) -> Result:
             note(res, f"{schema}: {counts['unmarked_left']} table(s) or view(s) without the mark of build stay as they are")
         res.next_safe_action = ("run `sxc.py build` again, then reason, cube, verify and report: the report cannot pass "
                                 "before that")
-        write_files(res, out, ["-- build --clean (one transaction)", *executed], None, "")
+        write_files(cfg, res, out, ["-- build --clean (one transaction)", *executed], None, "")
     if getattr(cfg, "pairs", None) is not None and cfg.pairs.bind:
         (Path(out) / "build" / "source.json").unlink(missing_ok=True)      # it names the shapes.ttl of the earlier build
     return res
@@ -703,7 +703,7 @@ def run(cfg, args, out: Path) -> Result:
         conn.close()
     exclude_hierarchies(cfg, hierarchies, res)
     note_replaced(cfg, res)
-    write_files(res, out, executed, ttl, fk_sql)
+    write_files(cfg, res, out, executed, ttl, fk_sql)
     note_dependencies(cfg, res, views, sources)
     res.next_safe_action = next_action(cfg, res)
     return res

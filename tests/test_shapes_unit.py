@@ -7,6 +7,7 @@ test_build.py, which runs the same comparison on the dirty demo in PostgreSQL.
 """
 
 import copy
+import dataclasses
 import logging
 import unittest
 from decimal import Decimal
@@ -28,6 +29,36 @@ except ImportError:
 SH = "http://www.w3.org/ns/shacl#"
 XSD_DECIMAL = "http://www.w3.org/2001/XMLSchema#decimal"
 RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+# build/fk_review.sql of the demo as v0.66.0 wrote it
+FK_REVIEW_V066 = """\
+-- semantic-crosscheck: foreign keys proposed by shapes with fk_ddl = "review_only" (generated from crosscheck.toml).
+-- FOR REVIEW ONLY: the tool never executes this file; a person decides whether to apply it.
+-- NOT VALID adds a constraint without checking existing rows. Fix the rows listed by the shape's view first,
+-- then run the commented VALIDATE CONSTRAINT. The referenced key needs a primary key or unique constraint.
+
+-- shapes[0] child_exists: violating rows in sxc_out.v_shape_child_exists
+ALTER TABLE "sxc_demo"."bom_line" ADD CONSTRAINT "sxc_fk_child_exists" FOREIGN KEY ("child_id")
+  REFERENCES "sxc_demo"."part" ("part_id") NOT VALID;
+-- ALTER TABLE "sxc_demo"."bom_line" VALIDATE CONSTRAINT "sxc_fk_child_exists";
+"""
+
+
+def fk_review_edits(text: str) -> dict:
+    """What a person does to build/fk_review.sql before applying it. No file of these is build's to replace."""
+    view, name = "sxc_out.v_shape_child_exists", "sxc_fk_child_exists"
+    edits = {"another name for the constraint": text.replace(name, "fk_bom_line_child"),
+             "a remark behind the comment": text.replace(view, view + "; Lee: agreed"),
+             "both": text.replace(name, "fk_bom_line_child").replace(view, view + "; Lee: agreed"),
+             "another column": text.replace('("child_id")', '("component_id")'),
+             "another table": text.replace('"bom_line"', '"bom_line_new"'),
+             "another referenced key": text.replace('("part_id")', '("part_no")'),
+             "a remark on a line of its own": text + "-- agreed\n",
+             "a remark in the head": text.replace("-- FOR REVIEW ONLY", "-- Lee. FOR REVIEW ONLY"),
+             "a clause added": text.replace(") NOT VALID;", ") ON DELETE RESTRICT NOT VALID;"),
+             "ready to run": text.replace("\n-- ALTER TABLE", "\nALTER TABLE"),
+             "another name in one line": text.replace(name, "fk_bom_line_child", 1)}
+    assert text not in edits.values()
+    return edits
 
 
 def demo_config():
@@ -315,6 +346,39 @@ class FkReviewSqlTest(unittest.TestCase):
         sql = shapes.fk_review_sql(cfg)
         self.assertNotIn("ALTER TABLE", sql.replace("-- ALTER TABLE", ""))
         self.assertTrue(all(line.startswith("--") or not line for line in sql.splitlines()))
+        self.assertTrue(shapes.is_fk_review(sql, cfg))
+
+    def test_a_file_that_somebody_changed_is_not_builds_own(self):
+        """A build may replace only a file that nobody has touched. The names of a constraint, a column or a table are
+        what a person changes in it, and a remark may stand behind a comment."""
+        cfg = demo_config()
+        for version, text in (("this version", shapes.fk_review_sql(cfg)), ("v0.66.0", FK_REVIEW_V066)):
+            self.assertTrue(shapes.is_fk_review(text, cfg), version)
+            for edit, changed in fk_review_edits(text).items():
+                with self.subTest(version=version, edit=edit):
+                    self.assertFalse(shapes.is_fk_review(changed, cfg))
+
+    def test_the_digest_cannot_be_taken_out_or_changed(self):
+        cfg = demo_config()
+        text = shapes.fk_review_sql(cfg)
+        line = next(x for x in text.splitlines(keepends=True) if x.startswith("-- SHA-256 of the other lines: "))
+        other = line.translate(str.maketrans("0123456789abcdef", "123456789abcdef0"))
+        for name, changed in (("without its line", text.replace(line, "")), ("another digest", text.replace(line, other)),
+                              ("the line twice", text.replace(line, line + line))):
+            with self.subTest(name):
+                self.assertFalse(shapes.is_fk_review(changed, cfg))
+
+    def test_an_untouched_file_of_another_configuration_is_builds_own(self):
+        """The shape was renamed or dropped, or a second one was added, since the file was written."""
+        cfg, two = demo_config(), demo_config()
+        first = two.shapes[0]
+        two.shapes.append(dataclasses.replace(first, id="line_part"))
+        renamed = copy.deepcopy(cfg)
+        renamed.shapes[0].id = "line_part"
+        for name, text in (("two shapes", shapes.fk_review_sql(two)), ("another id", shapes.fk_review_sql(renamed)),
+                           ("another id, by v0.66.0", FK_REVIEW_V066.replace("child_exists", "line_part"))):
+            with self.subTest(name):
+                self.assertTrue(shapes.is_fk_review(text, cfg))
 
 
 @unittest.skipUnless(rdflib and pyshacl, "rdflib and pyshacl are not installed")

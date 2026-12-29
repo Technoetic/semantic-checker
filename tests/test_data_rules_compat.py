@@ -6,7 +6,8 @@ the inputs_fingerprint keys, and two offline `build` + `report` runs of demo/cro
 recording stand-in for the database (every statement build sends, build.sql, result.json, the console summaries,
 report.md and report.json, and the check lists). The v0.29.0 report.md / report.json snapshots include the
 metric table; since v0.67.0 the statements, results, console lines and reports include build's source:rows check (one
-read-only transaction with one EXISTS per entity). Every golden must stay byte-identical to its baseline; capture.py
+read-only transaction with one EXISTS per entity), and fk_review.sql the digest of its other lines. Every golden must
+stay byte-identical to its baseline; capture.py
 normalises only
 run times, the engine fingerprint (new modules change it by design) and output paths. The command-line stage list
 may gain data-rules and the explicitly optional measure-oracle/plan-compare/ontop/robot/rdfunit diagnostics and nothing else, here and

@@ -648,6 +648,8 @@ class CleanTest(unittest.TestCase):
                                 ("with other line ends", self.REVIEW.replace("\n", "\r\n"), True),
                                 ("a file of the user", "-- written by me\n", False), ("an empty file", "", False),
                                 ("with a remark", self.REVIEW + "-- agreed\n", False),
+                                ("with another constraint name", self.REVIEW.replace("sxc_fk_child_exists", "fk_line_part"), False),
+                                ("with another column", self.REVIEW.replace('("child_id")', '("component_id")'), False),
                                 ("with a remark in between", two.replace("\n\n-- shapes", "\n-- agreed\n\n-- shapes", 1), False),
                                 ("ready to run", self.REVIEW.replace("\n-- ALTER TABLE", "\nALTER TABLE"), False),
                                 ("without NOT VALID", self.REVIEW.replace(") NOT VALID;", ");"), False)):

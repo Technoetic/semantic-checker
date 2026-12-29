@@ -22,7 +22,7 @@ from semantic_crosscheck import canon, closure, config, db, ident, marks, naming
 from semantic_crosscheck.config import Hierarchy, Shape
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS, StageError
 
-from test_shapes_unit import export_graph, focus_keys, pyshacl, rdflib
+from test_shapes_unit import FK_REVIEW_V066, export_graph, fk_review_edits, focus_keys, pyshacl, rdflib
 
 PREFIX = "sxc_t_build"
 ROW_VALUE_MARKERS = ("P-0", "SO-0", "P-ORPHAN")   # demo key prefixes: never allowed in results or console output
@@ -142,16 +142,21 @@ class BuildCleanTest(_BuildCase):
             self.assert_no_row_values(f.read_text(encoding="utf-8"))
 
     def test_a_review_file_that_somebody_worked_on_stays(self):
-        """build replaces fk_review.sql only while it reads as a build wrote it."""
-        out, written = self.tmp / "review", shapes.fk_review_sql(self.cfg)
+        """build replaces fk_review.sql only while it is as a build wrote it (all edits: test_shapes_unit.py)."""
+        out, written, other = self.tmp / "review", shapes.fk_review_sql(self.cfg), copy.deepcopy(self.cfg)
+        other.shapes[0].id = "line_part"
         path, left = out / "build" / "fk_review.sql", "build/fk_review.sql was not written by build or was changed since"
-        for name, text, stays in (("no file", None, False), ("of another configuration", written.replace("sxc_fk_", "sxc_fk_old_"), False),
+        edits = fk_review_edits(written)
+        for name, text, stays in (("no file", None, False), ("of another configuration", shapes.fk_review_sql(other), False),
+                                  ("of v0.66.0", FK_REVIEW_V066, False), ("with other line ends", written.replace("\n", "\r\n"), False),
+                                  *((edit, edits[edit], True) for edit in ("another name for the constraint", "another column",
+                                                                           "a remark behind the comment")),
                                   ("with a remark", written + "-- agreed\n", True), ("of the user", "-- written by me\n", True)):
             with self.subTest(name):
                 if text is not None:
-                    path.write_text(text, encoding="utf-8")
+                    path.write_bytes(text.encode("utf-8"))
                 code, console = cli("build", "--config", str(pgfixture.DEMO_CONFIG), "--out", str(out))
-                self.assertEqual((code, path.read_text(encoding="utf-8")), (EXIT_PASS, text if stays else written), console)
+                self.assertEqual((code, path.read_bytes().decode("utf-8")), (EXIT_PASS, text if stays else written), console)
                 self.assertEqual(left in console, stays)
                 self.assertEqual("move it away and rerun build" in console, stays)
 

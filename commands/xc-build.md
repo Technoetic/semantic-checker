@@ -82,7 +82,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   has `fk_ddl = "review_only"`, `.sxc/build/fk_review.sql` (foreign keys written for a person to review,
   never executed). `--out DIR` changes the directory; `--quiet` prints only the summary line. In a folder of your
   own build replaces files of the first three names, whoever wrote them. It replaces or deletes `build/fk_review.sql`
-  only while that reads as build wrote it: a file that somebody wrote or worked on stays, and a NOTE line says so.
+  only while every line of it is as build wrote it (the file carries a digest of its lines): a file that somebody
+  wrote or changed in any way stays, and a NOTE line says so.
 - Since v0.67.0 the result also records the database, the source data and the generated tables, views and files
   (`origin`). `report` compares them with the current state, so a later change of the data or a hand edit of a
   generated table, view or file is no pass: see [/xc-report](xc-report.md), "Failures".
