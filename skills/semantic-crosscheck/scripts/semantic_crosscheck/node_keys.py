@@ -95,7 +95,8 @@ def check_types(conn, cfg) -> None:
             counted = shapes.attempt(conn, [statement(node)])[1]   # nothing after a timeout: then the types alone decide
             if counted and any(counted[0]):
                 stop(f"entities.{name}.key", f"{_problems(node, *counted[0])}, and PostgreSQL cannot compare {its} with {by}, the "
-                     f"by of measures.{m.name}. Name the column that holds one value for each row of {node.table}")
+                     f"by of measures.{m.name}. Name the column that identifies one row, or make table a view with one row per {key}",
+                     f"entities.{name}.table")
             parents = [h for h in cfg.hierarchies.values() if h.node == name]
             seekers = {(m.entity, m.by) for m, _entity in wrong} | {h.name for h in parents}
             lost = len(wrong) == len(found) and all(apart(node, cfg.entities[h.edge], h.parent) for h in parents)

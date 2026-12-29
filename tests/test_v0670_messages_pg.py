@@ -142,7 +142,7 @@ class MeasureTypeTest(DatabaseCase):
         place = '[entities.place]\ntable = "sxc_demo.typed"\nkey = ["small"]\n\n'
         self.assertIn("crosscheck.toml [entities.place.key]: 1 value(s) of small are in more than one row of sxc_demo.typed, and "
                       "PostgreSQL cannot compare small (smallint) with item (text), the by of measures.typed_0. Name the column that "
-                      "holds one value for each row of sxc_demo.typed",
+                      "identifies one row, or make table a view with one row per small",
                       self.asked(self.measures(("sum", "share", "item", 'node = "place"'), more=place)))
         code, console, result = self.build(cfg=self.config_file(self.measures(("sum", "share", "no", 'node = "place"'), more=place)))
         self.assertEqual((code, protect.check_of(result, "node_key:place")["detail"]["duplicate_keys"]), (EXIT_FAIL, 1), console)

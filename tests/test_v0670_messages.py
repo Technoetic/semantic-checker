@@ -279,7 +279,8 @@ class MeasureTypeTest(unittest.TestCase):
         self.assertEqual(self.step, "")
 
     def test_a_column_that_is_no_key_is_named_with_its_counts(self):
-        """Repeated or empty keys are certain; the types alone leave open which side is wrong."""
+        """Repeated or empty keys are certain; the types alone leave open which side is wrong. The column can still be the right
+        one, in a table that repeats its rows, so the step offers the table as node_key does."""
         self.change((self.ON_HAND, self.ON_HAND.replace("part_id", "location_no") + 'node = "part"\n'))
         refused = {'= t."location_no"': "42883"}
         for counted, said in (((0, 4), "4 value(s) of part_id are in more than one row of sxc_demo.part"),
@@ -289,8 +290,9 @@ class MeasureTypeTest(unittest.TestCase):
             with self.subTest(counted=counted):
                 self.assertEqual(self.stop(refused, counted, location_no="integer"),
                                  f"crosscheck.toml [entities.part.key]: {said}, and PostgreSQL cannot compare part_id (text) with "
-                                 "location_no (integer), the by of measures.on_hand. Name the column that holds one value for each "
-                                 "row of sxc_demo.part")
+                                 "location_no (integer), the by of measures.on_hand. Name the column that identifies one row, or make "
+                                 "table a view with one row per part_id")
+                self.assertEqual(self.step, self.BOTH.format("entities.part.key", "entities.part.table"))
         for counted in ((0, 0), "57014"):      # a key, or nothing known about it: the types decide
             with self.subTest(counted=counted):
                 self.assertIn("[measures.on_hand.by]", self.stop(refused, counted, location_no="integer"))
