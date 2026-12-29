@@ -107,9 +107,10 @@ stages it depends on and passed.
    (`authored`) or an independent recomputation (`recomputed`). Never call a mutant "killed by generated checks
    only" (`generated_only`) a gold detection: only `detection = authored` means a gold item failed against it. If
    the lines say "not judged" or "observation not recorded", say so; do not fill in numbers. Say how many gold queries
-   have authored expected rows: only those rows, compared by [/xc-expect](xc-expect.md), can show a mistake that the gold
-   SQL shares with `crosscheck.toml`. Name the rules without independent evidence and ask the user whether they are
-   strict enough, because no check can tell. The lines change no verdict.
+   have authored expected rows. A mistake that the gold SQL shares with `crosscheck.toml` passes every stage of the
+   pipeline: those rows, compared by [/xc-expect](xc-expect.md), can show it, and for one SUM or COUNT
+   [/xc-measure-oracle](xc-measure-oracle.md) can. Name the rules without independent evidence and ask the user whether
+   they are strict enough, because no check can tell. The lines change no verdict.
 6. Use counts and ids only. Never paste row values (keys, names, quantities) into the report, a
    message, an issue or a commit.
 

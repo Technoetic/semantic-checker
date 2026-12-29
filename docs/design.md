@@ -1398,8 +1398,9 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
 - **Evidence** (since 0.23.0, only when a verify result is among the results): `report.json` gains `evidence` (its
   last key), `report.md` a `## Evidence` section before `## Not proven`, and the console `  EVIDENCE  ` lines after
   the NOT PROVEN lines. Since 0.67.0 they also count the gold queries with authored expected rows (a mistake that the
-  gold SQL shares with `crosscheck.toml` passes every stage but `expect`) and name the shapes and `no_children` values,
-  up to five, because every check of such a rule reads the same entry. They change no verdict; see "Evidence kinds"
+  gold SQL shares with `crosscheck.toml` passes every stage of the pipeline; such rows can show it, and for one SUM or
+  COUNT the definition of `measure-oracle` can) and name the shapes and `no_children` values, up to five, because every
+  check of such a rule reads the same entry. They change no verdict; see "Evidence kinds"
   below. A report without a verify result has none of them (the compatibility goldens hold this).
 - Inputs: `sxc.py` records `result.inputs_fingerprint(cfg)` (SHA-256 of `crosscheck.toml` and of the gold SQL
   files) in every result, taken before the stage runs. Every byte counts, comments and line ends included; the results

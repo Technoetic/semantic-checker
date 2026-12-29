@@ -123,8 +123,10 @@ of them.
 - A check with the id `stage` means that the stage stopped before its own checks; its detail says why.
 - NOT PROVEN lines (`not_proven`) say what the passing checks do not show. They change no status.
 - **What a PASS does not mean.** It holds for the data of this run and for the checks that ran. A mistake that the gold SQL
-  shares with `crosscheck.toml` passes every stage except `expect`. A passing `shacl:<id>` means that SHACL and SQL agree on
-  the violating rows, not that there are none (that is `shape:<id>` in `build`).
+  shares with `crosscheck.toml` passes every stage of the pipeline. Only something that a person wrote independently of
+  both can show it, for example the rows of `expect` or, for one SUM or COUNT, the definition of `measure-oracle`. A
+  passing `shacl:<id>` means that SHACL and SQL agree on the violating rows, not that there are none (that is
+  `shape:<id>` in `build`).
 - **V4.** A passing `v4:<operator>:<target>` means that a replayed check failed against the changed model (`killed_by`);
   it can be a V3 check between generated layers. Only `detection = authored` means that a gold item did;
   `generated_only` means that every replayed gold item passed against it, so never call such a kill a gold detection. A
