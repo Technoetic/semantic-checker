@@ -80,10 +80,10 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" verify --config
   data; a witness of 0 means the mutant is equivalent here and goes to not proven. V4 is the slowest
   part: before each mutant it prints a line such as `V4 12/47 measure_agg_to_max:on_hand` on stderr,
   unless `--quiet`.
-- Since v0.68.0 the kinds `avg`, `count_distinct`, `combine` and `ratio` and the settings `filter_not`, `filter_range` and
-  `timezone` have [operators of their own](../semantic-crosscheck/references/config.md#operators-for-the-kinds-and-settings-of-0680),
-  for example a term left out, a ratio upside down or days in UTC. They run when a measure needs them. None reads
-  another column: a NOT PROVEN line names the averages and distinct counts for which only a gold query shows a wrong one.
+- Since v0.68.0 the kinds `avg`, `count_distinct`, `combine` and `ratio` and the settings `filter_not`, `filter_range`,
+  `timezone`, `factor` and `divisor` have [operators of their own](../semantic-crosscheck/references/config.md#operators-for-the-kinds-and-settings-of-0680),
+  such as a term left out, a ratio upside down or days in UTC. They run when a measure needs them. None reads another
+  column: a NOT PROVEN line names averages and distinct counts, where only a gold query shows a wrong one.
 - Since 0.23.0 the suite runs the items of authored gold queries first, then the items of gold queries whose SQL
   contains generated text, then V3, and each V4 check with `killed_by` also records `detection`, `facet` and
   `gold_comparing`. A passing `v4:<operator>:<target>` means a replayed suite item failed against the mutant, and

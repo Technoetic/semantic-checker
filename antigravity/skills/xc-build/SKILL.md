@@ -172,7 +172,7 @@ views: they are rewritten on every run.
 - `lookup:<entity>:<name>` warns: the columns of the lookup are NULL for these rows, so a filter leaves them out. Ask the user
   whether such rows are meant; when many rows find nothing, `by` names the wrong column. It fails (`not_one_row`) when
   `only_row = true` and the table is empty or holds several rows. `not_run` (`lookup_not_unique`): correct the check of the
-  lookup in `lookup` first, because its key is repeated.
+  lookup in `lookup` first, because its key is repeated or, with `only_row`, its table does not hold exactly one row.
 - `factor:<measure>` fails: rows have a value and no factor (`no_factor`), or a divisor that is NULL or 0 (`no_divisor`), and
   would be missing in the total. The `next:` line names the lookup that finds the number and then its table. Check `by` of the
   lookup first: a wrong key column finds no row (`no_factor_row` and `no_divisor_row` count these) or another one. When it is
