@@ -459,9 +459,9 @@ class NextStepTest(VerifyRun):
     def test_a_key_repeated_by_cube_alone_names_the_cube_query(self):
         """A forgotten or reversed filter was reported as a wrong key or a wrong gold SQL, and both were right."""
         said = ("gold[0] q01_explosion: Cube returned a key more than once and the gold SQL did not, so those rows were not "
-                "compared. Compare the {}, then the dimensions of its cube_query with the WHERE and GROUP BY of the gold SQL first "
-                "and correct the wrong side; if they agree, list every column that makes a row unique in key (now part_id), then "
-                "rerun build, cube and verify")
+                "compared. Compare the {}, then the dimensions of its cube_query and the members that map gives to key with the WHERE "
+                "and GROUP BY of the gold SQL first and correct the wrong side; if they agree, list every column that makes a row "
+                "unique in key (now part_id), then rerun build, cube and verify")
         self.bindings["q01_explosion"].append(("mid", {"root": D}))   # its ancestors lie at two depths
         query = self.gold_of("q01_explosion").cube_query
         query["filters"] = [{**query["filters"][0], "member": f"{CLOSURE}.descendant"}]
@@ -480,7 +480,7 @@ class NextStepTest(VerifyRun):
         self.gold_rows = lambda gid, params: [{**r, "min_depth": 1} if gid == g.id else r for r in rows(gid, params)]
         text = self.step(edges=shortcut)
         self.assertTrue(text.startswith("gold[3] q04_depth_histogram: Cube returned a key more than once and the gold SQL did"), text)
-        self.assertIn("then the dimensions of its cube_query with the WHERE and GROUP BY", text)
+        self.assertIn("then the dimensions of its cube_query and the members that map gives to key with the WHERE", text)
 
     def test_a_key_repeated_by_the_gold_sql(self):
         """By the gold SQL alone: its joins and its grouping come first, but its rows can also be meant, with one of its columns

@@ -574,8 +574,8 @@ def _gold_sentence(cause: _Cause) -> str:
         if not seen.repeated_gold:   # Cube groups by its dimensions: rows of other parameters, or one dimension too many
             filters = "filters" if gold.cube_query.get("filters") else "filters (none)"
             return (f"{ref}: Cube returned a key more than once and the gold SQL did not, so those rows were not compared. "
-                    f"Compare the {filters}, then the dimensions of its cube_query with the WHERE and GROUP BY of the gold SQL "
-                    f"first and correct the wrong side; if they agree, list {unique}, {RERUN}")
+                    f"Compare the {filters}, then the dimensions of its cube_query and the members that map gives to key with the "
+                    f"WHERE and GROUP BY of the gold SQL first and correct the wrong side; if they agree, list {unique}, {RERUN}")
         if not seen.repeated:
             return (f"{ref}: the gold SQL returned a key more than once and Cube did not, so those rows were not compared. "
                     f"Let the gold SQL return one row per key ({cause.parts['key']}): look at its joins, its WHERE and its "
