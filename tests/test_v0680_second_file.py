@@ -45,6 +45,8 @@ MISTAKES = (
     ('hierarchy = "has_component"', 'hierarchy = "has_part"', "ontology.hierarchy", "", f"the value {WHY}"),
     ('column = "qty"\nagg = "sum"\nby = "part_id"\nfilter_normalized = { location_id = ["MAIN", "SUB"] }',
      'column = "On Hand"\nagg = "sum"\nby = "part_id"', "", "measures.on_hand.column", f"measures.on_hand.column {WHY}"),
+    ('path = "child_id"\nclass = "part"', 'path = "ChildId"\nclass = "part"', "", "path in [shapes[0] child_exists]",
+     f"path in [shapes[0] child_exists] {WHY}"),
     ("version = 1\n", "version 1\n", "", "", "Expected '=' after a key in a key/value pair (at line 3, column 9)"),
 )
 # A name can be a pasted secret: ODD is no plain identifier, LONG is one that is too long.
@@ -68,7 +70,7 @@ NAMES = (     # what stands in the demo, what stands there in the second file, w
     ("[measures.on_hand]\n", "[measures.on_hand]\n[measures.on_hand]\n",      # a plain name is told
      ": Cannot declare ('measures', 'on_hand') twice (at line "),
 )
-VALUES = ("stok", "avgg", "child_id", "True", "gone.sql", "bought", "부품", "%EB", "739155", "has_part", "On Hand")   # of the second file
+VALUES = ("stok", "avgg", "child_id", "ChildId", "True", "gone.sql", "bought", "부품", "%EB", "739155", "has_part", "On Hand")   # of the second file
 
 
 class SecondFileTest(unittest.TestCase):

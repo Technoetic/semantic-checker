@@ -740,7 +740,7 @@ def _refused_key(path: Path, text: str) -> tuple[str, str, str]:
     ranked = [(_repeats(words, value), key) for key, value in entries if not isinstance(value, (dict, list))]
     best = max((rank for rank, _ in ranked), default=0)
     if best:
-        keys = [key.partition(" ")[0] for rank, key in ranked if rank == best and key[:1] != "["]
+        keys = [re.sub(r"^(\w+\[\d+\] \w+) (.+)", r"\2 in [\1]", key) for rank, key in ranked if rank == best and key[:1] != "["]
         return place, " or ".join(dict.fromkeys(filter(None, keys))), ""
     m = re.match(r"(?:unknown configuration keys?|missing required key\(s\):) ([a-z_]+(?:, [a-z_]+)*)|([a-z_]+) (?:must|needs|is) ",
                  words)
