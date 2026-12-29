@@ -40,6 +40,7 @@ from . import db, ident, naming, periods
 
 STRING_TYPES = {"text", "character varying", "character", "uuid", "name", "citext"}
 NUMBER_TYPES = {"smallint", "integer", "bigint", "numeric", "real", "double precision"}
+WHOLE_TYPES = {"smallint", "integer", "bigint"}     # their products can leave the range that the type holds
 DATE_TYPES = {"date", "timestamp without time zone"}
 TIMESTAMPTZ = "timestamp with time zone"
 TABLE_KINDS = ("sum", "count", "min", "max")     # one value per key; the other kinds need more columns or rows
@@ -163,18 +164,22 @@ def exact(sql: str, data_type: str) -> str:
     return sql + {"numeric": "", "real": "::double precision::numeric"}.get(data_type, "::numeric")
 
 
-def amount(m, agg: str, cols: dict, divided: bool, per_row: bool) -> str:
-    """What one row or one key of a measure adds to a sum, or to a count with agg = count. divided: the sum is a part of a
-    quotient."""
-    col = f"t.{ident.quote(m.column)}"
+def widened(m, agg: str, cols: dict, factor: Decimal) -> str:
+    """The cast that a sum or count of a measure needs before a factor: 1000 times an integer can be more than an integer
+    holds. A factor of 1 or -1 needs none."""
+    return "::numeric" if factor not in (1, -1) and (agg == "count" or cols[m.column] in WHOLE_TYPES) else ""
+
+
+def amount(m, agg: str, cols: dict, divided: bool, per_row: bool, factor: Decimal = Decimal(1)) -> str:
+    """What one row or one key of a measure adds to a sum, or to a count with agg = count, times a factor. divided: the sum
+    is a part of a quotient."""
+    col, cast = f"t.{ident.quote(m.column)}", widened(m, agg, cols, factor)
     if agg == "count":
-        return f"CASE WHEN {col} IS NULL THEN 0 ELSE 1 END" if per_row else f"count({col})"
-    value = exact(col, cols[m.column]) if divided else col
-    return value if per_row else f"sum({value})"
-
-
-def times(sql: str, factor: Decimal) -> str:
-    return sql if factor == 1 else f"-{sql}" if factor == -1 else f"{sql} * {factor:f}"
+        value = f"CASE WHEN {col} IS NULL THEN 0 ELSE 1 END" if per_row else f"count({col})"
+    else:
+        value, cast = (exact(col, cols[m.column]), "") if divided else (col, cast)
+        value = value if per_row else f"sum({value})"
+    return value if factor == 1 else f"-{value}" if factor == -1 else f"{value}{cast} * {factor:f}"
 
 
 def _rows_sql(cfg, m, cols: dict, values: dict, label: str = "") -> str:
@@ -244,7 +249,7 @@ def composed_cube(cfg, m, types: dict) -> dict:
     rows = []
     for part in m.parts:
         t, cols = part.measure, types[part.measure.entity]
-        value = times(amount(t, t.agg, cols, m.agg == "ratio", m.dated), part.factor)
+        value = amount(t, t.agg, cols, m.agg == "ratio", m.dated, part.factor)
         values = {name: value if name in (part.role, column) else "NULL::numeric" for name in names}
         rows.append(_rows_sql(cfg, t, cols, values, f"{part.role}.{t.name}"))
     sql = " UNION ALL ".join(rows)

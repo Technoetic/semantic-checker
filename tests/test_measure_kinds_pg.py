@@ -92,15 +92,26 @@ class RightTest(BakeryTest):
 FROM (SELECT product_id, amount, (ordered_at AT TIME ZONE 'Asia/Seoul')::date AS day FROM bake.order_line) o
 WHERE product_id IS NOT NULL AND day BETWEEN DATE '2026-01-01' AND DATE '2026-02-28' GROUP BY product_id
 """
+    # pieces is an integer column with the numbers 1 to 9: a billion times one of them is more than an integer holds
+    BILLION = {"pieces": bakery.MEASURES["weight"].replace("weight", "pieces"),
+               "crumbs": 'agg = "combine"\nterms = { pieces = 1000000000, loss = -1 }\n',
+               "pieces_by_day": bakery.MEASURES["sales_by_day"].replace("amount", "pieces"),
+               "crumbs_by_day": 'agg = "combine"\nterms = { pieces_by_day = 1000000000, sales_by_day = -1 }\n'}
+    CRUMBS = {"crumbs": """SELECT p.product_class, sum(x.crumbs) AS profit FROM bake.product p
+LEFT JOIN (SELECT product_id, 1e9 * pieces AS crumbs FROM bake.order_line UNION ALL SELECT product_id, -loss FROM bake.waste) x
+  ON x.product_id = p.product_id GROUP BY p.product_class
+""", "month_crumbs": bakery.SQL["month_sales"].replace("sum(o.amount)", "1e9 * sum(o.pieces) - coalesce(sum(o.amount), 0)")}
 
     def test_right_configuration(self):
         berlin, berlin_gold, files = bakery.local_days("berlin_sales", "Europe/Berlin", periods.GRANULARITIES)     # summer time from 29 March
-        measures = {**bakery.MEASURES, **berlin, "february_sales": self.FEBRUARY,
+        measures = {**bakery.MEASURES, **berlin, **self.BILLION, "february_sales": self.FEBRUARY,
                     "growth": 'agg = "ratio"\nnumerator = "february_sales"\ndenominator = "january_sales"\nscale = 100\n'}
-        gold = {**bakery.GOLD, **berlin_gold, "growth": {
+        crumbs = {"crumbs": bakery.one_column(bakery.GOLD["margin_class"], "profit", "crumbs", "profit"),
+                  "month_crumbs": bakery.one_column(bakery.GOLD["month_sales"], "shown", "crumbs_by_day", "sales_by_day")}
+        gold = {**bakery.GOLD, **berlin_gold, **{name: {**entry, "sql": name} for name, entry in crumbs.items()}, "growth": {
             "sql": "growth", "key": ["product_id"], "decimals": {"percent": 1}, "map": {"product_id": "m_growth.key", "percent": "m_growth.value"},
             "cube_query": {"dimensions": ["m_growth.key"], "measures": ["m_growth.value"]}}}
-        bakery.write(self.folder, bakery.text(measures, gold), {**files, "growth": self.GROWTH})
+        bakery.write(self.folder, bakery.text(measures, gold), {**files, **self.CRUMBS, "growth": self.GROWTH})
         self.stage("build")
         cube = self.stage("cube")
         self.said_about_measures(cube, "measures.weight: a sum over real", "filters over text: no row of this data")
@@ -111,6 +122,7 @@ WHERE product_id IS NOT NULL AND day BETWEEN DATE '2026-01-01' AND DATE '2026-02
         passed = self.with_status(verify, "pass")
         self.assertEqual({i for i in passed if i.startswith("v1:")}, {f"v1:{name}" for name in gold})
         self.assertLessEqual({f"v3:total:m_{name}.value" for name in measures}, set(passed))
+        self.assertIn("v3:additive:m_crumbs.value:product.product_class", passed)
         self.assertEqual([line for line in verify["not_proven"] if line.startswith("gold:")],
                          [f"gold:{name} {column}: compared to {digits} decimal{'s' if digits > 1 else ''}" for name, g in gold.items()
                           for column, digits in g.get("decimals", {}).items()])

@@ -95,6 +95,26 @@ class GeneratedSql(unittest.TestCase):
                          '-sum(t."loss") AS value FROM "bake"."waste" t WHERE t."product_id" IS NOT NULL GROUP BY t."product_id") p '
                          "GROUP BY key")
 
+    def test_a_whole_number_is_exact_before_a_factor(self):
+        """1000 times an integer can be more than an integer holds. A factor of 1 or -1 cannot, and numeric and double precision
+        need no help: their SQL stays."""
+        for column, agg, factor, per_key, per_row in (
+                ("pieces", "sum", 1000, 'sum(t."pieces")::numeric * 1000', 't."pieces"::numeric * 1000'),
+                ("pieces", "sum", -2, 'sum(t."pieces")::numeric * -2', 't."pieces"::numeric * -2'),
+                ("pieces", "sum", 1, 'sum(t."pieces")', 't."pieces"'), ("pieces", "sum", -1, '-sum(t."pieces")', '-t."pieces"'),
+                ("line_id", "count", 1000, 'count(t."line_id")::numeric * 1000', 'CASE WHEN t."line_id" IS NULL THEN 0 ELSE 1 END::numeric * 1000'),
+                ("amount", "sum", 1000, 'sum(t."amount") * 1000', 't."amount" * 1000'),
+                ("weight", "sum", 1000, 'sum(t."weight") * 1000', 't."weight" * 1000')):
+            for dated, wanted in ((False, f"{per_key} AS value "), (True, f"{per_row} AS v ")):
+                with self.subTest(column=column, agg=agg, factor=factor, dated=dated):
+                    part = LINE + f'column = "{column}"\nagg = "{agg}"\n' + ('date_column = "ordered_at"\n' if dated else "")
+                    cfg = load({"a": part, "b": part, "m": f'agg = "combine"\nterms = {{ a = {factor}, b = 1 }}\n'})
+                    model = cube_gen.generate(cfg, Catalog())[0]
+                    self.assertIn(f" {wanted}", next(c for c in model["cubes"] if c["name"] == "m_m")["sql"])
+                    self.assertIn(f" {per_row} AS v ", shape_q._rows_of(cfg, cfg.measures["m"], "term", model["types"]))      # the NULL group of V3
+                    cast = "::numeric" if "::numeric" in per_key else ""
+                    self.assertIn(f" COALESCE(p0, 0){cast} * {factor} + ", shape_q.measure_total_sql(cfg, cfg.measures["m"], model["types"]))
+
     def test_ratio(self):
         cube = cube_of({"revenue": LINE + 'column = "amount"\nagg = "sum"\n', "lines": LINE + 'column = "line_id"\nagg = "count"\n',
                         "m": 'agg = "ratio"\nnumerator = "revenue"\ndenominator = "lines"\nscale = 0.5\n'})
