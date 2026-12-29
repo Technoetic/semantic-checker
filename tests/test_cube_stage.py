@@ -71,6 +71,12 @@ class CubeStageTest(unittest.TestCase):
         self.assertEqual(meta.status, "pass")
         self.assertEqual(meta.detail["sql_planner"], "tesseract")
 
+    def test_cube_reads_the_number_of_threads(self):
+        """Cube passes over a variable that it does not know, without a word."""
+        source = cube_run.cube_home() / "node_modules" / "@cubejs-backend" / "shared" / "dist" / "src" / "env.js"
+        text = source.read_text(encoding="utf-8")
+        self.assertEqual([name for name in cube_run.THREADS_ENV if f"'{name}'" not in text], [])
+
     def test_stage_ignores_http_proxies(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))

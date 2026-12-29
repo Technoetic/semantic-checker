@@ -168,6 +168,11 @@ class ChildEnvTest(EnvCase):
         self.assertEqual(env["CUBEJS_DB_QUERY_TIMEOUT"], "45", "Cube's driver sets statement_timeout from it per session")
         self.assertEqual(self.env_for()["PGOPTIONS"].rsplit("=", 1)[1], str(demo_cfg().cube.query_timeout_s * 1000))
 
+    def test_the_model_is_compiled_on_one_thread(self):
+        """Cube's own default is a thread for each model file, up to the number of processors less one, of about 90 MB each."""
+        os.environ["CUBEJS_TRANSPILATION_WORKER_THREADS_COUNT"] = "16"
+        self.assertEqual(self.env_for()["CUBEJS_TRANSPILATION_WORKER_THREADS_COUNT"], "1")
+
     def test_sql_planner_is_fixed_to_tesseract_whatever_is_inherited(self):
         """Cube 1.8.47 reads CUBEJS_TESSERACT_SQL_PLANNER (default true); the runner sets it explicitly, so neither its
         implicit default nor an inherited `false` (the legacy planner) decides which planner serves a result."""

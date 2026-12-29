@@ -12,11 +12,12 @@
 - Environment for the child: only the OS and locale variables in INHERITED_ENV_ALLOWLIST (minus any configured DSN
   variable name and any value holding a postgres:// or postgresql:// URL; CUBEJS_*, PG*, SXC_* and NODE_OPTIONS are
   never inherited), plus the connection parsed from the Cube DSN variable (with its application_name and options), a
-  random per-run API secret, development mode and telemetry off,
+  random per-run API secret, development mode and telemetry off, one thread to compile the model (THREADS_ENV),
   the Tesseract SQL planner, TLS settings from the DSN's sslmode, and a statement timeout of cube.query_timeout_s, so
-  a query the client gave up on also stops in PostgreSQL instead of running on and holding Cube's queue. The timeout is set twice because Cube's Postgres driver runs `SET statement_timeout` from
-  CUBEJS_DB_QUERY_TIMEOUT (default 10 minutes, also its queue's execution timeout) on every connection, overriding the
-  PGOPTIONS default; PGOPTIONS also makes every Cube session read-only.
+  a query the client gave up on also stops in PostgreSQL instead of running on and holding Cube's queue. The timeout is
+  set twice because Cube's Postgres driver runs `SET statement_timeout` from CUBEJS_DB_QUERY_TIMEOUT (default 10
+  minutes, also its queue's execution timeout) on every connection, overriding the PGOPTIONS default; PGOPTIONS also
+  makes every Cube session read-only.
 - The SQL planner is pinned: Cube 1.8.47 reads CUBEJS_TESSERACT_SQL_PLANNER (default true, Tesseract; false selects the
   legacy planner, which Cube says it will remove), and the runner sets it to true itself, so neither Cube's implicit
   default nor an inherited value decides which planner serves a result. serve() records the planner it started the
@@ -58,6 +59,8 @@ CHUNK = 1 << 20
 _DSN_VALUE = re.compile(r"postgres(?:ql)?://", re.IGNORECASE)
 SQL_PLANNER_VAR = "CUBEJS_TESSERACT_SQL_PLANNER"
 PLANNER_ENV = {SQL_PLANNER_VAR: "true"}     # fixed in every Cube child; inherited CUBEJS_* values are dropped
+# Without it Cube starts a thread for each model file, up to the number of processors less one, and each takes about 90 MB.
+THREADS_ENV = {"CUBEJS_TRANSPILATION_WORKER_THREADS_COUNT": "1"}
 _PLANNERS = {"true": "tesseract", "false": "legacy"}
 _STATE_HINT = {
     "missing": "the Cube adapter is not installed ({where}): run `sxc.py cube-install`",
@@ -327,6 +330,7 @@ def child_env(cfg, port: int, secret: str) -> dict:
         "CUBEJS_LOG_LEVEL": "error",
         "CUBEJS_DB_QUERY_TIMEOUT": str(timeout_s),
         **PLANNER_ENV,
+        **THREADS_ENV,
         # after the DSN's own options: of two settings with one name PostgreSQL takes the last
         "PGOPTIONS": f"{p['options']} -c default_transaction_read_only=on -c statement_timeout={timeout_s * 1000}".strip(),
         "SXC_PORT": str(port),

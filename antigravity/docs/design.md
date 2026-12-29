@@ -243,9 +243,14 @@ exit 3, so one run lists everything to fix. A connection that is lost while it r
   `TMPDIR`, `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LANG`, `LC_ALL`,
   `LC_CTYPE`, `TZ`), minus any configured DSN variable name and any value containing `postgres://` or
   `postgresql://`; plus the connection parsed from the Cube DSN, a random per-run API secret, development mode
-  and telemetry off, `CUBEJS_LOG_LEVEL=error`, `CUBEJS_TESSERACT_SQL_PLANNER=true`, TLS settings from the DSN's
-  `sslmode`, `SXC_PORT`, `SXC_MODEL_DIR` and, only when it is `1`, `SXC_CUBE_DEBUG`. `node` is looked up on
-  `PATH` only.
+  and telemetry off, `CUBEJS_LOG_LEVEL=error`, `CUBEJS_TESSERACT_SQL_PLANNER=true`,
+  `CUBEJS_TRANSPILATION_WORKER_THREADS_COUNT=1`, TLS settings from the DSN's `sslmode`, `SXC_PORT`, `SXC_MODEL_DIR`
+  and, only when it is `1`, `SXC_CUBE_DEBUG`. `node` is looked up on `PATH` only.
+- **Cube compiles the model on one thread** (`cube_run.THREADS_ENV`). By itself Cube 1.8.47 starts a worker thread for
+  each model file, up to the number of logical processors less one, and each of them loads the whole transpiler. On a
+  computer with 32 logical processors one Cube process took 1,460 MB with 14 model files, 2,905 MB with 31 and 3,474 MB
+  with 300; with one thread it took 270, 277 and 481 MB. The first answer came after 7 to 11 s instead of 11 to 19 s. The
+  threads and the single one run the same code, so the model is the same.
 - **The Cube SQL planner is pinned and recorded.** Cube 1.8.47 picks its SQL planner from
   `CUBEJS_TESSERACT_SQL_PLANNER` (default `true`, the Tesseract planner; `false` selects the legacy planner, which
   Cube warns it will remove). The runner sets `true` itself (`cube_run.PLANNER_ENV`), so neither Cube's implicit
