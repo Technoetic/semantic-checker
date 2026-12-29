@@ -258,6 +258,8 @@ def staleness(results: dict, current_inputs: dict | None = None, current_provena
                 continue
             stale[stage] = {"after": dep, "why": why}
             break
+    if "cube" in stale and "move_out" in (origin_stale or {}).get("cube", {}):   # cube stops at these files, whatever else changed
+        stale["cube"]["move_out"] = origin_stale["cube"]["move_out"]
     return stale
 
 
@@ -737,8 +739,9 @@ def run(cfg, args, out: Path) -> Result:
         res.not_proven.append(contract_evidence.NOTE)
     if getattr(cfg, "data_rules", None) is not None:
         res.not_proven.append(DATA_RULES_NOTE)
-    if "reason" not in results and "reason" not in required:
-        res.not_proven.extend(shapes.only_in_sql_notes(cfg))
+    if "reason" not in required:     # report.md has the lines of a result of reason from there, but an old result lacks new rules
+        named = _list(results.get("reason", {}), "not_proven")
+        res.not_proven.extend(n for n in shapes.only_in_sql_notes(cfg) if n not in named)
     base_checks = list(res.checks)
     base_not_proven = list(res.not_proven)
 
@@ -966,6 +969,6 @@ def run(cfg, args, out: Path) -> Result:
         # attributes are not serialized by Result's dataclass envelope.
         res._contract_evidence = evidence
         res._contract_report_outputs = contract_evidence.capture_outputs((out / 'report.json', out / 'report.md'))
-    if "reason" not in required:     # with a result of reason, report.md has these lines from there, but the console has none
+    if "reason" not in required:     # the console shows nothing from the result of reason, so it gets all of these lines
         res.not_proven = res.not_proven + [n for n in shapes.only_in_sql_notes(cfg) if n not in res.not_proven]
     return res
