@@ -273,6 +273,42 @@ class UntouchedReportTest(unittest.TestCase):
                 step = json.loads((self.out / "report_audit" / "result.json").read_text(encoding="utf-8"))["next_safe_action"]
                 self.assertEqual("with no other option than --require-doctor and --permitted-assumptions" in step, bool(found))
 
+    def test_an_untouched_report_with_a_list_of_assumptions(self):
+        """Without rules, hierarchy and ontology `reason` has nothing to compare and is not_run, which report does not count.
+        The audit counted it, expected another next step and called the report changed."""
+        text = self.config.read_text(encoding="utf-8")
+        head, tail = text.split("[hierarchies.has_component]")[0], text.split("[cube]")[1]
+        measure = text[text.index("[measures.on_hand]"):text.index("[measures.consigned]")]
+        cube, rest = tail.split("[[gold]]")[0], tail.split("[[gold]]")[3]
+        gold = "[[gold]]" + rest.replace(', "consigned"]', "]").replace(', "m_consigned.value"]', "]").replace(
+            'consigned = "m_consigned.value"\n', "")
+        self.config.write_text(head + measure + "[cube]" + cube + gold, encoding="utf-8", newline="\n")
+        inputs = inputs_fingerprint(config.load(self.config))
+        step = "resolve disallowed assumptions ("
+        checks = {"build": [("source:rows", "pass", "", {})], "cube": STAGE_CHECKS["cube"], "verify": [("v1:q03_stock", "pass", "", {})]}
+        for name, reason, broken, missing in (("no reason", None, "", ""), ("reason not_run", "not_run", "", ""),
+                                              ("reason failed", "fail", "", ""), ("cube failed", None, "cube", ""),
+                                              ("cube failed, reason not_run", "not_run", "cube", ""),
+                                              ("no verify, reason not_run", "not_run", "", "verify")):
+            shutil.rmtree(self.out, True)
+            for minute, stage in enumerate(("build", "reason", "cube", "verify")):
+                rows = [("shacl:meta:generated", reason, "", {})] if stage == "reason" else checks[stage]
+                rows = [(cid, "fail", ref, detail) for cid, _status, ref, detail in rows] if stage == broken else rows
+                if stage != missing and (stage != "reason" or reason):
+                    write_stage(self.out, stage, rows, minute, recorded() if stage == "verify" else None, inputs)
+            for options in ([], ["--permitted-assumptions", "none"], ["--require-doctor", "--permitted-assumptions", "none"],
+                            ["--permitted-assumptions", ",".join(sorted(report.ASSUMPTION_CODES))]):
+                with self.subTest(stages=name, options=options[:3]):
+                    self.report(*options)
+                    path = self.out / "report.json"
+                    view = json.loads(path.read_text(encoding="utf-8"))
+                    replaced = options == ["--permitted-assumptions", "none"] and not (broken or missing or reason == "fail")
+                    self.assertEqual(view["next_safe_action"].startswith(step), replaced, "what report itself says")
+                    self.assertEqual(self.audit(), (0, []))
+                    view["next_safe_action"] = "run `sxc.py verify`" if replaced else step + ")"
+                    path.write_text(json.dumps(view), encoding="utf-8")
+                    self.assertEqual(self.audit(), (1, ["root:next_safe_action"]))
+
     def test_only_a_valid_result_of_report_says_that_the_option_was_given(self):
         self.ran(ORDER, 0)
         self.report("--require-doctor")
