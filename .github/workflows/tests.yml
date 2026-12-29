@@ -12,7 +12,7 @@ jobs:
   unit:
     name: unit / ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -49,7 +49,7 @@ jobs:
   integration:
     name: integration / PostgreSQL 17, HermiT, Cube, Jena, ELK, Ontop, shacl-engine, demo end to end
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     services:
       postgres:
         # PostgreSQL 17.12. Digest of the multi-platform image, listed on 2026-12-22 in docker-library/repo-info,

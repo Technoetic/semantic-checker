@@ -911,7 +911,8 @@ well, so the step names them after the entry. What the run already knows narrows
   its node may be wrong.
 - A measure over a `real` or `double precision` column comes first when no such change explains its difference and the
   values of the run are nowhere further apart than last digits are: by 1 part in 10^9, or in 100 for `real`, whose sums
-  PostgreSQL adds up in single precision (over a million rows of 0.1, two right ones were 0.95 % apart). Both
+  PostgreSQL adds up in single precision (over a million rows of 0.1, two right ones were 0.95 % apart). For values
+  below 1 the limit is that part of 1 and not of the value, so there it also covers larger errors. Both
   sides can be right then. The step names the column and its type and asks for a view that casts
   it to `numeric`, as the table of the entity and in the gold SQL. A larger difference or a value on one side only has another
   reason, and the step names the entry. A `factor` counts like the column, because gold SQL can multiply in double precision.

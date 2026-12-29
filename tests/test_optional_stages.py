@@ -318,13 +318,14 @@ class ImpactTest(DemoCase):
     }
 
     def changed(self, change) -> Path:
-        """Changes the project; returns the configuration as it was before, in a folder with its own gold files."""
+        """Changes the project (one pair of texts, several pairs, or a file that gets another line); returns the configuration as
+        it was before, in a folder with its own gold files."""
         before = self.tmp / f"before-{self.project.name}"
         shutil.copytree(self.project, before, ignore=shutil.ignore_patterns(".sxc"))
         if isinstance(change, str):
             self.edit(append="\n", path=self.project / change)
         elif change:
-            self.edit(change)
+            self.edit(*(change if isinstance(change[0], tuple) else (change,)))
         return before / "crosscheck.toml"
 
     def lists(self, stage: str) -> tuple:
@@ -510,6 +511,11 @@ class ImpactTest(DemoCase):
                                                   sorted([*closure, *stock, "q05_firm_window"])),
             "the lines of a hierarchy": (('table = "sxc_demo.bom_line"', 'table = "sxc_demo.lines"'), closure),
             "a hierarchy": (("max_depth = 32", "max_depth = 16"), closure),
+            "a hierarchy with another name": ((("[hierarchies.has_component]", "[hierarchies.contains]"),
+                                               ('hierarchy = "has_component"', 'hierarchy = "contains"')), closure),
+            "a measure that is gone": (('[measures.firm_open]\nentity = "sales_order"\ncolumn = "qty_open"\nagg = "sum"\nby = "part_id"\n'
+                                        'filter = { status = ["FIRM"] }\nclosure_join = "ancestor"\n', ""), ["q02_where_used"]),
+            "a measure with another name": (("[measures.firm_open_dated]", "[measures.firm_window]"), ["q05_firm_window"]),
             "a gold query": (('zero_if_null = ["on_hand", "consigned"]', 'zero_if_null = ["on_hand"]'), ["q03_stock"]),
             "a rule": (("min_exclusive = 0", "min_exclusive = 1"), []),
             "the ontology": (('no_children = ["raw"]', "no_children = []"), []),

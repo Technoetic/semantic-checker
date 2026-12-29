@@ -474,7 +474,8 @@ def impact_report(old_cfg, new_cfg, stages=None) -> dict:
         parts = entry["path"].split(".")
         head = parts[0]
         if head in ("entities", "hierarchies", "measures"):
-            for gid in _read_by(new_cfg, head, parts[1]):
+            # the old configuration too: a gold query can still name an entry that is gone or has another name now
+            for gid in {*_read_by(old_cfg, head, parts[1]), *_read_by(new_cfg, head, parts[1])}:
                 gold_ids.add(gid)
                 prefixes.update({f"v1:{gid}", f"v2:{gid}:"})
                 concrete.add(f"v1:{gid}")
