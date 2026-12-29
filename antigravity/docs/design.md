@@ -1634,7 +1634,8 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   (`reason=stale`, `why=inputs_changed`); a result without a fingerprint cannot be shown to be current. A stage that
   stopped leaves the single `stage` error and no fingerprint. Since 0.68.0 `report` tells it as such (`why=stopped`,
   `after` "its own stop") and repeats the stage's own next step in its `next:` line; until 0.67 it named `crosscheck.toml`
-  as changed. The verdict is the same.
+  as changed. After Ctrl+C or an unexpected error there is no step to repeat, and the line names the stage to run again.
+  The verdict is the same.
 - A result of doctor that did not pass counts, whatever its age. When a later stage of the pipeline finished after it
   (`finished_at`), the next step says since 0.68.0 that doctor has to run again, and `report.md` leaves out what doctor
   advised then; `report.json` keeps it under `stages`.
