@@ -79,9 +79,10 @@ Before the first run:
    Cube YAML, `model.json`, the closure tables and the views `v_shape_*`, `v_rule_*` and `v_rules_subjects` are written
    again on every run. An added or edited `.yml` or `.yaml` file in `cube/model/` stops `cube` (exit 2, `other_files`): move
    it out of that folder, and never delete it without asking the user. A `build/fk_review.sql` that a person has worked on
-   is kept; copy one from v0.66.0 or before first, because `build` misses some changes in it. When a check fails, correct
-   what `next_safe_action` names: the configuration entry (for data rules, the rule in the rule file), the gold SQL or the
-   source data. Never change gold SQL or a rule only to make a check pass: ask the user which side is right.
+   is kept. If it has no line `-- SHA-256 of the other lines`, copy it before the first `build`, which would miss some
+   changes in it. When a check fails, correct what `next_safe_action` names: the configuration entry (for data rules, the
+   rule in the rule file), the gold SQL or the source data. Never change gold SQL or a rule only to make a check pass: ask
+   the user which side is right.
 2. **A pass means only what the checks prove.** Show the NOT PROVEN lines with every verdict: empty or sampled strata, equivalent
    mutants, shapes compared only in SQL, defined classes without members, comparisons of empty sets (`empty: true`),
    sampled or chunked pair tests, components that are not installed. A `not_run` check is not a pass, and neither is a
