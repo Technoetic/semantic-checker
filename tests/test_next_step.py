@@ -456,14 +456,45 @@ class NextStepTest(VerifyRun):
         self.assertTrue(text.startswith("gold[3] q04_depth_histogram: "), text)
         self.assertIn(f"once column max_depth reads {CLOSURE}.max_depth instead of {CLOSURE}.min_depth (tried on one", text)
 
-    def test_a_repeated_key(self):
-        rows = self.gold_rows
+    def test_a_key_repeated_by_cube_alone_names_the_cube_query(self):
+        """A forgotten or reversed filter was reported as a wrong key or a wrong gold SQL, and both were right."""
+        said = ("gold[0] q01_explosion: Cube returned a key more than once and the gold SQL did not, so those rows were not "
+                "compared. Compare the {}, then the dimensions of its cube_query with the WHERE and GROUP BY of the gold SQL first "
+                "and correct the wrong side; if they agree, list every column that makes a row unique in key (now part_id), then "
+                "rerun build, cube and verify")
+        self.bindings["q01_explosion"].append(("mid", {"root": D}))   # its ancestors lie at two depths
+        query = self.gold_of("q01_explosion").cube_query
+        query["filters"] = [{**query["filters"][0], "member": f"{CLOSURE}.descendant"}]
+        self.assertEqual(self.step(), said.format("filters"))
+        del query["filters"]
+        self.assertEqual(self.step(), said.format("filters (none)"))
+        text = self.step(key_found=False)
+        self.assertTrue(text.startswith("entities.part.key: "), text)   # a key that nothing finds still comes first
+        self.assertTrue(text.endswith("; also look at gold[0] q01_explosion (a key came more than once in q01_explosion)"), text)
+
+    def test_a_dimension_too_many_repeats_the_key_in_cube_alone(self):
+        shortcut, rows = [*EDGES, (A, D, 7)], self.gold_rows
+        self.gold_side = {gid: Side(edges=shortcut) for gid in ("q01_explosion", "q02_where_used", "q04_depth_histogram")}
+        g = self.gold_of("q04_depth_histogram")
+        g.cube_query["dimensions"], g.map["min_depth"] = [*g.cube_query["dimensions"], f"{CLOSURE}.min_depth"], f"{CLOSURE}.min_depth"
+        self.gold_rows = lambda gid, params: [{**r, "min_depth": 1} if gid == g.id else r for r in rows(gid, params)]
+        text = self.step(edges=shortcut)
+        self.assertTrue(text.startswith("gold[3] q04_depth_histogram: Cube returned a key more than once and the gold SQL did"), text)
+        self.assertIn("then the dimensions of its cube_query with the WHERE and GROUP BY", text)
+
+    def test_a_key_repeated_by_the_gold_sql(self):
+        """By the gold SQL alone: it is the side to change. On both sides: key is too short, or the gold SQL as before."""
+        rows, q03 = self.gold_rows, self.gold_of("q03_stock")
         self.gold_rows = lambda gid, params: rows(gid, params) * (2 if gid == "q03_stock" else 1)
-        text = self.step()
-        self.assertTrue(text.startswith("gold[2] q03_stock: the same key came more than once"), text)
-        self.assertIn("(now part_id)", text)
+        self.assertEqual(self.step(), "gold[2] q03_stock: the gold SQL returned a key more than once and Cube did not, so those "
+                                      "rows were not compared. Let the gold SQL return one row per key (part_id): look at its "
+                                      "joins, its WHERE and its GROUP BY first, then rerun build, cube and verify")
         self.gold_rows = lambda gid, params: rows(gid, params) * (2 if gid in ("q02_where_used", "q03_stock") else 1)
         self.assertTrue(self.step().endswith("; also look at gold[2] q03_stock (a key came more than once in q03_stock)"))
+        self.gold_rows, q03.key = rows, ["part_class"]
+        self.assertEqual(self.step(), "gold[2] q03_stock: the same key came more than once, so those rows were not compared. List "
+                                      "every column that makes a row unique in key (now part_class) or let the gold SQL return one "
+                                      "row per key, then rerun build, cube and verify")
 
     def test_a_measure_without_the_join_the_query_needs(self):
         self.cfg.measures["firm_open"].closure_join = None

@@ -220,12 +220,13 @@ class _Seen:
     rows: int = 0                                 # rows the gold SQL returned
     missing: int = 0                              # keys only the gold SQL returned
     extra: int = 0                                # keys only Cube returned
-    repeated: int = 0                             # keys that came more than once on a side
+    repeated: int = 0                             # keys that came more than once from Cube
+    repeated_gold: int = 0                        # the same for the gold SQL
     whole: dict = field(default_factory=dict)     # gold column with values -> whether every one of them differs
 
     @property
     def rows_agree(self) -> bool:
-        return not (self.missing or self.extra or self.repeated)
+        return not (self.missing or self.extra or self.repeated or self.repeated_gold)
 
     def uses(self, name: str) -> bool:
         """Whether the query uses a member, or any member of a cube."""
@@ -256,7 +257,8 @@ def _seen(cfg, res) -> list[_Seen]:
             s.rows += d.get("rows_compared", d.get("gold_rows", 0))
             s.missing += d.get("missing_in_cube", 0)
             s.extra += d.get("extra_in_cube", 0)
-            s.repeated += d.get("duplicate_keys_gold", 0) + d.get("duplicate_keys_cube", 0)
+            s.repeated += d.get("duplicate_keys_cube", 0)
+            s.repeated_gold += d.get("duplicate_keys_gold", 0)
         s.whole = {column: sum(d.get("mismatched_columns", {}).get(column, 0) for d in v1 + v2) >= e["value_rows"][member]
                    for column, member in g.map.items() if e.get("value_rows", {}).get(member)}
         found.append(s)
@@ -469,7 +471,7 @@ class _Search:
         left: list[tuple] = []
         for s in self.seen:
             tried, cubes = self.tried_causes(s), {m.split(".", 1)[0] for m in s.members}
-            if s.repeated:
+            if s.repeated or s.repeated_gold:
                 found[s.ref, "repeated"] = _Cause(s.ref, {"key": ", ".join(s.gold.key)}, "repeated", [(s, "")])
             for column in [*([""] if s.missing or s.extra else []), *s.columns]:
                 read = {s.gold.map[column].split(".", 1)[0]} if column in s.gold.map else cubes
@@ -479,6 +481,8 @@ class _Search:
                 elif column in tried:
                     cause = found.setdefault((tried[column].entry, tried[column].why), tried[column])
                     cause.differences.append((s, column))
+                elif s.repeated and not s.repeated_gold:   # rows of other parameters, or cut finer: the rest follows from that
+                    found[s.ref, "repeated"].differences.append((s, column))
                 elif s.gold.map.get(column) in self.floats:
                     note = self.floats[s.gold.map[column]]
                     cause = _Cause(note.split(":")[0], {"note": note}, "binary")
@@ -550,7 +554,7 @@ def _differences(cause: _Cause, where: bool = True) -> str:
             "Cube has extra rows"] if lacks or more else []
     if columns:
         said.append(f"column {columns[0]} differs" if len(columns) == 1 else f"columns {_join(columns)} differ")
-    return ((" and ".join(said) or "a key came more than once")
+    return (("a key came more than once" if cause.why == "repeated" else " and ".join(said))
             + (f" in {_join([s.gold.id for s, _c in cause.differences])}" if where else ""))
 
 
@@ -561,13 +565,23 @@ def _parts(parts: dict) -> str:
 
 def _gold_sentence(cause: _Cause) -> str:
     """The step when the gold query's own entry is the likely place."""
-    ref, gold = cause.entry, cause.differences[0][0].gold
-    columns = [c for _s, c in cause.differences if c]
+    ref, seen = cause.entry, cause.differences[0][0]
+    gold, columns = seen.gold, [c for _s, c in cause.differences if c]
     it, agree = ("it", "agrees") if len(columns) == 1 else ("them", "agree")
     said = _differences(cause, where=False)
     if cause.why == "repeated":
-        return (f"{ref}: the same key came more than once, so those rows were not compared. List every column that makes "
-                f"a row unique in key (now {cause.parts['key']}) or let the gold SQL return one row per key, {RERUN}")
+        unique = f"every column that makes a row unique in key (now {cause.parts['key']})"
+        if not seen.repeated_gold:   # Cube groups by its dimensions: rows of other parameters, or one dimension too many
+            filters = "filters" if gold.cube_query.get("filters") else "filters (none)"
+            return (f"{ref}: Cube returned a key more than once and the gold SQL did not, so those rows were not compared. "
+                    f"Compare the {filters}, then the dimensions of its cube_query with the WHERE and GROUP BY of the gold SQL "
+                    f"first and correct the wrong side; if they agree, list {unique}, {RERUN}")
+        if not seen.repeated:
+            return (f"{ref}: the gold SQL returned a key more than once and Cube did not, so those rows were not compared. "
+                    f"Let the gold SQL return one row per key ({cause.parts['key']}): look at its joins, its WHERE and its "
+                    f"GROUP BY first, {RERUN}")
+        return (f"{ref}: the same key came more than once, so those rows were not compared. List {unique} or let the gold SQL "
+                f"return one row per key, {RERUN}")
     if cause.why == "zero_if_null" and columns[0] in gold.zero_if_null:
         return (f"{ref}: {said}, but {agree} without zero_if_null, which reads Cube's missing values as 0 ({ONCE}). Take "
                 f"{it} out of zero_if_null or let the gold SQL return 0 instead of NULL, {RERUN}")

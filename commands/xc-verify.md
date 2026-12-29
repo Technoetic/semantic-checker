@@ -155,7 +155,9 @@ stages on a quiet copy of the database before you change the configuration or th
   gold SQL first. It names the gold query itself when other comparisons of the run confirm the entries that query uses,
   or when the rows agree once one line of it is changed (`map`, `cube_query`, `zero_if_null`). It starts with
   `entities.<node>.key` when nothing that Cube looks up by this key is found or agrees: compare the key with the columns
-  that the line lists before you touch a measure or the gold SQL.
+  that the line lists before you touch a measure or the gold SQL. Keys that came more than once are named with the side
+  that repeats them: Cube alone (`duplicate_keys_cube`) points at the `filters` and `dimensions` of that `cube_query`,
+  the gold SQL alone (`duplicate_keys_gold`) at the gold SQL, and both at a `key` that is too short.
   Either side can be the wrong one. Common causes: a measure `filter` or
   `filter_normalized` that differs from the gold SQL, a wrong `closure_join` end, a `map` entry
   pointing at the wrong member, NULL versus 0 without `zero_if_null`, or a text value whose spelling
