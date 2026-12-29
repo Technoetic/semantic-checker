@@ -5,6 +5,7 @@ configured measure's filters or import a model/query/SQL generator. A single
 Cube measure query is authored separately in the spec. No input values, SQL,
 paths, credentials, or exception messages enter its receipt.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -15,10 +16,10 @@ import re
 import stat
 import sys
 
-from . import config, cube_run, db, ident, population_scope
+from . import config, cube_run, db, ident, population_scope, procutil
 from .cube_client import CubeRowLimitError
 from .exact_numeric import NumericLimit, exact_sum
-from .result import EXIT_CONFIG, Result, StageError, discard_own_verdict, inputs_fingerprint
+from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError, discard_own_verdict, inputs_fingerprint
 from .result_contract import decode_result
 
 STAGE = 'measure_oracle'
@@ -656,6 +657,23 @@ def _source(cfg, spec):
         conn.close()
 
 
+@contextmanager
+def _serve(cfg, run_dir):
+    """cube_run.serve, but its refusal names what is missing. stops.py takes an environment error without a next step for
+    one of the database, and the database has just answered."""
+    try:
+        with cube_run.serve(cfg, run_dir) as client:
+            yield client
+    except StageError as exc:
+        if cube_run.install_state(cube_run.cube_home(cfg.cube.version)) != 'ok':       # the text names the command
+            setattr(exc, 'next_action', 'then rerun measure-oracle')
+        elif not procutil.which('node'):
+            setattr(exc, 'next_action', 'install it, then rerun measure-oracle')
+        else:                                      # the lines of the adapter do not enter the receipt
+            raise StageError('Cube did not start: `sxc.py cube` shows why', EXIT_ENV) from None
+        raise
+
+
 def run(cfg, args, out: Path) -> Result:
     """Run the optional diagnostic. The normal CLI writes this Result atomically."""
     source_path = getattr(args, 'spec', None)
@@ -699,7 +717,7 @@ def run(cfg, args, out: Path) -> Result:
                          'null_foreign_keys', 'orphan_related_rows'):
                 detail[name] = answer[name]
         # End the raw database snapshot before starting/waiting for Cube.
-        with cube_run.serve(current_cfg, Path(out) / 'cube') as client:
+        with _serve(current_cfg, Path(out) / 'cube') as client:
             try:
                 cube_rows = client.load(dict(query, limit=MAX_GROUPS + 1) if grouped else query)
                 if grouped:
