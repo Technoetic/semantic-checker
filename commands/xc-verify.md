@@ -202,7 +202,7 @@ stages on a quiet copy of the database before you change the configuration or th
 - `not_run` with `reason=closure_not_passed`: gold queries, V3 tests and V4 closure operators over a
   hierarchy whose `closure:<h>` did not pass in `build`. Fix `build` first.
 - `v3:closure_oracle:<h>` is `not_run` with `unsupported_key_type_or_collation` or `unsupported_quantity`: cast the
-  columns that the `next:` line names; another `build` alone changes nothing.
+  columns that the `next:` line names.
 - `v4:<operator>:<target>` `not_run` with `reason=suite_incomplete`: the mutant survived a suite with
   items left out (a gated closure, a gold query that could not be planned, or `--gold`); those items
   might have killed it. Make every gold query and closure run, then rerun the full verify.
@@ -238,9 +238,8 @@ stages on a quiet copy of the database before you change the configuration or th
   mapped member, `MissingMember`), so nothing was compared: check the adapter with
   `/xc-doctor --require cube` and rerun [/xc-cube](xc-cube.md)).
 - `error` with `expected_check_missing` (since v0.67.0): the configuration asks for this check, but the run left it out,
-  for example because the generated model lacks a join. Rerun [/xc-cube](xc-cube.md), then this stage. If the check is
-  still missing, that is a defect in semantic-crosscheck, not in your data: reinstall the plugin, and report it if it
-  stays.
+  for example because the generated model lacks a join. Rerun [/xc-cube](xc-cube.md), then this stage. If it is still
+  missing, that is a defect in semantic-crosscheck: reinstall the plugin, and report it if it stays.
 - Exit code 2: no cube result or model, an unknown `--only` or `--gold` value, or an unknown mutation
   operator. Exit code 3: Cube could not start; see [/xc-cube](xc-cube.md).
 
