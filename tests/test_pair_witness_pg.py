@@ -215,7 +215,7 @@ class WitnessCubeTest(unittest.TestCase):
                     alone = client.load({"dimensions": [dim], "measures": [member], "filters": equals(dim, key)})
                     self.assertEqual(alone, [], "the alone answer has no row for the key")
 
-    def test_sparse_keys_are_absent_without_facts_and_the_v3_checks_do_not_change(self):
+    def test_sparse_keys_are_absent_without_facts_and_the_pair_tests_count_them(self):
         seen = 0
         for mode, cap, budget in (("chunked", 500, 10_000), ("sampled", 40, 40)):
             with self.subTest(mode=mode):
@@ -232,19 +232,38 @@ class WitnessCubeTest(unittest.TestCase):
                 self.assertFalse([cid for cid in off if cid.startswith("v3w:")])
                 for cid in pairs:
                     a, b = off[cid], on[cid]
-                    self.assertEqual((a.status, without_elapsed(a.detail)), (b.status, without_elapsed(b.detail)), cid)
                     w = on["v3w:pair_witness:" + cid.removeprefix("v3:pair:")]
                     d = w.detail
                     asked = b.detail.get("compared_keys", b.detail.get("sampled_keys"))
                     self.assertEqual((w.status, d["mode"], d["asked_keys"]), ("pass", mode, asked), (w.id, d))
-                    self.assertEqual(d["incomplete_keys"], asked - b.detail["answered_keys"], w.id)
+                    self.assertEqual((b.status, b.detail["answered_keys"], b.detail.get("no_row_keys", 0)),
+                                     ("pass", asked, d["incomplete_keys"]), (cid, b.detail))
+                    self.assertEqual(d["incomplete_keys"], asked - a.detail["answered_keys"], w.id)
+                    self.assertEqual(a.status, "not_run" if d["incomplete_keys"] else "pass", cid)
+                    self.assertEqual({k: a.detail[k] for k in ("keys", "mismatched", "duplicate_keys", "alone_only_keys")},
+                                     {k: b.detail[k] for k in ("keys", "mismatched", "duplicate_keys", "alone_only_keys")}, cid)
                     self.assertEqual((d["absent_with_facts"], d["witness_value_mismatch"], d["undecided_keys"]), (0, 0, 0))
                     self.assertGreaterEqual(d["absent_no_facts"], d["incomplete_keys"], w.id)
                     seen += d["absent_no_facts"]
-                    self.assertTrue(any(line.startswith(f"{w.id}: ") for line in runs[True].not_proven), w.id)
-                self.assertEqual([line for line in runs[True].not_proven if not line.startswith("v3w:")],
-                                 runs[False].not_proven)
+                    self.assertEqual(any(line.startswith(f"{w.id}: ") for line in runs[True].not_proven),
+                                     d["incomplete_keys"] > 0, w.id)
         self.assertGreater(seen, 0, "the demo really has sparse keys the witness classified")
+
+    def test_v4_replays_the_pair_tests_whose_measures_lack_rows(self):
+        """Above the cap these pair tests were left out of V4 before 0.68.0, because they did not pass. The operator joins the
+        orders to the other end of the closure, which the pair test of the closure sees. No gold query is replayed: they
+        come first and would notice the change before it."""
+        cfg = copy.deepcopy(self.cfg)
+        cfg.verify.pair_key_budget, cfg.verify.mutation_operators, cfg.gold = 10_000, ["closure_join_swap"], []
+        with mock.patch.object(shape_q, "PAIR_KEY_CAP", 500):
+            res = stage_verify.run(cfg, argparse.Namespace(only=["v3", "v4"], gold=[]), self.out("replays"))
+        by_id = {c.id: c for c in res.checks}
+        pair = by_id["v3:pair:has_component_closure.qty+m_firm_open.value"]
+        self.assertEqual((pair.status, pair.detail["mode"]), ("pass", "chunked"))
+        self.assertGreater(pair.detail["no_row_keys"], 0)
+        self.assertFalse([line for line in res.not_proven if "do not pass on the unmutated model" in line])
+        swap = by_id["v4:closure_join_swap:firm_open"]
+        self.assertEqual((swap.status, swap.detail["killed_by"].split(":chunk[")[0]), ("pass", pair.id), swap.detail)
 
     def test_a_measure_cube_with_an_extra_filter_gives_absent_with_facts(self):
         model = copy.deepcopy(self.model)
@@ -261,7 +280,8 @@ class WitnessCubeTest(unittest.TestCase):
         for cid in hit:
             self.assertEqual(by_id[cid].status, "fail", by_id[cid].detail)
             self.assertGreater(by_id[cid].detail["absent_with_facts"], 0, cid)
-            self.assertNotEqual(by_id["v3:pair:" + cid.removeprefix("v3w:pair_witness:")].status, "pass", cid)
+            pair = by_id["v3:pair:" + cid.removeprefix("v3w:pair_witness:")]
+            self.assertEqual((pair.status, pair.detail["reason"]), ("not_run", "keys_not_answered"), cid)
         for cid in [cid for cid in by_id if cid.startswith("v3w:") and cid not in hit]:
             self.assertEqual(by_id[cid].status, "pass", by_id[cid].detail)
         self.assertEqual(res.status, "fail")

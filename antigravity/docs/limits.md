@@ -50,8 +50,9 @@ gold 질의의 파라미터를 계층의 층(`strata`)에서 고르면, V2는 �
 
 - 완전한 표본에는 95% 탐지 한계(`d95_keys`)를 함께 알립니다. 틀린 키가 이 수 이상이면 95% 확률로 찾는다는 뜻입니다. 틀린 키가 표본 순서와 무관하다고 가정한 값입니다.
 - `verify.pair_key_budget`(기본 2000)을 키의 수까지 올리면 모든 키와 NULL 그룹을 최대 2,000키씩 나눠 비교합니다. 키를 메모리에 담으며, 조회 시간 제한을 넘으면 오류가 됩니다.
-- 요청한 키가 Cube의 답에 빠져 있으면 `not_run`(`keys_not_answered`)입니다. 불일치나 중복이 확인되면 실패입니다.
-- 원본에 해당 행이 없는 키도 답에서 빠집니다. `verify.existence_witness = true`는 빠진 키에 정말 행이 없는지 PostgreSQL에서 따로 확인합니다(`v3w:pair_witness:<member>+<member>`). 같은 설정의 필터로 읽으므로 필터가 옳다는 증명은 아닙니다. NULL 키 그룹은 다루지 않습니다.
+- 원본에 해당 행이 없는 키는 Cube의 답에서도 빠집니다. 0.68.0부터 `verify`는 빠진 키에 정말 행이 없는지 PostgreSQL에서 Cube 질의 앞뒤로 두 번 읽습니다(`v3w:pair_witness:<member>+<member>`). 행이 없고 두 지표를 함께 물은 값도 비어 있으면 비교한 키로 셉니다(`no_row_keys`).
+- 그 밖의 이유로 빠진 키가 있으면 `not_run`(`keys_not_answered`)입니다. 불일치나 중복이 확인되면 실패입니다.
+- 이 확인은 같은 설정의 필터로 읽으므로 필터가 옳다는 증명은 아닙니다. NULL 키 그룹은 다루지 않습니다. `verify.existence_witness = false`로 끄면 빠진 키가 하나라도 있는 검사는 `not_run`으로 남습니다.
 - 키의 목록은 시작할 때 한 번 읽습니다. 각 Cube 질의는 서로, 그리고 SQL과 스냅샷을 공유하지 않습니다.
 
 자세한 규칙은 [설계 문서](design.md)의 "V3 query shapes", "Existence witness", "Chunked pair tests"에 있습니다.

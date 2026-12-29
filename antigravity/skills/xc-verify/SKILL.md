@@ -53,21 +53,20 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" verify --config
   sample's detection bound (detail `d95_keys`, `d95_rate`): a mismatch affecting at least that many
   keys is detected with 95% probability if the mismatching keys are independent of the sample order;
   fewer can be missed. A sample never compares the NULL key group (keys that are NULL); not proven says so. An answer
-  that leaves out a requested key makes the test `not_run` (`keys_not_answered`), without a detection bound, unless it
-  fails. Since 0.9.0, with
+  that leaves out a requested key which has a row makes the test `not_run` (`keys_not_answered`), without a detection
+  bound, unless it fails. Since 0.9.0, with
   `verify.pair_key_budget` (default 2000) raised to at least the key count, the pair test compares every
   key instead, in chunks of 2,000 keys from one read-only snapshot plus the NULL key group (detail
   `mode`, `chunks`, `compared_keys`, `answered_keys`, `total_keys`, `null_key_group`, `elapsed_ms`; no
-  `d95_keys`); a key Cube leaves out of a chunk's together or (since 0.10.0) alone answer is not fully compared, so such a test is
-  `not_run` (`keys_not_answered`) unless it fails. Not proven says that each Cube query reads its own
+  `d95_keys`); a key with a row that Cube leaves out of an answer makes it `not_run` as above. Not proven says that each Cube query reads its own
   snapshot, shared with no other query and not with SQL. Above the budget the sample stays and not
   proven names the budget. V4 replays all bounded baseline chunks plus the NULL group from the same in-memory
-  key partition; it retains sampling only above that budget. Since 0.11.0,
-  `verify.existence_witness = true` adds `v3w:pair_witness:<member>+<member>` to every
-  sampled or chunked pair test: each asked key the together answer holds but an alone answer leaves out
-  is read in PostgreSQL with the measure's `where_sql` (in the key-read snapshot and again after the Cube
-  queries). The pair test's own status and V4 are unchanged, also when the witness fails; V4 replays run
-  no witness. Pair tests of at most 2,000 keys compare every key unfiltered and get no witness check.
+  key partition; it retains sampling only above that budget.
+  `v3w:pair_witness:<member>+<member>` stands beside every sampled or chunked pair test (by default since v0.68.0;
+  `verify.existence_witness = false` turns it off): each asked key that an alone answer leaves out is read in
+  PostgreSQL with the measure's `where_sql`, in the key-read snapshot and again after the Cube queries. A key
+  without a row whose together value is empty counts as compared (`no_row_keys`). Pair tests of at most 2,000 keys
+  compare every key unfiltered and get no witness check.
   A pair test that passes without comparing a key carries `empty: true` (since 0.25.0), and a NOT PROVEN line names
   such tests.
 - V4 patches copies of the model and serves each mutant in a fresh Cube process. Only suite items that
@@ -183,12 +182,12 @@ stages on a quiet copy of the database before you change the configuration or th
   adds up its counts over every chunk and the NULL key group (`null_key_group` holds the latter's own);
   when it is `error`, `chunks_compared` says how many chunks finished, and when it is `not_run`
   (`keys_not_answered`), `answered_keys` is below `compared_keys`: Cube's together or alone answers left keys
-  out, and those keys were not compared (more than 2,000 items:
-  [items without a row](../semantic-crosscheck/references/config.md#items-without-a-row-in-a-measure)). `no_key_joined`, also in a
+  out for another reason than [items without a row](../semantic-crosscheck/references/config.md#items-without-a-row-in-a-measure);
+  `v3w:pair_witness` counts the reasons. `no_key_joined`, also in a
   pass: no row of the two measures finds the node table.
 - `v3:closure_oracle:<h>` fails: the edge table changed after the last build, or the closure is wrong; rerun
   [/xc-build](../xc-build/SKILL.md) first. When it is `not_run`, `next:` names the key of `[verify]` to raise or the view to write.
-- `v3w:pair_witness:<member>+<member>` (since 0.11.0, with `verify.existence_witness`)
+- `v3w:pair_witness:<member>+<member>`
   fails: an alone answer left out a key the measure has rows for under `crosscheck.toml`'s filters in
   both reads (`absent_with_facts`; for the closure `qty`, a key the closure table still has), or a key
   without such rows had a non-empty together value (`witness_value_mismatch`). Compare the generated

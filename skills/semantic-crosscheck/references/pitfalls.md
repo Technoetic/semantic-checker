@@ -1,19 +1,17 @@
 # Pitfalls behind common failures
 
-Since 0.10.0, `keys_not_answered` means requested pair-test keys were absent from the together or an
-alone response; do not treat missing rows as NULL-valued answers or use an incomplete sample's requested size for
-D95. `shacl:meta:generated` checks the generated shape graph against only the available shacl-shacl syntax subset:
+`keys_not_answered` means that Cube left requested pair-test keys out of the together or an alone
+response, and that not all of them are keys without a row in the measure; do not treat missing rows as NULL-valued
+answers or use an incomplete sample's requested size for D95. `shacl:meta:generated` checks the generated shape graph against only the available shacl-shacl syntax subset:
 correct syntax does not establish the intended rule. `tlp --oracle norec` compares bounded predicate counts only;
 it is not full result-set equivalence and its replay must use the same oracle.
-Standalone measure queries can legitimately omit keys with no fact rows. Requested-key comparisons conservatively
-leave these sparse cases `not_run` too: independent existence evidence is required to distinguish legitimate absence
-from an incomplete response, and substituting NULL would hide that uncertainty. Since 0.11.0,
-`verify.existence_witness = true` supplies that evidence as a separate check, `v3w:pair_witness:<member>+<member>`,
-read with the measure's own `where_sql`; it leaves `keys_not_answered` as it is and shares the configuration's
-filters, so a wrong filter in `crosscheck.toml` stays invisible to it. It reads only the keys an alone answer left
-out: a key an alone answer holds without a qualifying row (a measure cube that dropped a filter) is not witnessed.
-Where every key has to be judged, let the measure read a view that adds one empty line per item
-([config.md](config.md#items-without-a-row-in-a-measure)): then no answer leaves a key out.
+A measure that is queried alone rightly omits keys with no fact rows, and an answer that lost rows looks the same.
+Since 0.68.0 `verify` therefore reads in PostgreSQL whether such a key has a row
+(`v3w:pair_witness:<member>+<member>`, with the measure's own `where_sql`), and a key without one whose together
+value is empty counts as compared ([config.md](config.md#items-without-a-row-in-a-measure)). The reads share the
+configuration's filters, so a wrong filter in `crosscheck.toml` stays invisible to them. They cover only the keys
+that an alone answer left out: a key that it holds without a qualifying row (a measure cube that dropped a filter)
+is not witnessed; `v3:total` and the gold queries have to show it.
 
 Each layer has traps that make two correct-looking formulations disagree. The harness already avoids
 the ones listed here; this page explains them so a failing check can be traced to its cause, and so the
@@ -35,7 +33,7 @@ gold SQL and `crosscheck.toml` avoid them too.
   every key in chunks of 2,000 keys plus the NULL key group, each chunk as small as the sample; every
   Cube query reads its own snapshot, shared with no other query. Every key up to the budget is read in
   one statement under `source.statement_timeout_ms` (a timeout is an `error`) and held in memory, and a
-  chunked test whose Cube answers leave out keys it asked for is `not_run` (`keys_not_answered`).
+  chunked test whose Cube answers leave out keys that have a row is `not_run` (`keys_not_answered`).
 - **A malformed answer is not an empty answer.** The client accepts a `/load` answer only in Cube's load
   envelope, a JSON object whose `data` is a list of row objects, and a gold query's rows must hold every
   mapped member (Cube answers each requested dimension and measure, NULL included). Any other HTTP 2xx
