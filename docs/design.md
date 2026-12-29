@@ -876,6 +876,11 @@ well, so the step names them after the entry. What the run already knows narrows
   that removes the difference, the step says so ("tried on one comparison"). No status depends on it. Every other member
   costs one more Cube query, so at most six are tried per gold query, and a column has to hold at least three values
   before its agreement counts.
+- When Cube returned no value of a measure in any row of the run while the gold SQL has some, the step says so and puts the
+  filters first (since 0.68.0), because a misspelt filter value selects nothing. For a `combine` measure they are the
+  filters of its parts, for a `ratio` those of its denominator (without a numerator it is 0). The old order stays for a
+  measure without a filter, for one whose rows join no node (`orphan_rows` of the additive tests), and while the key of
+  its node may be wrong.
 - A measure over a `real` or `double precision` column comes first when no such change explains its difference: both
   sides can be right and differ in the last digits. The step names the column and its type and asks for a view that casts
   it to `numeric`, as the table of the entity and in the gold SQL. `v3:total` and `v3:additive` do the same, and so does

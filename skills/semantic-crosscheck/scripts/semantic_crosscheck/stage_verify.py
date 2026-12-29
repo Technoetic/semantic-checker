@@ -364,9 +364,9 @@ def _by_stratum(bindings: list) -> dict[str, list]:
 
 
 def _detail(r: dict) -> dict:
-    """A comparison as a check detail: without its verdict, its value_rows (kept for the evidence object) and its
-    filled_rows (kept for gold_values)."""
-    return {k: v for k, v in r.items() if k not in ("pass", "value_rows", "filled_rows")}
+    """A comparison as a check detail: without its verdict, its value_rows (kept for the evidence object), its filled_rows
+    (kept for gold_values) and its cube_values (kept for the next step)."""
+    return {k: v for k, v in r.items() if k not in ("pass", "value_rows", "filled_rows", "cube_values")}
 
 
 def mutation_suite(items: list) -> Callable:
@@ -463,6 +463,7 @@ class _Verify:
         self.suite_tests: list[dict] = []                # V3 tests in the V4 suite
         self.differing: dict[str, dict] = {}             # gold id -> its first differing bindings (next_step)
         self.tried: dict[str, dict] = {}                 # gold id -> the change that removed a difference (next_step)
+        self.answered: dict[str, list] = {}              # member -> its values from Cube and from gold SQL (next_step)
         self.obstacles: dict[str, str] = {}              # v3:closure_oracle:<h> -> why it compared nothing, and what to do
         self.empty_pairs: list[str] = []                 # passing V3 pair tests that compared no key (empty)
         # why suite items are missing (a survivor of an incomplete suite is not judged)
@@ -628,6 +629,7 @@ class _Verify:
                 self.res.not_proven.extend(shape_q.not_applicable(self.cfg, self.model))
             if self.differing:
                 self.tried = next_step.trials(conn, client, self.cfg, self.kinds, self.differing)
+                next_step.unanswered(self.tried, self.cfg, self.answered)
             if "v4" in self.only:
                 for iid, _cid, fn in self.items:
                     if iid not in self.baseline:
@@ -709,6 +711,7 @@ class _Verify:
         self.baseline[cid] = compare.status(r)
         self.res.add(cid, compare.status(r), ref, stratum=first[0], **_detail(r))
         next_step.remember(self.differing, g.id, first[1], r)
+        next_step.count_values(self.answered, g, r)
         if "error" not in r:
             self._count(g, "v1", 1, 0 if r.get("empty") else 1, r.get("value_rows", {}), r.get("filled_rows", {}))
 
@@ -735,6 +738,7 @@ class _Verify:
                     self.baseline[f"{cid}[{j}]"] = compare.status(r)
                 agg.add(j, r)
                 next_step.remember(self.differing, g.id, params, r)
+                next_step.count_values(self.answered, g, r)
             self.res.add(cid, agg.status(), ref, **agg.detail(),
                          **({"stratum_size": sizes[stratum]} if stratum in sizes else {}))
             ran = agg.bindings - agg.errored

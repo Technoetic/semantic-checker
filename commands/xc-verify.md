@@ -158,7 +158,7 @@ stages on a quiet copy of the database before you change the configuration or th
   `entities.<node>.key` when nothing that Cube looks up by this key is found or agrees: compare the key with the columns
   that the line lists before you touch a measure or the gold SQL.
   Either side can be the wrong one. Common causes: a measure `filter` or
-  `filter_normalized` that differs from the gold SQL, a wrong `closure_join` end, a `map` entry
+  `filter_normalized` that differs from the gold SQL (named first when Cube gave no value at all), a wrong `closure_join` end, a `map` entry
   pointing at the wrong member, NULL versus 0 without `zero_if_null`, or a text value whose spelling
   differs.
 - `v3:total:<member>` fails: Cube's total differs from SQL computed from the configuration (filters,
