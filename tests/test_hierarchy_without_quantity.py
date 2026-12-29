@@ -59,7 +59,8 @@ class ConfigurationTest(unittest.TestCase):
                 self.load(f"quantity = {value}\n")
             self.assertEqual(refused.exception.exit_code, EXIT_CONFIG)
             self.assertEqual(str(refused.exception), "crosscheck.toml [hierarchies.has_component.quantity]: must be the name "
-                             "of a column (lower-case letters, digits and _); leave the key out when every line counts as 1")
+                             "of a column (lower-case letters, digits and _); leave the key out when every line counts as 1. "
+                             f"If the column has another name, {config._COLUMN_VIEW}")
 
     def test_no_other_part_takes_the_missing_name_for_a_column(self):
         """The columns that the fingerprint of the source data and the Ossie export name."""
