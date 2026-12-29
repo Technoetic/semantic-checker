@@ -18,7 +18,8 @@ python skills/semantic-crosscheck/scripts/sxc.py decisions --config crosscheck.t
 
 - `decisions:options` fails when a decision has no option left to select. Without a `[decisions]` table it is `not_run`
   (`no_decisions`).
-- `decisions:selected` fails when an entry selects an unknown or excluded option.
+- `decisions:selected` counts the entries that select an option. An entry that selects an unknown or excluded option is
+  refused when the configuration is read (exit code 2), whichever stage reads it.
 - `decisions:covered` never fails; it counts the decisions that no entry refers to, and a NOT PROVEN line repeats the number.
 - `decisions:digest` records SHA-256 digests of the tables and of the reasons. `result.json` holds ids, counts and digests
   only.

@@ -12,6 +12,7 @@ code where it lists stages and exit codes. No database or network is needed.
 
 import contextlib
 import io
+import json
 import re
 import shutil
 import tempfile
@@ -201,6 +202,31 @@ class PageTest(unittest.TestCase):
             for name in FILES.findall(read(page)):
                 with self.subTest(stage=stage, file=name):
                     self.assertTrue((ROOT / name).exists())
+
+    def test_what_is_refused_with_the_configuration_is_not_called_a_failed_check(self):
+        """An option that nobody can select and a universe without a parent stop every stage before its checks."""
+        option = '[decisions.how.options.%s]\n'
+        tables = "\n[decisions.how]\n" + option % "total" + option % "mean" + 'excluded = "a reason"\n'
+        universe = '[universes.late]\nderived_from = "early"\ndecisions = { how = "total" }\n'
+        entry = "[measures.firm_open]\n"
+        cases = (("decisions", (), 'decision = "how.mean"\n', ""), ("decisions", (), 'decision = "how.median"\n', ""),
+                 ("universes", ("--out-root", "."), "", universe))
+        for stage, more, line, extra in cases:
+            with self.subTest(stage=stage, line=line), tempfile.TemporaryDirectory(prefix="sxc_t_refused_") as folder:
+                project, out = Path(folder) / "demo", Path(folder) / "out"
+                shutil.copytree(ROOT / "demo", project, ignore=shutil.ignore_patterns(".sxc"))
+                path = project / "crosscheck.toml"
+                path.write_text(read(path).replace(entry, entry + line, 1) + tables + extra, encoding="utf-8", newline="\n")
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = sxc.main([stage, "--config", str(path), "--out", str(out), *more])
+                checks = json.loads(read(out / stage / "result.json"))["checks"]
+                self.assertEqual((code, [check["id"] for check in checks]), (EXIT_CONFIG, ["stage"]))
+                bullets = [" ".join(part.split()) for part in re.split(r"(?m)^- ", read(STAGE_PAGE[stage]))]
+                row = next(row for row in read(ROOT / "docs" / "design.md").split("\n") if row.startswith(f"| {stage} |"))
+                self.assertTrue([part for part in bullets if part.startswith(f"`{stage}:") and "(exit code 2)" in part])
+                self.assertIn("when the configuration is read (exit 2)", row)
+                self.assertNotRegex(row, r"`fail`(?:/exit 2)? on ")
+                self.assertNotIn("`decisions:selected` fails", " ".join(bullets))
 
     def test_codex_finds_the_page_of_every_stage(self):
         text = read(ROOT / "skills" / "semantic-crosscheck" / "references" / "codex.md")
