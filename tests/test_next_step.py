@@ -702,6 +702,45 @@ class NextStepTest(VerifyRun):
         self.assertNotIn("entities.part.key", self.step(key_found=False), "other rows find their part")
         self.assertTrue(self.step(on_hand=(max, ("MAIN", "SUB"))).startswith("measures.on_hand: "))
 
+    def test_a_measure_made_of_others_looks_the_key_up_by_the_columns_of_its_parts(self):
+        """A ratio and a combine have no `by`: the step said "measures.made.by ()". Their parts are in the list themselves."""
+        lost = {"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.LOST}
+        self.cfg.measures["firm_open_again"] = replace(self.cfg.measures["firm_open_dated"], name="firm_open_again")
+        self.v3(lost)
+        plain = self.verify(only=["v3"]).next_safe_action
+        self.assertIn("measures.firm_open.by (part_id), measures.on_hand.by (part_id)", plain)
+        for agg, settings in (("ratio", {"numerator": "on_hand", "denominator": "firm_open"}),
+                              ("combine", {"terms": {"on_hand": 1, "firm_open": -1}}),
+                              ("combine", {"terms": {"firm_open_dated": 1, "firm_open_again": -1}})):
+            with self.subTest(settings):
+                shutil.rmtree(self.out)
+                self.made(agg, **settings)
+                self.v3(lost)
+                self.assertEqual(self.verify(only=["v3"]).next_safe_action, plain)
+
+    def test_a_ratio_is_no_second_column_that_looks_a_key_up(self):
+        """Two gold queries with wrong SQL over one table. Its two measures have one column that looks for the key, and their
+        ratio has no other one, so the key of the parts is not shown to be wrong."""
+        self.cfg.gold, self.cfg.shapes, self.cfg.ontology = [self.gold_of("q03_stock")], [], type(self.cfg.ontology)()
+        self.cfg.hierarchies.clear()
+        for name in ("firm_open", "firm_open_dated"):
+            del self.cfg.measures[name]
+        q03, rows = self.cfg.gold[0], self.gold_rows
+        self.cfg.gold.append(replace(q03, id="q03_again", map=dict(q03.map)))
+        self.bindings["q03_again"] = self.bindings["q03_stock"]
+        self.gold_rows = lambda gid, params: rows("q03_stock", params)
+        self.v3({})
+        plain = self.step(key_found=False)
+        self.assertNotIn("entities.part.key", plain)
+        shutil.rmtree(self.out)
+        self.made("ratio", numerator="on_hand", denominator="consigned")
+        for gold in self.cfg.gold:
+            gold.map["consigned"] = "m_made.value"
+            gold.cube_query["measures"] = ["m_on_hand.value", "m_made.value"]
+        real = Side.rows
+        with mock.patch.object(Side, "rows", lambda *a: [{**row, "m_made.value": None} for row in real(*a)]):
+            self.assertNotIn("entities.part.key", self.step(key_found=False))
+
     # -- a key that a single measure looks up
     def one_measure(self):
         """The stock query with one measure, the only one that is joined to the part table, and no hierarchy."""
