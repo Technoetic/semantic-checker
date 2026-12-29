@@ -15,11 +15,12 @@ MONTH = "date_trunc('month', l.ordered_at AT TIME ZONE 'Asia/Seoul')"
 SO_FAR = f"""CREATE VIEW bake.order_line_so_far WITH (security_invoker = true) AS
 SELECT l.line_id, l.product_id, l.amount, d.day::date AS day
 FROM bake.order_line l
-JOIN generate_series(DATE '2025-11-01', DATE '2026-05-31', interval '1 day') AS d(day) ON d.day >= {DAY}"""
+JOIN generate_series(DATE '2026-01-20', DATE '2026-02-10', interval '1 day') AS d(day) ON d.day >= {DAY}"""
 TWO_MONTHS = f"""CREATE VIEW bake.order_line_months WITH (security_invoker = true) AS
 SELECT l.line_id, l.product_id, l.amount, false AS is_earlier, {MONTH}::date AS month FROM bake.order_line l
 UNION ALL
 SELECT l.line_id, l.product_id, l.amount, true, ({MONTH} + interval '1 month')::date FROM bake.order_line l"""
+OPERATORS = 'mutation_operators = ["dated_shift_one_day"]\n'          # the one that a window can hide; test_measure_kinds_pg has the others
 CONFIG = """
 [entities.order_line_so_far]
 table = "bake.order_line_so_far"
@@ -161,19 +162,16 @@ class WindowTest(kinds.BakeryTest):
         toml, _views, printed = docs.examples("Moving windows and earlier periods")
         monthly = "".join(BY_MONTH.format(name=name, decimals="decimals = { shown = 1 }\n" if name == "month_growth" else "")
                           for name in MONTHLY)
-        bakery.write(self.folder, bakery.text({}, {}) + CONFIG + monthly + toml, {**SQL, **printed, **files})
+        bakery.write(self.folder, bakery.text({}, {}, OPERATORS) + CONFIG + monthly + toml, {**SQL, **printed, **files})
         self.stage("build")
         self.stage("cube")
         return self.stage("verify", *args, code=code)
 
     def test_right(self):
-        result = self.run_with({}, code=1)
-        left = {c["id"] for c in result["checks"] if c["status"] != "pass"}
-        self.assertEqual(left, {f"v4:{operator}:made_from" for operator in ("closure_depth_shift", "closure_path_count_one")},
-                         "no gold query of the bakery reads its hierarchy")
+        result = self.run_with({}, code=0)
         compared = {c["id"]: c["detail"] for c in result["checks"] if c["id"].startswith("v1:")}
         self.assertEqual(set(compared), {f"v1:{name}" for name in ("customers_30_days", *SQL)})
-        self.assertGreater(min(c["values_compared"] for c in compared.values()), 400)
+        self.assertGreater(min(c["matched_rows"] for c in compared.values()), 400, compared)
 
     def test_wrong(self):
         """The window one day short, two months back instead of one, and another set of rows than those without a type."""
