@@ -108,6 +108,9 @@ class PairBindingTest(unittest.TestCase):
             _artifacts(cfg, out)
             note = next(line for line in pair_binding.run_pairs(cfg, SimpleNamespace(), out).not_proven if "a pass says" in line)
             self.assertNotIn("version", note)
+            reference = (ROOT / "docs" / "reference" / "cli.md").read_text(encoding="utf-8").split("\n")
+            row = next(line for line in reference if line.startswith("| `pairs` | ") and "| 없음: " in line)
+            self.assertIn("같은 설정·gold SQL·검증 엔진", row)
             inputs = inputs_fingerprint(cfg)
             for key, name in {**report._INPUT_NAMES, "config_sha256": "configuration"}.items():
                 other = {**inputs, key: "0" * 64}
