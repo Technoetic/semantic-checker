@@ -236,7 +236,8 @@ class OperatorTest(unittest.TestCase):
         self.cfg.measures["firm_open_dated"].agg = self.cfg.measures["on_hand"].agg = "count"
         model, _notes = cube_gen.generate(self.cfg, CatalogConn())
         counted = {(m.operator, m.target): m.witness_sql for m in mutate.operators(self.cfg, model)}
-        self.assertIn("count(v) IS DISTINCT FROM max(v)", counted[("measure_agg_to_max", "firm_open_dated")])
+        self.assertIn("count(v)::text IS DISTINCT FROM max(v::text)", counted[("measure_agg_to_max", "firm_open_dated")],
+                      "a dated count reads the counted column, whatever its type is")
         self.assertIn("sum(v) IS DISTINCT FROM max(v)", counted[("measure_agg_to_max", "on_hand")],
                       "a pre-aggregated count is summed over its per-key counts")
 

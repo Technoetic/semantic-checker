@@ -91,6 +91,9 @@ the generated pipeline, and there is less to read and fewer commands. No new run
     old one, also after that had been followed.
   - Printed commands can be pasted also when the path of Python or of the plugin holds `&`, `;` or parentheses. Where cmd
     and PowerShell need two forms, the line below the command says so.
+- **A count by day of values that are no numbers.** A right `count` with a `date_column` over a text, `uuid`, `boolean`,
+  date or time column, such as orders per day by their number, ended `verify` with an error (`42883`): V4 compared the
+  count with the maximum of such values. It compares both as text now.
 - **A hierarchy without one complete line.** When the edge table has rows but none of them has both a parent and a child,
   `build` is `not_run` (exit 1) and names the two columns. `allow_empty = true` in `[hierarchies.<name>]` accepts it.
   `build` passed with a `NOT PROVEN` line before.

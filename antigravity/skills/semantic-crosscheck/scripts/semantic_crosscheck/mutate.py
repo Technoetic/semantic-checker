@@ -16,8 +16,8 @@ change, and the check names the configuration entry the element comes from.
   closure_qty_single_path     <h>_closure.qty -> (qty) / (path_count)           pairs with path_count > 1 and qty <> 0
   measure_filter_drop         m_<m> SQL without the exact filter                exposed row differences
   measure_normalization_drop  m_<m> SQL comparing raw values                    exposed row differences
-  measure_agg_to_max          m_<m>.value type -> max (sum and count only)      groups of the cube's rows whose sum (or
-                                                                                count) differs from their max: each key,
+  measure_agg_to_max          m_<m>.value type -> max (sum and count only; a    groups of the cube's rows whose sum (or
+                              dated count: the maximum of the values as text)   count) differs from their max: each key,
                                                                                 the total, and two keys queried together
   dated_shift_one_day         m_<m>.ts -> (ts) + interval '1 day'               rows with a ts (each moves to another day)
   closure_join_swap           <h>_closure join to m_<m> on the other pair end   pairs whose ends join different m_<m>
@@ -332,10 +332,16 @@ def _agg_to_max(cfg, model: dict, m) -> Mutant:
     if agg not in ("sum", "count") or not column:
         raise MutationError(f"{cube}.measures.{naming.MEASURE_VALUE}")
     rows = _row_sql(model, cube)
+    # The rows of a dated count hold the counted column itself. uuid and boolean have no max, and no number is compared with
+    # the max of a text or a date, but every type can be written as text.
+    as_text = m.dated and agg == "count"
 
     def patch(mm):
-        _element(mm, cube, "measures", naming.MEASURE_VALUE)["type"] = "max"
-    differs = f"{agg}(v) IS DISTINCT FROM max(v)"
+        element = _element(mm, cube, "measures", naming.MEASURE_VALUE)
+        element["type"] = "max"
+        if as_text:
+            element["sql"] = f"({element['sql']})::text"
+    differs = f"{agg}(v)::text IS DISTINCT FROM max(v::text)" if as_text else f"{agg}(v) IS DISTINCT FROM max(v)"
     # A dated cube is queried through date windows, which aggregate any run of a key's rows: rows that cancel out
     # over the whole range (5 and -5) still differ inside a window, so there every key with two rows that can move
     # the value counts, not only keys whose rows differ in total.

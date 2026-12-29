@@ -2,7 +2,8 @@
 counts, ratios, combinations, exclusions, ranges, local days and running totals, and what the stages say about it.
 
   RightTest     gold SQL that is written in another way agrees with Cube per key, by class and by period, and every total,
-                group and pair of V3 agrees; the only new lines are those about rounding, floating point and spelling
+                group and pair of V3 agrees; the only new lines are those about rounding, floating point and spelling. A count
+                by day over uuid, boolean and date columns passes with its mutant too
   MistakeTest   13 mistakes in the configuration and 15 in the gold SQL, side by side with the right entries: each fails and
                 the next step names the measure, and every right entry still agrees
   ExampleTest   the examples of references/config.md as they are printed there, with the view, and the mutants of every new
@@ -129,6 +130,28 @@ LEFT JOIN (SELECT product_id, 1e9 * pieces AS crumbs FROM bake.order_line UNION 
                          [f"gold:{name} {column}: compared to {digits} decimal{'s' if digits > 1 else ''}" for name, g in gold.items()
                           for column, digits in g.get("decimals", {}).items()])
 
+    def test_a_count_by_day_over_values_that_are_no_numbers(self):
+        """Its mutant asks for a maximum, which uuid and boolean do not have and which is no number for a date: until v0.67.0 verify
+        ended with an error (42883) for a right configuration."""
+        columns = {"id": "md5(line_id::text)::uuid", "gift": "is_gift", "day": "ordered_at::date"}
+        admin = pgfixture._admin(self.fx.name)
+        self.addCleanup(admin.close)
+        admin.run(f"CREATE VIEW bake.line_types AS SELECT line_id, product_id, ordered_at, {', '.join(f'{sql} AS {c}' for c, sql in columns.items())}"
+                  " FROM bake.order_line")
+        admin.run(f'GRANT SELECT ON bake.line_types TO "{self.fx.check}"')
+        entry = bakery.MEASURES["sales_by_day"].replace('"order_line"', '"line_types"').replace('agg = "sum"', 'agg = "count"')
+        entry = entry.replace('filter_not = { entry_type = ["TRANSFER"] }\n', 'node = "product"\n')
+        sql = bakery.SQL["month_sales"].replace("bake.order_line", "bake.line_types").replace(" AND o.entry_type <> 'TRANSFER'", "")
+        gold = {c: {**bakery.one_column(bakery.GOLD["month_sales"], "shown", f"n_{c}", "sales_by_day"), "sql": c} for c in columns}
+        text = bakery.text({f"n_{c}": entry.replace('"amount"', f'"{c}"') for c in columns}, gold, 'mutation_operators = ["measure_agg_to_max"]\n')
+        bakery.write(self.folder, text + '\n[entities.line_types]\ntable = "bake.line_types"\nkey = ["line_id"]\n',
+                     {c: sql.replace("sum(o.amount)", f"count(o.{c})") for c in columns})
+        self.stage("build")
+        self.stage("cube")
+        verify = self.stage("verify", "--only", "v1,v3,v4", code=1)                          # 1: V2 did not run
+        self.assertEqual(self.with_status(verify, "fail", "error", "not_run"), ["scope:v2"])
+        found = {c["id"]: c["detail"]["detection"] for c in verify["checks"] if c["id"].startswith("v4:")}
+        self.assertEqual(found, {f"v4:measure_agg_to_max:n_{c}": "authored" for c in columns})
 
     def test_the_last_day_of_the_calendar(self):
         """9999-12-31 stands for "still valid". Each of its four bounds selects what it says, also those that no configuration
