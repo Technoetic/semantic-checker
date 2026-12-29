@@ -14,8 +14,15 @@ the two sides; agreement alone does not show that a business rule is right.
 
 1. **There is already a Cube model.** Use `check-model`. It checks that the model compiles, that its keys and joins hold
    in the data, and that its measures agree with the user's own SQL files. `check-model` needs PostgreSQL 13 or later,
-   Node.js and the Cube adapter, but no `crosscheck.toml`, `doctor` or `build`. Follow
-   [xc-check-model](../xc-check-model/SKILL.md).
+   Node.js and the Cube adapter, but no `crosscheck.toml`, `doctor` or `build`: a project without `crosscheck.toml` is no
+   reason to skip it. Run it in this order; [xc-check-model](../xc-check-model/SKILL.md) says what each command does:
+
+   ```text
+   python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" check-model --model FOLDER --structure-only
+   python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" check-model --model FOLDER --gold FOLDER --init
+   python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" check-model --config cube-check.toml
+   ```
+
 2. **A model is to be generated from one configuration.** Use the pipeline, for a PostgreSQL 17 database with a
    parent/child hierarchy (bill of materials, org chart, category tree). It generates four layers from `crosscheck.toml`
    and checks them against each other and against gold SQL:

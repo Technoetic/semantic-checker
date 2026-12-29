@@ -283,6 +283,10 @@ class ImpactTest(DemoCase):
         contract = '\n[semantic_preflight]\ncontract = "other.sql"\nplan = "plan.json"\n'
         revision = ("[source]\n", '[source]\ndata_revision_sql_file = "other.sql"\n')
         comment = ("version = 1\n", "version = 1   # reviewed\n")
+        page = (pgfixture.ROOT / "docs" / "stages" / "impact.md").read_text(encoding="utf-8")
+        for row in ("| only the text of a gold SQL file, or of the file in `[verify.gold_lineage] ddl` | `verify` |",
+                    "| only the text of the file in `[source] data_revision_sql_file` | `build`, `reason`, `cube` and `verify` |"):
+            self.assertIn(row, page)
         for name, pairs, append, again in (("DDL of [verify.gold_lineage]", (), lineage, ["verify"]),
                                            ("contract of [semantic_preflight]", (), contract, ["semantic_preflight"]),
                                            ("data revision query", (revision,), "", list(STAGES))):
