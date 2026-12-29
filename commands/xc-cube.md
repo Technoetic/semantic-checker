@@ -58,8 +58,9 @@ instead of deciding:
 
 - `WARN  cube:filter_spelling:<measure>:<column>  ...  violations=<n>`: n rows hold a value of the filter in another
   spelling (capital letters, blanks around it), and only the exact filter decides about them. If they are meant too, use
-  `filter_normalized`. `NOT PROVEN  filters over text: ...` means that no row has another spelling today, so no check can
-  show whether one should count.
+  `filter_normalized`, or list the spellings in the filter: a value with `ß` usually needs that, because Python and
+  PostgreSQL write its capital form differently. `NOT PROVEN  filters over text: ...` means that no row has another spelling
+  today, so no check can show whether one should count.
 - `NOT PROVEN  measures.<m>: days are days in UTC here, ...`: set `timezone` next to `date_column` when the user thinks
   in local days.
 - `NOT PROVEN  measures.<m>: a sum over real or double precision ...`: cast the column to `numeric` in a view.

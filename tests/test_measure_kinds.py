@@ -636,16 +636,23 @@ class LinesOfCube(unittest.TestCase):
         self.assertEqual([w["violations"] for w in console.warnings({"cube": [vars(c) for c in res.checks]})], [7])
 
     def test_what_is_counted(self):
+        """The capital form of a value as Python and as PostgreSQL write it, the latter also of its small letters."""
+        def spelled(*values):
+            return f"upper(btrim({name})) IN ({', '.join(form for v in values for form in (repr(v.upper()), f'upper({v!r})', f'upper({v.lower()!r})'))})"
+
         self.said("paid_lines")
         name = 't."entry_type"'
         self.assertEqual(self.rows.asked, [
-            f"SELECT count(*) FILTER (WHERE upper(btrim({name})) IN ('TRANSFER', 'STAFF') AND NOT {name} IN ('TRANSFER', 'STAFF')) "
+            f"SELECT count(*) FILTER (WHERE {spelled('TRANSFER', 'STAFF')} AND NOT {name} IN ('TRANSFER', 'STAFF')) "
             f'FROM "bake"."order_line" t WHERE t."product_id" IS NOT NULL AND t."is_gift" IN (false) AND {name} NOT IN '
             f"('TRANSFER', 'STAFF') AND t.\"amount\" > 0"])
         self.said("sales")
         self.assertEqual(self.rows.asked, [
-            f"SELECT count(*) FILTER (WHERE upper(btrim({name})) IN ('SALE') AND NOT {name} IN ('SALE')) FROM "
-            f"\"bake\".\"order_line\" t WHERE t.\"product_id\" IS NOT NULL AND upper(btrim({name})) IN ('SALE')"])
+            f"SELECT count(*) FILTER (WHERE {spelled('SALE')} AND NOT {name} IN ('SALE')) FROM "
+            f"\"bake\".\"order_line\" t WHERE t.\"product_id\" IS NOT NULL AND {spelled('SALE')}"])
+        self.said(entries={"m": LINE + 'column = "line_id"\nagg = "count"\nfilter = { entry_type = ["Außen"] }\n'})
+        self.assertIn(f"{spelled('Außen')} AND NOT {name} IN ('Außen')", self.rows.asked[0])
+        self.assertIn("IN ('AUSSEN', upper('Außen'), upper('außen'))", self.rows.asked[0])
 
     def test_a_count_that_was_not_possible_is_said(self):
         res = self.said("revenue", "customers", counts=(OSError("private text"),))
@@ -679,6 +686,15 @@ class GoldSettings(unittest.TestCase):
     def test_decimals_of_a_time(self):
         self.assertEqual(self.refused(decimals={"last_order": 2}), "crosscheck.toml [gold[0] times]: decimals is for a number, and "
                                                                    "m_last_order.value (last_order) is a time: remove it")
+
+    def test_an_empty_granularity(self):
+        """Without the key a time dimension only limits the days. An empty text is not that: Cube refuses it (HTTP 400)."""
+        measure, gold = {"sales_by_day": bakery.MEASURES["sales_by_day"]}, bakery.GOLD["window_sales"]
+        self.assertNotIn("granularity", gold["cube_query"]["timeDimensions"][0])
+        load(measure, {"window_sales": gold})
+        cut = {**gold["cube_query"], "timeDimensions": [{**gold["cube_query"]["timeDimensions"][0], "granularity": ""}]}
+        with self.assertRaisesRegex(StageError, "granularity must be one of day, week, month, quarter, year"):
+            load(measure, {"window_sales": {**gold, "cube_query": cut}})
 
     def test_the_right_queries_are_accepted(self):
         cfg = load(bakery.MEASURES, bakery.GOLD)
