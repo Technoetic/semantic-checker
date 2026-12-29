@@ -87,7 +87,7 @@ class Examples(unittest.TestCase):
         cfg = self.loaded(bakery.text({}, {}) + "\n" + toml, files)
         self.assertEqual(sorted(files), sorted(g.id for g in cfg.gold))
         self.assertLessEqual({"combine", "ratio"}, {m.agg for m in cfg.measures.values()})
-        self.assertIn("order_line_kg", view)
+        self.assertIn("CREATE VIEW bake.order_line_kg WITH (security_invoker = true) AS\n", view)
         model = cube_gen.generate(cfg, ExampleCatalog())[0]
         stage_cube.check_kinds(cfg, model)
         self.assertLessEqual({f"m_{name}" for name in cfg.measures}, {cube["name"] for cube in model["cubes"]})

@@ -408,11 +408,13 @@ table; the entity then names the view as its `table`.
 | a grain of several columns, such as shop and product | the columns joined into one text, in the view of the rows and in a view of the node table |
 | a filter that compares two columns or reads a column of another table | the comparison as a boolean column, or the joined column |
 
-Write the gold SQL over the tables, not over the view: a join in the view that repeats rows or loses them then fails.
+Write the gold SQL over the tables, not over the view: a join in the view that repeats rows or loses them then fails. With
+`security_invoker` the view reads with the rights of the role that asks, not with those of its owner; without it
+`doctor` prints a NOT PROVEN line.
 
 ```sql
 -- once in the database, by the owner of the tables
-CREATE VIEW bake.order_line_kg AS
+CREATE VIEW bake.order_line_kg WITH (security_invoker = true) AS
 SELECT l.line_id, l.product_id, l.pieces * p.kg_per_piece AS kg
 FROM bake.order_line l
 LEFT JOIN bake.product p ON p.product_id = l.product_id
