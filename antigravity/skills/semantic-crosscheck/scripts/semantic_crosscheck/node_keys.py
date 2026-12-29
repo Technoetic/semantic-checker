@@ -23,7 +23,7 @@ measure_columns()  every column that a lookup or a [measures.<name>] entry names
 check_types()      PostgreSQL is asked whether it has the aggregate and the joins of every measure for the types of their
                    columns: one that does not exist is exit 2 in build instead of HTTP 400 in verify
 check_filters()    PostgreSQL is asked whether the type of each filtered column takes the values of the filter: ">= 5" for an
-                   integer column is exit 2 in build instead of HTTP 400 in verify
+                   integer column, or the number 5 for a text column, is exit 2 in build instead of HTTP 400 in verify
 """
 
 import dataclasses
@@ -182,8 +182,9 @@ def check_types(conn, cfg) -> None:
 def check_filters(conn, cfg) -> None:
     """Stops with exit 2 at a filter value that the type of its column does not take. EXPLAIN plans the conditions as the
     Cube model writes them, one statement per setting, without running them (in UTC: cube checks `timezone`). Only
-    SQLSTATE class 22 counts, and only when the columns can be planned without the conditions: every other error is left
-    to the checks that read the rows. The message holds the column and its type, never the value."""
+    SQLSTATE class 22 (a text that is no value of the type) and 42883 (no comparison of the two types, as for a number and a
+    text column) count, and only when the columns can be planned without the conditions: every other error is left to the
+    checks that read the rows. The message holds the column and its type, never the value."""
     asked = [(m, setting) for m in cfg.measures.values() if not m.parts for setting in FILTERS if getattr(m, setting)]
     if not asked:
         return
@@ -192,10 +193,11 @@ def check_filters(conn, cfg) -> None:
     def state(sql: str) -> str:
         return shapes.attempt(conn, [sql])[0]
 
-    def refused(m, setting: str, columns: dict) -> bool:
+    def refused(m, setting: str, columns: dict) -> str:
         only = dataclasses.replace(m, **{**dict.fromkeys(FILTERS, {}), "timezone": "", setting: columns})
         plain = f"EXPLAIN SELECT {', '.join(cube_gen.ref(c) for c in columns)} FROM {cube_gen.source(cfg, only)}"
-        return state(f"{plain} WHERE {cube_gen.where_sql(only)}").startswith("22") and not state(plain)
+        found = state(f"{plain} WHERE {cube_gen.where_sql(only)}")
+        return found if found.startswith(("22", UNDEFINED)) and not state(plain) else ""
 
     with db.read_only(conn, cfg.source.statement_timeout_ms):
         for m, setting in asked:
@@ -203,9 +205,12 @@ def check_filters(conn, cfg) -> None:
             wrong = [c for c in columns if refused(m, setting, {c: columns[c]})] if refused(m, setting, columns) else []
             if wrong:
                 held, name = cfg.held(m.entity, wrong[0])
+                why = "which does not take a value given here. Write values of that type"
+                if refused(m, setting, {wrong[0]: columns[wrong[0]]}) == UNDEFINED:
+                    why = ("and only text has capital letters and blanks. Use filter for this column" if setting == "filter_normalized" else "which "
+                           "PostgreSQL cannot compare with a value given here. Write values of that type (text in quotes), or cast the column in a view")
                 raise StageError(f"crosscheck.toml [measures.{m.name}.{setting}]: {name} of {held.table} has the type "
-                                 f"{db.scalar(conn, TYPE_SQL, t=ident.qualified(held.table), c=name)}, which does not take a value "
-                                 "given here. Write values of that type", EXIT_CONFIG)
+                                 f"{db.scalar(conn, TYPE_SQL, t=ident.qualified(held.table), c=name)}, {why}", EXIT_CONFIG)
 
 
 def statement(entity) -> str:

@@ -225,9 +225,11 @@ class MeasureTypeTest(unittest.TestCase):
 
     def test_only_a_refused_value_stops_the_build(self):
         wrong = {"filter": {"priority": [">= 5"]}}
-        for code in ("42883", "42501", "42P01", "57014"):
+        for code in ("42501", "42P01", "57014"):
             self.assertEqual(self.filters({"'>= 5'": code}, **wrong), "", code)
-        self.assertEqual(self.filters({'FROM "sxc_demo"."stock"': "22012"}, **wrong), "", "the column itself cannot be planned")
+        for code in ("22012", "42883"):
+            self.assertEqual(self.filters({'FROM "sxc_demo"."stock"': code}, **wrong), "", "the column itself cannot be planned")
+        self.assertIn("which PostgreSQL cannot compare with a value given here", self.filters({"'>= 5'": "42883"}, **wrong))
 
     def test_a_filter_is_asked_once_and_as_the_model_writes_it(self):
         self.assertEqual((self.filters({}), self.conn.asked), ("", []))

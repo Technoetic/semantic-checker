@@ -74,7 +74,7 @@ the generated pipeline, and there is less to read and fewer commands. No new run
     the usual reason, and not with the node entity. When a single measure looks up the key of an entity and finds
     nothing, the step names this key beside `by`.
   - `build` stops with exit 2 at a filter value that the type of its column does not take, such as `">= 5"` for an
-    integer column. `verify` had an HTTP 400 for every query of the measure.
+    integer column or the number `5` for a text column. `verify` had an HTTP 400 for every query of the measure.
   - A name with capital letters or blanks, or an expression, in the place of a column or table is refused with its entry in
     `crosscheck.toml` and the view that helps. The message named neither.
   - `doctor` and `build` say already which column keeps `verify` from calculating a closure again, also a quantity in

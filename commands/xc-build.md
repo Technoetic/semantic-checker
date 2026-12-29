@@ -46,9 +46,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   for example `[measures.on_hand.by]`. PostgreSQL must also have the aggregate of every measure for the type
   of its column, and a comparison of `by` with the key of the node that Cube joins it to (exit 2): build
   asks with `EXPLAIN`, which plans a query and runs nothing. Since v0.68.0 it asks in the same way whether the type of
-  each filtered column takes the values of its filter: `">= 5"` for an integer column stops here (exit 2), and the message
-  names the setting, the column and its type, not the value. Every entity's table must hold a row, and every
-  hierarchy a row with both a parent and a child (`source:rows`).
+  each filtered column takes the values of its filter: `">= 5"` for an integer column and the number `5` for a text
+  column stop here (exit 2), and the message names the setting, the column and its type, not the value. Every entity's
+  table must hold a row, and every hierarchy a row with both a parent and a child (`source:rows`).
 - The stage connects with the check role and writes only to `source.output_schema` and to temporary
   tables: one `v_shape_<id>` view per shape, one `<h>_closure` table per hierarchy (applied with
   `MERGE`) and `<h>_cycles` with example cycle paths when cycles exist. It reads the source tables inside
