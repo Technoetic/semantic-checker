@@ -337,21 +337,37 @@ def _node_pairs(cfg, cubes: dict, kinds: dict) -> list[dict]:
     return out
 
 
+def _source(cfg, m) -> str:
+    """The rows of a measure over a table, as cube_gen.source gives them to the model. A looked-up column is found in another
+    way here, by a subquery instead of a join: when two rows have the key, the subquery stops the statement (SQLSTATE 21000),
+    and the join would count the row twice."""
+    entity, quote = cfg.entity(m.entity, f"measures.{m.name}"), ident.quote
+    if not m.joined:
+        return cube_gen.source(cfg, m)
+
+    def at(column: str) -> str:
+        name, dot, inner = column.partition(".")
+        if not dot:
+            return f"t.{quote(column)}"
+        found = cfg.entities[entity.lookup[name].entity]
+        on = " AND ".join(f"l.{quote(key)} = {at(held)}" for key, held in zip(found.key, entity.lookup[name].by))
+        return f"(SELECT l.{quote(inner)} FROM {ident.qualified(found.table)} l{on and ' WHERE '}{on})"
+    columns = [at(c) + (f" AS {quote(c.replace('.', '__'))}" if "." in c else "") for c in m.columns]
+    return f"(SELECT {', '.join(columns)} FROM {ident.qualified(entity.table)} t) t"
+
+
 def measure_total_sql(cfg, m, types: dict | None = None) -> str:
     """The configuration's definition of a measure's total. types: the column types of the model (averages and ratios).
 
     Its WHERE clause is cube_gen.where_sql(m), the same generator call that builds the filter of the measure cube,
-    so a v3:total check of a measure compares two generated layers (evidence kind generated, see evidence.py).
+    so a v3:total check of a measure compares two generated layers (evidence kind generated, see evidence.py). The rows of
+    a lookup are found in another way than in the model (_source).
     """
     if m.parts:
         return _composed_total_sql(cfg, m, types)
-    ent = cfg.entity(m.entity, f"measures.{m.name}")
-    value = f"t.{ident.quote(m.column)}"
-    if m.agg == "avg":
-        value = cube_gen.exact(value, types[m.entity][m.column])
+    value = cube_gen.row_value(m, (types or {}).get(m.entity, {}), m.agg == "avg")
     call = f"count(DISTINCT {value})" if m.agg == "count_distinct" else f"{m.agg}({value})"
-    return (f"SELECT {call} FROM {ident.qualified(ent.table)} t"
-            f" WHERE {cube_gen.where_sql(m)}")
+    return f"SELECT {call} FROM {_source(cfg, m)} WHERE {cube_gen.where_sql(m)}"
 
 
 def _composed_total_sql(cfg, m, types: dict) -> str:
@@ -359,12 +375,10 @@ def _composed_total_sql(cfg, m, types: dict) -> str:
     without any part is NULL, and so is a ratio whose denominator is 0 or missing."""
     totals, names, sides = [], [], {}
     for i, part in enumerate(m.parts):
-        t, value = part.measure, f"t.{ident.quote(part.measure.column)}"
-        if m.agg == "ratio" and t.agg == "sum":
-            value = cube_gen.exact(value, types[t.entity][t.column])
+        t = part.measure
+        value = cube_gen.row_value(t, types[t.entity], m.agg == "ratio" and t.agg == "sum")
         call = f"sum({value})" if t.agg == "sum" else f"CASE WHEN count(*) > 0 THEN count({value}) END"
-        table = ident.qualified(cfg.entity(t.entity, f"measures.{t.name}").table)
-        totals.append(f"(SELECT {call} FROM {table} t WHERE {cube_gen.where_sql(t)}) AS p{i}")
+        totals.append(f"(SELECT {call} FROM {_source(cfg, t)} WHERE {cube_gen.where_sql(t)}) AS p{i}")
         names.append(f"p{i}")
         sides.setdefault(part.role, []).append(f"COALESCE(p{i}, 0){'::numeric' if m.agg == 'ratio' else ''} * {part.factor:f}")
     source = f"(SELECT {', '.join(totals)}) parts"
@@ -381,8 +395,7 @@ def _rows_of(cfg, m, role: str, types: dict) -> str:
     rows = []
     for t, agg, factor in parts:
         value = cube_gen.times(cube_gen.amount(t, agg, types[t.entity], m.agg != "combine", True), factor)
-        table = ident.qualified(cfg.entity(t.entity, f"measures.{t.name}").table)
-        rows.append(f"SELECT t.{ident.quote(t.by)} AS {naming.MEASURE_KEY}, {value} AS v FROM {table} t WHERE {cube_gen.where_sql(t)}")
+        rows.append(f"SELECT {cube_gen.ref(t.by)} AS {naming.MEASURE_KEY}, {value} AS v FROM {_source(cfg, t)} WHERE {cube_gen.where_sql(t)}")
     return " UNION ALL ".join(rows)
 
 
@@ -408,7 +421,7 @@ def null_group_sql(cfg, test: dict) -> str:
 
     Any other root is a ValueError: no NULL group is guessed."""
     src = test["null_source"]
-    dim, key, fk = ident.qualified(src["dim_table"]), ident.quote(src["dim_key"]), f"t.{ident.quote(src['fk'])}"
+    dim, key, fk = ident.qualified(src["dim_table"]), ident.quote(src["dim_key"]), cube_gen.ref(src["fk"])
     matched = f"SELECT 1 FROM {dim} d WHERE d.{key} = {fk}"
     classified = f"EXISTS ({matched} AND d.{ident.quote(src['class_column'])} IS NOT NULL)"
     if test.get("root") == "measure":
@@ -420,15 +433,15 @@ def null_group_sql(cfg, test: dict) -> str:
     if "measure" in src:
         m = cfg.measures[src["measure"]]
         if "role" in src:
-            table, value, where = f"({_rows_of(cfg, m, src['role'], test['types'])})", "sum(t.v)", ""
+            rows, value, where = f"({_rows_of(cfg, m, src['role'], test['types'])}) t", "sum(t.v)", ""
         else:
-            table = ident.qualified(cfg.entity(m.entity, f"measures.{m.name}").table)
-            value, where = f"{m.agg}(t.{ident.quote(m.column)})", f" WHERE {cube_gen.where_sql(m)}"
+            value = f"{m.agg}({cube_gen.row_value(m, test.get('types', {}).get(m.entity, {}))})"
+            rows, where = _source(cfg, m), f" WHERE {cube_gen.where_sql(m)}"
     else:
-        table, where = ident.qualified(naming.closure_table(cfg, src["hierarchy"])), ""
+        rows, where = f"{ident.qualified(naming.closure_table(cfg, src['hierarchy']))} t", ""
         value = f"sum(t.{ident.quote('qty')})" if src["closure_column"] == "qty" else "count(*)"
     return (f"SELECT {value} FILTER (WHERE {null_group}), count(*) FILTER (WHERE {null_group}), "
-            f"count(*) FILTER (WHERE NOT EXISTS ({matched})) FROM {table} t{where}")
+            f"count(*) FILTER (WHERE NOT EXISTS ({matched})) FROM {rows}{where}")
 
 
 def pair_keys(conn, cfg, test: dict, budget: int | None = None,
@@ -648,12 +661,11 @@ class PairWitness:
         if m is None or member != _m(cube, naming.MEASURE_VALUE):
             return None
         if m.parts:                  # its cube has a row for every key of any part
-            rows = " UNION ALL ".join(f"SELECT t.{ident.quote(t.by)} AS k FROM {ident.qualified(self.cfg.entities[t.entity].table)} t "
+            rows = " UNION ALL ".join(f"SELECT {cube_gen.ref(t.by)} AS k FROM {_source(self.cfg, t)} "
                                       f"WHERE {cube_gen.where_sql(t)}" for t in m.sources)
             return f"SELECT DISTINCT p.k FROM ({rows}) p WHERE p.k IN ", kind, False
-        table = ident.qualified(self.cfg.entity(m.entity, f"measures.{m.name}").table)
-        by = f"t.{ident.quote(m.by)}"
-        return f"SELECT DISTINCT {by} FROM {table} t WHERE {cube_gen.where_sql(m)} AND {by} IN ", kind, False
+        by = cube_gen.ref(m.by)
+        return f"SELECT DISTINCT {by} FROM {_source(self.cfg, m)} WHERE {cube_gen.where_sql(m)} AND {by} IN ", kind, False
 
     def _read(self, member: str, keys: list) -> dict:
         """{canonical alone key: True (a qualifying row) | False | a failure label} for keys, in slices of

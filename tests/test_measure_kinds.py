@@ -29,6 +29,7 @@ COLUMNS = {
                    "wasted_on": "date", "logged_at": "timestamp without time zone"},
 }
 LINE = 'entity = "order_line"\nby = "product_id"\n'
+LOOKUP_OPERATORS = {"measure_factor_drop", "measure_divisor_drop"}      # no measure of the bakery has them (test_v0680_lookup.py)
 FOLDER = tempfile.mkdtemp(prefix="sxc_t_kinds_")
 
 
@@ -410,7 +411,7 @@ class Mutants(unittest.TestCase):
             if m.operator in evidence.KIND_OPERATORS:
                 found.setdefault(m.operator, []).append(m.target)
         self.assertEqual(found, self.TARGETS)
-        self.assertEqual(set(found), set(evidence.KIND_OPERATORS))
+        self.assertEqual(set(found), set(evidence.KIND_OPERATORS) - LOOKUP_OPERATORS)
         self.assertEqual([(m.operator, m.target) for m in self.mutants], evidence.operator_targets(self.cfg))
 
     def test_a_mutant_changes_the_cube_of_its_measure_only(self):
@@ -451,7 +452,8 @@ class Mutants(unittest.TestCase):
         today = load({name: bakery.MEASURES[name] for name in ("weight", "sales", "last_order", "waste_by_day")})
         self.assertEqual(evidence.catalogue(today), evidence.MUTATION_OPERATORS)
         self.assertEqual(mutate.selected(today), mutate.OPERATORS)
-        self.assertEqual(evidence.catalogue(self.cfg), (*evidence.MUTATION_OPERATORS, *evidence.KIND_OPERATORS))
+        self.assertEqual(evidence.catalogue(self.cfg), (*evidence.MUTATION_OPERATORS, *(op for op in evidence.KIND_OPERATORS
+                                                                                        if op not in LOOKUP_OPERATORS)))
         self.assertEqual(mutate.left_out(self.cfg), [])
         fewer = load(bakery.MEASURES, bakery.GOLD, verify='mutation_operators = ["measure_filter_drop", "measure_term_sign"]\n')
         self.assertEqual(mutate.selected(fewer), ("measure_filter_drop", "measure_term_sign"))
