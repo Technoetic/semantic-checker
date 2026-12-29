@@ -285,6 +285,16 @@ cube(`orders`, {""")
         _, checks, _ = self.run_stage("--config", str(self.config))
         self.assertEqual(checks["gold:02_firm_open_by_month"][1].get("sqlstate"), "25001")
 
+    def test_a_query_that_cube_does_not_answer_in_time(self):
+        self.change("model/orders.js", "    ordered_parts:", "    slow: { sql: `sum(${CUBE}.qty_open) + 0 * length(pg_sleep(20)::text)`, "
+                    "type: `number` },\n    ordered_parts:")
+        self.change("cube-check.toml", "null_is_zero = true ", "statement_timeout_ms = 5000\nnull_is_zero = true ")
+        self.change("cube-check.toml", "orders.firm_open", "orders.slow")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0]), (1, "error"), text)
+        self.assertRegex(text, "ERROR gold:02_firm_open_by_month .*(cube=timeout|sqlstate=57014)")
+        self.assertRegex(text, "next: gold:02_firm_open_by_month: .*raise it under .model.")
+
     def test_the_draft_loads_and_is_no_pass(self):
         draft = self.root / "draft.toml"
         arguments = ["--model", str(self.root / "model"), "--gold", str(self.root / "reports"), "--config", str(draft)]

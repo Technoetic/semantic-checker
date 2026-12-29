@@ -18,6 +18,7 @@ import sxc  # noqa: E402
 from semantic_crosscheck import model_compare as compare  # noqa: E402
 from semantic_crosscheck import model_config as mc  # noqa: E402
 from semantic_crosscheck import model_facts, model_report, stage_check_model  # noqa: E402
+from semantic_crosscheck.cube_client import CubeError  # noqa: E402
 from semantic_crosscheck.result import Result, StageError  # noqa: E402
 
 
@@ -499,6 +500,24 @@ class NextSteps(unittest.TestCase):
         self.assertIn("place that Cube names", self.step("model:compile", "fail", cube="a cube: x"))
         self.assertNotIn("where", self.step("gold:a", "error", side="gold", case=1))
         self.assertIn("check where in the mapping", self.step("gold:a", "error", side="gold", case=1, condition="where"))
+
+    def test_a_query_of_cube_that_took_too_long_is_told_as_on_the_other_side(self):
+        def cube(e, **more):
+            return self.step("gold:a", "error", side="cube", **more, **compare.cube_error(mock.Mock(errors=[]), e))
+        stopped = "the query was stopped after statement_timeout_ms; raise it under [model]"
+        self.assertEqual(self.step("gold:a", "error", side="gold", case=1, sqlstate="57014"), stopped)
+        self.assertEqual(cube(CubeError("timed out waiting for Cube"), case=1), stopped)
+        self.assertEqual(cube(CubeError("timed out waiting for Cube"), parameter_values="failed"), stopped)
+        self.assertIn("Cube could not answer", cube(CubeError("HTTP 400 from Cube"), case=1))
+        self.assertIn("raise max_rows", cube(CubeError("result reached the limit"), case=1))
+
+    def test_the_first_line_names_what_cube_did_and_not_its_text(self):
+        res = Result("check-model")
+        res.add("gold:a", "error", "", side="cube", error="CubeError", cube="timeout")
+        res.add("model:compile", "fail", "", cube="a.yml Errors: x")
+        gold, compiled = (model_report.block(check) for check in res.checks)
+        self.assertEqual(gold[0], "ERROR gold:a  side=cube error=CubeError cube=timeout")
+        self.assertEqual(compiled[:2], ["FAIL model:compile", "  a.yml Errors: x"])
 
 
 class NotProven(unittest.TestCase):

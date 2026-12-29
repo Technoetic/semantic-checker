@@ -79,7 +79,7 @@ def next_step(check) -> str:
     """What to do about a check that did not pass."""
     if check.id == "model:compile":
         return _compile_step(check.detail)
-    if check.detail.get("sqlstate") == "57014":
+    if check.detail.get("sqlstate") == "57014" or (check.id.startswith("gold:") and check.detail.get("cube") == "timeout"):
         return "the query was stopped after statement_timeout_ms; raise it under [model]"
     if check.id.startswith("gold:"):
         return _gold_step(check.id[5:], check.status, check.detail)
@@ -201,8 +201,9 @@ def not_proven(run) -> list[str]:
 def block(check) -> list[str]:
     """The lines about one check that did not pass."""
     detail = check.detail
+    below = ("cube", "message") if check.id.startswith("model:") else ("message",)      # a text of Cube, not a word such as timeout
     counts = " ".join(f"{name}={value}" for name, value in detail.items()
-                      if not isinstance(value, (dict, list)) and name not in ("cube", "message"))
+                      if not isinstance(value, (dict, list)) and name not in below)
     lines = [f"{check.status.upper().replace('_', ' ')} {check.id}  {counts}".rstrip()]
     for text in (detail.get("message"), detail.get("cube") if check.id.startswith("model:") else None):
         lines += [f"  {line}" for line in str(text or "").splitlines()]
