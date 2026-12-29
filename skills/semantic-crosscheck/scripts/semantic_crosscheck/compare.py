@@ -398,7 +398,7 @@ def error_detail(e: BaseException) -> dict:
     d: dict = {"error": type(e).__name__}
     if isinstance(e, UnboundParameter):
         d["parameter"] = e.args[0]
-    if getattr(e, "missing", None):
+    if isinstance(e, GoldMetadataError) and e.missing:
         d["gold_columns_missing"] = e.missing
     arg = e.args[0] if e.args else None
     if isinstance(arg, dict) and arg.get("C"):

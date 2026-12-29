@@ -70,7 +70,8 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" report --config
 - **Optional** stages (`doctor`, `demo`): a present result that passed, failed or errored is mirrored, so a
   failing doctor or demo still fails the report; one that is `not_run` is only listed as not proven. A result
   of an earlier version or of another `crosscheck.toml` counts like a current one unless `doctor` is required,
-  so run `doctor` again after an update. Without a doctor result the report notes that the check role's privileges were not verified (pass `--require-doctor` or set `[verify] doctor_observation = "require"` to require a current passing `doctor` result).
+  so run `doctor` again after an update. Since v0.68.0 the `next:` line says so when a `doctor` result that did not pass is
+  older than that of a later stage, instead of repeating its advice. Without a doctor result the report notes that the check role's privileges were not verified (pass `--require-doctor` or set `[verify] doctor_observation = "require"` to require a current passing `doctor` result).
 - **Assumption allowlist (opt-in, since v0.36.0):** pass `--permitted-assumptions <csv|none>` to check the
   active closed-enum trust assumptions derived from structured stage receipts (for example
   `unbound_data_revision`, `unbound_runtime_evidence`, `doctor_not_run`, `collation_version_mismatch`,

@@ -11,6 +11,8 @@ import shutil
 import tempfile
 import unittest
 from dataclasses import fields
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pgfixture
@@ -195,6 +197,49 @@ class MeasureTypeTest(unittest.TestCase):
             self.assertTrue(any(value in sql for sql in self.conn.asked), m.name)
             if not m.date_column:
                 self.assertIn(value, cube_gen.measure_cube(self.cfg, m, types)["sql"])
+
+    def filters(self, refused: dict, **settings) -> str:
+        """What check_filters stops with for on_hand with these filters; self.conn.asked holds what it asked."""
+        m = self.cfg.measures["on_hand"]
+        for key in node_keys.FILTERS:
+            setattr(m, key, settings.get(key, {}))
+        self.conn = TypeConn(refused, {"priority": "integer"})
+        self.cfg.measures = {"on_hand": m}
+        try:
+            node_keys.check_filters(self.conn, self.cfg)
+        except StageError as e:
+            self.assertEqual(e.exit_code, EXIT_CONFIG)
+            return str(e)
+        return ""
+
+    def test_a_filter_value_that_the_type_of_its_column_refuses_is_named_without_the_value(self):
+        """`>= 5` on an integer passed doctor, build and cube, and verify had an HTTP 400 for every query of the measure."""
+        for code in ("22P02", "22007", "22008", "22003"):
+            for setting in ("filter", "filter_not"):
+                with self.subTest(code=code, setting=setting):
+                    said = self.filters({"'>= 5'": code}, **{setting: {"location_id": ["MAIN"], "priority": [">= 5"]}})
+                    self.assertEqual(said, f"crosscheck.toml [measures.on_hand.{setting}]: priority of sxc_demo.stock has the type "
+                                           "integer, which does not take a value given here. Write values of that type")
+        said = self.filters({"IN ('FIRM')": "22P02"}, filter={"priority": ["FIRM"]}, filter_not={"location_id": ["X"]})
+        self.assertIn("[measures.on_hand.filter]: priority of", said)
+
+    def test_only_a_refused_value_stops_the_build(self):
+        wrong = {"filter": {"priority": [">= 5"]}}
+        for code in ("42883", "42501", "42P01", "57014"):
+            self.assertEqual(self.filters({"'>= 5'": code}, **wrong), "", code)
+        self.assertEqual(self.filters({'FROM "sxc_demo"."stock"': "22012"}, **wrong), "", "the column itself cannot be planned")
+
+    def test_a_filter_is_asked_once_and_as_the_model_writes_it(self):
+        self.assertEqual((self.filters({}), self.conn.asked), ("", []))
+        node_keys.check_filters(None, self.cfg)                     # without a filter not even a transaction
+        settings = {"filter": {"status": ["FIRM"]}, "filter_normalized": {"location_id": ["MAIN", "SUB"]},
+                    "filter_not": {"priority": ["9"]}, "filter_range": {"priority": {"min_inclusive": Decimal(1)}}}
+        self.assertEqual((self.filters({}, **settings), len(self.conn.asked)), ("", 4))
+        for clause, asked in zip(cube_gen.where_clauses(self.cfg.measures["on_hand"])[1:], self.conn.asked, strict=True):
+            self.assertTrue(asked.endswith(f'FROM "sxc_demo"."stock" t WHERE t."part_id" IS NOT NULL AND {clause}'), asked)
+        self.cfg.measures["on_hand"].timezone = "Asia/Seoul"        # a zone that PostgreSQL does not know has class 22 too
+        self.filters({}, filter_range={"priority": {"min_inclusive": date(2026, 1, 1)}})
+        self.assertTrue(self.conn.asked[0].endswith("AND t.\"priority\" >= '2026-01-01 00:00:00 UTC'"), self.conn.asked)
 
     def test_an_aggregate_that_postgresql_does_not_have_is_named_with_its_type(self):
         self.cfg.measures["consigned"].column = "location_id"

@@ -11,14 +11,18 @@ measure_columns()  every column that a [measures.<name>] entry names, for build'
                    does not exist is exit 2 in build instead of a stop in cube
 check_types()      PostgreSQL is asked whether it has the aggregate and the join of every measure for the types of their
                    columns: one that does not exist is exit 2 in build instead of HTTP 400 in verify
+check_filters()    PostgreSQL is asked whether the type of each filtered column takes the values of the filter: ">= 5" for an
+                   integer column is exit 2 in build instead of HTTP 400 in verify
 """
 
+import dataclasses
 import functools
 
-from . import db, ident, shapes
+from . import cube_gen, db, ident, shapes
 from .result import EXIT_CONFIG, StageError
 
 PREFIX = "node_key:"
+FILTERS = ("filter", "filter_normalized", "filter_not", "filter_range")
 UNDEFINED = "42883"   # SQLSTATE: PostgreSQL has no function or operator for these types
 TYPE_SQL = """SELECT pg_catalog.format_type(a.atttypid, a.atttypmod) FROM pg_catalog.pg_attribute a
 WHERE a.attrelid = CAST(:t AS regclass) AND a.attname = :c"""
@@ -37,7 +41,7 @@ def measure_columns(cfg) -> list[tuple[str, str, list[str]]]:
         if m.parts:                              # its columns are those of the measures that it names
             continue
         settings = {"column": [m.column], "by": [m.by], "date_column": [m.date_column] if m.date_column else [],
-                    **{key: list(getattr(m, key)) for key in ("filter", "filter_normalized", "filter_not", "filter_range")}}
+                    **{key: list(getattr(m, key)) for key in FILTERS}}
         needed += [(f"measures.{m.name}.{setting}", cfg.entities[m.entity].table, columns)
                    for setting, columns in settings.items() if columns]
     return needed
@@ -123,6 +127,35 @@ def check_types(conn, cfg) -> None:
                      + (f" (its type fits {', '.join(fits[:3])}{more})" if fits else "") + f", or correct {ref}.by", f"{ref}.by")
             stop(f"{ref}.by", f"PostgreSQL cannot compare {by} with {its}, the key of entities.{name}. Name the column of {entity.table} "
                  f"that holds this key, or correct entities.{name}.key", f"entities.{name}.key" if lost else "")
+
+
+def check_filters(conn, cfg) -> None:
+    """Stops with exit 2 at a filter value that the type of its column does not take. EXPLAIN plans the conditions as the
+    Cube model writes them, one statement per setting, without running them (in UTC: cube checks `timezone`). Only
+    SQLSTATE class 22 counts, and only when the columns can be planned without the conditions: every other error is left
+    to the checks that read the rows. The message holds the column and its type, never the value."""
+    asked = [(m, setting) for m in cfg.measures.values() if not m.parts for setting in FILTERS if getattr(m, setting)]
+    if not asked:
+        return
+
+    @functools.cache
+    def state(sql: str) -> str:
+        return shapes.attempt(conn, [sql])[0]
+
+    def refused(m, setting: str, columns: dict) -> bool:
+        only = dataclasses.replace(m, **{**dict.fromkeys(FILTERS, {}), "timezone": "", setting: columns})
+        plain = (f"EXPLAIN SELECT {', '.join(f't.{ident.quote(c)}' for c in columns)} "
+                 f"FROM {ident.qualified(cfg.entities[m.entity].table)} t")
+        return state(f"{plain} WHERE {cube_gen.where_sql(only)}").startswith("22") and not state(plain)
+
+    with db.read_only(conn, cfg.source.statement_timeout_ms):
+        for m, setting in asked:
+            columns, table = getattr(m, setting), cfg.entities[m.entity].table
+            wrong = [c for c in columns if refused(m, setting, {c: columns[c]})] if refused(m, setting, columns) else []
+            if wrong:
+                raise StageError(f"crosscheck.toml [measures.{m.name}.{setting}]: {wrong[0]} of {table} has the type "
+                                 f"{db.scalar(conn, TYPE_SQL, t=ident.qualified(table), c=wrong[0])}, which does not take a value "
+                                 "given here. Write values of that type", EXIT_CONFIG)
 
 
 def statement(entity) -> str:

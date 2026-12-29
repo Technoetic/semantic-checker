@@ -101,6 +101,37 @@ class ReportVerdict(unittest.TestCase):
         self.assertEqual((statuses(res)["stage:doctor"], res.status), ("fail", "fail"))
         self.assertTrue(res.next_safe_action.startswith("fix doctor first (fail)"))
 
+    DOCTOR_SAID = "table sxc_demo.part does not exist yet: for the demo, run `sxc.py demo` first"
+
+    def with_doctor(self, minute: int, status: str = "fail") -> tuple[dict, str]:
+        """report.json and report.md when doctor finished at this minute, and its advice was to run the demo."""
+        pipeline(self.tmp)
+        write_result(self.tmp, "doctor", (("privileges:select:part", status),), minute, minute, action=self.DOCTOR_SAID)
+        code, js, md, found = self.report_and_audit()
+        self.assertEqual((code, js["status"], found), ((0, "pass", []) if status == "pass" else (1, status, [])))
+        return js, md
+
+    def test_an_old_doctor_result_is_repeated_and_its_advice_is_not(self):
+        """The first doctor said to run the demo, and after a complete pipeline the next step of report still said so."""
+        for status in ("fail", "error"):
+            with self.subTest(status):
+                js, md = self.with_doctor(1, status)
+                self.assertEqual(js["next_safe_action"],
+                                 f"fix doctor first ({status}): its result is older than the result of verify, so rerun `sxc.py "
+                                 "doctor` with the same --config and --out, then rerun report")
+                self.assertNotIn("run `sxc.py demo` first", md)
+                self.assertEqual(js["stages"]["doctor"]["next_safe_action"], self.DOCTOR_SAID, "the record keeps what doctor said")
+
+    def test_a_doctor_result_that_is_not_older_keeps_its_advice(self):
+        for minute in (11, 12):                                    # as new as the result of verify, and newer
+            with self.subTest(minute=minute):
+                js, md = self.with_doctor(minute)
+                self.assertEqual(js["next_safe_action"], "fix doctor first (fail): " + self.DOCTOR_SAID)
+                self.assertIn("- doctor: " + self.DOCTOR_SAID, md)
+        js, md = self.with_doctor(1, "pass")
+        self.assertTrue(js["next_safe_action"].startswith("every required stage ran"))
+        self.assertIn("- doctor: " + self.DOCTOR_SAID, md, "a doctor that passed keeps its line")
+
     def test_a_new_demo_load_makes_every_later_result_stale(self):
         pipeline(self.tmp)
         write_result(self.tmp, "demo", start=20, finish=21)           # README step 6: the dirty variant loaded last
