@@ -76,7 +76,9 @@ that it still catches what it should.
 - Dependabot opens security pull requests only. `.github/dependabot.yml` names each folder together with its copy,
   so that one pull request changes both. These cases need a hand edit on the branch of the pull request
   (`gh pr checkout <number>`, edit, `python tools/build_antigravity_package.py build`, commit and push):
-  - it changed one side only: the build command alone repairs that;
+  - it changed the root folder only: the build command alone repairs that;
+  - it changed the copy under `antigravity/` only: make the same change in the root folder first, because the build
+    command would undo it;
   - it left a lock file of `requirements/` behind (`python tools/lock_requirements.py check` names the difference): run
     `python tools/lock_requirements.py update`. It takes the versions from `requirements/<name>.txt`, so correct that
     file first when it is the one with the old version. For a package that only the lock files name, add `--upgrade`,
