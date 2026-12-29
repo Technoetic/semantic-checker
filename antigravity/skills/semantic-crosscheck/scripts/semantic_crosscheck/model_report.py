@@ -25,7 +25,7 @@ NEXT_GOLD = {
 }
 VERDICT = {
     "pass": "Every check passed. Read what is not proven before you rely on it.",
-    "fail": "The model contradicts the gold SQL or the data.",
+    "fail": "The model contradicts the gold SQL or the data, or the mapping asks the two for different things.",
     "error": "At least one check could not be finished, so this run proves nothing about it.",
     "not_run": "Something that has to be compared was not compared, so this is no pass.",
 }
@@ -66,6 +66,10 @@ def _gold_step(name: str, status: str, detail: dict) -> str:
     return f"compare {', then '.join(parts)}; one of the two is wrong"
 
 
+def _parameters(detail: dict) -> str:
+    return names(f":{name}" for name in detail["only_in_sql"])
+
+
 def _compile_step(detail: dict) -> str:
     if "reason" in detail:
         return ("this stage copies only the .yml, .yaml, .js and .jinja files of the model folder, and the model needs a "
@@ -82,7 +86,11 @@ def next_step(check) -> str:
     if check.detail.get("sqlstate") == "57014" or (check.id.startswith("gold:") and check.detail.get("cube") == "timeout"):
         return "the query was stopped after statement_timeout_ms; raise it under [model]"
     if check.id.startswith("gold:"):
-        return _gold_step(check.id[5:], check.status, check.detail)
+        step = _gold_step(check.id[5:], check.status, check.detail)
+        if check.status == "fail" and check.detail.get("only_in_sql"):
+            return (f"Cube was asked without {_parameters(check.detail)}; if that chooses the rows, add it to filter or dates in "
+                    f"the mapping and rerun, otherwise {step}")
+        return step
     if check.detail.get("reason") == "interrupted":
         return "run it again"
     if check.detail.get("reason") == "connection_lost":
@@ -214,6 +222,8 @@ def block(check) -> list[str]:
     if detail.get("columns"):
         lines.append("  no gold value that can be told from NULL and 0 (with the decimals of the mapping): "
                      f"{', '.join(detail['columns'])}")
+    if detail.get("only_in_sql"):
+        lines.append(f"  used by the gold SQL only, in no filter and no dates entry of the mapping: {_parameters(detail)}")
     lines += [f"  {line}" for line in detail.get("differences", [])]
     step = next_step(check)
     return lines + ([f"next: {check.id}: {step}"] if step else [])

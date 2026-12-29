@@ -295,6 +295,19 @@ cube(`orders`, {""")
         self.assertRegex(text, "ERROR gold:02_firm_open_by_month .*(cube=timeout|sqlstate=57014)")
         self.assertRegex(text, "next: gold:02_firm_open_by_month: .*raise it under .model.")
 
+    def test_a_parameter_that_the_mapping_forgets_is_named_first(self):
+        dates = 'dates = { "orders.due_date" = [":year-07-01", ":year-12-31"] }\n'
+        self.change("reports/02_firm_open_by_month.sql", "make_date(CAST(:year AS integer), 1, 1)", "make_date(CAST(:year AS integer), 7, 1)")
+        self.change("cube-check.toml", ":year-01-01", ":year-07-01")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0]), (0, "pass"), text)
+        self.change("cube-check.toml", dates, "")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:02_firm_open_by_month"][0], checks["gold:01_on_hand_by_part"][0]), (1, "fail", "pass"), text)
+        self.assertEqual(checks["gold:02_firm_open_by_month"][1]["only_in_sql"], ["year"])
+        self.assertIn("used by the gold SQL only, in no filter and no dates entry of the mapping: :year\n", text)
+        self.assertTrue(self.result["next_safe_action"].startswith("gold:02_firm_open_by_month: Cube was asked without :year; "), text)
+
     def test_the_draft_loads_and_is_no_pass(self):
         draft = self.root / "draft.toml"
         arguments = ["--model", str(self.root / "model"), "--gold", str(self.root / "reports"), "--config", str(draft)]

@@ -231,6 +231,14 @@ segments = ["stock.main_only"]
                         {"member": "orders.count", "operator": "gt", "values": ["0.50", "true"]}],
             "timezone": "Asia/Seoul", "limit": 10})
 
+    def test_what_the_mapping_gives_to_cube(self):
+        def given(body):
+            return compare.mapped_parameters(resolved(MAP + body))
+        self.assertEqual(given("cases = [{ year = 2026 }]\n"), [])
+        self.assertEqual(given("cases = [{ year = 2026 }]\nwhere = 'on_hand > :year'\n"), [])
+        self.assertEqual(given("dates = { 'stock.counted_on' = [':year-01-01', ':year-12-31'] }\n"), ["year", "year"])
+        self.assertEqual(given("filter = { 'stock.item_id' = ['x', ':item'] }\n"), ["item"])
+
     def test_the_sample_does_not_depend_on_the_order(self):
         values = [str(n) for n in range(50)]
         self.assertEqual(compare.sample(values, 5), compare.sample(values[::-1], 5))
@@ -528,6 +536,49 @@ class NotProven(unittest.TestCase):
         self.assertEqual(lines(17), [])
         for server in (13, 16, 18, 19):
             self.assertEqual(lines(server), [f"this stage is tested with PostgreSQL 17 only; the server has version {server}"])
+
+
+class ForgottenParameter(unittest.TestCase):
+    """A parameter that filter and dates do not give to Cube: only a difference makes it worth a word."""
+
+    def check(self, body, sql, cube_value):
+        entry = resolved(MAP + body)
+        run = object.__new__(stage_check_model.Run)
+        run.cfg, run.members, run.conn, run.client, run.res = load(MAP), mc.Members(FACTS), None, None, Result("check-model")
+        run.facts, run.empty_joins, run.compared, run._place = {"joins": []}, {}, {}, lambda member: "a.yml:1"
+        statement = mock.Mock(own_parameters=gold_sql(sql, entry).own_parameters, parameters=[])
+        statement.rows.side_effect = lambda *_: compare.GoldRows([{"item_id": "a", "on_hand": 1}])
+        with mock.patch.object(compare, "ask_cube", return_value=[{"stock.item_id": "a", "stock.on_hand": cube_value}]):
+            run._compare_file(entry, statement)
+        return run.res.checks[0].status, model_report.block(run.res.checks[0])
+
+    def test_a_difference_names_it_first(self):
+        usual = "compare the definition of stock.on_hand with a.sql"
+        for body, sql, missing in (
+                ("cases = [{ year = 2026 }]\n", "SELECT :year", ":year"),
+                ("cases = [{ least = 1 }]\nwhere = 'on_hand > :least'\n", "SELECT :least", ":least"),
+                ("cases = [{ item = 'a', year = 1 }]\nfilter = { 'stock.item_id' = ':item' }\n", "SELECT :item, :year", ":year"),
+                ("cases = [{ a = 1, b = 2 }]\n", "SELECT :a, :b", ":a, :b")):
+            with self.subTest(body=body):
+                status, lines = self.check(body, sql, 5)
+                self.assertEqual((status, lines[1]), ("fail", "  used by the gold SQL only, in no filter and no dates entry of the "
+                                                              f"mapping: {missing}"))
+                self.assertTrue(lines[-1].startswith(f"next: gold:a: Cube was asked without {missing}; "), lines[-1])
+                self.assertIn(f"otherwise {usual}", lines[-1])
+
+    def test_nothing_is_said_where_cube_gets_it_or_nothing_differs(self):
+        for body, sql in (("", "SELECT 1"), ("cases = [{ least = 1 }]\nwhere = 'on_hand > :least'\n", "SELECT 1"),
+                          ("cases = [{ item = 'a' }]\nfilter = { 'stock.item_id' = ['x', ':item'] }\n", "SELECT :item"),
+                          ("cases = [{ year = 2026 }]\ndates = { 'stock.counted_on' = [':year-01-01', ':year-12-31'] }\n",
+                           "SELECT :year")):
+            with self.subTest(body=body):
+                status, lines = self.check(body, sql, 5)
+                self.assertEqual(status, "fail")
+                self.assertTrue(lines[-1].startswith("next: gold:a: compare the definition of stock.on_hand with a.sql"), lines)
+                self.assertNotIn("used by the gold SQL only", "".join(lines))
+        status, lines = self.check("cases = [{ year = 2026 }]\n", "SELECT :year", 1)
+        self.assertEqual(status, "pass")
+        self.assertNotIn(":year", "".join(lines))
 
 
 class ChangedData(unittest.TestCase):

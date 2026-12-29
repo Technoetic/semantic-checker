@@ -86,6 +86,9 @@ cases    = [{ year = 2026 }]
 Without `cases`, a file with exactly one parameter that is the whole value of one `filter` entry is compared for the
 values that this dimension has in the model. The output says so, because a value that the model lost is then never asked.
 
+A value in `cases` goes to the gold SQL. Cube gets it only through `filter` or `dates`: with `cases = [{ year = 2026 }]`
+alone, Cube counts all years. When a file differs, the output names the parameters that Cube did not get.
+
 A month may be written in the gold SQL as a date, as `2026-01`, `202601` or `2026/01`, a quarter as `2026-Q1`, a week as
 `2026-W05`, a year as `2026`. `date_trunc('month', due_date)` works for a column of type `date` too, whatever the time
 zone of the server is. A date that is no period start needs its granularity (`cube.time_dimension.day`): without one,

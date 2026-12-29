@@ -206,6 +206,8 @@ class Run:
             detail["differences"] = model_compare.describe(tally, self.members, self._place, detail["joins"])
             detail["key_members"] = model_compare.key_suspects(tally)
             detail["also_used"] = [name for _, name in model_compare.also_used(entry)]
+            given = model_compare.mapped_parameters(entry)
+            detail["only_in_sql"] = [parameter for parameter in sql.own_parameters if parameter not in given]
         if problem:
             self.res.add(check, "error", reference, **problem, **detail)
         elif not tally.cases:
