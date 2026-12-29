@@ -45,6 +45,7 @@ CENSUS_BUCKETS = (
     "over_limit",
     "config_exclude",
 )
+_DDL_TABLE = "the table of the DDL"
 CENSUS_FILE_LIMIT = 256 * 1024
 CENSUS_MAX_FILES = 50000
 _CACHE_DIRS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".cache"})
@@ -141,30 +142,33 @@ def _authored_artifacts(cfg) -> list[tuple[str, Path]]:
 
 
 def _authored_names(cfg, ddl_relations) -> dict:
-    """Name in small letters -> where the project has it. The configuration is not in the list: it is named on the command
-    line, and a copy of it in a folder of tests is ordinary."""
+    """Name in small letters -> (where the project has it, how the next step calls it). The configuration is not in the
+    list: it is named on the command line, and a copy of it in a folder of tests is ordinary."""
     names = {}
     for label, path in _authored_artifacts(cfg):
         kind, _, gold_id = label.partition(":")
         if kind == "gold":
-            names.setdefault(_stem(path.name).lower(), next(g.sql for g in cfg.gold if g.id == gold_id))
-            names.setdefault(gold_id.lower(), "gold id")
+            names.setdefault(_stem(path.name).lower(), (next(g.sql for g in cfg.gold if g.id == gold_id), "the gold query"))
+            names.setdefault(gold_id.lower(), ("gold id", "the gold query"))
         elif kind != "config":
-            names.setdefault(_stem(path.name).lower(), "[data_rules] file" if kind == "data_rules" else "DDL of [verify.gold_lineage]")
+            names.setdefault(_stem(path.name).lower(), ("[data_rules] file", "the rule file") if kind == "data_rules" else
+                             ("DDL of [verify.gold_lineage]", "the DDL file"))
     for relation in ddl_relations:
-        names.setdefault(relation, "table in the DDL of [verify.gold_lineage]")
+        names.setdefault(relation, ("table in the DDL of [verify.gold_lineage]", _DDL_TABLE))
     return names
 
 
 def _collision_notes(res: Result, collisions, authored_names, fixture_names) -> None:
     """The files behind the names, for the console only: a result file holds no path."""
     shown = 5
-    lines = [f"NOTE  {name} ({authored_names[name]}): {console.listed(sorted(fixture_names[name]), 3)}" for name in collisions[:shown]]
+    lines = [f"NOTE  {name} ({authored_names[name][0]}): {console.listed(sorted(fixture_names[name]), 3)}" for name in collisions[:shown]]
     if len(collisions) > shown:
         lines.append(f"NOTE  {len(collisions) - shown} more name(s) in the list `collisions` of the result file")
     setattr(res, "_note_lines", ["".join(c if c.isprintable() else "?" for c in line) for line in lines])
-    res.next_safe_action = ("rename the gold query or the other file, so that a search by name cannot take the test or generated "
-                            "file for the gold query, then rerun `sxc.py census`")
+    ours = list(dict.fromkeys(authored_names[name][1] for name in collisions))
+    ways = [kind for kind in ours if kind != _DDL_TABLE] + ["the other file"]        # a table keeps the name it has in the database
+    res.next_safe_action = (f"rename {' or '.join(ways)}, so that a search by name cannot take the test or generated file for "
+                            f"{' or '.join(ours)}, then rerun `sxc.py census`")
 
 
 def _stem(name: str) -> str:
@@ -250,7 +254,7 @@ def run_census(cfg, args, out) -> Result:
                 bucket = _bucket(rel_parts, size, Path(out) if out is not None else None, root, exclude, include_fixtures)
             counts[bucket] += 1
             stem = _stem(name).lower()
-            if bucket in ("fixture_default", "generated") or (
+            if bucket in ("fixture_default", "generated") or (bucket != "authored" and    # a file is no second file of itself
                     not include_fixtures and any(p in ("tests", "examples", "fixtures") for p in rel_parts[:-1])):
                 fixture_names.setdefault(stem, []).append("/".join(rel_parts))
                 if name.lower().endswith(".sql"):

@@ -335,9 +335,12 @@ class ImpactTest(DemoCase):
 class CensusTest(DemoCase):
     """`census` fails for a gold query that shares its name with a test file, and says where that file is."""
 
-    def census(self):
+    LINEAGE = '\n[verify.gold_lineage]\nddl = "ddl/views.sql"\nbase_tables = ["sxc_demo.stock"]\n'
+    RULES = '\n[data_rules]\nfile = "rules/limits.json"\n'
+
+    def census(self, *more, root=None):
         """(exit code, console text, detail of the check on names)."""
-        code, text = self.stage("census", "--root", self.project)
+        code, text = self.stage("census", "--root", root or self.project, *more)
         check = self.result("census")["by_id"]["census:name_collision"]
         self.assertEqual(check["status"], "fail" if code else "pass", text)
         return code, text, check["detail"]
@@ -382,6 +385,53 @@ class CensusTest(DemoCase):
                 code, text, _detail = self.census()
                 self.assertEqual(code, 1)
                 self.assertIn(f"NOTE  {line}", text)
+
+    def with_ddl_and_rules(self):
+        """The project names a DDL file with one view and a rule file besides its gold queries."""
+        self.edit(append=self.LINEAGE + self.RULES)
+        self.file("ddl/views.sql", "CREATE VIEW sxc_demo.v_stock AS SELECT * FROM sxc_demo.stock;\n")
+        self.file("rules/limits.json", "{}\n")
+
+    def test_a_project_in_a_folder_of_examples_or_tests_does_not_collide_with_itself(self):
+        """Until this release the gold file, the DDL and the rule file were listed as the test files that collide with them."""
+        for number, folder in enumerate(("projects", "examples", "tests", "sub/fixtures")):
+            with self.subTest(folder=folder):
+                root = self.tmp / str(number)
+                self.fresh(f"{number}/{folder}/shop")
+                self.with_ddl_and_rules()
+                code, text, detail = self.census(root=root)
+                self.assertEqual((code, detail["collisions"]), (0, []), text)
+                # a second file still fails, and it alone is printed
+                self.file("tests/q01_explosion.sql", "SELECT 1\n")
+                other = root / "examples" / "other" / "limits.json"
+                other.parent.mkdir(parents=True)
+                other.write_text("{}\n", encoding="utf-8", newline="\n")
+                code, text, detail = self.census(root=root)
+                self.assertEqual((code, detail["collisions"]), (1, ["limits", "q01_explosion"]), text)
+                self.assertIn("NOTE  limits ([data_rules] file): examples/other/limits.json\n", text)
+                self.assertIn(f"NOTE  q01_explosion (gold/q01_explosion.sql): {folder}/shop/tests/q01_explosion.sql\n", text)
+
+    def test_a_folder_of_gold_queries_may_be_called_tests(self):
+        shutil.move(self.project / "gold", self.project / "tests")
+        self.cfg_path.write_text(self.cfg_path.read_text(encoding="utf-8").replace('sql = "gold/', 'sql = "tests/'), encoding="utf-8")
+        self.assertEqual(self.census()[0], 0)
+        self.file("tests/q03_stock.json", "{}\n")
+        code, text, _detail = self.census()
+        self.assertEqual(code, 1)
+        self.assertIn("NOTE  q03_stock (tests/q03_stock.sql): tests/q03_stock.json\n", text)
+
+    def test_the_next_step_calls_the_entry_what_it_is(self):
+        for path, first, last in (("tests/q03_stock.sql", "rename the gold query or the other file", "the gold query"),
+                                  ("tests/views.sql", "rename the DDL file or the other file", "the DDL file"),
+                                  ("tests/limits.json", "rename the rule file or the other file", "the rule file"),
+                                  ("tests/v_stock.sql", "rename the other file", "the table of the DDL")):   # the table keeps its name
+            with self.subTest(path=path):
+                self.fresh(path.partition(".")[0].replace("/", "-"))
+                self.with_ddl_and_rules()
+                self.file(path, "x\n")
+                code, text, _detail = self.census()
+                self.assertEqual(code, 1)
+                self.assertIn(f"next: {first}, so that a search by name cannot take the test or generated file for {last}, then rerun", text)
 
     def test_a_long_list_is_cut(self):
         gold = self.cfg.gold
