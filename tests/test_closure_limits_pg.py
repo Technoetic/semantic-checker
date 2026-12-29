@@ -6,6 +6,7 @@ the part without a database.
 """
 
 import contextlib
+import dataclasses
 import io
 import json
 import random
@@ -105,6 +106,39 @@ class LimitsPgTest(unittest.TestCase):
                 self.assertIn(f"because the hierarchy has {n} {closure_limits.COUNTED[key]} (limit {n - 1})", step)
                 cfg = config.load(self.config(named))
                 self.assertEqual(closure_oracle.run(self.conn, cfg, cfg.hierarchies["has_component"])[0], "pass")
+
+    def test_the_value_for_two_hierarchies_is_enough_for_both(self):
+        """The lines of half of the parents are a second, smaller hierarchy."""
+        admin = pgfixture._admin(self.fx.name)
+        self.addCleanup(admin.close)
+        admin.run("CREATE VIEW sxc_demo.few_lines AS SELECT * FROM sxc_demo.bom_line WHERE parent_id < (SELECT percentile_disc(0.5) "
+                  "WITHIN GROUP (ORDER BY parent_id) FROM sxc_demo.bom_line)")
+        self.addCleanup(admin.run, "DROP VIEW sxc_demo.few_lines CASCADE")
+        admin.run(f'GRANT SELECT ON sxc_demo.few_lines TO "{self.fx.check}"')
+
+        def load(limits):
+            cfg = config.load(self.config(limits))
+            whole = cfg.hierarchies["has_component"]
+            cfg.entities["few_lines"] = Entity("few_lines", "sxc_demo.few_lines", cfg.entities[whole.edge].key)
+            cfg.hierarchies = {"few": dataclasses.replace(whole, name="few", edge="few_lines"), "has_component": whole}
+            return cfg
+
+        cfg = load(dict.fromkeys(config.CLOSURE_LIMITS, 1))
+        for h in cfg.hierarchies.values():
+            with db.write_tx(self.conn):
+                closure.build(self.conn, cfg, h)
+        verifier = stage_verify._Verify(cfg, self.tmp / "out", {"cubes": []}, ["v3"])
+        verifier.closure = dict.fromkeys(cfg.hierarchies, "pass")
+        verifier.closure_oracles(self.conn)
+        texts, step = closure_limits.ahead(self.conn, cfg, cfg.hierarchies.values(), built=True)
+        for said in (step, stage_verify._next_action(verifier.res, cfg, {}, obstacles=verifier.obstacles), " ".join(texts)):
+            named = {}
+            for key, value in re.findall(r"verify\.(closure_max_[a-z]+) = (\d+)", said):
+                named.setdefault(key, []).append(value)
+            self.assertEqual({key: (len(values), len(set(values))) for key, values in named.items()},
+                             dict.fromkeys(config.CLOSURE_LIMITS, (2, 1)), said)
+            enough = load({key: values[0] for key, values in named.items()})
+            self.assertEqual([closure_oracle.run(self.conn, enough, h)[0] for h in enough.hierarchies.values()], ["pass"] * 2)
 
     def test_the_counts_are_those_of_the_re_calculation(self):
         """Random graphs: with an exact count of every operation unless edges inside cycles were left out."""

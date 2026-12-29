@@ -104,7 +104,7 @@ class KeyTypesPgTest(unittest.TestCase):
             why, what = texts[0].removeprefix("hierarchies.tree: verify will end as NOT_RUN, because ").split(". ", 1)
             what = f"{what[0].lower()}{what[1:-1]}"
             self.assertEqual(step, f"for hierarchies.tree {what}")
-        self.assertEqual(closure_limits.next_step(self.conn, cfg, h, detail), f"because {why}: {what}")
+        self.assertEqual(closure_limits.next_steps(self.conn, cfg, {"v3": (h, detail)}), {"v3": f"because {why}: {what}"})
         return texts[0]
 
     JOINED = (", do the same with the columns compared with them (the key of entities.part, by of its measures), and read the views "

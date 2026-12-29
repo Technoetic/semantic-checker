@@ -188,6 +188,30 @@ class AdviceTest(unittest.TestCase):
         self.assertEqual(step, "for hierarchies.has_component set verify.closure_max_lines = 9 in crosscheck.toml; for "
                                "hierarchies.contains point [entities.bom_line] to a view that casts both to text")
 
+    def test_two_hierarchies_above_one_limit_ask_for_one_value(self):
+        """A key of [verify] holds for every hierarchy, so of two values for it the smaller one is not enough."""
+        counted = {"has_component": {"closure_max_lines": 1_000_001, "closure_max_nodes": 200_001},
+                   "belongs_to": {"closure_max_lines": 3_000_000}, "contains": {"closure_max_pairs": 2_000_001},
+                   "part_of": {"closure_max_lines": 10_000_001}, "owns": {"closure_max_lines": 1_000_000}}
+        lines, nodes, pairs = ("verify.closure_max_lines = 3000000", "verify.closure_max_nodes = 210000",
+                               "verify.closure_max_pairs = 2100000")
+        wanted = {"has_component": f"set {lines} and {nodes} in crosscheck.toml", "belongs_to": f"set {lines} in crosscheck.toml",
+                  "contains": f"set {pairs} in crosscheck.toml", "part_of": "point [entities.bom_line] to a view with fewer lines, for "
+                  "example of one plant (verify.closure_max_lines can be at most 10000000)"}
+        tree = {name: dataclasses.replace(self.h, name=name) for name in counted}
+        conn = mock.Mock(autocommit=False)
+        with mock.patch.object(closure_limits, "_obstacle", lambda _conn, cfg, h, built: closure_limits.too_large(cfg, h, counted[h.name])):
+            texts, step = closure_limits.ahead(conn, self.cfg, tree.values(), built=True)
+            self.assertEqual([text.split(". ", 1)[1] for text in texts], [f"{said[0].upper()}{said[1:]}." for said in wanted.values()])
+            self.assertIn("the hierarchy has 1000001 lines (limit 1000000) and 200001 nodes (limit 200000). ", texts[0])
+            self.assertEqual(step, "; ".join(f"for hierarchies.{name} {said}" for name, said in wanted.items()))
+            refused = {name: (h, {"reason": "budget_exceeded", "limit": "max_raw_rows"}) for name, h in tree.items()}
+            refused["contains"] = tree["contains"], {"reason": "budget_exceeded", "limit": "max_numeric_bits"}
+            steps = closure_limits.next_steps(conn, self.cfg, refused)
+            self.assertEqual({name: said.split(": ", 1)[-1] for name, said in steps.items()}, {**wanted, "contains": "", "owns": ""})
+            _texts, step = closure_limits.ahead(conn, self.cfg, [tree["has_component"]], built=True)
+            self.assertEqual(step, "for hierarchies.has_component " + wanted["has_component"].replace("3000000", "1100000"))
+
     def test_a_count_that_fails_is_said_and_changes_nothing_else(self):
         class Refusing:
             autocommit = False
@@ -204,8 +228,8 @@ class AdviceTest(unittest.TestCase):
                 self.assertEqual((texts, step), ([
                     f"hierarchies.has_component: its lines could not be counted (SQLSTATE {code}), so it is open whether verify can "
                     f"re-calculate this closure{more}"], ""))
-                self.assertEqual(closure_limits.next_step(Refusing(), self.cfg, self.h, {
-                    "reason": "budget_exceeded", "limit": "max_raw_rows"}), "")
+                self.assertEqual(closure_limits.next_steps(Refusing(), self.cfg, {"v3": (self.h, {
+                    "reason": "budget_exceeded", "limit": "max_raw_rows"})}), {"v3": ""})
 
 
 class DocumentsTest(unittest.TestCase):

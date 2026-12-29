@@ -644,6 +644,7 @@ class _Verify:
 
     def closure_oracles(self, conn):
         """Raw-edge expected closures are database checks, so finish their snapshots before Cube starts."""
+        refused = {}
         for name, hierarchy in self.cfg.hierarchies.items():
             cid = f"v3:closure_oracle:{name}"
             build_status = self.closure[name]
@@ -653,7 +654,7 @@ class _Verify:
             status, detail = closure_oracle.run(conn, self.cfg, hierarchy)
             self.res.add(cid, status, f"hierarchies.{name}", **detail)
             if status == "not_run":
-                self.obstacles[cid] = closure_limits.next_step(conn, self.cfg, hierarchy, detail)
+                refused[cid] = hierarchy, detail
                 self.res.not_proven.append(f"{cid}: independent raw-edge closure comparison not proven "
                                            f"({detail['reason']})")
             elif detail.get("empty_graph") and detail.get("dropped_cycle_edges"):
@@ -665,6 +666,7 @@ class _Verify:
                 self.res.not_proven.append(f"{cid}: on_cycle = report removed {detail['dropped_cycle_edges']} logical "
                                            "edge(s) inside cycles before comparing; paths through them are left out "
                                            "of the closure by policy")
+        self.obstacles = closure_limits.next_steps(conn, self.cfg, refused)
 
     def scope(self):
         """One not_run check per part --only left out and per gold query --gold left out."""

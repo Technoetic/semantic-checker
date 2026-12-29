@@ -62,7 +62,7 @@ ORACLE_KEYS = "smallint, integer, bigint, numeric, text, varchar, char(n), uuid,
 def oracle_notes(cfg, h) -> dict[str, str]:
     """{reason of v3:closure_oracle: what to do} for the reasons that lie in the columns of the hierarchy and not in a stage
     before verify. The reason alone does not say which column it is, nor whether the type or a value is behind it;
-    closure_limits.next_step reads the types of the keys and says more."""
+    closure_limits.next_steps reads the types of the keys and says more."""
     table = cfg.entities[h.edge].table
     return {"unsupported_key_type_or_collation":
             f"hierarchies.{h.name}: the independent recomputation compares parent ({h.parent}) and child ({h.child}) of {table} "
