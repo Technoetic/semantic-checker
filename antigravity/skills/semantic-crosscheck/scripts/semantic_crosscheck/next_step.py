@@ -16,8 +16,10 @@ entry instead of the gold query that happened to notice, narrowed down by what t
               than two wrong gold queries, and the third may ask for rows where the mistake does not show
   key         when nothing that Cube looks up by the key of a node entity is found (V3 additive and pair checks) or
               agrees (gold queries), the key comes before the entries that look it up. Two of them have to show it, two
-              measures or a measure and a hierarchy, and one that finds a row speaks for the key. When a single measure
-              looks it up and finds nothing, its by and the key are the two halves of the join, so the key stands after by
+              measures or a measure and a hierarchy, and one that finds a row speaks for the key. With gold queries alone
+              they must not share a column that looks it up (a combine or ratio has those of its parts), because a mistake
+              in one measure shows in all that share it; a run with V3 decides. When a single measure looks it up and finds
+              nothing, its by and the key are the two halves of the join, so the key stands after by
   extra rows  when all that differs is that Cube has rows one gold query lacks, its gold SQL comes before the node entity:
               an inner JOIN or a condition removes rows there, while a table with too many rows shows in every gold
               query that reads it
@@ -402,23 +404,23 @@ class _Search:
 
     # -- a node entity whose key nothing finds
     def seeker(self, node: str, cube: str, beside: set) -> tuple:
-        """What looks for the key of a node entity when a query reads this cube beside others: (measure, table, by) of a
-        measure that is joined to it, with table and by of each part for a combine or ratio, (hierarchy, edge, parent) for a
-        closure end, () for every other cube."""
+        """What looks for the key of a node entity when a query reads this cube beside others: the name and the columns, each
+        (table, by) of a measure that is joined to it (those of every part for a combine or ratio), or (edge, parent) of the
+        hierarchy for a closure end; () for every other cube."""
         table, name = self.owners.get(cube, ("", ""))
         if table == "measures":
             m = self.cfg.measures[name]
-            looks = [x for pair in dict.fromkeys((t.entity, t.by) for t in m.sources) for x in pair]
-            return (name, *looks) if m.node == node and not m.dated and naming.cube_entity(node) in beside else ()
-        return next(((h.name, h.edge, h.parent) for h in self.cfg.hierarchies.values() if h.node == node
+            looks = frozenset((t.entity, t.by) for t in m.sources)
+            return (name, looks) if m.node == node and not m.dated and naming.cube_entity(node) in beside else ()
+        return next(((h.name, frozenset({(h.edge, h.parent)})) for h in self.cfg.hierarchies.values() if h.node == node
                      and cube in (naming.cube_ancestor(h.name), naming.cube_descendant(h.name))), ())
 
     def wrong_key(self, node: str) -> bool:
         """Whether two seekers of this key find no row and none finds one. A V3 check says it without gold SQL. Gold queries
-        alone have to be two and to look by two columns, because one gold SQL, or the table of the measures, can be wrong
-        in every value."""
+        alone have to be two, and no column may be common to all that look: one gold SQL can be wrong in every value, and so
+        can a measure, with every ratio that is made of it."""
         lost, golds, v3 = self.lost[node]
-        return len(lost) > 1 and (v3 or len(golds) > 1 and len({seeker[1:] for seeker in lost}) > 1)
+        return len(lost) > 1 and (v3 or len(golds) > 1 and not frozenset.intersection(*(looks for _name, looks in lost)))
 
     def _lost(self, node: str) -> tuple[set, set, bool]:
         """The seekers of this key that find no row, the gold queries that show it and whether a V3 check does; no seeker

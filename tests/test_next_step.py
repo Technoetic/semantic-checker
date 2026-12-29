@@ -741,6 +741,48 @@ class NextStepTest(VerifyRun):
         with mock.patch.object(Side, "rows", lambda *a: [{**row, "m_made.value": None} for row in real(*a)]):
             self.assertNotIn("entities.part.key", self.step(key_found=False))
 
+    def over_two_tables(self, first: str, second: str):
+        """Two gold queries over the part table with one measure each, and no hierarchy. `made` is the ratio of on_hand and
+        firm_open, measures of two tables, so it looks for the key by a column of each. Here its value is any number that
+        depends on both."""
+        self.cfg.shapes, self.cfg.ontology = [], type(self.cfg.ontology)()
+        self.cfg.hierarchies.clear()
+        for name in ("consigned", "firm_open_dated"):
+            del self.cfg.measures[name]
+        self.cfg.measures["on_hand"].closure_join = self.cfg.measures["firm_open"].closure_join = ""
+        self.made("ratio", numerator="on_hand", denominator="firm_open")
+        value = {"on_hand": lambda side, p: side.stocked(p, side.on_hand), "firm_open": lambda side, p: side.ordered(p, side.firm)}
+        value["made"] = lambda side, p: 100 * (value["on_hand"](side, p) or 0) + (value["firm_open"](side, p) or 0)
+        q03 = self.gold_of("q03_stock")
+        self.cfg.gold = [replace(q03, id=f"only_{name}", zero_if_null=[], map={"part_id": "part.part_id", name: f"m_{name}.value"},
+                                 cube_query={**q03.cube_query, "dimensions": ["part.part_id"], "measures": [f"m_{name}.value"]})
+                         for name in (first, second)]
+        self.bindings = {g.id: [("values", {"part_class": "assembly"})] for g in self.cfg.gold}
+        self.gold_rows = lambda gid, params: [{"part_id": p, gid[5:]: value[gid[5:]](Side(), p)} for p in (B, C)]
+        real = Side.rows
+        patched = mock.patch.object(Side, "rows", lambda side, *a: [
+            {**row, "m_made.value": value["made"](side, row["part.part_id"]) if side.key_found else None} for row in real(side, *a)])
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.v3({})
+
+    def test_a_measure_and_a_ratio_over_two_tables_share_a_column_that_looks_the_key_up(self):
+        """measures.on_hand adds up a wrong column, so its values and those of the ratio over it all differ. The ratio looks for
+        the key by a second column as well, and the step blamed the key, `by` and the table of firm_open, which were right."""
+        self.over_two_tables("on_hand", "made")
+        text = self.step(on_hand=(lambda found: sum(found) + 1, ("MAIN", "SUB")))
+        self.assertEqual(text, "measures.on_hand: columns on_hand and made differ in only_on_hand and only_made; either measures.on_hand "
+                               "or the gold SQL is wrong. Compare its entity (entities.stock), column (qty), agg (sum), by (part_id), "
+                               "node (entities.part, key part_id) and filter_normalized (location_id) with the gold SQL of only_on_hand "
+                               "first, correct the wrong side, then rerun build, cube and verify")
+
+    def test_two_measures_of_two_tables_share_no_column_that_looks_the_key_up(self):
+        """The neighbour: no single measure explains it, so the key comes first, also when their ratio is asked for as well."""
+        self.over_two_tables("on_hand", "firm_open")
+        text = self.step(key_found=False)
+        self.assertTrue(text.startswith("entities.part.key: columns on_hand and firm_open differ in only_on_hand and only_firm_open, and "
+                                        "nothing that Cube looks up by this key agrees. "), text)
+
     # -- a key that a single measure looks up
     def one_measure(self):
         """The stock query with one measure, the only one that is joined to the part table, and no hierarchy."""
