@@ -2,7 +2,18 @@
 
 The optional `counterexample` command runs two trusted SELECT files on the same generated fixture.
 It uses PostgreSQL read-only transactions and bound values in CTE tables, without creating or loading
-source tables. Use a dedicated test database; arbitrary SQL can explicitly reference other objects.
+source tables.
+
+The queries may read only these generated tables: `part(part_id, part_class, unit, procure, name)`,
+`bom_line(parent_id, child_id, line_no, qty_per)`, `sales_order(order_id, part_id, status, qty_total, qty_open,
+due_date)` and `stock(part_id, location_id, qty)`, or the tables of `--witness-schema`. PostgreSQL would read the real
+table for a name with a schema or for any other relation, and the search would say nothing about the generated rows. Such
+a query is therefore refused before anything runs (exit 2, since v0.68.0; before, it ran on the real tables). The
+message names the option, the file and the relations. A query with a parameter (`:date_from`, `$1`) and a text that is
+not one SELECT are refused in the same way. To compare a gold query of `crosscheck.toml`, copy it, remove the schema
+from its table names and write a value in place of each parameter. The check reads the text of the query, with
+PostgreSQL's rules for FROM lists, WITH items, quoted names, comments and strings. It does not see what a called
+function reads, so use a dedicated test database.
 
 The built-in scenarios target NULL aggregation, duplicate join keys, two paths through a BOM diamond,
 date-window boundaries, and SQL built-in function boundary arguments (`function_boundary`, since v0.32.0; with `--metamorphic-sql`, also every small acyclic BOM: `bom_exhaustive`, below). The fixture schema and runnable reference/candidate pairs are in
@@ -174,13 +185,13 @@ is explicitly not proven. Gold cannot be supplied without this operator-directed
 
 The same distinction and gold-observation condition must survive shrinking. Every generated case
 and deletion still satisfies the optional integrity profile. No successful mismatch within the
-budget is `not_run`, never equivalence. Unsupported SQL relation/column schemas are explicitly
-not run; other query failures are errors, never detections.
+budget is `not_run`, never equivalence. A relation outside the fixture is refused (exit 2) and an
+unknown column is `not_run`; other query failures are errors, never detections.
 
 Replay format `sxc-synthetic-mutation` binds the selected operator, generator version, seed, original,
 mutant and optional gold hashes, plus exact profile bytes. Repeat those inputs and add `--replay
-.sxc/counterexample/fixture.json`. SQL files are trusted code, and qualified references can bypass the
-fixture CTEs: use a dedicated test database. Results do not prove real-data V4 coverage, Cube runtime
+.sxc/counterexample/fixture.json`. SQL files are trusted code, and a function that they call can read
+real tables: use a dedicated test database. Results do not prove real-data V4 coverage, Cube runtime
 behavior or business correctness. Fixture generation borrows the distinguishing-input principle
 from [Polygon](https://arxiv.org/abs/2504.06542); no solver or third-party source is bundled.
 

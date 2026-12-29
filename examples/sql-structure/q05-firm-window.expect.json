@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "relation": {"schema": "sxc_demo", "name": "sales_order"},
+  "select": [
+    {"column": "part_id"},
+    {"aggregate": "sum", "column": "qty_open", "as": "firm_open"}
+  ],
+  "group_by": ["part_id"],
+  "where": [
+    {"column": "status", "op": "=", "value": {"literal": "FIRM"}},
+    {"column": "due_date", "op": "between",
+     "lower": {"parameter": "date_from", "cast": "date"},
+     "upper": {"parameter": "date_to", "cast": "date"}}
+  ]
+}

@@ -41,7 +41,6 @@ class OssieStageTest(unittest.TestCase):
 
     def test_ossie_export_is_deterministic_preserves_model_and_discloses_losses(self):
         self.assertIn('version: "0.1.1"', self.text)
-        self.assertIn("spec: apache-ossie-osi", self.text)
         self.assertEqual(self.text, ossie.export_yaml(self.cfg))
         # Never leaks trusted SQL predicates or raw filter values
         self.assertNotIn("qty_open > qty_total", self.text)
@@ -51,17 +50,23 @@ class OssieStageTest(unittest.TestCase):
         self.assertTrue(audited["complete"])
         self.assertFalse(audited["full_coverage"])
         self.assertEqual(audited["datasets"], len(self.cfg.entities))
-        self.assertEqual(audited["metrics"], len(self.cfg.measures))
+        self.assertEqual((audited["metrics"], len(audited["measures_without_metric"])), (0, len(self.cfg.measures)))
         self.assertGreater(audited["relationships"], 0)
         self.assertGreater(audited["omitted_shapes_count"], 0)
         self.assertGreater(audited["omitted_hierarchies_count"], 0)
         self.assertGreater(audited["omitted_gold_count"], 0)
 
         # Tampering the export is caught by independent readback
-        tampered = self.text.replace('"aggregation": "sum"', '"aggregation": "max"', 1)
-        bad_audit = ossie.audit_export(self.cfg, tampered)
-        self.assertFalse(bad_audit["complete"])
-        self.assertTrue(bad_audit["missing_or_changed_metrics"])
+        cfg = config.load(ROOT / "demo/crosscheck.toml")
+        cfg.measures["on_hand"].filter_normalized = {}
+        text = ossie.export_yaml(cfg)
+        self.assertTrue(ossie.audit_export(cfg, text)["complete"])
+        for old, new in (('"SUM(stock.qty)"', '"MAX(stock.qty)"'), ('"sxc_demo.stock"', '"sxc_demo.part"'),
+                         ("consigned", "consigner")):
+            with self.subTest(changed=old):
+                self.assertIn(old, text)
+                self.assertFalse(ossie.audit_export(cfg, text.replace(old, new, 1))["complete"])
+        self.assertEqual(ossie.audit_export(cfg, text.replace("SUM(", "MAX("))["missing_or_changed_metrics"], ["on_hand"])
 
     def test_ossie_cli_writes_export_enforces_strict_coverage_and_blocks_aliasing(self):
         with tempfile.TemporaryDirectory() as tmp:

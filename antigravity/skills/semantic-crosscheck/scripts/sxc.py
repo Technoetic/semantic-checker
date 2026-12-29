@@ -915,11 +915,8 @@ def _diagnostic_cli_inputs(argv):
 def _diagnostic_output(args):
     if args.out:
         return Path(args.out)
-    if args.stage in ("grain", "contracts", "self-audit", "odcs", "ossie", "decisions", "claims", "universes", "census",
-                      "impact", "guardrail", "constant-sensitivity", "report-audit", "challenge", "signature",
-                      "pairs"):
-        return (Path(args.config).parent if args.config else Path.cwd()) / ".sxc"
-    return Path.cwd() / ".sxc"
+    beside_config = args.config and args.stage not in _STANDALONE_NO_CFG
+    return (Path(args.config).parent if beside_config else Path.cwd()) / ".sxc"
 
 
 def _diagnostic_prepare(args, out):

@@ -4,19 +4,51 @@
 `sha256`). The challenge declares `allowed_assumptions`, `[[dependencies]]` (closed names,
 optional version/sha256) and `[[statement.gold]]` (`id`, `key`, `columns`, optional `member_map`).
 
-- `sxc.py challenge build --config FILE --out DIR [--catalog SNAPSHOT.json]` derives the expected
-  check-id statement from the configuration declarations only and writes `challenge/challenge.json`
-  plus `challenge/challenge.manifest.json`.
-- `sxc.py challenge verify` (default) reads artifacts as untrusted and emits `challenge:sources`,
-  `challenge:statement` (`unknown_check_id`/`missing_check_id`, gold signatures against the
-  catalog snapshot), `challenge:assumptions`, `challenge:dependencies` (`dependency_not_allowed`,
-  `dependency_mismatch`) and `challenge:manifest` (`added`/`removed`/`changed`).
-- `sxc.py challenge manifest` re-snapshots the observed dependency manifest.
+It checks the results of a run, not your data or your SQL: it notices a check that was left out
+(`--only`, `--gold`, a removed stage), results of another configuration, an assumption you did not
+allow, and a tool version you did not list. It does not look at whether the checks passed;
+`sxc.py report` does that.
+
+Run it in this order:
+
+1. `build`, `reason`, `cube` and `verify`;
+2. `sxc.py report --permitted-assumptions LIST` (without the option `report.json` holds no active
+   assumptions, and `challenge:assumptions` stays `not_run`);
+3. `sxc.py challenge build --config FILE --out DIR [--catalog SNAPSHOT.json]`, which derives the
+   expected check ids from the configuration and writes `challenge/challenge.json` and
+   `challenge/challenge.manifest.json`;
+4. `sxc.py challenge verify` (default), which reads the results as untrusted and writes five checks:
+   `challenge:sources`, `challenge:statement` (`unknown_check_id`/`missing_check_id`, gold signatures
+   against the catalog snapshot), `challenge:assumptions`, `challenge:dependencies`
+   (`dependency_not_allowed`, `dependency_mismatch`) and `challenge:manifest`
+   (`added`/`removed`/`changed`).
+
+`sxc.py challenge manifest` writes the dependency manifest again.
+
+## Which checks have to be there
+
+| Entry of the configuration | Expected check |
+|---|---|
+| `[[gold]]` | `v1:<id>` in `verify` |
+| `[hierarchies.<name>]` | `closure:<name>` in `build` |
+| `[[shapes]]` | `shape:<id>` in `build` |
+| `[[shapes]]` with a SHACL form | also `shacl:<id>` in `reason` |
+| `[[shapes]]` with `sql_violation` | no `shacl:<id>`: such a rule has no SHACL form and is checked in SQL only |
+| `sql_violation` of the form `t.a > t.b` with `[verify] shacl_pairs = true` | also `shacl:pair:<id>` in `reason` |
+
+`challenge verify` derives this list from the configuration again. When `challenge.json` holds another
+list, for example after an update of the plugin, `challenge:sources` fails with
+`expected_checks_changed`; read the change and run `challenge build` again.
+
+## Other commands
+
 - `guardrail commit --challenge FILE` adds `challenge_sha256` to the commitment only when given.
 - `sxc.py verify --challenge FILE` refuses a file hash different from `[challenge] sha256` with
   exit 2 and adds `challenge:sources`/`challenge:statement`.
 - `report --challenge-check FILE` attaches the five-check summary (`challenge_check`,
   `challenge:summary`).
+
+## Signature
 
 `sxc.py signature --config FILE --catalog SNAPSHOT.json --out DIR [--gold ID] [--write-lock FILE]`
 compares fully elaborated gold and Cube signatures with closed `diff_kind` names:

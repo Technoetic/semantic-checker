@@ -1,6 +1,7 @@
 # Third-party software
 
-semantic-crosscheck vendors no third-party code. Its dependencies are installed by the user:
+semantic-crosscheck vendors no third-party code; one JSON schema of another project is among the test data (see
+"Test data"). Its dependencies are installed by the user:
 
 - Python packages from PyPI through `requirements/core.txt`, `requirements/reason.txt`, and the optional
   `requirements/witness.txt` and `requirements/sql-structure.txt` (direct
@@ -241,8 +242,13 @@ runtime are not bundled with this repository. CI verifies the pinned archive's S
 |---|---|---|---|
 | [W3C SHACL test suite](https://github.com/w3c/data-shapes) (`data-shapes-test-suite/tests/core`) | commit `41980211ea54266a7d882ecd82844e99ba3d8bc4` | W3C Software and Document License | Expected reports for `shacl-corpus --w3c-suite` (test time only; since 0.9.0) |
 | [W3C SHACL 1.2 test suite](https://github.com/w3c/data-shapes) (`shacl12-test-suite/tests/{core,sparql,node-expr,inference-rules,ui}`) | commit `41980211ea54266a7d882ecd82844e99ba3d8bc4` | W3C Software and Document License | Expected reports for `shacl-corpus --shacl12-suite` (test time only; since 0.54.0, all lanes since 0.58.0) |
+| [Apache Ossie](https://github.com/apache/ossie) (`core-spec/osi-schema.json`) | tag `osi-0.1.1-rc1`, commit `faf581054dcf7964d5fe0ceae7d6f415c8ce32a5` | Apache-2.0 | The JSON schema that the export of `ossie` has to follow (test time only; since 0.68.0) |
 
-The suite is not redistributed: no file of it is in this repository or its release archives. The unit tests use
+The Ossie schema is in this repository, unchanged, as `tests/fixtures/ossie/osi-schema-0.1.1.json` (SHA-256
+`c1e9adec39562786aa78809665fba568797b15f4c53a0847d9cbcf2dead1bc94`), with the `LICENSE` and the `NOTICE` of that commit next to
+it. `ossie.py` states the rules it needs in a table of its own, which a test compares with this file.
+
+The W3C suite is not redistributed: no file of it is in this repository or its release archives. The unit tests use
 original synthetic manifests in the suite's Turtle format, and CI downloads the pinned commit's source tarball,
 verifies its SHA-256 and extracts only `data-shapes-test-suite/`, `shacl12-test-suite/` and `LICENSE.md`. The licence name comes from the
 suite's `LICENSE.md`. Under the licence's 2023 text, copying suite files into a distribution would require the full

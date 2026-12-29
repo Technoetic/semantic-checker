@@ -3,8 +3,9 @@
 The optional stages keep fixed reason codes, because an error text can quote what was typed (a password behind a mistyped
 option) or what a local file holds. The words of the engine itself are no such values: the options of the stage, the
 tables of crosscheck.toml, the environment variables, and an error text that stands literally in the code. This module
-names the place with those words only. What was typed and what a file holds is not repeated; the one exception is the
-entry of crosscheck.toml that a configuration error names, which every other stage prints too.
+names the place with those words only. What was typed and what a file holds is not repeated, with two exceptions: the
+entry of crosscheck.toml that a configuration error names, which every other stage prints too, and the tables in a query
+of counterexample that its search does not have (fixture_relations).
 """
 
 import argparse
@@ -210,6 +211,9 @@ def stopped(stage: str, args, cause: BaseException, command, *, takes_config: bo
     unknown = _no_universe(stage, args, cfg)
     if unknown is not None:
         return unknown
+    told = getattr(cause, "next_action", "")
+    if told:   # a refusal that names place and next step itself
+        return Stop(f"{text}. {told[0].upper()}{told[1:]}", getattr(cause, "names", {}))
     entry, words = _ENTRY.match(text), _own_words(cause)
     if entry:   # cfg is None: the file did not load, so doctor stops at the same error, and it prints the text
         why = words or ("doctor with the same --config prints why" if cfg is None else f"see {document(stage)}")

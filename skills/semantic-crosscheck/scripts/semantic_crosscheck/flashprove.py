@@ -290,6 +290,8 @@ def run_error_report(cfg, args, out) -> Result:
     worst = report["worst_case"]
     drift = report["self_drift"]
     res.inputs = {"error_report": {"spec_sha256": hashlib.sha256(raw).hexdigest()}}
+    res.not_proven.append("error-report: the numbers of the file were taken as they are. A pass says that they differ no more "
+                          "than repeated runs of one calculation do, not that one of the two sides is right.")
     res.add("error_report:worst_case", "pass", "", **worst,
             tolerance_basis="bounded_error",
             tolerance_kind="self_drift_p99_5" if drift else "none",
@@ -610,6 +612,8 @@ def run_guardrail_commit(cfg, args, out) -> Result:
     res.add("guardrail:commit", "pass", "", commitment=commit["commitment"],
             **{name: commit[name] for name in COMMITTED_FIELDS},
             scope_entries=sum(len(v) for v in commit["scope"].values()))
+    res.not_proven.append("guardrail: a commitment only writes down the inputs and the scope of a later run. No check ran, and "
+                          "the file does not show when it was written.")
     return res
 
 

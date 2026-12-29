@@ -17,9 +17,22 @@ or trusted SQL text) and records `ossie:export` with the export SHA-256.
 `--export` must not overwrite the config or managed stage outputs. Output is
 `<out>/ossie/result.json` with counts, structural IDs and digests.
 
+`ossie:schema` compares the document with the rules of the official schema
+(`core-spec/osi-schema.json`, tag `osi-0.1.1-rc1`); a document that breaks one is
+not written. Only version `0.1.1` was tested, and no converter read the file.
+Newer converters may refuse it: the schema of the project's main branch accepts
+only `0.3.0.dev0` (December 2026).
+
+A measure without a filter becomes a metric with its complete SQL. A measure
+with a filter does not: its filter values are never written, and without them
+the metric would give another number. The console names such measures, and
+`custom_extensions` (vendor `COMMON`) lists their columns. In the demo this
+concerns all four measures. A relationship is left out and named when the key of
+its target has several columns.
+
 `ossie:coverage` independently reads back the generated YAML before publishing
-the file and checks `datasets`, `relationships`, `metrics` and explicit
-`loss_disclosure`. Missing or changed bindings fail the stage and leave any
+the file and checks `datasets`, `relationships`, `metrics` and the
+`loss_disclosure` in `custom_extensions`. Missing or changed bindings fail the stage and leave any
 previous export untouched. Filter values, trusted SQL, hierarchy closure
 arithmetic, SHACL shapes, OWL defined classes and gold queries are outside the
 OSI projection and are explicitly disclosed; pass `--require-full-coverage` to

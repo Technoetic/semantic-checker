@@ -167,7 +167,9 @@ bytes are preserved first when input/output paths coincide. An input aliasing an
 output artifact is rejected to avoid overwriting it.
 
 Each evaluated fixture compares the queries in a read-only REPEATABLE READ
-transaction. Different fixtures/arms do not share a whole-run snapshot. Trusted
-SQL can explicitly read external relations; synthetic CTEs are not a SQL sandbox.
+transaction. Different fixtures/arms do not share a whole-run snapshot. Both queries
+may read only the tables of the witness schema: a query that names a schema or
+another relation is refused with exit 2 before anything runs. A function that it
+calls can still read real data; synthetic CTEs are not a SQL sandbox.
 The audit adds no catalog/network access, LLM call, new dependency, SQL condition
 encoding or equivalence engine and does not change the pipeline report verdict.

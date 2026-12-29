@@ -295,12 +295,14 @@ class OtherReadersOfTheSettingsTest(unittest.TestCase):
             self.assertEqual(policy(demo_with(f"{key} = {default}")), base, key)
             self.assertNotEqual(policy(demo_with(f"{key} = {default - 1}")), base, key)
 
-    def test_impact_names_the_stage_that_reads_a_changed_limit(self):
+    def test_impact_names_the_checks_that_a_changed_limit_concerns(self):
+        """Which stages have to run again is report's rule (tests/test_optional_stages.py); the check ids are impact's."""
         for key, default in {**self.LIMITS, "shacl_max_rows": 200_000, "owl_max_individuals": 50_000}.items():
             with self.subTest(key=key):
                 report = spanner_cg.impact_report(demo_with(), demo_with(f"{key} = {default - 1}"))
                 self.assertEqual([e["path"] for e in report["changed_entries"]], [f"verify.{key}"])
-                self.assertEqual(report["must_rerun_stages"], ["verify" if key in config.CLOSURE_LIMITS else "reason"])
+                self.assertEqual(report["check_id_prefixes"],
+                                 ["v3:closure_oracle:", "v4:"] if key in config.CLOSURE_LIMITS else ["owl:", "shacl:", "v5:"])
         self.assertEqual(spanner_cg.impact_report(demo_with(), demo_with(
             *(f"{key} = {default}" for key, default in self.LIMITS.items())))["changed_count"], 0)
 

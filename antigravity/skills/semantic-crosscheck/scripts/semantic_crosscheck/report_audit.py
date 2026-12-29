@@ -774,6 +774,8 @@ def audit(cfg, out: Path) -> Result:
         res.not_proven.append("report-audit: report.json is missing, unreadable or not strict JSON; "
                               "nothing was audited")
         return res
+    res.not_proven.append("report-audit: a pass says that the report repeats the stored results of the stages. Whether those "
+                          "results are right was not looked at.")
     derived = _derive(cfg, out, view)
     dsum = derived["summary"]
     results = derived["results"]

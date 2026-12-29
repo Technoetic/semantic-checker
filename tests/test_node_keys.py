@@ -88,16 +88,13 @@ class NodeKeyWordsTest(unittest.TestCase):
             self.assertTrue(text.endswith("then rerun build"), text)
             self.assertLessEqual(text.count(". "), 1, text)              # at most two sentences
 
-    def test_a_changed_measure_column_makes_build_run_again(self):
-        """impact lists the stages a change concerns: build looks up the columns and asks for the aggregate over them."""
-        for setting, value, build in (("by", "location_id", True), ("column", "part_id", True), ("node", "stock", True),
-                                      ("agg", "max", True), ("closure_join", "descendant", False)):
+    def test_impact_names_the_node_key_check_for_a_changed_node(self):
+        """Which stages have to run again is report's rule (tests/test_optional_stages.py); the check ids are impact's."""
+        for setting, value in (("by", "location_id"), ("column", "part_id"), ("node", "stock"), ("agg", "max")):
             with self.subTest(setting=setting):
                 new = copy.deepcopy(self.cfg)
                 setattr(new.measures["on_hand"], setting, value)
                 report = spanner_cg.impact_report(self.cfg, new)
-                self.assertEqual("build" in report["must_rerun_stages"], build)
-                self.assertEqual("build" in report["reusable_stages"], not build)
                 self.assertEqual("node_key:" in report["check_id_prefixes"], setting == "node")
         new = copy.deepcopy(self.cfg)
         new.entities["part"].key = ["name"]

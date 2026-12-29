@@ -24,7 +24,8 @@ that installs it. Supported mismatches fail; unsupported
 SQL or missing expectation fields remain `not_run` and require clarification.
 
 Use [docs/sql-structure.md](../../docs/sql-structure.md) for the exact narrow subset
-and schema. The four checks compare relation, ordered selection, grouping and
+and schema: one plain SELECT over one table, without WITH, joins and table aliases, so most gold queries are refused.
+Output names, `:name` parameters and casts of them are read. The four checks compare relation, ordered selection, grouping and
 conjunctive predicates, including inclusive BETWEEN versus half-open boundaries.
 Passing means only that admitted syntax matches the authored expectation; business
 meaning, catalog binding, aggregate resolution and runtime results remain unproven.

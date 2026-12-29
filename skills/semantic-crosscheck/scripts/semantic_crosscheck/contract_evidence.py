@@ -137,6 +137,11 @@ class Evidence:
     generator: str = ''
     invalidated: bool = False
 
+    @property
+    def unreadable(self):
+        """The contract, the plan or the saved result could not be read, or changed meanwhile: an error and never stale."""
+        return self.result is not None and any(check['id'] == 'contract_evidence' for check in self.result['checks'])
+
     def refresh(self):
         """Recheck every captured input/result immediately before consuming it."""
         if self.invalidated:

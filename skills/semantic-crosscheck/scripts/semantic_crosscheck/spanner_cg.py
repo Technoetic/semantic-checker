@@ -4,12 +4,17 @@
           root with a closed set of exclusion buckets (tests/examples fixtures
           and generated outputs are excluded by default) and reports name
           collisions and fixture-only reference scope for the authored gold
-          SQL and DDL. Only logical labels, sizes, SHA-256 digests and bucket
-          counts are recorded; no absolute or relative path string is written.
+          SQL and DDL. The name of the configuration file does not count: a
+          second crosscheck.toml in a folder of tests is ordinary. Only logical
+          labels, sizes, SHA-256 digests and bucket counts are written to a
+          file; the console alone names the files that collide, by their path
+          below --root.
   impact  ``sxc.py impact --config OLD.toml --config-new NEW.toml --out DIR``
           (and ``report --blast-radius OLD.toml``) diffs two configurations by
-          closed path address and maps every changed entry to the stages,
-          check id prefixes and gold ids it can affect (blast radius).
+          closed path address and maps every changed entry to the check id
+          prefixes and gold ids it can affect (blast radius). The stages to run
+          again are not mapped here: report's own rule for a stale stage decides
+          them (report.staleness), so both always give the same answer.
 
 No network, no database and no new runtime dependency.
 """
@@ -22,10 +27,11 @@ import json
 import os
 import re
 import stat
+import time
 from pathlib import Path
 
-from . import naming, node_keys
-from .result import EXIT_CONFIG, Result, StageError
+from . import config, console, naming, node_keys, shapes
+from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 CENSUS_BUCKETS = (
     "authored",
@@ -134,6 +140,33 @@ def _authored_artifacts(cfg) -> list[tuple[str, Path]]:
     return out
 
 
+def _authored_names(cfg, ddl_relations) -> dict:
+    """Name in small letters -> where the project has it. The configuration is not in the list: it is named on the command
+    line, and a copy of it in a folder of tests is ordinary."""
+    names = {}
+    for label, path in _authored_artifacts(cfg):
+        kind, _, gold_id = label.partition(":")
+        if kind == "gold":
+            names.setdefault(_stem(path.name).lower(), next(g.sql for g in cfg.gold if g.id == gold_id))
+            names.setdefault(gold_id.lower(), "gold id")
+        elif kind != "config":
+            names.setdefault(_stem(path.name).lower(), "[data_rules] file" if kind == "data_rules" else "DDL of [verify.gold_lineage]")
+    for relation in ddl_relations:
+        names.setdefault(relation, "table in the DDL of [verify.gold_lineage]")
+    return names
+
+
+def _collision_notes(res: Result, collisions, authored_names, fixture_names) -> None:
+    """The files behind the names, for the console only: a result file holds no path."""
+    shown = 5
+    lines = [f"NOTE  {name} ({authored_names[name]}): {console.listed(sorted(fixture_names[name]), 3)}" for name in collisions[:shown]]
+    if len(collisions) > shown:
+        lines.append(f"NOTE  {len(collisions) - shown} more name(s) in the list `collisions` of the result file")
+    setattr(res, "_note_lines", ["".join(c if c.isprintable() else "?" for c in line) for line in lines])
+    res.next_safe_action = ("rename the gold query or the other file, so that a search by name cannot take the test or generated "
+                            "file for the gold query, then rerun `sxc.py census`")
+
+
 def _stem(name: str) -> str:
     for suffix in (".sql", ".toml", ".json", ".yaml", ".yml", ".md", ".txt"):
         if name.lower().endswith(suffix):
@@ -168,37 +201,32 @@ def run_census(cfg, args, out) -> Result:
         raise StageError("census: --root must be a plain directory", EXIT_CONFIG)
     exclude = list((cfg.census or {}).get("exclude", []))
     include_fixtures = bool(getattr(args, "include_fixtures", False))
-    authored = _authored_artifacts(cfg)
     authored_paths = set()
-    authored_names = set()
-    authored_labels = {}
-    for label, path in authored:
+    for _label, path in _authored_artifacts(cfg):
         try:
             authored_paths.add(path.resolve())
         except OSError:
             pass
-        authored_names.add(_stem(path.name))
-        if label.startswith("gold:"):
-            authored_names.add(label.split(":", 1)[1])
-        authored_labels[label] = path
     ddl_text = ""
     lineage = getattr(cfg.verify, "gold_lineage", None)
     if isinstance(lineage, dict) and lineage.get("ddl"):
         ddl_text = _read_small(cfg.base_dir() / lineage["ddl"])
     ddl_relations = {m.group(1).lower() for m in _SQL_RELATION.finditer(ddl_text)}
-    authored_names |= ddl_relations
+    authored_names = _authored_names(cfg, ddl_relations)
     counts = {b: 0 for b in CENSUS_BUCKETS}
     files = []
-    fixture_names = set()
+    fixture_names = {}                          # name -> the files below --root that have it
     fixture_relations = set()
     total_bytes = 0
     examined = 0
     seen_labels = {}
+    complete = True
     for current, dirs, names in os.walk(root, topdown=True, followlinks=False):
         cur = Path(current)
         dirs[:] = sorted(d for d in dirs if not _is_link(cur / d))
         for name in sorted(names):
             if examined >= CENSUS_MAX_FILES:
+                complete = False
                 break
             examined += 1
             path = cur / name
@@ -224,7 +252,7 @@ def run_census(cfg, args, out) -> Result:
             stem = _stem(name).lower()
             if bucket in ("fixture_default", "generated") or (
                     not include_fixtures and any(p in ("tests", "examples", "fixtures") for p in rel_parts[:-1])):
-                fixture_names.add(stem)
+                fixture_names.setdefault(stem, []).append("/".join(rel_parts))
                 if name.lower().endswith(".sql"):
                     fixture_relations |= {m.group(1).lower() for m in _SQL_RELATION.finditer(_read_small(path))}
             if bucket in ("authored", "scanned", "fixture_default") and bucket != "fixture_default" or \
@@ -239,9 +267,9 @@ def run_census(cfg, args, out) -> Result:
                 seen_labels[key] = seen_labels.get(key, 0) + 1
                 label = base if seen_labels[key] == 1 else f"{base}#{seen_labels[key]}"
                 files.append({"label": label, "bucket": bucket, "size": size, "sha256": digest})
-        if examined >= CENSUS_MAX_FILES:
+        if not complete:
             break
-    collisions = sorted(authored_names & fixture_names)
+    collisions = sorted(authored_names.keys() & fixture_names.keys())
     res.add("census:scan", "pass", "", file_count=len(files), total_bytes=total_bytes, examined=examined,
             bucket_counts=counts, fixture_names=len(fixture_names), include_fixtures=include_fixtures)
     res.add("census:name_collision", "fail" if collisions else "pass", "", collisions=collisions,
@@ -249,8 +277,15 @@ def run_census(cfg, args, out) -> Result:
     if collisions:
         res.not_proven.append(f"census:name_collision: {len(collisions)} authored name(s) collide with test fixture or "
                               "generated names; excluded files must not be auto-selected for name resolution")
+        _collision_notes(res, collisions, authored_names, fixture_names)
+    else:
+        res.not_proven.append("census: a pass says only that no gold query shares its name with a file in a test, example or "
+                              "generated folder. It reads no data and does not check what a query returns")
+    if not complete:
+        res.not_proven.append(f"census: the scan ended after {CENSUS_MAX_FILES} files, so the names of the others were not "
+                              "compared. Name a smaller folder with --root")
     entity_relations = {e.table.split(".", 1)[1] for e in cfg.entities.values()}
-    known_relations = entity_relations | ddl_relations | authored_names
+    known_relations = entity_relations | ddl_relations | authored_names.keys()
     generated_relations = set()
     for h in cfg.hierarchies:
         generated_relations.add(f"{h}_closure")
@@ -297,7 +332,6 @@ REASON_LIMITS = ("shacl_max_rows", "owl_max_individuals", "hermit_timeout_s")   
 
 def config_entries(cfg) -> dict:
     """Closed path address -> SHA-256 digest of the entry's normalized value."""
-    from . import config
     out = {}
 
     def put(path, value):
@@ -354,8 +388,39 @@ def _measure_member(name: str) -> str:
     return naming.member(naming.cube_measure(name), naming.MEASURE_VALUE)
 
 
-def impact_report(old_cfg, new_cfg) -> dict:
-    """Diff two configurations by closed path address and map changes to affected stages/checks."""
+def _same_declarations(old_cfg, new_cfg) -> bool:
+    """Whether semantic-preflight reads the same configuration, contract and plan with both: report binds its result to
+    the bytes of these three files. A file that is missing is not the same."""
+    if old_cfg.semantic_preflight is None:
+        return False
+    try:
+        old, new = ([path.read_bytes() for path in (cfg.path, *cfg.semantic_preflight.paths(cfg))] for cfg in (old_cfg, new_cfg))
+    except OSError:
+        return False
+    return old == new
+
+
+def rerun_stages(old_cfg, new_cfg) -> tuple[list[str], list[str]]:
+    """(the stages that report requires for the new configuration, those of them whose results made with the old one no
+    longer count).
+
+    The second list is what report.staleness says of such results, so `impact` cannot call a stage reusable that report
+    then refuses. Neither a database nor the output folder is looked at."""
+    from . import contract_evidence, report
+    now = time.strftime(report._TIME)
+    made_with = inputs_fingerprint(old_cfg)
+    needed = report.required_stages(new_cfg)
+    results = {s: {"inputs": made_with, "started_at": now, "finished_at": now} for s in needed if s in report.PIPELINE}
+    stale = set(report.staleness(results, inputs_fingerprint(new_cfg), require_doctor="doctor" in needed))
+    if contract_evidence.STAGE in needed and not _same_declarations(old_cfg, new_cfg):
+        stale.add(contract_evidence.STAGE)
+    return needed, [s for s in needed if s in stale]
+
+
+def impact_report(old_cfg, new_cfg, stages=None) -> dict:
+    """Diff two configurations by closed path address and map the changes to the checks they can concern. `stages` is
+    (needed, to run again) when report already knows it from the results in front of it; see rerun_stages."""
+    needed, rerun = stages or rerun_stages(old_cfg, new_cfg)
     old = config_entries(old_cfg)
     new = config_entries(new_cfg)
     changed = []
@@ -363,7 +428,6 @@ def impact_report(old_cfg, new_cfg) -> dict:
         if old.get(path) != new.get(path):
             changed.append({"path": path, "before": old.get(path, ""), "after": new.get(path, ""),
                             "change": "added" if path not in old else "removed" if path not in new else "changed"})
-    stages = set()
     prefixes = set()
     gold_ids = set()
     concrete = set()
@@ -371,7 +435,6 @@ def impact_report(old_cfg, new_cfg) -> dict:
         parts = entry["path"].split(".")
         head = parts[0]
         if head in ("entities", "hierarchies"):
-            stages.add("build")
             prefixes.add("closure:")
             if head == "entities":
                 concrete.add("source:rows")
@@ -384,19 +447,15 @@ def impact_report(old_cfg, new_cfg) -> dict:
             if head == "entities" and len(parts) > 1 and parts[1] in node_keys.node_entities(new_cfg):
                 concrete.add(node_keys.PREFIX + parts[1])
         elif head == "shapes":
-            stages.add("reason")
             sid = parts[1] if len(parts) > 1 else ""
-            prefixes.update({"shacl:", "shacl:pair:"})
-            concrete.add(f"shacl:{sid}")
-            if any(s.id == sid for s in new_cfg.shapes):
-                concrete.add(f"shacl:{sid}")
+            prefixes.update({"shape:", "shacl:", "shacl:pair:"})
+            concrete.add(f"shape:{sid}")
+            if not any(s.id == sid and shapes.no_shacl_reason(s) for s in new_cfg.shapes):
+                concrete.add(f"shacl:{sid}")          # a rule in SQL has no such check
             for h in new_cfg.hierarchies:
                 prefixes.add(f"v5:closure:{h}")
         elif head == "measures":
-            stages.update({"reason", "cube", "verify"})
             setting = parts[2] if len(parts) > 2 else ""
-            if setting not in ("closure_join", "decision"):     # build looks up the columns, the node and the aggregate
-                stages.add("build")
             if setting == "node":
                 prefixes.add(node_keys.PREFIX)
             m = parts[1] if len(parts) > 1 else ""
@@ -412,35 +471,31 @@ def impact_report(old_cfg, new_cfg) -> dict:
                 for h in new_cfg.hierarchies:
                     concrete.add(f"v5:closure:{h}")
         elif head == "ontology":
-            stages.update({"reason", "verify"})
             prefixes.update({"v5:defined:", "v5:closure:", "v3:", "v4:"})
             for d in new_cfg.ontology.defined:
                 concrete.add(f"v5:defined:{d.name}")
             for h in new_cfg.hierarchies:
                 concrete.add(f"v5:closure:{h}")
         elif head == "gold":
-            stages.add("verify")
             gid = parts[1] if len(parts) > 1 else ""
             gold_ids.add(gid)
             prefixes.update({f"v1:{gid}", f"v2:{gid}:", "v4:"})
             concrete.update({f"v1:{gid}"})
         elif head == "verify" and parts[1] in REASON_LIMITS:
-            stages.add("reason")
             prefixes.update({"shacl:", "owl:", "v5:"})
+        elif head == "verify" and parts[1] in config.CLOSURE_LIMITS:
+            prefixes.update({"v3:closure_oracle:", "v4:"})
         elif head in ("verify", "source"):
-            stages.add("verify")
             prefixes.update({"scope:", "v4:"})
         elif head == "cube":
-            stages.add("cube")
             prefixes.update({"cube:"})
             concrete.add("cube:meta")
-    ordered = [s for s in ("build", "reason", "cube", "verify") if s in stages]
     return {
         "schema_version": 1,
         "changed_entries": changed,
         "changed_count": len(changed),
-        "must_rerun_stages": ordered,
-        "reusable_stages": [s for s in ("build", "reason", "cube", "verify") if s not in stages],
+        "must_rerun_stages": list(rerun),
+        "reusable_stages": [s for s in needed if s not in rerun],
         "check_id_prefixes": sorted(prefixes),
         "gold_ids": sorted(g for g in gold_ids if g),
         "concrete_check_ids": sorted(concrete),
@@ -455,7 +510,6 @@ def prepare_impact(args, out):
 
 
 def run_impact(cfg, args, out) -> Result:
-    from . import config
     res = Result("impact")
     try:
         new_cfg = config.load(args.config_new)
@@ -467,6 +521,7 @@ def run_impact(cfg, args, out) -> Result:
             reusable=report["reusable_stages"], check_id_prefixes=report["check_id_prefixes"],
             gold_ids=report["gold_ids"], check_id_total=report["check_id_total"])
     res.inputs = {"blast_radius": report}
+    _impact_notes(res, cfg, new_cfg, report)
     if out is not None:
         try:
             stage_dir = Path(out) / "impact"
@@ -475,6 +530,41 @@ def run_impact(cfg, args, out) -> Result:
         except OSError:
             res.add("impact:output", "error", "", reason="impact_output_unwritable")
     return res
+
+
+def _same_files(old_cfg, new_cfg) -> list[str]:
+    """What both configurations read from one and the same file, of the files that decide whether a result still counts."""
+    def files(cfg):
+        yield from (("gold files", g.sql_path(cfg)) for g in cfg.gold)
+        if cfg.source.data_revision_sql_file:
+            yield "data revision query", cfg.base_dir() / cfg.source.data_revision_sql_file
+        if cfg.semantic_preflight is not None:
+            yield from (("contract or plan", path) for path in cfg.semantic_preflight.paths(cfg))
+    old = {(kind, path.resolve()) for kind, path in files(old_cfg)}
+    return list(dict.fromkeys(kind for kind, path in files(new_cfg) if (kind, path.resolve()) in old))
+
+
+def _impact_notes(res: Result, old_cfg, new_cfg, report: dict) -> None:
+    """The answer in words for the console, and what it does not cover."""
+    from . import contract_evidence
+    rerun = report["must_rerun_stages"]
+    setattr(res, "_note_lines", ["NOTE  results that still count with the new configuration: "
+                                 + (", ".join(report["reusable_stages"]) or "none")])
+    if rerun:
+        names = [f"`sxc.py {'semantic-preflight --contract FILE --plan FILE' if s == contract_evidence.STAGE else s}`" for s in rerun]
+        res.next_safe_action = "run " + " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) + " with the new configuration"
+    res.not_proven.append("impact: the stages follow from the two configuration files and the files they name alone. Whether the "
+                          "data, the database or the plugin changed too, and whether the earlier results passed, only "
+                          "`sxc.py report` says")
+    res.not_proven.append("impact: the check ids are those that such a change can concern, from a fixed list; no check was run")
+    if rerun and not report["changed_count"]:
+        place = " or in the contract or plan" if contract_evidence.STAGE in rerun else ""
+        res.not_proven.append(f"impact: the files differ, but in no entry that is compared here, for example only in a comment{place}. "
+                              "report compares the whole file, so the stages have to run again all the same")
+    same = _same_files(old_cfg, new_cfg)
+    if same:
+        res.not_proven.append(f"impact: both configurations read the same {' and the same '.join(same)}, so a change of "
+                              "their text does not show here")
 
 
 def render_md(report: dict) -> list[str]:

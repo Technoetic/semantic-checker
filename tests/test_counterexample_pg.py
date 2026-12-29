@@ -111,13 +111,18 @@ class CounterexamplePostgresTest(unittest.TestCase):
         self.assertFalse(called, 'Rejected SQL must leave the synthetic write probe unchanged')
         self.assert_no_answer_values(result)
 
-    def test_dml_candidate_errors_never_become_saved_counterexamples(self):
-        candidate = self.out / 'dml.sql'
-        candidate.write_text('UPDATE sxc_demo.stock SET qty = qty + 1 RETURNING qty', encoding='utf-8')
-        result = ce.run(None, self.args(candidate_sql=str(candidate)), self.out)
-        self.assertEqual(result.status, 'error')
-        self.assertFalse((self.out / 'counterexample' / 'fixture.json').exists())
-        self.assert_no_answer_values(result)
+    def test_dml_candidates_are_refused_before_a_connection(self):
+        for text in ('UPDATE sxc_demo.stock SET qty = qty + 1 RETURNING qty',
+                     'WITH moved AS (DELETE FROM stock RETURNING qty) SELECT qty FROM moved'):
+            candidate = self.out / 'dml.sql'
+            candidate.write_text(text, encoding='utf-8')
+            with self.subTest(text=text), patch.object(ce.db, 'connect') as connect:
+                with self.assertRaises(ce.StageError) as stopped:
+                    ce.run(None, self.args(candidate_sql=str(candidate)), self.out)
+                self.assertEqual(stopped.exception.exit_code, 2)
+                self.assertIn('--candidate-sql (dml.sql)', str(stopped.exception))
+                connect.assert_not_called()
+                self.assertFalse((self.out / 'counterexample' / 'fixture.json').exists())
 
     def test_changed_sql_replay_is_rejected_before_new_connection(self):
         args = self.args()
