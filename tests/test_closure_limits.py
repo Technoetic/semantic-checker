@@ -264,6 +264,25 @@ class DocumentsTest(unittest.TestCase):
                 with self.subTest(path=path, cause=cause):
                     self.assertIn(cause, passage)
 
+    def test_every_page_says_which_limits_doctor_and_build_look_at(self):
+        """doctor runs before the closure exists, so it knows the lines and the nodes only."""
+        conn = mock.Mock()
+        conn.run.side_effect = lambda sql, **_: [[1] * (4 if "below" in sql else 2)]
+        cfg = config.load(pgfixture.DEMO_CONFIG)
+        counted = [list(closure_limits.count(conn, cfg, cfg.hierarchies["has_component"], built)) for built in (False, True)]
+        self.assertEqual(counted, [["closure_max_lines", "closure_max_nodes"], list(config.CLOSURE_LIMITS)])
+        for path, sentence in (
+                ("CHANGELOG.md", "`doctor` (lines and nodes) and `build` (all four) print a `WARN` line when a hierarchy is above a limit"),
+                ("docs/releases/v0.68.0.md", "`doctor` (lines and nodes) and `build` (pairs and operations too) say so before `verify`"),
+                ("skills/semantic-crosscheck/references/config.md", "`doctor` for lines and nodes, `build` for all four."),
+                ("docs/design.md", "`doctor` counts lines and nodes, `build` knows pairs and operations as well"),
+                ("docs/limits.md", "`doctor`는 줄과 노드의 수만 보고, `build`는 폐포의 쌍과 계산 횟수까지 네 가지를 모두 봅니다."),
+                ("docs/reference/results.md", "크기는 `doctor`가 줄과 노드만, `build`가 쌍과 계산 횟수까지 봄."),
+                ("README.md", "`doctor`(줄·항목)와 `build`(전부)가 먼저 알려 줍니다."),
+                ("README.en.md", "`doctor` (relations and items) and `build` (all of them) say in advance")):
+            with self.subTest(path=path):
+                self.assertIn(sentence, " ".join(self.text(path).split()))
+
     def test_the_way_out_of_a_refused_key_type_includes_the_key_of_the_nodes(self):
         """An enum cast to text keeps every value and still fits no enum, so it is not only for changed values."""
         row = self.text("skills/semantic-crosscheck/references/config.md").split("Parent column of the edge entity.", 1)[1]

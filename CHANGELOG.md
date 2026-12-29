@@ -41,9 +41,9 @@ the generated pipeline, and there is less to read and fewer commands. No new run
   say when a sum depends on the order of its rows and when days are days in UTC.
 - **Larger hierarchies.** The independent re-calculation of a closure stopped at 50,000 lines, 10,000 nodes and 100,000
   pairs. The defaults are now 1,000,000, 200,000 and 2,000,000, and `[verify]` sets them (`closure_max_lines`,
-  `closure_max_nodes`, `closure_max_pairs`, `closure_max_operations`). `doctor` and `build` print a `WARN` line when a
-  hierarchy is above a limit, with the setting and a value that is enough. HermiT gets 600 seconds instead of 60
-  (`verify.hermit_timeout_s`).
+  `closure_max_nodes`, `closure_max_pairs`, `closure_max_operations`). `doctor` (lines and nodes) and `build` (all four)
+  print a `WARN` line when a hierarchy is above a limit, with the setting and a value that is enough. HermiT gets 600
+  seconds instead of 60 (`verify.hermit_timeout_s`).
 - **More than 2,000 items, and a measure without a row for some of them.** Above 2,000 items `v3:pair:<a>+<b>` stayed
   `not_run` as soon as one measure had no row for an item, so `verify` could not pass without a view that adds an empty
   line for every item. `verify` now reads in PostgreSQL, before and after Cube's queries, whether the measure has a row
