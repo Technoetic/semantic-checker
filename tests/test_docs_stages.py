@@ -240,6 +240,34 @@ class PageTest(unittest.TestCase):
                 self.assertNotRegex(row, r"`fail`(?:/exit 2)? on ")
                 self.assertNotIn("`decisions:selected` fails", " ".join(bullets))
 
+    def test_a_page_says_what_universe_changes_beside_the_run(self):
+        """`--universe` also decides which results count, and in `impact` it concerns two files. The behaviour is tested in
+        test_universe_results.py and test_v0620_challenge_contract.py."""
+        pages = {"universes": "accept a result of the pipeline only for the selection that it was made with",
+                 "challenge": "results of another selection fail `challenge:sources` (`stage_universe_mismatch`)",
+                 "impact": "applies the options of this universe to both files"}
+        for stage, words in pages.items():
+            with self.subTest(stage=stage):
+                self.assertIn(words, " ".join(running(STAGE_PAGE[stage]).split()))
+
+    def test_census_compares_no_names_of_tests_with_include_fixtures(self):
+        with tempfile.TemporaryDirectory(prefix="sxc_t_names_") as folder:
+            project, out = Path(folder).resolve() / "project", Path(folder).resolve() / "out"
+            shutil.copytree(ROOT / "demo", project, ignore=shutil.ignore_patterns(".sxc"))
+            path = project / "crosscheck.toml"
+            double = project / "tests" / Path(config.load(path).gold[0].sql).name
+            double.parent.mkdir()
+            double.write_text("SELECT 1\n", encoding="utf-8", newline="\n")
+            found = []
+            for more in ((), ("--include-fixtures",)):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    sxc.main(["census", "--config", str(path), "--root", str(project), "--out", str(out), *more])
+                checks = json.loads(read(out / "census" / "result.json"))["checks"]
+                found.append(next(check["status"] for check in checks if check["id"] == "census:name_collision"))
+        self.assertEqual(found, ["fail", "pass"])
+        option = next(part for part in re.split(r"(?m)^- ", running(STAGE_PAGE["census"])) if "--include-fixtures" in part)
+        self.assertIn("Their names are then not compared", " ".join(option.split()))
+
     def test_codex_finds_the_page_of_every_stage(self):
         text = read(ROOT / "skills" / "semantic-crosscheck" / "references" / "codex.md")
         for stage, page in STAGE_PAGE.items():
