@@ -161,6 +161,11 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
   and offers `--only` for the other part), or no connection. Size limits come from
   `verify.shacl_max_rows` and `verify.owl_max_individuals`: a part above its limit leaves explicit
   `not_run` checks and an explanation in `not_proven`, so neither reason nor report can pass.
+- `owl:consistency` is `error` with `TimeoutExpired`: HermiT did not finish within `verify.hermit_timeout_s` seconds (600
+  since v0.68.0, 60 before). Raise the key when the PC was busy or the hierarchy is large
+  ([measured times](../skills/semantic-crosscheck/references/config.md#how-large-a-hierarchy-may-be)). The other way is to
+  take `[ontology]` out of the configuration: then the class rules, the defined classes and the comparison of the closure
+  with OWL are not checked, and the closure still is, by `verify`.
 
 ## Optional inconsistency explanation
 

@@ -125,7 +125,7 @@ class Hierarchy:
     key: str           # the node entity's single key column
     parent: str        # edge columns
     child: str
-    quantity: str
+    quantity: str      # "" without a quantity column: every line counts as 1
     max_depth: int
 
 
@@ -718,7 +718,7 @@ class _Parser:
             self.fail(f"{pos} attrs", "lists a column twice")
         reads = _Reads()
         reads.add(h.node, h.key, *attrs)
-        reads.add(h.edge, h.parent, h.child, h.quantity)
+        reads.add(h.edge, h.parent, h.child, *([h.quantity] if h.quantity else []))
         outputs = (Output("group_id", "column", h.node, h.key), Output("member", "column", h.node, h.key))
         return dict(entity=h.node, attrs=tuple(attrs), min_members=self.integer(raw.get("min_members", 2), pos,
                                                                                 "min_members", 2),
@@ -1482,7 +1482,7 @@ class _Types:
             wanted.append((rule.entity, rule.stored, ("number",), "stored"))
         elif rule.kind == "text_quantity":
             wanted += [(h.node, rule.text, ("text",), "text"), (rule.entity, rule.quantity, ("number",), "quantity")]
-        elif rule.kind == "same_signature":
+        elif rule.kind == "same_signature" and h.quantity:
             wanted.append((h.edge, h.quantity, ("number",), "the hierarchy quantity"))
         for entity, column, classes, what in wanted:
             t = self.type(entity, column, rule.pos)

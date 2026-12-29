@@ -292,8 +292,12 @@ def _scalar(v):
     return str(v) if v is not None else None
 
 
+REASON_LIMITS = ("shacl_max_rows", "owl_max_individuals", "hermit_timeout_s")       # of [verify]; verify does not read them
+
+
 def config_entries(cfg) -> dict:
     """Closed path address -> SHA-256 digest of the entry's normalized value."""
+    from . import config
     out = {}
 
     def put(path, value):
@@ -335,7 +339,8 @@ def config_entries(cfg) -> dict:
         put(f"gold.{g.id}.expect", [[e.source, e.spec, e.params, e.rows, e.partial] for e in g.expect])
     for f in ("sweep_k", "seed", "mutation_operators", "mutant_bindings", "mutant_max_items", "mutant_observation",
               "shacl_max_rows", "owl_max_individuals", "pair_key_budget", "shacl_pairs", "existence_witness",
-              "accepted_gaps", "gold_observation", "doctor_observation", "gold_lineage"):
+              "accepted_gaps", "gold_observation", "doctor_observation", "gold_lineage", "hermit_timeout_s",
+              *config.CLOSURE_LIMITS):
         put(f"verify.{f}", getattr(cfg.verify, f))
     for f in ("version", "port", "dsn_env", "startup_timeout_s", "query_timeout_s"):
         put(f"cube.{f}", getattr(cfg.cube, f))
@@ -419,6 +424,9 @@ def impact_report(old_cfg, new_cfg) -> dict:
             gold_ids.add(gid)
             prefixes.update({f"v1:{gid}", f"v2:{gid}:", "v4:"})
             concrete.update({f"v1:{gid}"})
+        elif head == "verify" and parts[1] in REASON_LIMITS:
+            stages.add("reason")
+            prefixes.update({"shacl:", "owl:", "v5:"})
         elif head in ("verify", "source"):
             stages.add("verify")
             prefixes.update({"scope:", "v4:"})

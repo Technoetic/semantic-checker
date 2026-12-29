@@ -1,0 +1,65 @@
+# Synthetic example: tables that are read through views (tables.sql, views.sql). README.md explains why and how to run it.
+version = 1
+
+[source]
+schemas = ["erp"]
+
+[entities.item]
+table = "erp.v_item"
+key = ["item_key"]
+
+[entities.bom_line]
+table = "erp.v_bom"
+key = ["parent_key", "line_no"]
+
+[entities.stock]
+table = "erp.v_stock"
+key = ["item_key", "place"]
+
+[hierarchies.has_component]
+edge = "bom_line"
+node = "item"
+parent = "parent_key"
+child = "child_key"
+quantity = "qty"
+
+[[shapes]]
+id = "qty_positive"
+target = "bom_line"
+path = "qty"
+min_exclusive = 0
+
+[measures.on_hand]
+entity = "stock"
+column = "qty"
+agg = "sum"
+by = "item_key"
+
+[[gold]]
+id = "explosion"
+sql = "gold/explosion.sql"
+key = "item_key"
+[gold.cube_query]
+dimensions = ["has_component_closure.descendant", "has_component_descendant.name", "has_component_closure.min_depth", "has_component_closure.path_count"]
+measures = ["has_component_closure.qty"]
+filters = [{ member = "has_component_closure.ancestor", operator = "equals", values = [":root"] }]
+[gold.map]
+item_key = "has_component_closure.descendant"
+name = "has_component_descendant.name"
+min_depth = "has_component_closure.min_depth"
+ways = "has_component_closure.path_count"
+qty = "has_component_closure.qty"
+[gold.params.root]
+strata = ["top", "mid", "leaf_parent", "leaf"]
+
+[[gold]]
+id = "stock_by_class"
+sql = "gold/stock_by_class.sql"
+key = ["plant", "item_class"]
+[gold.cube_query]
+dimensions = ["item.plant", "item.item_class"]
+measures = ["m_on_hand.value"]
+[gold.map]
+plant = "item.plant"
+item_class = "item.item_class"
+on_hand = "m_on_hand.value"

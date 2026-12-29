@@ -95,7 +95,8 @@ stands word for word in the engine's code (`stops.py`).
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
 result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did
 not pass with its `config_ref` and a short detail, a `WARN` line for every passed check of a rule with
-`severity = "warning"` that rows violate (`violations` above 0), every `NOT PROVEN` line, the `NOTE` lines of
+`severity = "warning"` that rows violate (`violations` above 0), a `WARN` line of `doctor` and `build` for every
+hierarchy that `verify` will not be able to re-calculate (since 0.68.0), every `NOT PROVEN` line, the `NOTE` lines of
 `build` (what it replaced or deleted, and how many source tables its views hold in place) and a `next:` line.
 `cube-install` prints its progress on stderr, and so does `verify`, with one line before each mutant of V4
 (`V4 12/47 measure_agg_to_max:on_hand`); `--quiet` turns both off. A character that the encoding of a pipe lacks is
@@ -309,6 +310,8 @@ and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 | `marks` | the comment that build puts on every table and view it creates: `planned(cfg, kind, name, *definition)`, `check(conn, cfg, objects)` (raises `ForeignObjects`, exit 2, for objects without it), `in_schema(conn, cfg)`, `kind_of(cfg, obj)`, `dependencies(conn, cfg)` |
 | `write_access` | what doctor's `no_write` checks follow: `role_attributes(conn, version)`, `to_tables(conn, version, {key: OIDs}) -> {key: Access}`, `gold_tables(conn, cfg) -> (OIDs per gold query, SQLSTATE per query that cannot be prepared)`, `writes(body)`, `findings(attributes, access)`, `hint(place, found)` |
 | `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock; the temporary tables are always written as `pg_temp.<name>` |
+| `closure_oracle` | `run(conn, cfg, h, *, limits=None) -> (status, detail)`: the independent re-calculation of section 7; `Limits`, `limits_of(cfg)`, `KEYS` (limit to key of `[verify]`), `key_types(conn, table, h)`, `common_type(ends)`, `expected_quantities(edges)` |
+| `closure_limits` | whether verify can re-calculate a closure, said before verify runs: `ahead(conn, cfg, hierarchies, built) -> (WARN texts, step)` for doctor (`built=False`) and build, `next_step(conn, cfg, h, detail)` for verify, `count(conn, cfg, h, built)`, `enough(key, counted)` |
 | `cube_gen` | `generate(cfg, conn) -> (model, notes)`, `members(model)`, `to_yaml`, `write_model(model, dir)`, `other_files(dir, recorded)`, `load_model(out)`, `where_sql(measure)`, `measure_cube(cfg, m, cols)`, `columns(conn, table)` |
 | `cube_run` | `cube_home()` (absolute), `install_state(home) -> 'ok'\|'missing'\|'incomplete'\|'stale'`, `installed(home)`, `adapter_hashes()`, `serve(cfg, run_dir, log_path) -> CubeClient` (context manager; `client.runtime` is `runtime_facts` of the started child), `runtime_facts(version, env=None) -> {'cube_version', 'sql_planner'}`, `sql_planner(env) -> 'tesseract'\|'legacy'\|'unknown'`, `PLANNER_ENV`, `ADAPTER_DIR`, `MIN_NODE` |
 | `cube_client` | `CubeClient.load(query) -> list[dict]` (polls "Continue wait", explicit limit 50,000, never `renewQuery`, no proxies; accepts only Cube's load envelope, a JSON object whose `data` is a list of row objects, and raises `CubeResponseError`, a `CubeError`, for any other HTTP 2xx answer without an `error` member instead of returning no rows), `meta()` |
@@ -331,7 +334,9 @@ PostgreSQL, in the output schema:
   empty: a line without a quantity adds nothing to its edge, a path over an edge without any quantity adds nothing
   to `qty`, and `qty` is NULL only where no path has all its quantities. `closure:<h>` counts those lines
   (`null_quantity_lines`), and a closure built over any of them has a NOT PROVEN line that names the table and the
-  column.
+  column. A hierarchy without a `quantity` key (since 0.68.0) counts every line as 1: `qty` is then the number of ways
+  from the ancestor to the descendant, each repeated line being a way of its own, while `path_count` counts the paths
+  over (parent, child) pairs as before.
 - `<h>_cycles(start, length, path)`: example cycles (only when cycles exist).
 - `v_shape_<id>`: key columns of the target rows violating shape `<id>`.
 - Only with `[data_rules]` and `views = true` (names from `data_rules.view_name()` and `data_rules.SUBJECTS_VIEW`,
@@ -551,7 +556,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | verify | `v3:additive:<member>:<member>` | the groups of the measure by the ontology class column of a cube joined through many_to_one / one_to_one steps only, the NULL group included, add up to its total, and the NULL group equals independent SQL over the measure source (`null_group_equal`: an anti-join, or the matched rows without a class when Cube roots the query at the dimension's cube) | as `v3:total:<member>`; a join path with a one_to_many or unknown step gets no check, only a `not_proven` line (not applicable) |
 | verify | `v3:pair:<member>+<member>` | the two measures queried together equal the same measures queried alone, per key; since 0.25.0 a pass that compared no key has `empty = true` and is listed in `not_proven` | as `v3:total:<member>`; since 0.9.0 also `not_run` (`keys_not_answered`): a chunked test whose Cube answers left out keys it asked for |
 | verify | `v3w:pair_witness:<member>+<member>` | since 0.11.0, opt-in (`verify.existence_witness`), for a sampled or chunked `v3:pair:<member>+<member>` test: every asked key the together answer holds but an alone answer leaves out has no row satisfying the measure's `cube_gen.where_sql` in two PostgreSQL reads that bracket Cube's queries, and its together value is NULL (`absent_no_facts`); passes with nothing absent when every key was answered | `fail` (`absent_with_facts`: a row in both reads, for the closure `qty` a closure row; `witness_value_mismatch`: no row but a non-empty together value); `not_run` (`witness_incomplete`: a key missing from the together answer, a failed cast or statement, a change between the two reads; `pair_error`: the witnessed pair test is an `error` after its key read). The pair test's own status, detail and V4 role are unchanged, also when the witness fails; an unfiltered pair test (or one whose key read failed) gets no witness, not even when it errors |
-| verify | `v3:closure_oracle:<h>` | raw edges independently recomputed in Python match every stored closure pair's exact quantity, logical path count and minimum/maximum depth in one read-only REPEATABLE READ snapshot | `fail` on differences, error-mode cycles or an exceeded configured depth; `error` on query failure or an internal oracle defect (`scc_removal_left_cycle`); `not_run` for a failed build gate, unsupported keys/quantities or exceeded resource bounds. In `on_cycle = report` mode the oracle removes the edges inside strongly connected components itself and records `cycle_handling`, `dropped_cycle_edges` and `cycle_nodes` (informational, never compared with build's statistics); a pass that removed edges is listed in `not_proven` |
+| verify | `v3:closure_oracle:<h>` | raw edges independently recomputed in Python match every stored closure pair's exact quantity, logical path count and minimum/maximum depth in one read-only REPEATABLE READ snapshot | `fail` on differences, error-mode cycles or an exceeded configured depth; `error` on query failure or an internal oracle defect (`scc_removal_left_cycle`); `not_run` for a failed build gate, unsupported keys/quantities or exceeded resource bounds (since 0.68.0 the size limits are `verify.closure_max_lines`, `closure_max_nodes`, `closure_max_pairs` and `closure_max_operations`, and `doctor` and `build` warn about a hierarchy above them). In `on_cycle = report` mode the oracle removes the edges inside strongly connected components itself and records `cycle_handling`, `dropped_cycle_edges` and `cycle_nodes` (informational, never compared with build's statistics); a pass that removed edges is listed in `not_proven` |
 | pairs | `pair:<member>+<member>` | shape_q internal V3 pair-test item id (suite item id, not a top-level result check; grouped here so the prefix is catalogued) | internal item id only; never emitted as a result check |
 | verify | `v4:<operator>:<target>` | the mutant was killed: a replayed suite item failed against it (`killed_by`). The item can be a gold item or a V3 item; `detection` says which kind (`authored` only when a gold item a person wrote failed). With `verify.gold_observation = "require"` only an `authored` kill passes, or a kill `verify.accepted_gaps` lists | `fail` (it survived; in require mode also a kill whose `detection` is `generated_only` or `unattributed`, with that `reason` and `killed_by` kept); `error` (`suite_error`, `startup`, `cube`, `write`, `model_mismatch`, `witness`); `not_run` (`closure_not_passed`, `suite_incomplete`: a survivor of a suite with items left out, and in require mode also such a kill). Equivalent and not applicable mutants get no check, only a `not_proven` line |
 | verify | `v4:suite` | never passes | `not_run` (`no_passing_suite_item`): no suite item passes on the unmutated model |
@@ -703,17 +708,38 @@ quantity: path counts count paths through those logical edges. SQL SUM ignores N
 an all-NULL sum remains NULL. Null endpoints are omitted, as in build. Both minimum and maximum
 depth are compared. Empty input is explicitly disclosed as lacking nonempty coverage.
 
-This check is bounded, not sampled: limits are 50,000 raw lines, 100,000 stored/expected pairs,
-10,000 nodes and 2,000,000 counted operations, with numeric-size bounds in `closure_oracle.Limits`.
-No matching prefix can pass when a limit is exceeded. A raw cycle fails in `on_cycle = error` mode.
+The fold goes from the leaves up. It compares the pairs of an ancestor as soon as its descendants are complete and gives
+up the descendants of a node when its last parent has read them, so it never holds every pair twice. Quantities are
+whole numbers over a common denominator (D^k for a node with paths of up to k steps), which is as exact as
+`fractions.Fraction` and several times faster; when such a number could reach the size limit, the fold uses fractions and
+asks after every number.
+
+This check is bounded, not sampled. Since 0.68.0 the limits are keys of `[verify]` (`closure_max_lines`,
+`closure_max_nodes`, `closure_max_pairs`, `closure_max_operations`): 1,000,000 raw lines, 200,000 nodes, 2,000,000
+stored/expected pairs and 30,000,000 counted operations by default, and at most ten times that. They were fixed at
+50,000, 10,000, 100,000 and 2,000,000 before, less than the bill of materials of a company. The defaults keep the Python
+process below 2 GB and the re-calculation below three minutes; [config.md](../skills/semantic-crosscheck/references/config.md)
+has the measured numbers. The numeric-size bounds stay in `closure_oracle.Limits`.
+No matching prefix can pass when a limit is exceeded: the check is `not_run` (`budget_exceeded`), and the next step names
+every key to raise with a value that is enough, also when another check failed. `closure_limits` says it before that:
+`doctor` counts lines and nodes, `build` knows pairs and operations as well, and both print one `WARN` line per hierarchy
+that `verify` will not be able to re-calculate, without changing a status; their next step repeats what to do, because the
+`WARN` line is not part of `result.json`. The number of operations follows from counts
+that PostgreSQL gives: one per line, two per edge, one per descendant that an edge hands up and one per pair, and for
+the search for cycles at most three per node and four per edge.
+A raw cycle fails in `on_cycle = error` mode.
 In `on_cycle = report` mode the oracle reproduces build's rule independently: an iterative (non-recursive)
 Tarjan search, charged to the operation budget, finds the strongly connected components of the logical
 edge graph; every logical edge whose parent and child share a component (self-loops included) is removed
 and the rest is folded as above, depth limit and NULL semantics unchanged. A cycle left after removal is
 an internal `error`, never a pass. `dropped_cycle_edges` and `cycle_nodes` are informational; the verdict
 is the exact closure comparison, not agreement with build's counts, and a pass discloses the removal in
-`not_proven`. Only compatible built-in endpoint types with deterministic SQL equality are supported;
-character padding, citext, domains and nondeterministic collation are refused. These database-only checks are not replayed as V4
+`not_proven`. Only endpoint types whose equality is the same in Python and in PostgreSQL are supported
+(`closure_oracle.KEY_TYPES`), and both ends need the same type and a deterministic collation. Since 0.68.0 that includes
+`character(n)`, read through a cast to `text`, which removes the trailing blanks that PostgreSQL does not compare, and a
+domain, which compares like the type under it. citext, floating-point keys, two different types and a nondeterministic
+collation are refused (`unsupported_key_type_or_collation`), and `doctor` and `build` say so in a `WARN` line that names
+the column, its type and the view to write. These database-only checks are not replayed as V4
 Cube mutation suite items. They do not create a shared snapshot with Cube or other stages.
 
 **Synthetic OWL definition witnesses.** `reason --synthetic-witnesses` adds separate small graph
@@ -2037,9 +2063,9 @@ the verdict the same under either reading.
 - **Runtime bounds and child environment allowlist:** `cube_run.child_env` passes only an explicit allowlist of OS and
   locale variables (`INHERITED_ENV_ALLOWLIST`) plus the Cube runtime variables, `db.connect` sets a bounded 30-second
   socket timeout (`CONNECT_TIMEOUT_S`; since v0.67.0 `read_only` and `write_tx` add their statement timeout to it,
-  because it ended every statement after 30 seconds), `owl.hermit` bounds the HermiT Java subprocess (`HERMIT_TIMEOUT_S = 60`), and
-  closure-table queries in `closure_oracle`, `sweep` and `shape_q` quote `naming.closure_table(...)` with
-  `ident.qualified(...)`.
+  because it ended every statement after 30 seconds), `owl.hermit` bounds the HermiT Java subprocess (60 seconds;
+  since 0.68.0 `verify.hermit_timeout_s`, 600 by default), and closure-table queries in `closure_oracle`, `sweep` and
+  `shape_q` quote `naming.closure_table(...)` with `ident.qualified(...)`.
 - **Opt-in `doctor` gate and `expect` empty-case disclosure:** `[verify] doctor_observation = "disclose" | "require"`
   (default `"disclose"`) and `sxc.py report --require-doctor` let callers require a current passing `doctor` result in
   `report` without changing default report verdicts; passing `expect` cases with zero expected, gold and Cube rows set

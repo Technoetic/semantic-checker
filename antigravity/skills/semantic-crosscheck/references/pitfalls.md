@@ -12,6 +12,8 @@ from an incomplete response, and substituting NULL would hide that uncertainty. 
 read with the measure's own `where_sql`; it leaves `keys_not_answered` as it is and shares the configuration's
 filters, so a wrong filter in `crosscheck.toml` stays invisible to it. It reads only the keys an alone answer left
 out: a key an alone answer holds without a qualifying row (a measure cube that dropped a filter) is not witnessed.
+Where every key has to be judged, let the measure read a view that adds one empty line per item
+([config.md](config.md#items-without-a-row-in-a-measure)): then no answer leaves a key out.
 
 Each layer has traps that make two correct-looking formulations disagree. The harness already avoids
 the ones listed here; this page explains them so a failing check can be traced to its cause, and so the
@@ -164,6 +166,13 @@ gold SQL and `crosscheck.toml` avoid them too.
   column that a view reads and `DROP TABLE` on its table, and CASCADE would drop the view. After a build this
   concerns every source column that a `v_shape_<id>` or `v_rule_<id>` view reads: run `sxc.py build
   --clean=views` before such a migration, then build again. Closure tables are copies and hold nothing.
+- **`char(n)` keys compare without their trailing blanks.** In a `char(3)` column `'A'` and `'A '` are one key, in a
+  `text` or `varchar` column they are two. A program that reads the values sees three characters, `'A  '`, so `verify`
+  refused such keys in a hierarchy until 0.67.0. Since 0.68.0 it reads them through a cast to `text`, which removes the
+  blanks, and a domain compares like the type under it. `parent` and `child` need the same type: a `char(3)` next to a
+  `text` is refused (`unsupported_key_type_or_collation`), and so are `citext` and floating-point keys. The way out is a
+  view that casts both columns to the type of the node key; `doctor` and `build` name the columns and their types in a
+  `WARN` line.
 - **Prefer PostgreSQL 17 built-in `C.UTF-8` collation for deterministic text order.** OS `libc` and
   external ICU collations can drift across operating-system upgrades and break index or sort order, and
   nondeterministic ICU collations are refused by `data-rules`. For new dedicated databases or view casts,

@@ -7,7 +7,9 @@ build_pass/ and build_fail/ and checks.txt changed in v0.67.0, when build began 
 to write its temporary tables as pg_temp.<name>, to look for objects it did not make before it changes anything, to ask
 the relation of every entity for a row (source:rows), to count the keys of the node table (node_key:part) and to say at
 the end how many source tables its views hold in place. The two statements.sql hold as well how build asks for the
-aggregates and joins of the measures (EXPLAIN) and, after violations of child_exists, whether one row finds its part:
+aggregates and joins of the measures (EXPLAIN) and, after violations of child_exists, whether one row finds its part.
+They changed again in v0.68.0, when build began to look whether verify can re-calculate each closure
+(closure_limits.py); nothing else did:
 
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py --write     # write the goldens, static/stages.txt excepted
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py             # compare the current code with them
@@ -46,7 +48,8 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import sxc  # noqa: E402
-from semantic_crosscheck import config, console, db, marks, node_keys, origin, report, shapes, stage_build  # noqa: E402
+from semantic_crosscheck import (closure_oracle, config, console, db, marks, node_keys, origin, report, shapes,  # noqa: E402
+                                 stage_build)
 from semantic_crosscheck.result import inputs_fingerprint  # noqa: E402
 
 DEMO = ROOT / "demo" / "crosscheck.toml"
@@ -135,6 +138,12 @@ class RecordingConnection:
             return [["INSERT", 11]]
         if text.startswith("SELECT (SELECT count(*) FROM (SELECT"):
             return [[0]]                                   # closure table equals the recomputation
+        if sql == closure_oracle.KEY_SQL:
+            return [[column, "text", True] for column in (params["parent"], params["child"])]
+        if text.startswith('SELECT (SELECT count(*) FROM "sxc_demo"."bom_line"),'):
+            return [[7, 7]]                                # lines and nodes of the hierarchy
+        if text.startswith("WITH below AS ("):
+            return [[11, 7, 12, 7]]                        # pairs, edges and what the re-calculation adds up
         if text.startswith(NO_ROWS):
             return []
         raise AssertionError("capture: no answer for a statement build sent: " + text[:80])

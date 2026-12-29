@@ -102,7 +102,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-from . import (closure_oracle, compare, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, mutate, mutation_coverage, naming,
+from . import (closure_limits, closure_oracle, compare, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, mutate, mutation_coverage, naming,
                next_step, shape_q, sweep)
 from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage
 from .parameter_pairs import PairAudit
@@ -252,7 +252,7 @@ def run(cfg, args, out: Path) -> Result:
                   gold_sha256=str(inputs.get("gold_sha256", "")))
         st = challenge_contract.verify_statement_check(cfg, spec, v.res.to_dict())
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
-    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model))
+    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model), v.obstacles)
     return v.res
 
 
@@ -449,6 +449,7 @@ class _Verify:
         self.suite_tests: list[dict] = []                # V3 tests in the V4 suite
         self.differing: dict[str, dict] = {}             # gold id -> its first differing bindings (next_step)
         self.tried: dict[str, dict] = {}                 # gold id -> the change that removed a difference (next_step)
+        self.obstacles: dict[str, str] = {}              # v3:closure_oracle:<h> -> why it compared nothing, and what to do
         self.empty_pairs: list[str] = []                 # passing V3 pair tests that compared no key (empty)
         # why suite items are missing (a survivor of an incomplete suite is not judged)
         self.excluded: set[str] = {"excluded_by_gold"} if len(self.golds) < len(cfg.gold) else set()
@@ -635,6 +636,7 @@ class _Verify:
             status, detail = closure_oracle.run(conn, self.cfg, hierarchy)
             self.res.add(cid, status, f"hierarchies.{name}", **detail)
             if status == "not_run":
+                self.obstacles[cid] = closure_limits.next_step(conn, self.cfg, hierarchy, detail)
                 self.res.not_proven.append(f"{cid}: independent raw-edge closure comparison not proven "
                                            f"({detail['reason']})")
             elif detail.get("empty_graph") and detail.get("dropped_cycle_edges"):
@@ -1303,14 +1305,35 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
 
 
-def _not_run_action(c: Check) -> str:
+def _oracle_action(c: Check, obstacle: str) -> str:
+    """A closure that the re-calculation did not judge: too large, or a type of key or quantity it cannot take."""
+    why, limit = c.detail.get("reason", "not_run"), c.detail.get("limit", "")
+    again = "in crosscheck.toml, then rerun build, reason, cube and verify"
+    if obstacle:
+        return f"{c.id} compared nothing, {obstacle}; then rerun build, reason, cube and verify"
+    if limit in closure_oracle.KEYS:
+        return (f"{c.id} compared nothing, because the hierarchy is above the limit {limit}: raise "
+                f"verify.{closure_oracle.KEYS[limit]} {again}")
+    if why == "budget_exceeded":
+        return (f"{c.id} compared nothing, because a quantity, or a product of quantities along a path, has too many digits "
+                f"(limit {limit}): point [entities] of the hierarchy's edge to a view that rounds the quantity {again}")
+    if why == "unsupported_key_type_or_collation":
+        return (f"{c.id} compared nothing, because Python cannot compare the parent and child columns as PostgreSQL does: "
+                f"point the edge entity of {c.config_ref} to a view that casts both to text {again}")
+    return (f"{c.id} compared nothing ({why}): correct the parent, child and quantity values of the edge table of "
+            f"{c.config_ref} that are not finite numbers, then rerun build, reason, cube and verify")
+
+
+ORACLE_REASONS = ("budget_exceeded", "unsupported_key_type_or_collation", "unsupported_key", "unsupported_quantity")
+
+
+def _not_run_action(c: Check, obstacle: str = "") -> str:
     why = c.detail.get("reason", "not_run")
     if why == "suite_budget":
         return (f"{c.id} reached verify.mutant_max_items before the suite finished: raise that explicit item budget "
                 "or narrow the selected model, then rerun verify; no survival verdict was established")
-    if c.id.startswith("v3:closure_oracle:") and why == "budget_exceeded":
-        return (f"{c.id} exceeded the independent oracle limit {c.detail['limit']}: use a smaller hierarchy or review "
-                "closure_oracle.Limits before raising the bound; no partial closure was certified")
+    if c.id.startswith("v3:closure_oracle:") and why in ORACLE_REASONS:
+        return _oracle_action(c, obstacle)
     if why == "suite_incomplete" and c.detail.get("killed_by"):
         return (f"{c.id}: killed only by {_killer(c.detail)}, while gold items were left out "
                 f"({', '.join(c.detail.get('excluded', []))}): make every gold query and closure run (full verify, "
@@ -1338,16 +1361,25 @@ def _not_run_action(c: Check) -> str:
     if why == "pair_error":
         return f"{c.id} did not run because its pair test could not run: fix that error first, then rerun verify"
     if why == "keys_not_answered":
-        d = c.detail
-        return (f"{c.id} was not judged (keys_not_answered): Cube's together answers held {d.get('answered_keys')} of "
-                f"the {d.get('compared_keys')} keys its chunks asked for, so the others were never compared; rerun "
-                f"verify while the source data is not changing, and if keys stay missing, check that Cube's equals "
-                f"filter on the key member of {c.config_ref} matches the key's type")
+        return _unanswered_action(c)
     if c.id == "gold_lineage:deployed_relations":
         return (f"{c.id} did not pass (catalog observation incomplete or unavailable): verify PostgreSQL 17, valid "
                 "declared DDL, and USAGE/SELECT privileges on declared verify.gold_lineage relations, then rerun verify")
     return (f"{c.id} did not run ({why}): make its prerequisite pass (for a closure: build until closure:<h> passes, "
             "then cube), then rerun verify")
+
+
+def _unanswered_action(c: Check) -> str:
+    """A pair test of more keys than one query compares, with an answer that left out keys it was asked for."""
+    d = c.detail
+    asked = d.get("compared_keys", d.get("sampled_keys"))
+    text = f"{c.id} was not judged (keys_not_answered): Cube answered {d.get('answered_keys')} of the {asked} keys it was asked for"
+    if d.get("keys") == asked:         # the two measures together had every key, so one of them alone has no row for the rest
+        return (f"{text}, and most likely the other items have no row in one of the measures. Point the entity of that measure "
+                f"({c.config_ref}) to a view that adds an empty line for every item, as references/config.md shows under "
+                '"Items without a row in a measure", then rerun build, cube and verify')
+    return (f"{text}, so the others were never compared; rerun verify while the source data is not changing, and if keys stay "
+            f"missing, check that Cube's equals filter on the key member of {c.config_ref} matches the key's type")
 
 
 def _values_action(c: Check) -> str:
@@ -1434,13 +1466,23 @@ def _fail_action(res: Result, c: Check, cfg, tried: dict | None, floats: dict) -
             "the check, rerun build and cube, then rerun verify")
 
 
-def _next_action(res: Result, cfg=None, tried: dict | None = None, floats: dict | None = None) -> str:
+def _next_action(res: Result, cfg=None, tried: dict | None = None, floats: dict | None = None,
+                 obstacles: dict | None = None) -> str:
+    """The step after the first check with the status of the run. A closure that was not re-calculated gets its step as
+    well, because a run without the other failure would end there."""
+    obstacles = obstacles or {}
+    first = next((c for c in res.checks if c.status == res.status and not c.id.startswith("scope:")), None)
+    also = [_not_run_action(c, obstacles.get(c.id, "")) for c in res.checks if c is not first and c.status == "not_run"
+            and c.id.startswith("v3:closure_oracle:") and c.detail.get("reason") in ORACLE_REASONS]
+    return "; also, ".join([_first_action(res, first, cfg, tried, floats or {}, obstacles), *also])
+
+
+def _first_action(res: Result, first: Check | None, cfg, tried: dict | None, floats: dict, obstacles: dict) -> str:
     st = res.status
     if st == "pass":
         return "run `sxc.py report` to summarise every stage"
-    checks = [c for c in res.checks if not c.id.startswith("scope:")]
-    first = next((c for c in checks if c.status == st), None)
     if first is None:
+        checks = [c for c in res.checks if not c.id.startswith("scope:")]
         if len(checks) < len(res.checks):
             return ("--only or --gold left parts of verify out (the scope:* checks) and everything that ran passed: "
                     "rerun verify without them before reporting a result")
@@ -1466,5 +1508,5 @@ def _next_action(res: Result, cfg=None, tried: dict | None = None, floats: dict 
         return (f"{first.id}: raw-edge expectations disagree with the generated closure in {first.config_ref}; "
                 "inspect the source edges and generated closure, rerun build and cube, then rerun verify")
     if st == "fail":
-        return _fail_action(res, first, cfg, tried, floats or {})
-    return _not_run_action(first)
+        return _fail_action(res, first, cfg, tried, floats)
+    return _not_run_action(first, obstacles.get(first.id, ""))

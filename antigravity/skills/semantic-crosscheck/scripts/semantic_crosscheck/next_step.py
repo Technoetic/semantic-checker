@@ -326,6 +326,7 @@ class _Search:
         """For a closure member, or for the rows of a query through the closure when member is empty."""
         h, closure = self.cfg.hierarchies[name], naming.cube_closure(name)
         parts = {"edge": f"entities.{h.edge}", "parent": h.parent, "child": h.child}
+        quantity = h.quantity or "none, so every line counts as 1"
         if self.dropped[name]:
             parts = {"on_cycle": f"{h.on_cycle}, {self.dropped[name]} edge(s) inside cycles left out", **parts}
         if any(self.confirmed(share, m) for m in ([member] if member else [f"{closure}.{end}" for end in ENDS])):
@@ -334,8 +335,8 @@ class _Search:
             walks = {c for c, m in s.gold.map.items() if m in {f"{closure}.{w}" for w in WALK}}
             if s.rows_agree and not walks & set(s.columns):   # the same paths: another column, or other rows of the pairs
                 edge = {} if self.readable(share, h.edge) else {"edge": f"entities.{h.edge}"}
-                return {"quantity": h.quantity, **edge}
-            parts["quantity"] = h.quantity
+                return {"quantity": quantity, **edge}
+            parts["quantity"] = quantity
         return parts
 
     def entity(self, share: float, name: str, member: str = "") -> dict:

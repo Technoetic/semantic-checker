@@ -1,0 +1,156 @@
+"""Which key columns verify re-calculates a closure for, and what doctor and build say where it cannot.
+
+PostgreSQL does not compare the trailing blanks of character(n), and a domain compares like the type under it. The
+re-calculation compares in Python, so it has to take both the way PostgreSQL does, and it has to refuse what Python cannot
+compare alike. Every case has its counterpart: a key type that is taken judges a wrong closure, and one that is refused
+never passes and is announced before verify runs.
+"""
+
+import copy
+import unittest
+
+import pgfixture
+from semantic_crosscheck import closure, closure_limits, closure_oracle, config, db
+from semantic_crosscheck.config import Entity, Hierarchy
+
+LINES = [("A", "B", 2), ("B ", "C", 3), ("B", "C", 1)]      # 'B ' and 'B' are one key only where blanks do not count
+ONE_KEY = {("A", "B"): 2, ("B", "C"): 4, ("A", "C"): 8}
+TWO_KEYS = {("A", "B"): 2, ("B ", "C"): 3, ("B", "C"): 1, ("A", "C"): 2}
+
+
+@unittest.skipUnless(pgfixture.available(), "set SXC_TEST_ADMIN_DSN to run integration tests")
+class KeyTypesPgTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = pgfixture.PgFixture("sxc_t_closure_keys", "clean", owner="xc_keys_owner", check="xc_keys_check")
+        cls.addClassCleanup(cls.fx.teardown)
+        cls.fx.setup()
+        cls.conn = cls.fx.check_conn()
+        cls.addClassCleanup(cls.conn.close)
+        cls.admin = pgfixture._admin(cls.fx.name)
+        cls.addClassCleanup(cls.admin.close)
+        for statement in ("CREATE DOMAIN sxc_demo.item_no AS text CHECK (VALUE ~ '^[A-Z]+ ?$')",
+                          "CREATE DOMAIN sxc_demo.item_code AS character(4) NOT NULL",
+                          "CREATE DOMAIN sxc_demo.spare_no AS sxc_demo.item_no CHECK (length(VALUE) < 9)",
+                          "CREATE DOMAIN sxc_demo.item_id AS integer CHECK (VALUE > 0)",
+                          "CREATE TYPE sxc_demo.kind AS ENUM ('A', 'B', 'B ', 'C')",
+                          "CREATE COLLATION sxc_demo.any_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"):
+            cls.admin.run(statement)
+
+    def hierarchy(self, parent: str, child: str, lines=LINES):
+        """(configuration, hierarchy) of a table with these column types; its closure is built."""
+        self.admin.run("DROP TABLE IF EXISTS sxc_demo.line CASCADE")
+        self.admin.run(f"CREATE TABLE sxc_demo.line (parent {parent}, child {child}, qty numeric)")
+        for p, c, q in lines:
+            self.admin.run("INSERT INTO sxc_demo.line VALUES (:p, :c, :q)", p=p, c=c, q=q)
+        self.admin.run(f'GRANT SELECT ON sxc_demo.line TO "{self.fx.check}"')
+        return self.built("sxc_demo.line")
+
+    def built(self, table: str):
+        cfg = copy.deepcopy(config.load(pgfixture.DEMO_CONFIG))
+        h = Hierarchy("tree", "line", "part", "parent", "child", "qty")
+        cfg.entities["line"], cfg.hierarchies = Entity("line", table, ["parent", "child"]), {"tree": h}
+        with db.write_tx(self.conn):
+            checks, _statements = closure.build(self.conn, cfg, h)
+        self.assertEqual([c[1] for c in checks], ["pass"] * len(checks))
+        return cfg, h
+
+    def closure(self) -> dict:
+        rows = self.conn.run("SELECT CAST(ancestor AS text), CAST(descendant AS text), qty FROM sxc_out.tree_closure")
+        return {(a, d): q for a, d, q in rows}
+
+    def test_blanks_at_the_end_count_in_text_and_not_in_char(self):
+        cases = {("character(3)", "character(3)"): ONE_KEY, ("character(3)", "character(5)"): ONE_KEY,
+                 ("character(5)", "character(2)"): ONE_KEY, ("sxc_demo.item_code", "sxc_demo.item_code"): ONE_KEY,
+                 ("sxc_demo.item_code", "character(3)"): ONE_KEY,
+                 ("text", "text"): TWO_KEYS, ("character varying(3)", "character varying(9)"): TWO_KEYS,
+                 ("sxc_demo.item_no", "sxc_demo.item_no"): TWO_KEYS, ("sxc_demo.item_no", "text"): TWO_KEYS,
+                 ("sxc_demo.spare_no", "sxc_demo.item_no"): TWO_KEYS}
+        for (parent, child), expected in cases.items():
+            with self.subTest(parent=parent, child=child):
+                cfg, h = self.hierarchy(parent, child)
+                self.assertEqual(self.closure(), expected)
+                status, detail = closure_oracle.run(self.conn, cfg, h)
+                self.assertEqual((status, detail["expected_pairs"], detail.get("extra_pairs")), ("pass", len(expected), 0), detail)
+                self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], ""))
+
+    def test_a_wrong_closure_over_such_keys_fails(self):
+        for kind in ("character(3)", "sxc_demo.item_no", "sxc_demo.item_code"):
+            damage = {"UPDATE sxc_out.tree_closure SET qty = qty + 1 WHERE ancestor = 'A' AND descendant = 'B'":
+                      ("mismatched_columns", {"qty": 1}),
+                      "DELETE FROM sxc_out.tree_closure WHERE ancestor = 'B' AND descendant = 'C'": ("missing_pairs", 1),
+                      "INSERT INTO sxc_out.tree_closure SELECT 'B', 'A', 1, 1, 1, 1": ("extra_pairs", 1)}
+            for statement, (name, wanted) in damage.items():
+                with self.subTest(kind=kind, name=name):
+                    cfg, h = self.hierarchy(kind, kind)
+                    with db.write_tx(self.conn):
+                        self.conn.run(statement)
+                    status, detail = closure_oracle.run(self.conn, cfg, h)
+                    self.assertEqual((status, detail[name]), ("fail", wanted), detail)
+
+    def test_a_domain_over_a_number_is_a_number(self):
+        cfg, h = self.hierarchy("sxc_demo.item_id", "sxc_demo.item_id", [(1, 2, 3), (2, 3, 5)])
+        status, detail = closure_oracle.run(self.conn, cfg, h)
+        self.assertEqual((status, detail["matched_pairs"]), ("pass", 3), detail)
+
+    def refused(self, cfg, h) -> str:
+        """The warning about a hierarchy that verify does not judge."""
+        status, detail = closure_oracle.run(self.conn, cfg, h)
+        self.assertEqual((status, detail), ("not_run", {"reason": "unsupported_key_type_or_collation"}))
+        for built in (False, True):                                          # doctor and build say the same
+            texts, step = closure_limits.ahead(self.conn, cfg, [h], built)
+            self.assertEqual(len(texts), 1, texts)
+            why, what = texts[0].removeprefix("hierarchies.tree: verify will end as NOT_RUN, because ").split(". ", 1)
+            what = f"{what[0].lower()}{what[1:-1]}"
+            self.assertEqual(step, f"for hierarchies.tree {what}")
+        self.assertEqual(closure_limits.next_step(self.conn, cfg, h, detail), f"because {why}: {what}")
+        return texts[0]
+
+    def test_other_types_are_refused_and_named_before_verify(self):
+        cases = {("text", "character varying(9)"):
+                 "hierarchies.tree: verify will end as NOT_RUN, because parent of sxc_demo.line has the type text and child the type "
+                 "character varying(9). Point [entities.line] to a view that casts both to the type of sxc_demo.part.part_id.",
+                 ("sxc_demo.item_code", "sxc_demo.item_no"):
+                 "hierarchies.tree: verify will end as NOT_RUN, because parent of sxc_demo.line has the type sxc_demo.item_code over "
+                 "character(4) and child the type sxc_demo.item_no over text. Point [entities.line] to a view that casts both to "
+                 "the type of sxc_demo.part.part_id.",
+                 ("sxc_demo.kind", "sxc_demo.kind"):
+                 "hierarchies.tree: verify will end as NOT_RUN, because parent and child of sxc_demo.line have the type sxc_demo.kind, "
+                 "which Python cannot compare as PostgreSQL does. Point [entities.line] to a view that casts both to text."}
+        for (parent, child), said in cases.items():
+            with self.subTest(parent=parent, child=child):
+                self.assertEqual(self.refused(*self.hierarchy(parent, child)), said)
+
+    def test_a_collation_that_takes_different_texts_for_equal_is_refused(self):
+        kind = "text COLLATE sxc_demo.any_case"
+        said = self.refused(*self.hierarchy(kind, kind))
+        self.assertIn("because parent and child of sxc_demo.line have the type text with a collation that takes different texts "
+                      'for equal. Point [entities.line] to a view that casts both to text in one spelling, for example '
+                      'lower(parent::text) COLLATE "C".', said)
+
+    def test_citext_is_refused(self):
+        if not self.admin.run("SELECT 1 FROM pg_available_extensions WHERE name = 'citext'"):
+            self.skipTest("this server has no citext")
+        self.admin.run("CREATE EXTENSION IF NOT EXISTS citext SCHEMA sxc_demo")
+        said = self.refused(*self.hierarchy("sxc_demo.citext", "sxc_demo.citext"))
+        self.assertIn("a view that casts both to text in one spelling, for example lower(parent::text).", said)
+
+    def test_the_view_that_the_warning_asks_for_is_judged(self):
+        self.hierarchy("text", "character varying(9)")
+        self.admin.run("CREATE VIEW sxc_demo.line_text AS SELECT CAST(parent AS text) AS parent, CAST(child AS text) AS child, qty "
+                       "FROM sxc_demo.line")
+        self.admin.run(f'GRANT SELECT ON sxc_demo.line_text TO "{self.fx.check}"')
+        cfg, h = self.built("sxc_demo.line_text")
+        status, detail = closure_oracle.run(self.conn, cfg, h)
+        self.assertEqual((status, detail["matched_pairs"]), ("pass", len(TWO_KEYS)), detail)
+        self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], ""))
+
+    def test_a_missing_column_is_left_to_build(self):
+        cfg, h = self.hierarchy("text", "text")
+        h.child = "no_such_column"
+        self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=False), ([], ""))
+        self.assertEqual(closure_oracle.run(self.conn, cfg, h)[1], {"reason": "unsupported_key_type_or_collation"})
+
+
+if __name__ == "__main__":
+    unittest.main()

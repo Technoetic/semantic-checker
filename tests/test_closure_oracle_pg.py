@@ -112,13 +112,14 @@ class ClosureOraclePgTest(unittest.TestCase):
 
     def test_v3_row_budget_does_not_silently_certify_a_matching_prefix(self):
         # Break caught: LIMIT without the extra row would hide an incorrect complete quantity.
-        limit = closure_oracle.Limits().max_raw_rows
+        cfg = copy.deepcopy(self.cfg)
+        limit = cfg.verify.closure_max_lines = 1_000
         with db.write_tx(self.admin):
             self.admin.run("INSERT INTO sxc_demo.oracle_edge SELECT 'SECRET_PARENT', 'SECRET_CHILD', 2 "
                            "FROM generate_series(1, :n)", n=limit)
             self.admin.run("UPDATE sxc_out.oracle_closure SET qty = :prefix_qty", prefix_qty=limit * 2)
         with TemporaryDirectory() as tmp:
-            res = self.verify(tmp)
+            res = self.verify_cfg(cfg, tmp)
         check = next(c for c in res.checks if c.id == "v3:closure_oracle:oracle")
         self.assertEqual((check.status, check.detail["reason"], check.detail["limit"]),
                          ("not_run", "budget_exceeded", "max_raw_rows"))
@@ -199,18 +200,6 @@ class ClosureOraclePgTest(unittest.TestCase):
             res = self.verify(tmp)
         check = next(c for c in res.checks if c.id == "v3:closure_oracle:oracle")
         self.assertEqual((check.status, check.detail["reason"]), ("fail", "cycle"))
-
-    def test_key_types_with_nonpython_equality_are_explicitly_not_proven(self):
-        # Break caught: bpchar ignores trailing spaces while Python str equality preserves them.
-        self.admin.run("CREATE TABLE sxc_demo.oracle_char (parent char(4), child char(4), qty numeric)")
-        try:
-            self.admin.run(f'GRANT SELECT ON sxc_demo.oracle_char TO "{self.fx.check}"')
-            cfg = copy.deepcopy(self.cfg)
-            cfg.entities["oracle_edge"].table = "sxc_demo.oracle_char"
-            status, detail = closure_oracle.run(self.conn, cfg, self.h)
-            self.assertEqual((status, detail["reason"]), ("not_run", "unsupported_key_type_or_collation"))
-        finally:
-            self.admin.run("DROP TABLE sxc_demo.oracle_char")
 
 
 if __name__ == "__main__":

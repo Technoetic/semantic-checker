@@ -182,7 +182,7 @@ One table per entity. `<name>` is an identifier and becomes the entity's Cube na
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `table` | string | required | `"schema.table"`: a table, a view or, since v0.67.0, a materialized view, which is checked with the rows of its last `REFRESH`. The schema must be listed in `source.schemas`. |
+| `table` | string | required | `"schema.table"`: a table, a view or, since v0.67.0, a materialized view, which is checked with the rows of its last `REFRESH`. The schema must be listed in `source.schemas`.To leave out lines (validity dates, alternatives, deleted rows) or to build a key of one column, point the entity to a view: [examples/bom-views](../../../examples/bom-views/). |
 | `key` | list of strings | required | Key columns identifying a row. A single-column key becomes the Cube primary key; a composite key gets a hidden synthetic key. Node entities and `class` targets need a single-column key. In the table of a node entity one key must belong to one row and never be NULL: `build` counts both (`node_key:<entity>`, since v0.67.0). |
 | `allow_empty` | boolean | `False` | Since 0.67.0. By default `build` is `not_run` (`source:rows`, reason `empty_source`, exit 1) while the table holds no row, because every check over an empty table passes without comparing anything. `true` accepts an empty table and leaves a not_proven line in its place; it changes nothing while the table has rows. The measures over an accepted table hold no value either, so `verify` names them in `gold_values` until they are listed in `verify.accepted_gaps`. Any other type is exit 2. |
 
@@ -194,14 +194,75 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `edge` | string | required | Entity holding one row per parent/child line. Several lines between the same pair form one edge whose quantity is their sum. |
+| `edge` | string | required | Entity holding one row per parent/child line. Several lines between the same pair form one edge whose quantity is their sum. A line with an empty (NULL) end is no edge; build counts it (`null_endpoint_lines`). |
 | `node` | string | required | Entity whose single-column key identifies the nodes. |
 | `parent` | string | required | Parent column of the edge entity. |
 | `child` | string | required | Child column of the edge entity. The same column as `parent` is refused (exit 2). A row without a parent or a child is no edge. When no row has both, `build` passes and says in a NOT PROVEN line that nothing about the empty hierarchy is checked (since v0.67.0). |
-| `quantity` | string | required | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. |
+| `quantity` | string | `""` | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. Optional since 0.68.0: without this key every line counts as 1, so `qty` is the number of ways from the ancestor to the descendant, repeated lines included. A constant such as `"1"` is exit 2: leave the key out. |
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"` declared under `[decisions]`; selecting an excluded option is exit 2 naming ids only. |
+
+### A tree in one table
+
+Since 0.68.0. A category tree, an org chart or a chart of accounts often is one table in which every row names its parent.
+The entity is then `edge` and `node` at once, and there is no quantity. For `shop.category (id, parent_id, name)`:
+
+```toml
+version = 1
+
+[source]
+schemas = ["shop"]
+
+[entities.category]
+table = "shop.category"
+key = ["id"]
+
+[hierarchies.subcategory]
+edge = "category"
+node = "category"
+parent = "parent_id"
+child = "id"
+
+[[shapes]]
+id = "parent_exists"
+target = "category"
+path = "parent_id"
+class = "category"
+
+[[gold]]
+id = "below"
+sql = "gold/below.sql"
+key = "id"
+[gold.cube_query]
+dimensions = ["subcategory_closure.descendant", "subcategory_descendant.name", "subcategory_closure.min_depth"]
+measures = ["subcategory_closure.qty"]
+filters = [{ member = "subcategory_closure.ancestor", operator = "equals", values = [":root"] }]
+[gold.map]
+id = "subcategory_closure.descendant"
+name = "subcategory_descendant.name"
+depth = "subcategory_closure.min_depth"
+ways = "subcategory_closure.qty"
+[gold.params.root]
+strata = ["top", "mid", "leaf_parent", "leaf"]
+```
+
+The gold query `gold/below.sql` lists everything below one category (with an integer key write `CAST(:root AS integer)`):
+
+```sql
+WITH RECURSIVE below(id, depth) AS (
+  SELECT id, 1 FROM shop.category WHERE parent_id = :root
+  UNION ALL
+  SELECT c.id, b.depth + 1 FROM below b JOIN shop.category c ON c.parent_id = b.id
+)
+SELECT b.id, c.name, min(b.depth) AS depth, count(*) AS ways
+FROM below b JOIN shop.category c ON c.id = b.id
+GROUP BY b.id, c.name
+```
+
+A row without a parent is a root and no line: `build` counts these rows as `null_endpoint_lines`. In a tree there is one way
+from a category to each one below it, so `qty` is 1 everywhere, and `verify` calls the two V4 changes that need several
+ways equivalent on this data (not proven). A row whose parent does not exist is a violation of `parent_exists`.
 
 ## `[[shapes]]`
 
@@ -263,6 +324,26 @@ measure `value`.
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
 | `node` | string | `""` | Entity whose key `by` refers to. Defaults to the node entity of the only hierarchy. The measure is joined to it unless it has a `date_column`. |
 
+### Items without a row in a measure
+
+Often a measure has no row for most items: only some items have open orders. Up to 2,000 items this is no difficulty. Above
+that, a pair test asks Cube for every single item, and `verify` does not take a missing answer for a zero, because a query
+that lost rows looks the same. `v3:pair:<a>+<b>` is then `not_run` (`keys_not_answered`), and `verify` cannot pass.
+
+Let the owner of the tables add one empty line for every item in a view, and point the entity of the measure to it:
+
+```sql
+CREATE VIEW erp.open_order WITH (security_invoker = true) AS
+SELECT order_no, item_no, status, qty_open FROM erp.sales_order
+UNION ALL
+SELECT NULL, item_no, 'FIRM', NULL FROM erp.item;
+```
+
+The added line has to pass every filter of the measure (here `status` is `FIRM`), and the column that is aggregated is NULL
+in it. NULL adds nothing to a sum and is not counted, and it is neither a minimum nor a maximum, so every value stays what
+it was; an item without orders now answers NULL (`0` for `count`) instead of nothing. A filter on the aggregated column
+itself leaves NULL out: write that condition into the view and not into the measure. Leave the gold SQL on the table.
+
 ## `[ontology]`
 
 Optional. When present, `reason` builds an OWL ontology for one hierarchy (and `report` then requires
@@ -318,12 +399,72 @@ Defined classes compared with their SQL definition (`v5:defined:<name>`).
 | `mutant_max_items` | integer | `10000` | Logical replay items per mutant, counting each pair chunk and NULL group separately. At least 1; one error retry is within the same item. Without an earlier non-pass, exhaustion is `not_run` (`suite_budget`). In optional `all` observation an earlier non-pass remains authoritative when the later budget exhausts; the receipt is partial. Unexecuted items remain in `verify/mutation-coverage.json`. |
 | `shacl_max_rows` | integer | `200000` | Upper bound on the rows exported to RDF for the SHACL comparison; at least 1. Above it each planned shape is `not_run` (`resource_limit`), with an explanation in `not_proven`; reason and report cannot pass. |
 | `owl_max_individuals` | integer | `50000` | Upper bound on the individuals (node keys and edge endpoints) given to HermiT; at least 1. Above it OWL consistency and V5 checks are `not_run` (`resource_limit`), with an explanation in `not_proven`; reason and report cannot pass. |
+| `hermit_timeout_s` | integer | `600` | Since 0.68.0. Seconds that `reason` waits for HermiT, 1 to 6000 (it was 60, and no setting, before). When they are over, `owl:consistency` is an `error` (`TimeoutExpired`) and `reason` cannot pass. |
+| `closure_max_lines` | integer | `1000000` | Since 0.68.0. The most lines that an edge table may have for `verify` to calculate its closure again (`v3:closure_oracle:<h>`); a line with an empty end counts too. 1 to 10000000. Above this limit or one of the next three the check is `not_run` (`budget_exceeded`) and `verify` cannot pass. `doctor` and `build` say so before, in a `WARN` line with a value that is enough. See [How large a hierarchy may be](#how-large-a-hierarchy-may-be). |
+| `closure_max_nodes` | integer | `200000` | Since 0.68.0. The most different keys in these lines, 1 to 2000000. |
+| `closure_max_pairs` | integer | `2000000` | Since 0.68.0. The most pairs of the closure, 1 to 20000000. |
+| `closure_max_operations` | integer | `30000000` | Since 0.68.0. The most operations of the calculation, 1 to 300000000: one per line, two per edge, one per descendant that an edge hands up to its parent and one per pair. |
 | `shacl_pairs` | boolean | `False` | Since 0.11.0. Opt in to `shacl:pair:<id>` in `reason`: a shape whose only constraint is an `sql_violation` that is, as a whole, `t.<a> <op> t.<b>` with `>`, `>=`, `<` or `<=` (two different plain column names; no comment, cast, parenthesis, constant, `=` or `<>`) is translated to `sh:lessThanOrEquals` or `sh:lessThan` and compared with pySHACL on a separate export, against `v_shape_<id>`. Both columns must be of the base types `smallint`, `integer`, `bigint` or `numeric` (a domain over them is `column_type`) without NaN or infinities and the target keys unique; otherwise the check is `not_run` (`column_type`, `non_finite_values`, `duplicate_keys`), and reason and report cannot pass: change the column type or the data, or set `shacl_pairs = false`. The pair rows count against `shacl_max_rows` after the shape export (above it the pair checks are `not_run`, `resource_limit`). With the option on and a pair-form shape configured, `reason` needs rdflib and pySHACL (exit 3) and reads a `build/shapes.ttl` that matches the configuration (exit 2), even when no other shape is compared. `build/shapes.ttl` and every other check are unchanged; `false` runs none of it. |
 | `pair_key_budget` | integer | `2000` | The largest distinct key count for which the baseline V3 run of a pair test compares every key, in chunks of 2,000 plus the NULL key group, instead of the 2,000-key sample; at least 2000, the default, which keeps the sample. The Cube queries grow with the number of chunks, and every key up to the budget is read in one statement under `source.statement_timeout_ms` (a timeout makes the test an `error`) and held in memory, so size it to the memory and time available; each Cube query reads its own snapshot (listed in `not_proven`). V4 replays every bounded baseline chunk and the NULL group using the retained key partition; only above this budget does it keep the sample. |
 | `existence_witness` | boolean | `False` | Since 0.11.0. `true` adds a separate check `v3w:pair_witness:<member>+<member>` to every sampled or chunked V3 pair test: for each asked key that Cube's together answer holds but an alone answer leaves out, it reads in PostgreSQL whether the measure has a row satisfying its `cube_gen.where_sql` (for the closure `qty`, whether the closure table has the key), once in the key-read snapshot and once after the Cube queries, binding the same texts Cube's equals filter receives. Pass: every such key has no row and an empty (NULL) together value; fail: a key with rows in both reads, or one without rows but with a non-empty together value; not_run (`witness_incomplete`), only when no key fails, since a failing key takes precedence: a key missing from the together answer, a failed cast, another failed statement (`witness_error`), a change between the two reads or a member no configuration measure backs (`not_witnessed`); not_run (`pair_error`): a witnessed pair test that is an `error` after its key read. `asked_keys`, `incomplete_keys`, `undecided_keys` and `together_absent` count keys; the other labels count absences, one per key and measure an alone answer left out. It reuses the configuration's filters and reads only the keys an alone answer left out, so a pass shows that those keys have no qualifying row under the same filters, not data completeness, and keys an alone answer holds are not witnessed. Pair tests of at most 2,000 keys compare every key unfiltered and get no witness check. The pair test's own status, its D95 bound and V4 are unchanged, also when the witness fails; `false`, the default, changes no output. |
 | `accepted_gaps` | list of strings | `[]` | Since 0.23.0. Known gaps of authored evidence. Each entry names an element (`measures.<m>`, `hierarchies.<h>`, or `ontology.class_column` when it is set), one of its facets (for example `m_<m>.value`, `m_<m>.ts`, `<node>+m_<m>`, `<h>_closure.qty`, `<h>_descendant.*`, `<entity>.<class_column>`), or a V4 check `v4:<operator>:<target>` of an operator on a target it applies to; anything else is exit 2 (the message gives the entry's position, not the entry). A facet without authored evidence that is listed here (or whose element is) is `accepted` in `verify/result.json` and gets the not_proven line "accepted by verify.accepted_gaps, so this is not proven" instead of the gap line. In disclose mode it changes one status only: a measure listed as `measures.<m>` or `m_<m>.value` no longer makes `gold_values` `not_run` (since 0.67.0; `[[gold]]` below). In require mode (`gold_observation`) a listed kill stays `pass` as well, and a listed facet is not a gap. |
 | `gold_observation` | string | `"disclose"` | Since 0.23.0. `"disclose"` (the default) only discloses what authored evidence covers (the not_proven lines and the `evidence` key of `verify/result.json`) and changes no status; the check `gold_values` belongs to both modes. `"require"` (opt-in) turns those disclosures into statuses, and only ever a pass into a fail or not_run: a `v4:<operator>:<target>` mutant that only a check between generated layers (or of no known kind) killed is `fail` (`generated_only`, `unattributed`), or `not_run` (`suite_incomplete`) when suite items were left out; on full-scope runs every measure, hierarchy and `ontology.class_column` gets a check `gold_evidence:<element>`; a passing `v1:<gold>` of a gold query whose every comparison had zero rows is `not_run` (`no_rows_compared`). `accepted_gaps` keeps a listed kill passing and a listed gap from failing. Any other value is exit 2. |
 | `doctor_observation` | string | `"disclose"` | Since 0.26.0. `"disclose"` (the default) leaves `doctor` optional in `report` (recording a `not_proven` note when `doctor` did not run, while still failing if a present `doctor` result failed). `"require"` (opt-in; also available per run as `sxc.py report --require-doctor`) adds `doctor` to the required stages of `report` and checks its recorded `config_sha256`, `engine_sha256` and `revision_query_sha256`, so a missing, unconfigured, stale or non-passing `doctor` result prevents `report` from passing. Any other value is exit 2. |
+
+### How large a hierarchy may be
+
+Since 0.68.0. `verify` calculates every closure a second time, in Python, from the lines of the edge table and without the
+SQL that built it (`v3:closure_oracle:<h>`). Every line and every pair passes through the memory of that process, so the
+four `closure_max_*` keys limit it. Before 0.68.0 the limits were fixed at 50,000 lines, 10,000 nodes, 100,000 pairs and
+2,000,000 operations, which is less than the bill of materials of a company.
+
+The defaults keep this check below 2 GB and below three minutes. Measured two or three times each, with made-up data, on a
+PC with 16 cores that did other work at the same time (30 to 95 % CPU load) and also ran PostgreSQL 17.12:
+
+| Hierarchy | Lines | Nodes | Pairs | Operations | Time | Memory (Python) |
+|---|---|---|---|---|---|---|
+| A bill of materials of a company, up to 12 levels deep | 105,000 | 15,600 | 901,322 | 2,122,804 | 10 to 18 s | 0.2 GB |
+| Close to all four defaults, 2 levels deep | 997,680 | 198,784 | 1,967,880 | 29,768,400 | 36 to 73 s | 0.7 GB |
+| Close to all four defaults, 19 levels deep | 950,240 | 191,200 | 1,792,400 | 28,037,920 | 42 to 78 s | 0.7 GB |
+
+For a larger hierarchy raise the keys that the `WARN` line of `doctor` or `build` names. The time grows with the operations,
+the memory with the lines and the pairs. The other way is a view with fewer lines, for example of one plant.
+
+`build` has no such limit, but its statements take longer: on the second hierarchy `closure:<h>` was an `error` (SQLSTATE
+57014) after the 60 seconds that `source.statement_timeout_ms` allows by default. With `statement_timeout_ms = 600000` the
+stage passed in 181 s.
+
+The whole pipeline on the first of these hierarchies took between 4 min 51 s and 7 min 48 s in three runs on the same busy
+PC, with two measures, three gold queries, the default mutation operators and an ontology of three classes. No limit had to
+be raised for it; only `pair_key_budget` was 20000, so that the pair tests compared every item and not a sample:
+
+| Stage | Time | Largest processes |
+|---|---|---|
+| `doctor` | 9 to 17 s | 0.1 GB (Python) |
+| `build` | 32 to 47 s | 0.1 GB (Python); PostgreSQL does the work |
+| `reason` | 65 to 74 s | 0.9 GB (Java), 0.7 GB (Python) |
+| `cube` | 15 to 18 s | 0.9 GB (Node.js) |
+| `verify` | 162 to 322 s | 0.9 GB (Node.js), 0.2 GB (Python) |
+| `report` | 4 to 8 s | 0.1 GB (Python) |
+
+Half of `verify` is V4, which starts Cube once for each of eight changed models (the next section shortens that), and most
+of the rest are Cube queries over all pairs. With more than 2,000 items every measure needs a row for every item, see
+[Items without a row in a measure](#items-without-a-row-in-a-measure).
+
+In `reason` the reasoner HermiT grows fastest. Alone, on hierarchies of the same kind and with less other work on the PC (12
+to 41 % CPU load):
+
+| Nodes | Edges | Pairs | Time | Memory (Java) | Memory (Python) |
+|---|---|---|---|---|---|
+| 15,600 | 103,000 | 901,322 | 37 s | 1.1 GB | 0.5 GB |
+| 31,200 | 206,000 | 1,793,001 | 94 s | 1.2 GB | 0.9 GB |
+| 48,500 | 326,000 | 2,813,645 | 188 s | 1.6 GB | 1.4 GB |
+
+The last one is just below the default of `owl_max_individuals`; nothing larger was measured. The time varies: the first one
+took 29 to 52 s in four other runs. Where HermiT does not finish within `hermit_timeout_s`, raise that key, or take
+`[ontology]` out of the configuration. Then nothing checks the class rules and the defined classes, and OWL no longer
+compares the closure; `verify` still calculates it again. The rows for SHACL (120,600 in the pipeline above: the lines and
+the items) are limited by `shacl_max_rows`.
 
 ### Frequent checks with a shorter operator list
 
