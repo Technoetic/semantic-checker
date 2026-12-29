@@ -443,11 +443,12 @@ below that names a column, the four filters included, also takes a column that t
 ### Items without a row in a measure
 
 Often a measure has no row for most items: only some items have open orders. Up to 2,000 items, the pair test
-`v3:pair:<a>+<b>` compares the missing row with NULL. Above that it asks Cube for the single items, where a query that lost
-rows would look the same. Since 0.68.0 `verify` therefore reads in PostgreSQL, before and after Cube's queries, whether the
-measure has a row for each item that an answer left out. An item without one whose value is also empty when Cube is asked
-for both measures together counts as compared; `no_row_keys` in the detail says how many there were. When both reads find a
-row for such an item, `v3w:pair_witness:<a>+<b>` fails, and the pair test stays `not_run` (`keys_not_answered`).
+`v3:pair:<a>+<b>` compares the missing row with an empty value: NULL, or 0 for `count_distinct`. Above that it asks Cube for
+the single items, where a query that lost rows would look the same. Since 0.68.0 `verify` therefore reads in PostgreSQL,
+before and after Cube's queries, whether the measure has a row for each item that an answer left out. An item without one
+whose value is also empty when Cube is asked for both measures together counts as compared; `no_row_keys` in the detail says
+how many there were. When both reads find a row for such an item, `v3w:pair_witness:<a>+<b>` fails, and the pair test stays
+`not_run` (`keys_not_answered`).
 
 The reads use the filters of `crosscheck.toml`, so they do not show that a filter is right; a gold query does. With
 `verify.existence_witness = false` nothing is read, and a pair test with such an item stays `not_run`, as before 0.68.0.
