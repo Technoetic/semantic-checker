@@ -128,9 +128,9 @@ Exit code 0 with:
   `WARN` line). With `only_row = true` the table has exactly one row.
 - `factor:<measure>` (since v0.68.0): every row with a value has a factor, and a divisor that is not 0.
 - A `WARN` line that starts with `hierarchies.<h>: verify will end as NOT_RUN` (since v0.68.0) changes no status: the
-  closure is built, but it has more lines, nodes, pairs or operations than `verify` re-calculates, or key columns of a type
-  that Python does not compare as PostgreSQL does. Do what the line says before the next stage, because an edit of
-  `crosscheck.toml` makes the finished stages stale.
+  closure is built, but it has more lines, nodes, pairs or operations than `verify` re-calculates, key columns of a type
+  that Python does not compare as PostgreSQL does, or a quantity in floating point, whose sums have no exact value. Do what
+  the line says before the next stage, because an edit of `crosscheck.toml` makes the finished stages stale.
 - `rule_view:<id>` (with `[data_rules]` and `views = true`): `v_rule_<id>` was created or replaced from the
   current rule file (detail `kind`, `view`). `rule_subjects:view`: `v_rules_subjects` was created over the
   views of every rule that names a subject. A pass says the view exists, not that its rows are right:

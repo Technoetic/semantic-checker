@@ -509,5 +509,17 @@ WITH below AS (
             FROM "sxc_out"."has_component_closure" x LEFT JOIN below b ON b.ancestor = x.descendant
 -- params {}
 -- statement 137
+WITH RECURSIVE ends(name, declared, type, modifier) AS (
+        SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), a.atttypid, a.atttypmod
+        FROM pg_catalog.pg_attribute a
+        WHERE a.attrelid = to_regclass(:table) AND a.attnum > 0 AND NOT a.attisdropped AND a.attname IN (:parent, :child)
+        UNION ALL
+        SELECT e.name, e.declared, t.typbasetype, t.typtypmod
+        FROM ends e JOIN pg_catalog.pg_type t ON t.oid = e.type WHERE t.typtype = 'd'
+    )
+    SELECT e.name, e.declared, pg_catalog.format_type(e.type, e.modifier)
+    FROM ends e JOIN pg_catalog.pg_type t ON t.oid = e.type AND t.typtype <> 'd'
+-- params {"child": "qty_per", "parent": "qty_per", "table": "sxc_demo.bom_line"}
+-- statement 138
 ROLLBACK
 -- params {}

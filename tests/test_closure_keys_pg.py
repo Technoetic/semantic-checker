@@ -33,14 +33,15 @@ class KeyTypesPgTest(unittest.TestCase):
                           "CREATE DOMAIN sxc_demo.item_code AS character(4) NOT NULL",
                           "CREATE DOMAIN sxc_demo.spare_no AS sxc_demo.item_no CHECK (length(VALUE) < 9)",
                           "CREATE DOMAIN sxc_demo.item_id AS integer CHECK (VALUE > 0)",
+                          "CREATE DOMAIN sxc_demo.weight AS double precision", "CREATE DOMAIN sxc_demo.amount AS numeric(9, 3)",
                           "CREATE TYPE sxc_demo.kind AS ENUM ('A', 'B', 'B ', 'C')",
                           "CREATE COLLATION sxc_demo.any_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"):
             cls.admin.run(statement)
 
-    def hierarchy(self, parent: str, child: str, lines=LINES):
+    def hierarchy(self, parent: str, child: str, lines=LINES, qty: str = "numeric"):
         """(configuration, hierarchy) of a table with these column types; its closure is built."""
         self.admin.run("DROP TABLE IF EXISTS sxc_demo.line CASCADE")
-        self.admin.run(f"CREATE TABLE sxc_demo.line (parent {parent}, child {child}, qty numeric)")
+        self.admin.run(f"CREATE TABLE sxc_demo.line (parent {parent}, child {child}, qty {qty})")
         for p, c, q in lines:
             self.admin.run("INSERT INTO sxc_demo.line VALUES (:p, :c, :q)", p=p, c=c, q=q)
         self.admin.run(f'GRANT SELECT ON sxc_demo.line TO "{self.fx.check}"')
@@ -138,6 +139,26 @@ class KeyTypesPgTest(unittest.TestCase):
         said = self.refused(*self.hierarchy("sxc_demo.citext", "sxc_demo.citext"))
         self.assertIn(f"a view that casts both to text in one spelling, for example lower(parent::text){self.JOINED}", said)
 
+    def test_a_node_key_of_a_refused_type_is_no_type_to_cast_to(self):
+        """Both columns with the type of such a key are the next refusal, so the warning asks for text on every side at once."""
+        plain, one_spelling = "", " in one spelling, for example lower(parent::text)"
+        cases = {"sxc_demo.kind": plain, "double precision": plain, "text COLLATE sxc_demo.any_case": f'{one_spelling} COLLATE "C"'}
+        if self.admin.run("SELECT 1 FROM pg_available_extensions WHERE name = 'citext'"):
+            self.admin.run("CREATE EXTENSION IF NOT EXISTS citext SCHEMA sxc_demo")
+            cases["sxc_demo.citext"] = one_spelling
+        for kind, spelling in cases.items():
+            with self.subTest(kind=kind):
+                self.admin.run("DROP TABLE IF EXISTS sxc_demo.item")
+                self.admin.run(f"CREATE TABLE sxc_demo.item (nr {kind})")
+                cfg, h = self.hierarchy("text", "character varying(9)")
+                cfg.entities["part"] = Entity("part", "sxc_demo.item", ["nr"])
+                reason = (" with a collation that takes different texts for equal" if "any_case" in kind
+                          else ", which Python cannot compare as PostgreSQL does")
+                self.assertEqual(self.refused(cfg, h),
+                                 "hierarchies.tree: verify will end as NOT_RUN, because parent of sxc_demo.line has the type text, child "
+                                 f"the type character varying(9) and sxc_demo.item.nr the type {kind.split(' COLLATE')[0]}{reason}. Point "
+                                 f"[entities.line] to a view that casts both to text{spelling}{self.JOINED}")
+
     def test_the_view_that_the_warning_asks_for_is_judged(self):
         self.hierarchy("text", "character varying(9)")
         self.admin.run("CREATE VIEW sxc_demo.line_text AS SELECT CAST(parent AS text) AS parent, CAST(child AS text) AS child, qty "
@@ -148,11 +169,42 @@ class KeyTypesPgTest(unittest.TestCase):
         self.assertEqual((status, detail["matched_pairs"]), ("pass", len(TWO_KEYS)), detail)
         self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], ""))
 
+    def test_a_quantity_in_floating_point_is_named_before_verify(self):
+        cases = {"real": "real", "double precision": "double precision", "sxc_demo.weight": "sxc_demo.weight over double precision"}
+        for qty, named in cases.items():
+            cfg, h = self.hierarchy("text", "text", qty=qty)
+            what = "point [entities.line] to a view that casts qty to numeric, and read the view in the gold SQL too"
+            for built in (False, True):                                      # doctor and build say the same
+                with self.subTest(qty=qty, built=built):
+                    self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built), ([
+                        "hierarchies.tree: verify will end as NOT_RUN, because qty of sxc_demo.line has the type "
+                        f"{named}, whose sums have no exact value. P{what[1:]}."], f"for hierarchies.tree {what}"))
+            self.assertEqual(closure_oracle.run(self.conn, cfg, h)[1]["reason"], "unsupported_quantity")
+            self.admin.run("CREATE VIEW sxc_demo.line_exact AS SELECT parent, child, CAST(qty AS numeric) AS qty FROM sxc_demo.line")
+            self.admin.run(f'GRANT SELECT ON sxc_demo.line_exact TO "{self.fx.check}"')
+            cfg, h = self.built("sxc_demo.line_exact")
+            self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], ""), qty)
+            self.assertEqual(closure_oracle.run(self.conn, cfg, h)[0], "pass", qty)
+
+    def test_a_quantity_with_exact_sums_is_not_named(self):
+        for qty in ("numeric", "numeric(9, 3)", "smallint", "integer", "bigint", "sxc_demo.amount", "sxc_demo.item_id"):
+            with self.subTest(qty=qty):
+                cfg, h = self.hierarchy("text", "text", qty=qty)
+                self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], ""))
+                self.assertEqual(closure_oracle.run(self.conn, cfg, h)[0], "pass")
+        h.quantity = ""                                                       # every line counts as 1
+        self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], ""))
+        cfg, h = self.hierarchy("text", "text", [("A", "B", "NaN")])          # a value, which only verify sees
+        self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], ""))
+        self.assertEqual(closure_oracle.run(self.conn, cfg, h)[1]["reason"], "unsupported_quantity")
+
     def test_a_missing_column_is_left_to_build(self):
         cfg, h = self.hierarchy("text", "text")
         h.child = "no_such_column"
         self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=False), ([], ""))
         self.assertEqual(closure_oracle.run(self.conn, cfg, h)[1], {"reason": "unsupported_key_type_or_collation"})
+        h.child, h.quantity = "child", "no_such_column"
+        self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=False), ([], ""))
 
 
 if __name__ == "__main__":

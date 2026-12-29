@@ -237,8 +237,10 @@ class BindingTest(UniverseCase):
             pair_binding.require_pairs(self.cfg, self.out, "verify")
         self.bound()
         pair_binding.require_pairs(self.cfg, self.out, "verify")
-        with self.assertRaisesRegex(StageError, "^pair build->verify: source_id mismatch"):
+        with self.assertRaisesRegex(StageError, "^pair build->verify: source_id mismatch") as refused:
             pair_binding.require_pairs(peak, self.out, "verify")
+        self.assertRegex(getattr(refused.exception, "next_action", ""),          # the two hashes tell nobody what to do
+                         "^build ran with another .* or --universe: run `sxc.py build` with .*--universe of this run, then rerun verify$")
 
     def test_an_id_without_a_selection_is_that_of_earlier_versions(self):
         """Otherwise a folder written before an update would be refused although nothing changed."""
