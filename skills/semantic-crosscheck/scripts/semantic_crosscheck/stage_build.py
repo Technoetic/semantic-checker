@@ -540,6 +540,9 @@ def _next_action(cfg, res: Result) -> str:
     if excluded:
         return (f"this run left {', '.join(excluded)} out (--hierarchy): rerun build without --hierarchy before reason, "
                 "cube and verify, so every closure is current")
+    if not shapes.reason_compares(cfg):
+        return ("run `sxc.py cube`: without an [ontology] and without a [[shapes]] entry that has a SHACL form, reason has "
+                "nothing to compare and report does not ask for it")
     return "run `sxc.py reason` to cross-check the shapes and the hierarchy with SHACL and OWL, then `sxc.py cube`"
 
 
@@ -664,8 +667,8 @@ def clean(cfg, args, out: Path) -> Result:
                       "them too)")
         if counts["unmarked_left"]:
             note(res, f"{schema}: {counts['unmarked_left']} table(s) or view(s) without the mark of build stay as they are")
-        res.next_safe_action = ("run `sxc.py build` again, then reason, cube, verify and report: the report cannot pass "
-                                "before that")
+        res.next_safe_action = (f"run `sxc.py build` again, then {'reason, ' if shapes.reason_compares(cfg) else ''}cube, "
+                                "verify and report: the report cannot pass before that")
         write_files(cfg, res, out, ["-- build --clean (one transaction)", *executed], None, "")
     if getattr(cfg, "pairs", None) is not None and cfg.pairs.bind:
         (Path(out) / "build" / "source.json").unlink(missing_ok=True)      # it names the shapes.ttl of the earlier build

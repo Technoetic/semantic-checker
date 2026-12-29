@@ -110,8 +110,14 @@ def only_in_sql(cfg) -> list[str]:
     return [s.id for s in cfg.shapes if no_shacl_reason(s) and not (cfg.verify.shacl_pairs and pair_form(s))]
 
 
+def reason_compares(cfg) -> bool:
+    """Whether reason has something to compare: an ontology, or a shape with a SHACL form. report requires reason only
+    then, and build and reason name the next stage by the same condition."""
+    return bool(cfg.ontology.hierarchy) or len(only_in_sql(cfg)) < len(cfg.shapes)
+
+
 def only_in_sql_notes(cfg) -> list[str]:
-    """What reason says about these shapes, for a report without a reason result."""
+    """What reason says about these shapes, for a report that does not require reason."""
     return [f"shacl:{sid}: no SHACL form (sql_violation); checked only in SQL (shape:{sid} in build)"
             for sid in only_in_sql(cfg)]
 

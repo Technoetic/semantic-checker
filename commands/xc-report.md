@@ -34,8 +34,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" report 
 ## How the verdict is formed
 
 - **Required stages** are `build`, `cube` and `verify`, plus `reason` when the configuration has an
-  `[ontology]` or a shape that `reason` can compare. When every shape has an `sql_violation` there is nothing
-  to compare, and a NOT PROVEN line per shape says that it is checked only in SQL (since v0.67.0; with
+  `[ontology]` or a shape that `reason` can compare. Without either, for example when every shape has an
+  `sql_violation`, there is nothing to compare: `build` then names `cube` as the next stage, and a NOT PROVEN line per
+  shape says that it is checked only in SQL, whether or not `reason` was run (since v0.67.0; with
   `verify.shacl_pairs = true` a property pair is compared).
   Each gets a `stage:<name>` check with its status recomputed from its
   checks, so an edited `status` alone cannot make a result look better. The files are not signed: anybody who can
