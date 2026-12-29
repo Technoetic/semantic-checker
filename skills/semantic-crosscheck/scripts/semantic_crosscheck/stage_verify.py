@@ -420,7 +420,8 @@ class _Sweep:
             self.failed_indexes.append(j)
         if "error" in r:
             if not self.errored:
-                self.names = {k: r[k] for k in ("side", "error", "parameter", "gold_columns_missing") if k in r}
+                self.names = {k: r[k] for k in ("side", "error", "parameter", "param_sets_without", "gold_columns_missing")
+                              if k in r}
             self.errored += 1
             self.errors[r["error"]] = self.errors.get(r["error"], 0) + 1
             if r.get("sqlstate"):

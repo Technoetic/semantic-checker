@@ -105,12 +105,12 @@ class GoldMetadataTest(unittest.TestCase):
 class ParameterNameTest(unittest.TestCase):
     """A parameter that the entry does not declare is told by name, with the reading of the driver itself."""
 
-    def run_sql(self, sql, params=None, cube_query=None):
+    def run_sql(self, sql, params=None, cube_query=None, param_sets=()):
         cfg = demo_cfg()
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'q.sql'
             path.write_text(sql, encoding='utf-8')
-            gold = replace(gold_of(cfg, 'q04_depth_histogram'), sql=str(path))
+            gold = replace(gold_of(cfg, 'q04_depth_histogram'), sql=str(path), param_sets=list(param_sets))
             if cube_query:
                 gold.cube_query = {**gold.cube_query, **cube_query}
             conn = MetadataConn(metadata('max_depth', 'pairs'), [])
@@ -129,6 +129,28 @@ class ParameterNameTest(unittest.TestCase):
         _conn, result = self.run_sql('SELECT 1', cube_query={'filters': [{'member': 'a.b', 'values': [':part_clas']}]})
         self.assertEqual((result['side'], result['error'], result['parameter']), ('cube', 'UnboundParameter', 'part_clas'))
         self.assertIn('its cube_query uses the parameter :part_clas', compare.names_action(result, 'gold[2] q03_stock'))
+
+    def test_a_name_that_only_some_param_sets_lack_is_corrected_there(self):
+        """A typo in one of six param_sets was told as a parameter that the entry does not declare: "correct the gold SQL"."""
+        def said(places, sql='SELECT 1 WHERE a = :until', cube_query=None):
+            sets = [{'since': SECRET, 'untill' if j in places else 'until': SECRET} for j in range(6)]
+            _conn, result = self.run_sql(sql, sets[places[0]], cube_query, param_sets=sets)
+            self.assertNotIn(SECRET, json.dumps(result))
+            sweep = stage_verify._Sweep()
+            sweep.add(places[0], result)
+            self.assertEqual({**result, **sweep.detail()}.get('param_sets_without'), result.get('param_sets_without'))
+            return result, compare.names_action(sweep.detail(), 'gold[4] q05')
+        result, action = said([1])
+        self.assertEqual((result['parameter'], result['param_sets_without']), ('until', [1]))
+        self.assertEqual(action, 'gold[4] q05: its gold SQL uses the parameter :until, which param_sets[1] does not have, although '
+                                 'other entries of param_sets do. Write the same names in every entry of param_sets')
+        self.assertIn(':until, which param_sets[0], param_sets[4] do not have', said([0, 4])[1])
+        result, action = said([1], 'SELECT 1', {'filters': [{'member': 'a.b', 'values': [':until']}]})
+        self.assertEqual((result['side'], result['param_sets_without']), ('cube', [1]))
+        self.assertIn('its cube_query uses the parameter :until, which param_sets[1] does not have', action)
+        result, action = said([0, 1, 2, 3, 4, 5])                   # no entry has it: the name in the SQL may be the wrong one
+        self.assertNotIn('param_sets_without', result)
+        self.assertIn(':until, which the entry does not declare. Correct the name in the gold SQL', action)
 
     def test_casts_strings_comments_and_unused_parameters_are_no_mistake(self):
         for sql in ('SELECT a::text, b :: date WHERE c = :part_class', "SELECT ':part_clas', E'\\':part_clas', $$ :part_clas $$",
