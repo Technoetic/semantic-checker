@@ -71,6 +71,14 @@ class ReleaseNotesTest(unittest.TestCase):
                 self.assertTrue(any(label in row for row in rows))
         self.assertIn(f"--ref v{VERSION}", text)
 
+    def test_the_lock_that_a_new_default_makes_old_is_named_before_the_update(self):
+        """A lock of v0.67.0 holds `true` for this setting, and the same configuration gives another value now
+        (tests/test_pair_witness.py: false for the default, which `true` is since v0.68.0)."""
+        rows = read(ROOT / "docs" / "releases" / "v0.68.0.md").split("Some runs end differently", 1)[1].split("\n\nIf you", 1)[0]
+        row, = [line for line in rows.split("\n") if "existence_witness = true" in line]
+        self.assertRegex(row, r"^\| `contracts --check` and `report --spec-lock` .*\| passes \| fails as drift .*write the lock again \|$")
+        self.assertIn("already said `existence_witness = true`: write such a lock again", read(CHANGELOG))
+
     def test_readme_links_the_release_notes(self):
         self.assertIn(f"](docs/releases/v{VERSION}.md)", read(README))
 
