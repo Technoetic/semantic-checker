@@ -2,7 +2,8 @@
 them, read in READ ONLY transactions of a connection of its own.
 
   sums over real or double precision   their last digits depend on the order in which the rows are added, so two right
-                                       queries can disagree: one not_proven line names these measures
+                                       queries can disagree: one not_proven line names these measures. A sum with a factor or a
+                                       divisor is added up in numeric, which has no such order
   days in UTC                          a moment (timestamp with time zone) belongs to the day that it has in UTC unless the
                                        measure names a timezone: one not_proven line names the measures without one
   other spellings of a filter value    filter and filter_not compare text exactly. One query per measure counts the rows that
@@ -49,7 +50,7 @@ def _type_lines(measures: list, types: dict) -> list[str]:
     def moment(m, column: str) -> bool:
         return types[m.entity].get(column) == cube_gen.TIMESTAMPTZ and not m.timezone
 
-    floats = [m for m in measures if m.agg == "sum" and not m.divisor and any(types[m.entity].get(c) in FLOATS for c in (m.column, m.factor))]
+    floats = [m for m in measures if m.agg == "sum" and not (m.factor or m.divisor) and types[m.entity].get(m.column) in FLOATS]
     days = [m for m in measures if moment(m, m.date_column) or any(
         moment(m, column) and isinstance(value, datetime.date)
         for column, bounds in m.filter_range.items() for value in bounds.values())]

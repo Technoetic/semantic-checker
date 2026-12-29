@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import lookupworld as world
-from semantic_crosscheck import (challenge_contract, compare, config, console, constant_sensitivity, contracts, cube_gen, evidence, expect,
+from semantic_crosscheck import (challenge_contract, compare, config, console, constant_sensitivity, contracts, cube_gen, evidence, expect, measure_checks,
                                  mutate, next_step, node_keys, origin, shape_q, stage_cube, stage_verify)
 from bakeryworld import columns_of
 from semantic_crosscheck.result import EXIT_CONFIG, Check, Result, StageError
@@ -403,6 +403,16 @@ class Types(unittest.TestCase):
                           self.refusal(RUN + f'{setting} = "unit.minutes"\n', capacity_entry={"run_time": "text"}))
         self.assertIn('[measures.m]: agg = "avg" needs a numeric column, and customer.customer_type has the type text',
                       self.refusal(ORDER + 'column = "customer.customer_type"\nagg = "avg"\n'))
+
+
+class LinesOfCube(unittest.TestCase):
+    def test_a_sum_with_a_factor_does_not_depend_on_the_order_of_the_rows(self):
+        """The cube stage says so about a sum of floating-point numbers. With a factor or a divisor the sum is one of numeric."""
+        cfg = load({"m": RUN + 'factor = "unit.minutes"\n', "d": RUN + 'divisor = "unit.minutes"\n', "own": RUN})
+        types = {"capacity_entry": {"run_time": "real", "unit.minutes": "double precision"}}
+        self.assertEqual(measure_checks._type_lines(list(cfg.measures.values()), types), [f"measures.own: {measure_checks.FLOAT_NOTE}"])
+        for name, value in (("m", '::double precision::numeric * t."unit__minutes"::numeric'), ("d", '::double precision::numeric / t."unit__minutes"::numeric')):
+            self.assertIn(f'sum(t."run_time"{value})', cube_gen.amount(cfg.measures[name], "sum", types["capacity_entry"], False, False))
 
 
 class Origin(unittest.TestCase):

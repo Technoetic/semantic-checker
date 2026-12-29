@@ -837,7 +837,7 @@ the clock of that zone as well.
   value (`cube:filter_spelling:<measure>:<column>`, section 6). When no measure has such a row, one not_proven line says
   that nothing in this data shows whether other spellings count; no check of any stage could.
 - A `sum` over `real` or `double precision` depends on the order of the rows in its last digits, so two right queries can
-  disagree. One not_proven line names these measures.
+  disagree. One not_proven line names these measures. A sum with a `factor` or a `divisor` is one of `numeric` and is not named.
 - A `date_column` or a day in `filter_range` over `timestamp with time zone` without a `timezone` gives days in UTC. One
   not_proven line names these measures.
 
