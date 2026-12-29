@@ -12,7 +12,7 @@ from pathlib import Path
 import bakeryworld as bakery
 import pgfixture
 import test_measure_kinds as unit
-from semantic_crosscheck import config, cube_gen, evidence, mutate, next_step, stage_cube
+from semantic_crosscheck import config, cube_gen, evidence, mutate, next_step, shape_q, stage_cube
 
 REFERENCES = pgfixture.ROOT / "skills" / "semantic-crosscheck" / "references"
 CONFIG_MD = (REFERENCES / "config.md").read_text(encoding="utf-8")
@@ -63,6 +63,16 @@ class ConfigTables(unittest.TestCase):
         self.assertEqual([kind for names in kinds for kind in names], [*config.AGGS, *config.COMPOSED])
         add_up = {kind for names, row in zip(kinds, table) for kind in names if row[2] == "adds up"}
         self.assertEqual(add_up, {*config.AGGS, *config.COMPOSED} - {*config.NOT_ADDITIVE, "min", "max"})
+
+    def test_the_value_of_an_item_without_a_row(self):
+        """The pair test takes 0 for no value where a kind has 0 without a row, and NULL alone everywhere else."""
+        cfg = unit.load(bakery.MEASURES)
+        pairs = [t for t in shape_q.tests(cfg, cube_gen.generate(cfg, unit.Catalog())[0]) if t["kind"] == "pair"]
+        kind = {f"m_{m.name}.value": m.agg for m in cfg.measures.values()}      # and the quantity of the closure, a sum
+        self.assertLessEqual({"sum", "count", "avg", "count_distinct", "combine", "ratio"}, {kind.get(m, "sum") for t in pairs for m in t["measures"]})
+        zero = {kind[m] for t in pairs for m in t.get("zero_if_absent", ())}
+        said = re.search(r"an empty value: NULL, or 0 for ((?:`\w+`(?: and )?)+)", " ".join(section("Items without a row in a measure").split()))
+        self.assertEqual(set(re.findall(r"`(\w+)`", said[1] if said else "")), zero)
 
     def test_operators(self):
         table = rows(section("Operators for the kinds and settings of 0.68.0"))
