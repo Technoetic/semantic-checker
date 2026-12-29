@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pgfixture
 
-from semantic_crosscheck import VERSION
+from semantic_crosscheck import VERSION, evidence
 
 ROOT = pgfixture.ROOT
 README = ROOT / "README.md"
@@ -65,6 +65,19 @@ class ChangelogTest(unittest.TestCase):
             with self.subTest(module=module, name=name):
                 source = read(ROOT / "skills" / NAME / "scripts" / "semantic_crosscheck" / f"{module}.py")
                 self.assertNotRegex(source, rf"(?m)^(?:def|class) {name}\b")
+
+    def test_the_numbers_of_the_entry_are_counted(self):
+        """Sizes in units of 1,000 bytes. An entry of a later version without these sentences passes."""
+        entry = " ".join(read(CHANGELOG).split(f"\n## [{VERSION}]", 1)[1].split("\n## [", 1)[0].split())
+        note = " ".join(read(NOTES).split())
+        skill, readme = (round(len(path.read_bytes()) / 1000) for path in (ROOT / "skills" / NAME / "SKILL.md", README))
+        for said in re.findall(r"the skill has (\d+) kB", entry) + re.findall(r"the skill from \d+ kB to (\d+) kB", note):
+            self.assertEqual(int(said), skill)
+        for said in re.findall(r"README went from \d+ kB to (\d+) kB", note):
+            self.assertEqual(int(said), readme)
+        words = {word: n for n, word in enumerate("ten eleven twelve thirteen fourteen fifteen sixteen".split(), 10)}
+        for said in re.findall(r"V4 has (\w+) new operators", entry):
+            self.assertEqual(words[said], len(evidence.KIND_OPERATORS))
 
     def test_entry_names_the_tools_and_documents_shipped(self):
         text = read(CHANGELOG)

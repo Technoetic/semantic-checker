@@ -22,8 +22,8 @@ the generated pipeline, and there is less to read and fewer commands. No new run
 - **More kinds of measures.** `agg` also takes `avg`, `count_distinct`, `combine` (sums and differences of other
   measures) and `ratio` (with `scale`). New settings: `filter_not`, `filter_range`, `true` and `false` in `filter`,
   `timezone` for the days of a `timestamp with time zone`, and in `[[gold]]` `decimals` and days, weeks, months,
-  quarters and years. V3 takes totals from SQL written from the configuration, and V4 has twelve new operators, one for
-  each new setting that a person can get wrong.
+  quarters and years. V3 takes totals from SQL written from the configuration, and V4 has fourteen new operators for
+  the new settings that a person can get wrong.
 - **Columns of other tables.** An entity names the rows whose key its own rows hold, as in
   `lookup = { customer = "customer_id" }`, and every measure over it can then use `customer.customer_type` as a filter, as
   the column that groups or as the value. `factor` and `divisor` multiply and divide each row by a column, which can stand
@@ -54,7 +54,7 @@ the generated pipeline, and there is less to read and fewer commands. No new run
   `char(n)` and of a domain are compared. [`examples/bom-views`](examples/bom-views/) shows a bill of materials with
   validity dates, alternative lines and items per plant, read through three views.
 - **14 commands instead of 36.** `/xc-dev` runs the other stages and links their pages below `docs/`; `sxc.py <stage>`
-  works as before. Command descriptions have at most 120 characters, and the skill has 14 kB instead of 38 kB, so that
+  works as before. Command descriptions have at most 120 characters, and the skill has 16 kB instead of 39 kB, so that
   the plugin takes less of a session. `sxc.py --help` groups the stages: pipeline, useful on their own, for developers.
 - **Cube takes less memory.** Cube 1.8.47 starts one thread per model file, up to one less than the number of logical
   processors, and every thread loads the compiler again. `cube` and `verify` start it with one thread. On a computer with
