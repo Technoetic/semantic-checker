@@ -8,6 +8,28 @@ It checks the results of a run, not your data or your SQL: it notices a check th
 `build --hierarchy`, a removed stage), results of another configuration, an assumption you did not allow, and a tool version
 you did not list. It does not look at whether the checks passed; `sxc.py report` does that.
 
+```toml
+schema_version = 1
+allowed_assumptions = ["unbound_data_revision"]
+
+[[dependencies]]
+name = "cube"
+version = "1.8.47"
+
+[[statement.gold]]
+id = "q03_stock"
+key = ["part_id"]
+columns = [
+  { name = "part_id", type = "text", nullable = false },
+  { name = "part_class", type = "text", nullable = false },
+  { name = "on_hand", type = "numeric", nullable = false },
+  { name = "consigned", type = "numeric", nullable = false },
+]
+```
+
+After every change of this file, write its new SHA-256 into `[challenge] sha256`. A mistake in it stops the stage with
+exit 2 and the place, for example `statement.gold[0]` for the first of these entries.
+
 ## Running it
 
 ```text

@@ -48,6 +48,13 @@ def _err(msg: str, ref: str = "challenge"):
     raise StageError(f"crosscheck.toml [{ref}]: {msg}", EXIT_CONFIG)
 
 
+def _refused(msg: str, place: str = ""):
+    """A mistake in the file that [challenge] spec names; crosscheck.toml holds only its path and its hash."""
+    error = StageError(f"the file of [challenge] spec is refused{place and ' at ' + place}: {msg}", EXIT_CONFIG)
+    setattr(error, "next_action", "correct it and write its new SHA-256 into [challenge] sha256, then rerun the stage")
+    raise error
+
+
 def _canonical(value) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
@@ -77,73 +84,73 @@ def parse_challenge(raw: bytes, cfg=None) -> dict:
     try:
         doc = tomllib.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        _err("challenge.toml is malformed TOML")
+        _refused("it is no valid TOML")
     if not isinstance(doc, dict) or set(doc) - {"schema_version", "allowed_assumptions", "dependencies", "statement"}:
-        _err("challenge.toml has an unknown top-level key (allowed: schema_version, allowed_assumptions, "
-             "dependencies, statement)")
+        _refused("it has an unknown top-level key (allowed: schema_version, allowed_assumptions, "
+                 "dependencies, statement)")
     if doc.get("schema_version") != 1 or isinstance(doc.get("schema_version"), bool):
-        _err("challenge.toml schema_version must be 1")
+        _refused("schema_version must be 1")
     from .report import ASSUMPTION_CODES
     allowed = doc.get("allowed_assumptions", [])
     if not isinstance(allowed, list) or any(not isinstance(a, str) for a in allowed) or len(set(allowed)) != len(allowed):
-        _err("challenge allowed_assumptions must be a list of distinct assumption codes")
+        _refused("allowed_assumptions must be a list of distinct assumption codes")
     unknown = [a for a in allowed if a not in ASSUMPTION_CODES]
     if unknown:
-        _err("challenge allowed_assumptions names an unknown assumption code")
+        _refused("allowed_assumptions names an unknown assumption code")
     deps = doc.get("dependencies", [])
     if not isinstance(deps, list):
-        _err("challenge dependencies must be an array of tables ([[dependencies]])")
+        _refused("dependencies must be an array of tables ([[dependencies]])")
     parsed_deps, seen = [], set()
     for i, item in enumerate(deps):
-        ref = f"challenge.dependencies[{i}]"
+        ref = f"dependencies[{i}]"
         if not isinstance(item, dict) or set(item) - {"name", "version", "sha256"} or "name" not in item:
-            _err("needs name and optional version, sha256", ref)
+            _refused("needs name and optional version, sha256", ref)
         name = item["name"]
         if not isinstance(name, str) or name not in DEPENDENCY_NAMES or name in seen:
-            _err("name must be a unique dependency from the closed list", ref)
+            _refused("name must be a unique dependency from the closed list", ref)
         seen.add(name)
         version = item.get("version", "")
         pin = item.get("sha256", "")
         if not isinstance(version, str) or not isinstance(pin, str):
-            _err("version and sha256 must be strings", ref)
+            _refused("version and sha256 must be strings", ref)
         if pin and not _SHA256.fullmatch(pin):
-            _err("sha256 must be 64 lowercase hexadecimal digits", ref)
+            _refused("sha256 must be 64 lowercase hexadecimal digits", ref)
         parsed_deps.append({"name": name, "version": version, "sha256": pin})
     statement = doc.get("statement", {})
     if not isinstance(statement, dict) or set(statement) - {"gold"}:
-        _err("challenge statement must be a [statement] table with [[statement.gold]] entries")
+        _refused("statement must be a [statement] table with [[statement.gold]] entries")
     gold_entries = statement.get("gold", [])
     if not isinstance(gold_entries, list):
-        _err("challenge statement.gold must be an array of tables")
+        _refused("statement.gold must be an array of tables")
     parsed_gold, seen_ids = [], set()
     gold_ids = {g.id for g in cfg.gold} if cfg is not None else set()
     for i, item in enumerate(gold_entries):
-        ref = f"challenge.statement.gold[{i}]"
+        ref = f"statement.gold[{i}]"
         if not isinstance(item, dict) or set(item) - {"id", "key", "columns", "member_map"} or not {"id", "key", "columns"} <= set(item):
-            _err("needs id, key and columns (and optional member_map)", ref)
+            _refused("needs id, key and columns (and optional member_map)", ref)
         gid = item["id"]
         if not isinstance(gid, str) or gid in seen_ids or (gold_ids and gid not in gold_ids):
-            _err("id must name a unique configured gold id", ref)
+            _refused("id must name a unique configured gold id", ref)
         seen_ids.add(gid)
         key = item["key"]
         if not isinstance(key, list) or not key or any(not isinstance(k, str) for k in key):
-            _err("key must be a non-empty list of column names", ref)
+            _refused("key must be a non-empty list of column names", ref)
         cols = item["columns"]
         if not isinstance(cols, list) or not cols:
-            _err("columns must be a non-empty list", ref)
+            _refused("columns must be a non-empty list", ref)
         norm_cols = []
         for col in cols:
             if not isinstance(col, dict) or set(col) != {"name", "type", "nullable"}:
-                _err("each column needs exactly name, type and nullable", ref)
+                _refused("each column needs exactly name, type and nullable", ref)
             if not isinstance(col["name"], str) or not col["name"].strip() or not isinstance(col["type"], str):
-                _err("column name and type must be strings", ref)
+                _refused("column name and type must be strings", ref)
             if type(col["nullable"]) is not bool:
-                _err("column nullable must be a boolean", ref)
+                _refused("column nullable must be a boolean", ref)
             norm_cols.append({"name": col["name"], "type": col["type"], "nullable": col["nullable"]})
         member_map = item.get("member_map", {})
         if not isinstance(member_map, dict) or any(not isinstance(k, str) or not isinstance(v, str)
                                                    for k, v in member_map.items()):
-            _err("member_map must map gold columns to Cube members", ref)
+            _refused("member_map must map gold columns to Cube members", ref)
         parsed_gold.append({"id": gid, "key": list(key), "columns": norm_cols, "member_map": dict(member_map)})
     return {"schema_version": 1, "allowed_assumptions": list(allowed), "dependencies": parsed_deps,
             "statement": {"gold": parsed_gold}}

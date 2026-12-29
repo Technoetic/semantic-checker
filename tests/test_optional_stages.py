@@ -204,6 +204,35 @@ class ChallengeTest(DemoCase):
                 res.write(self.out)
                 self.assertEqual(self.stage("challenge", "verify")[0], 0)
 
+    def test_a_mistake_in_the_challenge_file_is_not_called_one_of_crosscheck_toml(self):
+        """crosscheck.toml holds only `spec` and `sha256`; the message named entries that it does not have."""
+        column = 'columns = [{ name = "part_id", type = "text", nullable = false }]'
+        gold = f'[[statement.gold]]\nid = "q03_stock"\nkey = ["part_id"]\n{column}\n'
+        cases = {"right": (gold, ""),
+                 "plain column names": (gold.replace(column, 'columns = ["part_id"]'),
+                                        " at statement.gold[0]: each column needs exactly name, type and nullable"),
+                 "an unknown dependency": ('[[dependencies]]\nname = "secret"\n',
+                                           " at dependencies[0]: name must be a unique dependency from the closed list"),
+                 "an unknown assumption": ('allowed_assumptions = ["secret"]\n', ": allowed_assumptions names an unknown assumption code"),
+                 "no TOML": ("secret = [", ": it is no valid TOML")}
+        for number, (case, (text, words)) in enumerate(cases.items()):
+            with self.subTest(case=case):
+                self.fresh(f"spec{number}")
+                spec = self.file("challenge.toml", "schema_version = 1\n" + text)
+                self.edit(append=f'\n[challenge]\nspec = "challenge.toml"\nsha256 = "{hashlib.sha256(spec.read_bytes()).hexdigest()}"\n')
+                code, shown = self.stage("challenge", "build")
+                self.assertEqual(code, 2 if words else 0, shown)
+                if words:
+                    self.assertIn(f"next: the file of [challenge] spec is refused{words}. Correct it and write its new SHA-256 into "
+                                  "[challenge] sha256, then rerun the stage\n", shown)
+                    self.assertNotIn("in crosscheck.toml is refused", shown)
+                self.assertNotIn("secret", shown)
+        self.edit((hashlib.sha256(spec.read_bytes()).hexdigest(), "ab"))                # this one is in crosscheck.toml
+        self.assertIn("next: [challenge.sha256] in crosscheck.toml is refused: ", self.stage("challenge", "build")[1])
+        page = (pgfixture.ROOT / "docs" / "challenge-contract.md").read_text(encoding="utf-8")
+        example = next(block for block in page.split("```toml\n")[1:] if "[[statement.gold]]" in block).split("```")[0]
+        challenge_contract.parse_challenge(example.encode("utf-8"), config.load(DEMO / "crosscheck.toml"))
+
     def test_property_pairs_are_expected_only_where_reason_compares_them(self):
         want = lambda: challenge_contract.expected_statement(self.cfg)["required"]["reason"]   # noqa: E731
         plain = ["shacl:child_exists", "shacl:qty_positive", "shacl:stock_nonnegative"]
