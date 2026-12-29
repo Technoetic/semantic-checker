@@ -558,11 +558,19 @@ class Joins(unittest.TestCase):
         self.assertEqual(between(["visits", "vets"], "visits.vets", *longer), [])
 
     def test_the_joins_that_the_members_of_a_view_need(self):
-        members = [{**m, "joins": ["parts.stock"]} if m["name"] == "overview.on_hand" else m for m in FACTS["members"]]
-        members = mc.Members({**FACTS, "members": members})
-        entry = resolved(MAP.replace("stock.on_hand", "overview.on_hand"))
-        self.assertEqual(compare.view_joins(entry, members), (["parts.stock"], ["cubes/overview.yml"]))
-        self.assertEqual(compare.view_joins(resolved(MAP), members), ([], []))
+        def needed(joins, own=(), shortest=(), body=MAP.replace("stock.on_hand", "overview.on_hand")):
+            members = [{**m, "joins": joins, "sql_joins": own} if m["name"] == "overview.on_hand" else m for m in FACTS["members"]]
+            return compare.view_joins(resolved(body), mc.Members({**FACTS, "members": members}), shortest)
+        file = ["cubes/overview.yml"]
+        self.assertEqual(needed(["parts.stock"]), (["parts.stock"], file))
+        self.assertEqual(needed(["parts.stock"], body=MAP), ([], []))
+        # The file is named only for a join that is not on the shortest way and that the join_path brings.
+        self.assertEqual(needed(["parts.stock"], shortest=["parts.stock"]), (["parts.stock"], []))
+        self.assertEqual(needed(["stock.sites"], own=["stock.sites"]), (["stock.sites"], []))
+        longer = ["links.stock", "parts.links"]
+        self.assertEqual(needed(longer, shortest=["parts.stock"]), (longer, file))
+        self.assertEqual(needed([*longer, "stock.sites"], own=["stock.sites"], shortest=["parts.stock"]), ([*longer, "stock.sites"], file))
+        self.assertEqual(needed(["parts.stock", "stock.sites"], own=["stock.sites"], shortest=["parts.stock"])[1], [])
 
 
 class NextSteps(unittest.TestCase):

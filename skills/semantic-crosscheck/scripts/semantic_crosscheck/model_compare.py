@@ -518,11 +518,13 @@ def cubes_of(entry: GoldFile, members: Members) -> set[str]:
     return {members.origin(name).split(".")[0] for name in _used(entry)}
 
 
-def view_joins(entry: GoldFile, members: Members) -> tuple[list[str], list[str]]:
-    """The joins that the join_path of a view brings with the members that are used, and the files of these views."""
-    used = {name: members.by_name[name]["joins"] for name in _used(entry) if members.by_name[name].get("joins")}
-    return (sorted({join for joins in used.values() for join in joins}),
-            sorted({members.cubes[name.split(".")[0]]["file"] for name in used}))
+def view_joins(entry: GoldFile, members: Members, shortest: list[str] = ()) -> tuple[list[str], list[str]]:
+    """The joins that the members of a view bring, and the files of the views whose join_path chose one that is not in
+    `shortest`; a join that the SQL of the member brings by itself is no choice of the view."""
+    used = {name: members.by_name[name] for name in _used(entry) if members.by_name[name].get("joins")}
+    return (sorted({join for member in used.values() for join in member["joins"]}),
+            sorted({members.cubes[name.split(".")[0]]["file"] for name, member in used.items()
+                    if set(member["joins"]) - set(member.get("sql_joins", ())) - set(shortest)}))
 
 
 def joins_between(cubes: set[str], joins: list[dict], asked: list[str] = ()) -> list[str]:

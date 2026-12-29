@@ -226,6 +226,12 @@ class CheckModel(unittest.TestCase):
         self.assertNotIn("joins in this query", text)
         self.assertIn("that only the SQL of a cube's member brings", (pgfixture.ROOT / "docs" / "check-model.md").read_text(encoding="utf-8"))
 
+    def test_a_join_of_the_sql_of_a_view_member_is_not_told_as_its_join_path(self):
+        self.map_a_measure_that_reads_another_cube("part_overview")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(checks["gold:01_on_hand_by_part"][1]["joins"], ["parts.stock"], text)
+        self.assertIn("joins in this query: parts.stock\n", text)
+
     def test_without_a_mapping_there_is_no_pass(self):
         code, checks, _ = self.run_stage("--model", str(self.root / "model"), "--gold", str(self.root / "reports"),
                                          "--out", str(self.out))

@@ -204,9 +204,8 @@ class Run:
         detail = tally.details()
         if tally.failed:
             cubes, joins = model_compare.cubes_of(entry, self.members), self.facts["joins"]
-            asked, views = model_compare.view_joins(entry, self.members)
+            asked, views = model_compare.view_joins(entry, self.members, model_compare.joins_between(cubes, joins))
             detail["joins"] = model_compare.joins_between(cubes, joins, asked)
-            views = views if detail["joins"] != model_compare.joins_between(cubes, joins) else []
             detail["joins_without_rows"] = [join for join in detail["joins"] if self.empty_joins.get(join)]
             detail["differences"] = model_compare.describe(tally, self.members, self._place, detail["joins"], views)
             detail["key_members"] = model_compare.key_suspects(tally)
