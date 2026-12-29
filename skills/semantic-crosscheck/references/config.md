@@ -285,7 +285,8 @@ In `combine` a missing part counts as 0; when every part is missing, the value i
 when the denominator has a value. A denominator that is 0 or missing gives NULL.
 
 The measures that a `combine` or `ratio` names have the same `node`, the same `timezone`, and all of them or none a
-`date_column`. Filters belong to them, so a share of filtered rows is a `ratio` of two counts.
+`date_column`. Filters belong to them, so a share of filtered rows is a `ratio` of two counts. `node` belongs to them as well:
+it names the entity whose key is in `by`, and it can be left out only when that is the node of the only hierarchy.
 
 ```toml
 [measures.revenue]
@@ -293,6 +294,7 @@ entity = "order_line"
 column = "amount"
 agg = "sum"
 by = "product_id"
+node = "product"
 filter_not = { entry_type = ["TRANSFER"] }
 
 [measures.cost]
@@ -300,6 +302,7 @@ entity = "order_line"
 column = "cost"
 agg = "sum"
 by = "product_id"
+node = "product"
 filter_not = { entry_type = ["TRANSFER"] }
 
 [measures.gross_profit]
@@ -425,6 +428,7 @@ entity = "order_line_kg"
 column = "kg"
 agg = "sum"
 by = "product_id"
+node = "product"
 
 [[gold]]
 id = "kg"

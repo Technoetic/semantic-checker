@@ -12,7 +12,7 @@ from pathlib import Path
 import bakeryworld as bakery
 import pgfixture
 import test_measure_kinds as unit
-from semantic_crosscheck import config, cube_gen, evidence, stage_cube
+from semantic_crosscheck import config, cube_gen, evidence, next_step, stage_cube
 
 REFERENCES = pgfixture.ROOT / "skills" / "semantic-crosscheck" / "references"
 CONFIG_MD = (REFERENCES / "config.md").read_text(encoding="utf-8")
@@ -77,17 +77,27 @@ class ConfigTables(unittest.TestCase):
 
 
 class Examples(unittest.TestCase):
-    def test_they_load_and_give_a_model(self):
-        toml, view, files = examples()
+    def loaded(self, text: str, files: dict):
         folder = Path(tempfile.mkdtemp(prefix="sxc_t_docs_kinds_"))
         self.addCleanup(shutil.rmtree, folder, True)
-        cfg = config.load(bakery.write(folder, bakery.text({}, {}) + "\n" + toml, files))
+        return config.load(bakery.write(folder, text, files))
+
+    def test_they_load_and_give_a_model(self):
+        toml, view, files = examples()
+        cfg = self.loaded(bakery.text({}, {}) + "\n" + toml, files)
         self.assertEqual(sorted(files), sorted(g.id for g in cfg.gold))
         self.assertLessEqual({"combine", "ratio"}, {m.agg for m in cfg.measures.values()})
         self.assertIn("order_line_kg", view)
         model = cube_gen.generate(cfg, ExampleCatalog())[0]
         stage_cube.check_kinds(cfg, model)
         self.assertLessEqual({f"m_{name}" for name in cfg.measures}, {cube["name"] for cube in model["cubes"]})
+
+    def test_they_need_no_hierarchy(self):
+        """Without one nothing gives a measure its node, and Cube refuses a query that asks for it next to a column of the products."""
+        toml, _view, files = examples()
+        cfg = self.loaded(bakery.HEAD.split("[hierarchies.", 1)[0] + toml, files)
+        self.assertEqual(cfg.hierarchies, {})
+        self.assertEqual({g.id: next_step.unjoined(cfg, set(g.map.values())) for g in cfg.gold}, dict.fromkeys(files))
 
 
 class Links(unittest.TestCase):
