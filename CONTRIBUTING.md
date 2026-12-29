@@ -47,12 +47,14 @@ that it still catches what it should.
 
 - Python: change the version in `requirements/<name>.txt` and in the table of `THIRD_PARTY.md`, then run
   `python tools/lock_requirements.py update`. It needs uv in the version that the tool names and rewrites the lock
-  files `requirements/<name>.lock.txt`, from which CI installs with `pip install --require-hashes`. The tests read the
-  versions from `requirements/`; `git grep -nF <old version>` finds the documents that name one. Two packages need more,
-  because what they support was counted with one version: after an update of `shacl` or `purrdf` run
-  `shacl-corpus --shacl12-suite` again and correct the version and the counts in
-  `tests/test_v0540_shacl12_semops_robot.py` and `docs/shacl-corpus.md`, for `purrdf` also `PINNED_VERSION` in
-  `purrdf_shacl.py` and its test.
+  files `requirements/<name>.lock.txt`, from which CI installs with `pip install --require-hashes`. When an indirect
+  package is new or gone there, change the table "Pulled in by" of `THIRD_PARTY.md` too, and for `core.lock.txt` the
+  names in `tests/test_lock_requirements.py`. The tests read the versions from `requirements/`;
+  `git grep -nF <old version>` finds the documents that name one. Three packages need more:
+  - `pglast`: change `PGLAST_VERSION` in `sql_structure.py` too, because the program refuses every other version;
+  - `shacl` and `purrdf`: what they support was counted with one version. Run `shacl-corpus --shacl12-suite` again and
+    correct the version and the counts in `tests/test_v0540_shacl12_semops_robot.py` and `docs/shacl-corpus.md`, for
+    `purrdf` also `PINNED_VERSION` in `purrdf_shacl.py` and its test.
 - npm: run `npm update <package> --package-lock-only --ignore-scripts` in the adapter folder, then
   `python tools/check_npm_advisories.py`. It compares the advisories known for both lock files with the reviewed
   list `tools/npm-advisories.json`: write a reason for a new one and delete an entry that no longer applies. When the
@@ -78,10 +80,12 @@ that it still catches what it should.
   - it left a lock file of `requirements/` behind (`python tools/lock_requirements.py check` names the difference): run
     `python tools/lock_requirements.py update`;
   - it updates a direct package, Python or npm: change its row in `THIRD_PARTY.md`;
+  - an indirect Python package is new or gone: change the table "Pulled in by", as above;
   - it updates a package that `tools/npm-advisories.json` names: delete or correct the entry, and correct the number of
     entries in `THIRD_PARTY.md`, "Known npm advisories";
   - it updates a package that stands under `overrides` in the `package.json` of the Cube adapter: write the new version
     there too;
+  - it updates `pglast`: change `PGLAST_VERSION` too;
   - it updates `shacl` or `purrdf`: count again, as above.
 
   A pull request for Cube is not completed this way; close it and make the update as described above.
@@ -90,9 +94,11 @@ The Dependabot part was tested in a local clone on 2026-12-27, not on GitHub. Th
 passed the package comparison and the leak scan. An update of the root folder alone failed the comparison and passed
 after the build command. On 2026-12-29 eleven changes were made in a clone, first one at a time and then all together: a
 higher version for each direct Python package except `shacl` and `purrdf`, for `express` and for `shacl-engine`, and one
-entry less in the advisory list. The versions were made up and not installed. With the edits named here the tests that
-read them passed each time, and with all changes together every test that needs no database. Whether GitHub opens such a
-pull request has to be seen at the next security update.
+entry less in the advisory list. The versions were made up. With the edits named here the tests that read them passed
+each time, and with all changes together every test that needs no database. Nothing was installed for that, so a check of
+the installed version could not show. In a second pass copies of the eight installed Python packages, with only another
+version text, stood in for the new versions, and the tests that use these packages passed. What a real new version does
+differently was not tested. Whether GitHub opens such a pull request has to be seen at the next security update.
 
 ## Before you push
 
