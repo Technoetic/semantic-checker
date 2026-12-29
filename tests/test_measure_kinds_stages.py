@@ -16,7 +16,7 @@ from unittest import mock
 import bakeryworld as bakery
 import pgfixture
 import sxc
-from semantic_crosscheck import config, contracts, cube_gen, db, evidence, metric_evidence, mutate, okf
+from semantic_crosscheck import config, contracts, cube_gen, db, evidence, metric_evidence, mutate, okf, ossie
 from semantic_crosscheck.result import EXIT_CONFIG, StageError
 from test_measure_kinds import Catalog
 
@@ -242,6 +242,16 @@ class Exports(StageTest):
         self.assertNotIn("TRANSFER", text)
         coverage = next(c for c in result["checks"] if c["id"] == "ossie:coverage")["detail"]
         self.assertEqual((coverage["complete"], coverage["metrics"]), (True, len(bakery.MEASURES)))
+
+    def test_ossie_lists_a_measure_with_any_filter_as_partial(self):
+        """The file leaves the values of filters out, so nobody may take such a metric for the whole measure."""
+        cfg = config.load(self.path)
+        partial = set(ossie._loss_disclosure(cfg)["partial_measures"])
+        for setting, name in (("filter", "sales"), ("filter_not", "revenue"), ("filter_range", "mid_price_lines")):
+            m = cfg.measures[name]
+            self.assertEqual([key for key in ("filter", "filter_normalized", "filter_not", "filter_range") if getattr(m, key)], [setting])
+            self.assertIn(name, partial)
+        self.assertNotIn("loss", partial, "a measure without a filter that nothing joins to the closure")
 
     def test_okf_binds_the_decimals(self):
         cfg = config.load(self.path)
