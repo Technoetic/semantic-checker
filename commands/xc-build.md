@@ -44,7 +44,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   entry names (`column`, `by`, `date_column`, `filter`, `filter_normalized`); the message names the setting,
   for example `[measures.on_hand.by]`. PostgreSQL must also have the aggregate of every measure for the type
   of its column, and a comparison of `by` with the key of the node that Cube joins it to (exit 2): build
-  asks with `EXPLAIN`, which plans a query and runs nothing. Every entity's table must hold a row, and every
+  asks with `EXPLAIN`, which plans a query and runs nothing. Since v0.68.0 it asks in the same way whether the type of
+  each filtered column takes the values of its filter: `">= 5"` for an integer column stops here (exit 2), and the message
+  names the setting, the column and its type, not the value. Every entity's table must hold a row, and every
   hierarchy a row with both a parent and a child (`source:rows`).
 - The stage connects with the check role and writes only to `source.output_schema` and to temporary
   tables: one `v_shape_<id>` view per shape, one `<h>_closure` table per hierarchy (applied with
@@ -188,7 +190,8 @@ views: they are rewritten on every run.
 - Exit code 2: unknown entity, column or identifier in the configuration, a table or column named by an entity, a
   shape, a hierarchy or a measure that does not exist in the database (a wrong table or key is named at its
   `[entities.<name>]`, whichever entries use it), a measure whose aggregate or join does not exist for the types of
-  its columns (a sum over text, an integer `by` and a text key), or a table or view in the output schema
+  its columns (a sum over text, an integer `by` and a text key), a filter value that the type of its column does not take
+  (since v0.68.0), or a table or view in the output schema
   that has a name build uses but not its mark (`unmarked_objects`); with `[data_rules]` and `views = true` also an
   invalid rule file or a rule
   whose constants do not suit its column types. Exit code 3: no connection, or one that was lost while the stage ran

@@ -5,7 +5,8 @@ Order of work:
      bad entry fails with exit 2 before the database is touched.
   2. Every source table and column the entities, shapes, hierarchies and measures name must exist (a typo is exit 2)
      and be readable by the check role (exit 3), checked in the catalogs in this order before anything is built. The
-     aggregate and the join of every measure must exist for the types of their columns (exit 2, node_keys.check_types).
+     aggregate and the join of every measure must exist for the types of their columns, and those of its filters
+     must take the values given (exit 2, node_keys.check_types and check_filters).
   3. Every name this run is going to use in the output schema is looked up at once: a table or view without the mark
      that build leaves on its own objects (marks.py) stops the stage with exit 2, before anything is changed, and the
      message lists the statement that removes each of them. Every transaction below asks again under its lock.
@@ -727,6 +728,7 @@ def run(cfg, args, out: Path) -> Result:
         plan = prepare_rule_views(conn, cfg, rules) if rules is not None else None
         marks.check(conn, cfg, planned_objects(cfg, hierarchies, rules, plan))    # exit 2 before anything is changed
         node_keys.check_types(conn, cfg)
+        node_keys.check_filters(conn, cfg)
         if cfg.shapes or cfg.hierarchies or rules is not None:   # one pass would make a build with nothing to build a pass
             source_rows(conn, cfg, res)
             node_keys.add_checks(conn, cfg, res)
