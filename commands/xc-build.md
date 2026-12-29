@@ -33,7 +33,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   (see below), views first, in one transaction and never with CASCADE; `--clean=views` drops only the views.
   That is enough before a change to a source table: while the views exist, PostgreSQL refuses `ALTER COLUMN
   ... TYPE`, `DROP COLUMN` and `DROP TABLE` on what they read, and the last NOTE line of a build says how many
-  tables that concerns. `--clean` reads no source table, lists what it dropped, and counts the objects without
+  tables that concerns. When no entry of the configuration makes a view, that line speaks of views that an earlier or
+  another configuration left there: no build makes them again. `--clean` reads no source table, lists what it dropped, and counts the objects without
   the mark, which stay. Other configurations with the same output schema lose their objects too. The run exits
   1 with one check, `build:clean` `not_run` (`cleaned`), so the report cannot pass before the next build. It
   cannot be combined with `--hierarchy`.

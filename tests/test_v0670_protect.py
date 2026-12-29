@@ -733,6 +733,27 @@ class CleanTest(unittest.TestCase):
         for words in ("ALTER COLUMN TYPE", "DROP COLUMN", "build --clean"):
             self.assertIn(words, res._note_lines[0])
 
+    def test_views_that_no_entry_makes_are_not_promised_again(self):
+        """The views of a configuration that had shapes still hold the tables. The line said that the next build creates them
+        again, which no build without shapes and rule views does; a hierarchy makes tables only."""
+        cfg, said = config.load(DEMO), []
+        for change in (lambda: None, cfg.shapes.clear, cfg.hierarchies.clear,
+                       lambda: setattr(cfg, "data_rules", SimpleNamespace(views=False)),
+                       lambda: setattr(cfg, "data_rules", SimpleNamespace(views=True))):
+            change()
+            res = Result("build")
+            stage_build.note_dependencies(cfg, res, 3, 2)
+            said += res._note_lines
+        own, *others, rules = said
+        self.assertEqual(own, "NOTE  sxc_out: 3 view(s) now depend on 2 source table(s), so PostgreSQL refuses ALTER COLUMN TYPE, "
+                              "DROP COLUMN and DROP TABLE on what they read. Run `sxc.py build --clean=views` before such a "
+                              "change; the next build creates the views again")
+        self.assertEqual(rules, own)
+        self.assertEqual(others, ["NOTE  sxc_out: 3 view(s) of an earlier or another configuration depend on 2 source table(s), so "
+                                  "PostgreSQL refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on what they read. No entry of "
+                                  "this configuration makes them again: when nobody needs them, run `sxc.py build --clean=views` as "
+                                  "the role that owns them"] * 3)
+
 
 class ModelFolderTest(unittest.TestCase):
     """The cube stage replaces the files in cube/model that an earlier run wrote, and stops before it changes anything when
