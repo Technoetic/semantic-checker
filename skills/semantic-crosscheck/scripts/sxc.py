@@ -447,8 +447,8 @@ def run(args, argv, cli) -> int:
             except Exception as error:
                 discard_own_report(out, protected_paths=argv, config_hint=cfg_file)
                 out = None
-                linked = str(error) == contract_evidence.LINKED
-                raise StageError(contract_evidence.LINKED if linked else contract_evidence.PROTECTED, EXIT_CONFIG) from None
+                linked = str(error) in (contract_evidence.LINKED, contract_evidence.LINKED_REPORT)
+                raise StageError(str(error) if linked else contract_evidence.PROTECTED, EXIT_CONFIG) from None
             # Legacy parse/validation errors still clear old PASS summaries.
             # Explicit selections were protected above before that can happen.
             report_cfg = config.loads(report_raw, cfg_file)
