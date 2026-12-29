@@ -44,7 +44,7 @@ Type these two lines into Claude Code, one after the other, then restart Claude 
 /plugin install semantic-crosscheck@semantic-crosscheck
 ```
 
-Then type `/semantic-crosscheck:xc-doctor`. It checks what is still missing and runs without a configuration file. It says `FAIL` until everything is ready, and its last line, `next:`, tells you what to do.
+Then type `/semantic-crosscheck:xc-doctor`. It checks what is still missing and runs without a configuration file. `FAIL` means that Python, the connection or PostgreSQL is not ready, and the last line, `next:`, tells you what to do. Java and Cube, which only some stages need, can be missing beside a `PASS`: a line `NOT PROVEN … is not ready` then says how to install them. With `--require core,reason,cube` they lead to `FAIL` too.
 
 **Codex**
 

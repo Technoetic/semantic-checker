@@ -48,7 +48,7 @@ Claude Code에 두 줄을 차례로 입력하고 Claude Code를 다시 시작합
 /plugin install semantic-crosscheck@semantic-crosscheck
 ```
 
-그다음 `/semantic-crosscheck:xc-doctor`를 입력합니다. 무엇이 준비되지 않았는지 검사하는 명령입니다. 설정 파일이 없어도 실행됩니다. 준비가 끝나기 전에는 `FAIL`이 나오고, 마지막 `next:` 줄이 다음에 할 일을 알려 줍니다.
+그다음 `/semantic-crosscheck:xc-doctor`를 입력합니다. 무엇이 준비되지 않았는지 검사하는 명령입니다. 설정 파일이 없어도 실행됩니다. `FAIL`이면 Python, 데이터베이스 연결, PostgreSQL 가운데 준비되지 않은 것이 있습니다. 마지막 `next:` 줄이 할 일을 알려 줍니다. 일부 단계만 쓰는 Java와 Cube는 없어도 `PASS`이고, `NOT PROVEN … is not ready` 줄에 준비하는 방법이 나옵니다. `--require core,reason,cube`를 붙이면 이것도 `FAIL`이 됩니다.
 
 - Codex는 `codex plugin` 명령 두 개로 설치합니다. → [Codex](docs/install.md#codex)
 - Antigravity CLI는 `agy plugin install` 명령 하나로 설치합니다. → [Antigravity CLI](docs/install.md#antigravity)

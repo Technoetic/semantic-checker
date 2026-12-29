@@ -24,6 +24,8 @@ import unicodedata
 import unittest
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import pgfixture
 import test_docs_quickstart as quickstart
@@ -330,6 +332,38 @@ class FrontPageTest(unittest.TestCase):
         changed = next(line for line in read(RESULTS).split("\n") if line.startswith("| `data_changed` |"))
         stage = re.search(r"`(\w+)`부터 모든 단계를 다시 실행", changed).group(1)
         self.assertIn(f"이때는 `{stage}`부터 다시 실행합니다", section_behind(text, "limitations-and-not-proven")[1])
+
+
+class FirstCommandTest(unittest.TestCase):
+    """What both front pages say about the first command. Until v0.68.0 they said that doctor fails until everything is
+    ready; without --require it passes while Java and Cube are missing, and lines below the PASS name them."""
+
+    SAID = {README: ("`FAIL`이면 Python, 데이터베이스 연결, PostgreSQL 가운데 준비되지 않은 것이 있습니다",
+                     "Java와 Cube는 없어도 `PASS`이고, `NOT PROVEN … is not ready` 줄", "`--require core,reason,cube`를 붙이면 이것도 `FAIL`"),
+            ROOT / "README.en.md": ("`FAIL` means that Python, the connection or PostgreSQL is not ready",
+                                    "can be missing beside a `PASS`: a line `NOT PROVEN … is not ready`",
+                                    "With `--require core,reason,cube` they lead to `FAIL` too")}
+
+    def doctor(self, connected: bool, require=None):
+        def database(_cfg, res, _hints, _have_pg8000):
+            res.add("connect", "pass" if connected else "fail", "")
+
+        absent = (False, {}, "install it")
+        probes = {f"probe_{name}": mock.Mock(return_value=absent) for name in ("module", "java", "node", "adapter", "native")}
+        with mock.patch.multiple(doctor, _database=database, _have_pg8000=lambda: True, **probes):
+            return doctor.run(None, SimpleNamespace(require=require), ROOT)
+
+    def test_the_pages_say_what_makes_it_fail(self):
+        self.assertEqual(self.doctor(connected=False).status, "fail")
+        ready = self.doctor(connected=True)
+        self.assertEqual(ready.status, "pass")
+        for part in ("reason:java", "cube:adapter"):
+            self.assertTrue(any(line.startswith(f"{part} is not ready: ") for line in ready.not_proven), part)
+        self.assertEqual(self.doctor(connected=True, require=["core", "reason", "cube"]).status, "fail")
+        for path, sentences in self.SAID.items():
+            for sentence in sentences:
+                with self.subTest(document=path.name, sentence=sentence):
+                    self.assertIn(sentence, read(path))
 
 
 class QuickStartProseTest(unittest.TestCase):
