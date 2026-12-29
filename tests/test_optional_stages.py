@@ -512,6 +512,18 @@ class ConstantSensitivityTest(DemoCase):
                 self.assertIn("NOT PROVEN  constant-sensitivity: a pass says only that a constant was found in both places.", text)
                 self.assertNotIn(condition, text + (self.out / "constant_sensitivity" / "result.json").read_text(encoding="utf-8"))
 
+    def test_the_line_says_that_only_names_and_values_are_compared(self):
+        """The column can be one of the same name in another table: the reader has to look before changing the query."""
+        self.edit(self.FILTER)
+        for table, condition in (("the same", "l.line_no = 1"), ("another", "EXISTS (SELECT 1 FROM sxc_demo.purchase_order_line p "
+                                                                    "WHERE p.part_id = l.child_id AND p.line_no = 1)")):
+            with self.subTest(table=table):
+                self.gold(condition)
+                text, checks = self.constants(0)
+                self.assertEqual(checks["alter:in_gold:first_lines.filter.line_no"]["detail"]["gold_ids"], ["q04_depth_histogram"])
+                self.assertIn("when the rule changes, change the query too, unless its column belongs to another table "
+                              "(only names and values are compared)\n", text)
+
     def test_the_values_of_one_filter_are_looked_at_one_by_one(self):
         self.edit(self.FILTER)
         self.gold("l.line_no = 1")

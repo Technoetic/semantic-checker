@@ -6,8 +6,9 @@ measure filters, dates of ``[[gold.expect]]``), writes a deterministic plan of
 synthetic values on both sides of each one (``plan.json``) and looks for the same
 constant in the gold SQL:
 
-  in gold SQL     a gold query compares the same column with the same value.
-                  An independent query does that, so it is a note and no
+  in gold SQL     a gold query compares a column of the same name with the
+                  same value; which table it is of is not looked at. An
+                  independent query does that, so it is a note and no
                   failure (check ``alter:in_gold:<target>``, pass)
   not looked at   no gold query was found to do so; named in ``not_proven``
 
@@ -279,7 +280,8 @@ def run_constant_sensitivity(cfg, args, out) -> Result:
             constant_count=len(entries), case_count=sum(len(e["cases"]) for e in entries), kind_counts=kinds, cases_per_constant=cases)
     if both:
         res.not_proven.append(f"constant-sensitivity: {console.listed(both)} also stand(s) in gold SQL. An independent query does "
-                              "that, but it does not follow the configuration: when the rule changes, change both")
+                              "that, but it does not follow the configuration: when the rule changes, change the query too, "
+                              "unless its column belongs to another table (only names and values are compared)")
         res.not_proven.append("constant-sensitivity: a pass says only that a constant was found in both places. The stage changes no "
                               "constant and runs no query; whether gold SQL and Cube agree is checked by `sxc.py verify`")
     else:

@@ -2130,7 +2130,8 @@ locks and reports byte-identically to v0.60.0 (compat goldens unchanged).
   exclude` adds user patterns. The list of stages to run again is `report`'s own rule for a stale stage; until 0.67.0
   it came from a second table, which called stages reusable that `report` then refused.
 - **Physics First Exam (`arXiv:2612.17605`)**: `constant-sensitivity --cases N` emits the altered-constant plan and
-  names the constants that also stand in gold SQL (`alter:in_gold:<target>`); `mutation_fixtures.ALTERED_CONSTANT_KINDS` /
+  names the constants that also stand in gold SQL (`alter:in_gold:<target>`). It compares names and values and resolves
+  no alias, so the column can be one of the same name in another table; `mutation_fixtures.ALTERED_CONSTANT_KINDS` /
   `generate_altered` build straddling synthetic fixtures without touching the nine V4 operator strings or
   `verify.mutation_operators = "default"`; `report --failure-attribution` adds the four-axis
   `failure_attribution` block (`parse_or_execution_error`, `procedure_omission`, `substantive_disagreement`,
