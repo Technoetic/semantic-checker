@@ -39,7 +39,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   cannot be combined with `--hierarchy`.
 - Everything derived from the configuration alone is generated first, so a bad entry fails with exit
   code 2 before the database is touched. Then every table and column the shapes, hierarchies and entities name
-  must exist (exit 2) and be readable by the check role (exit 3). Since v0.67.0 this includes every column that a
+  must exist (exit 2) and be readable by the check role (exit 3); what counts is `SELECT` on the whole table, not on
+  single columns, as in `doctor`. Since v0.67.0 this includes every column that a
   `[measures.<name>]` entry names (`column`, `by`, `date_column`, `filter`, `filter_normalized`); the message names
   the setting, for example `[measures.on_hand.by]`. PostgreSQL must also have the aggregate of every measure for the
   type of its column, and a comparison of `by` with the key of the node that Cube joins it to (exit 2): build asks

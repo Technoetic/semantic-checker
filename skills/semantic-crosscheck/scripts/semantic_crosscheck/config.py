@@ -39,7 +39,7 @@ NULL_CELL = {"null": True}       # TOML has no NULL: an expected cell written { 
 _SCALARS = (str, int, float, datetime.date, datetime.time)   # bool is an int and datetime a date: both accepted
 _MEMBER = re.compile(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_IRI = re.compile(r"https?://[^\s\x00-\x1f\x7f<>\"{}|\\^`]+[#/]")
+_IRI = re.compile(r"https?://(?:(?!\)\()[^\s\x00-\x1f\x7f<>\"{}|\\^`])+[#/]")     # owlready2 splits HermiT's answer at ")("
 _PLAIN_KEY = re.compile(r"[a-z_]{1,40}")   # an unknown key of this form is repeated in the message; a pasted secret is not
 
 
@@ -156,7 +156,7 @@ def _iri(ref: str, v) -> str:
         _err(ref, "only ASCII characters are possible here, because other letters can get lost in the answer of the "
                   f"reasoner. Write for example https://example.org/parts#{f' or {encoded}' if usable else ''}")
     if not _IRI.fullmatch(v):
-        _err(ref, "iri must be an http(s) IRI ending with # or /, without spaces, quotes or any of <>{}|\\^`")
+        _err(ref, "iri must be an http(s) IRI ending with # or /, without spaces, quotes, )( or any of <>{}|\\^`")
     return v
 
 
@@ -464,8 +464,8 @@ def _filter_values(ref: str, flt: dict, normalized: bool):
             if isinstance(v, bool) or not isinstance(v, (str, int)):
                 _err(ref, f"filter {col!r}: values must be strings or integers")
             if any(c in str(v) for c in ident.CUBE_SPECIAL):
-                _err(ref, f"{key} {col!r}: value {i} holds a backslash, {{ or }}, and Cube reads these as an escape or a "
-                          "template. Filter on another column, for example one that a view over the table adds")
+                _err(ref, f"{key} {col!r}: value {i} holds a backslash, {{, }}, a line break or U+0000, which Cube does not pass "
+                          "on to PostgreSQL as it is. Filter on another column, for example one that a view over the table adds")
             if normalized and (not isinstance(v, str) or v != v.strip().upper()):
                 _err(ref, f"filter_normalized {col!r}: values must be upper-case and trimmed ({v!r})")
 

@@ -52,13 +52,13 @@ the [release notes](docs/releases/v0.67.0.md).
 - **Reasoner.** A folder name with a space, a percent sign, brackets or letters outside ASCII no longer keeps HermiT
   from reading the ontology: `reason` counts only a run in which HermiT shows that it read the file
   (`ontology_not_read`), and SQL counts the same contradictions beside it (`sql_disagrees`). Letters outside ASCII in
-  `ontology.iri` are refused with the form to write instead.
+  `ontology.iri` are refused with the form to write instead, and so is `)(`, where the answer of the reasoner is split.
 - **Connection strings.** `connect_timeout`, `application_name` and `options` work as in libpq. A parameter that is
   unknown or that the tool cannot honour is refused by name; the configuration reference lists the ones that are
   accepted without an effect. A missing password is reported as that. `source.statement_timeout_ms` above 30 seconds
   has an effect now.
-- **Filter values.** A value with a backslash or a brace is refused, because Cube reads it as an escape or a template;
-  line separators are kept.
+- **Filter values.** A value with a backslash, a brace, a line break or U+0000 is refused, because Cube passes another
+  text on to PostgreSQL: a line break, for example, matched no row in a query with two measures.
 - **Comments in SQL files.** A `/* */` comment with a colon, an apostrophe or a quotation mark in a gold query no longer
   ends in an error about a parameter: the driver read parameters and strings inside such comments, also in v0.66.0.
 - **Optional stages.** `cube-replay` ends with exit 3 when its database or Cube is missing, and names a Cube that

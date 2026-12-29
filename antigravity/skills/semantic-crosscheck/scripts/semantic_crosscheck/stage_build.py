@@ -443,8 +443,9 @@ def build_closure(conn, cfg, h, res: Result, executed: list[str]) -> None:
             note(res, f"{naming.closure_table(cfg, h.name)}: created again, because a column of {edge_table} has "
                       f"another type than at the last build ({deleted} old rows dropped)")
         elif deleted:
-            note(res, f"{naming.closure_table(cfg, h.name)}: {deleted} rows deleted that the current rows of "
-                      f"{edge_table} no longer give")
+            why = ("the definition of this build does not give" if detail.get("other_definition_replaced") else
+                   f"the current rows of {edge_table} no longer give")
+            note(res, f"{naming.closure_table(cfg, h.name)}: {deleted} row{'' if deleted == 1 else 's'} deleted that {why}")
 
 
 def exclude_hierarchies(cfg, built: list, res: Result) -> None:

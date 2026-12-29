@@ -290,7 +290,8 @@ class MarkedObjectTest(ProtectCase):
         self.assertEqual(code, EXIT_PASS, console)
         gone = check_of(result, "closure_apply:has_component")["detail"]["merge"]["delete"]
         self.assertGreater(gone, 80000)
-        self.assertIn(f"NOTE  {CLOSURE}: {gone} rows deleted", console)
+        self.assertIn(f"NOTE  {CLOSURE}: {gone} rows deleted that the definition of this build does not give\n", console)
+        self.assertNotIn("no longer give", console)          # no row of the source table changed
         self.assertRegex(console, rf"NOTE  .*{CLOSURE}.*: replaced, .* another configuration writes to sxc_out as well")
 
     def test_a_new_depth_limit_is_not_another_closure(self):
@@ -314,13 +315,16 @@ class MarkedObjectTest(ProtectCase):
 
     def test_rows_deleted_from_the_closure_are_counted_on_the_console(self):
         self.assertEqual(self.build()[0], EXIT_PASS)
-        self.as_check(f"INSERT INTO {CLOSURE} SELECT 'GONE' || g, 'X', 1, 1, 1, 1 FROM generate_series(1, 7) g")
-        code, console, result = self.build()
-        self.assertEqual(code, EXIT_PASS, console)
-        self.assertEqual(check_of(result, "closure_apply:has_component")["detail"]["merge"],
-                         {"insert": 0, "update": 0, "delete": 7})
-        self.assertIn(f"NOTE  {CLOSURE}: 7 rows deleted", console)
-        self.assertNotIn("GONE", console)
+        for n, rows in ((7, "7 rows"), (1, "1 row")):
+            with self.subTest(n):
+                self.as_check(f"INSERT INTO {CLOSURE} SELECT 'GONE' || g, 'X', 1, 1, 1, 1 FROM generate_series(1, {n}) g")
+                code, console, result = self.build()
+                self.assertEqual(code, EXIT_PASS, console)
+                self.assertEqual(check_of(result, "closure_apply:has_component")["detail"]["merge"],
+                                 {"insert": 0, "update": 0, "delete": n})
+                self.assertIn(f"NOTE  {CLOSURE}: {rows} deleted that the current rows of sxc_demo.bom_line no longer give\n",
+                              console)
+                self.assertNotIn("GONE", console)
         self.assertNotIn("deleted", self.build()[1])         # not when there is nothing to report
 
 
@@ -881,6 +885,21 @@ q = "m_q.value"
         self.assertEqual(sorted(failed), ["no_write:par", "no_write:part", "no_write:plain", "no_write:vw", "no_write_gold:g"])
         self.assertEqual(failed["no_write:plain"]["by_set_role"], "INSERT,UPDATE,DELETE")
 
+    def test_rights_that_a_membership_hands_on_lead_to_the_membership(self):
+        """REVOKE on the tables changes nothing then. Rights that the membership does not have are named as before."""
+        words = {"membership": "Revoke the membership", "tables": "revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on them"}
+        self.grant("GRANT pg_write_all_data TO {check}", undo=("REVOKE pg_write_all_data FROM {check}",))
+        for step, other, grant in (("membership", "tables", ()),
+                                   ("tables", "membership", ("GRANT TRUNCATE ON ALL TABLES IN SCHEMA src TO {check}",))):
+            with self.subTest(step):
+                self.grant(*grant, undo=("REVOKE TRUNCATE ON ALL TABLES IN SCHEMA src FROM {check}",))
+                _code, failed, _console, result = self.doctor()
+                held = failed["no_write:par"]["held"]
+                self.assertEqual((held, failed["no_write:par"]["by_set_role"]),
+                                 ("INSERT,UPDATE,DELETE" + (",TRUNCATE" if grant else ""), "INSERT,UPDATE,DELETE"))
+                self.assertIn(words[step], result["next_safe_action"])
+                self.assertNotIn(words[other], result["next_safe_action"])
+
     def test_the_admin_option_on_a_writing_role(self):
         self.grant("GRANT UPDATE ON src.plain TO {writer}", "GRANT {writer} TO {check} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE",
                    undo=("REVOKE {writer} FROM {check} CASCADE", "REVOKE UPDATE ON src.plain FROM {writer}"))
@@ -1182,13 +1201,16 @@ class CubeTextTest(ProtectCase):
     ROWS = (("O'Brien", 1), ("OBrien", 2), ("O''Brien", 4), ("50%", 8), ("50", 16), ("50%%", 32), ('say "hi"', 64),
             ("say hi", 128), ('say \\"hi\\"', 256), ("\ud655\uc815", 512), ("\ud655", 1024), ("", 2048), (" ", 4096),
             ("null", 8192), (None, 16384), ("back\\slash", 32768), ("backslash", 65536), ("FIRM", 131072),
-            ("a\u2028b", 1 << 18), ("a\u2029b", 1 << 19), ("a\x85b", 1 << 20), ("a b", 1 << 21), ("a\nb", 1 << 22))
+            ("a\u2028b", 1 << 18), ("a\u2029b", 1 << 19), ("a\x85b", 1 << 20), ("a b", 1 << 21), ("a\nb", 1 << 22),
+            ("a\r\nb", 1 << 23), ("a\tb", 1 << 24))
     FILTERS = {"quote": ("filter", ["O'Brien"], 1), "percent": ("filter", ["50%"], 8), "double": ("filter", ['say "hi"'], 64),
                "korean": ("filter", ["\ud655\uc815"], 512), "empty": ("filter", [""], 2048),
                "all": ("filter", ["O'Brien", "50%", 'say "hi"', "\ud655\uc815", ""], 1 + 8 + 64 + 512 + 2048),
                "trimmed": ("filter_normalized", ["O'BRIEN", "50%", 'SAY "HI"', "\ud655\uc815", ""], 1 + 8 + 64 + 512 + 2048 + 4096),
                "separators": ("filter", ["a\u2028b", "a\u2029b", "a\x85b"], (1 << 18) + (1 << 19) + (1 << 20)),
-               "newline": ("filter", ["a\nb"], 1 << 22), "firm": ("filter", ["FIRM"], 131072)}
+               "tab": ("filter", ["a\tb"], 1 << 24), "firm": ("filter", ["FIRM"], 131072)}
+    # what _lit wrote until v0.66 for values that the configuration refuses now
+    UNSAFE = {"m_backslash": "back\\slash", "m_newline": "a\nb", "m_crlf": "a\r\nb"}
 
     client = None
 
@@ -1200,30 +1222,33 @@ class CubeTextTest(ProtectCase):
     def start(self):
         """One Cube server for all tests of the class, with the DSN's parameters that Cube has to pass on."""
         self.as_owner("CREATE TABLE sxc_demo.labelled (id int PRIMARY KEY, part_id text, label text, qty numeric)",
-                      f'GRANT SELECT ON sxc_demo.labelled TO "{self.fx.check}"')
+                      "CREATE TABLE sxc_demo.labelled_part AS SELECT 'P1' AS part_id",
+                      f'GRANT SELECT ON sxc_demo.labelled, sxc_demo.labelled_part TO "{self.fx.check}"')
         owner = db.connect("SXC_PG_OWNER_DSN")
         try:
             for i, (label, qty) in enumerate(self.ROWS):
                 owner.run("INSERT INTO sxc_demo.labelled VALUES (:i, 'P1', :l, :q)", i=i, l=label, q=qty)
         finally:
             owner.close()
-        text = 'version = 1\n[source]\nschemas = ["sxc_demo"]\n[entities.item]\ntable = "sxc_demo.labelled"\nkey = ["id"]\n'
+        text = ('version = 1\n[source]\nschemas = ["sxc_demo"]\n[entities.item]\ntable = "sxc_demo.labelled"\nkey = ["id"]\n'
+                '[entities.part]\ntable = "sxc_demo.labelled_part"\nkey = ["part_id"]\n')
         for name, (key, values, _expected) in self.FILTERS.items():
-            text += (f'[measures.{name}]\nentity = "item"\ncolumn = "qty"\nagg = "sum"\nby = "part_id"\n'
+            text += (f'[measures.{name}]\nentity = "item"\ncolumn = "qty"\nagg = "sum"\nby = "part_id"\nnode = "part"\n'
                      f"{key} = {{ label = {json.dumps(values, ensure_ascii=False)} }}\n")
         cfg = config.loads(text.encode("utf-8"), self.tmp / "crosscheck.toml")
         conn = db.connect("SXC_PG_DSN")
         try:
-            columns = dict(cube_gen.columns(conn, "sxc_demo.labelled"))
+            cubes = cube_gen.generate(cfg, conn)[0]["cubes"]
         finally:
             conn.close()
-        cubes = [cube_gen.measure_cube(cfg, m, columns) for m in cfg.measures.values()]
-        # what _lit wrote until v0.66 for the value back\slash
-        unsafe = {**cubes[-1], "name": "m_unsafe", "sql": cubes[-1]["sql"].replace("'FIRM'", "'back\\slash'")}
+        part, firm = (next(c for c in cubes if c["name"] == name) for name in ("part", "m_firm"))
+        for name, value in self.UNSAFE.items():
+            cubes.append({**firm, "name": name, "sql": firm["sql"].replace("'FIRM'", f"'{value}'")})
+            part["joins"].append({"name": name, "relationship": "one_to_one", "sql": f'{{CUBE}}."part_id" = {{{name}}}.key'})
         names = ("application_name", "work_mem", "default_transaction_read_only")
         session = {"name": "session", "sql": "SELECT " + ", ".join(f"current_setting('{n}') AS {n}" for n in names),
                    "dimensions": [{"name": n, "sql": n, "type": "string"} for n in names]}
-        cube_gen.write_model({"cubes": [*cubes, unsafe, session]}, self.tmp / "cube" / "model")
+        cube_gen.write_model({"cubes": [*cubes, session]}, self.tmp / "cube" / "model")
         os.environ["SXC_PG_DSN"] += ("?application_name=nightly&options=-c%20work_mem%3D3MB"
                                      "%20-c%20default_transaction_read_only%3Doff")
         server = cube_run.serve(cfg, self.tmp / "cube", self.tmp / "cube" / "server.log")
@@ -1231,19 +1256,26 @@ class CubeTextTest(ProtectCase):
         type(self).addClassCleanup(server.__exit__, None, None, None)
         return client
 
-    def total(self, cube: str) -> int:
-        rows = self.client.load({"dimensions": [f"{cube}.key"], "measures": [f"{cube}.value"]})
-        self.assertEqual([r[f"{cube}.key"] for r in rows], ["P1"])
-        return int(rows[0][f"{cube}.value"])
+    def total(self, cube: str, *others: str) -> int | None:
+        """The value of the cube for P1, alone or next to the values of other cubes (Cube writes its SQL in another way then)."""
+        key = "part.part_id" if others else f"{cube}.key"
+        rows = self.client.load({"dimensions": [key], "measures": [f"{name}.value" for name in (cube, *others)]})
+        self.assertEqual([r[key] for r in rows], ["P1"])
+        return None if rows[0][f"{cube}.value"] is None else int(rows[0][f"{cube}.value"])
 
     def test_accepted_values_select_their_own_rows(self):
         for name, (_key, _values, expected) in self.FILTERS.items():
-            with self.subTest(name):
-                self.assertEqual(self.total(f"m_{name}"), expected)
+            for others in ((), ("m_percent",) if name == "firm" else ("m_firm",)):
+                with self.subTest(name, others=others):
+                    self.assertEqual(self.total(f"m_{name}", *others), expected)
 
-    def test_a_backslash_would_select_the_decoy(self):
-        """Why such a value is refused. When a later Cube takes it literally, this test fails and the limit can go."""
-        self.assertEqual(self.total("m_unsafe"), dict(self.ROWS)["backslash"])
+    def test_refused_values_would_select_other_rows(self):
+        """Why they are refused. When a later Cube takes one of them literally, this test fails and the limit can go."""
+        rows = dict(self.ROWS)
+        self.assertEqual(self.total("m_backslash"), rows["backslash"])
+        self.assertEqual(self.total("m_crlf"), rows["a\nb"])
+        self.assertEqual(self.total("m_newline"), rows["a\nb"])                  # right by itself
+        self.assertIsNone(self.total("m_newline", "m_firm"))                    # and no row next to another measure
 
     def test_the_options_of_the_dsn_reach_cube_and_its_transactions_stay_read_only(self):
         names = [f"session.{n}" for n in ("application_name", "work_mem", "default_transaction_read_only")]

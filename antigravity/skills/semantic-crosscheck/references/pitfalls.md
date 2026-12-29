@@ -111,9 +111,10 @@ gold SQL and `crosscheck.toml` avoid them too.
   without the variable leaves the choice to Cube's default.
 - **A quoted text in a model is not literal.** Cube compiles the `sql` texts of a YAML model: a backslash
   is an escape and `{...}` a template there, also inside quotes. A filter on `back\slash` selected the rows
-  with `backslash`, and one on `{x}` gave HTTP 500, while the model loaded without a complaint. Since
-  v0.67.0 the configuration refuses filter values with a backslash, `{` or `}`; quotes, `%`, other scripts
-  and empty texts arrive unchanged.
+  with `backslash`, and one on `{x}` gave HTTP 500, while the model loaded without a complaint. A line break
+  arrives as it is only in a query with one measure: with two, Cube indents the lines of its SQL and the value
+  matches nothing, and CR LF becomes LF in both. Since v0.67.0 the configuration refuses filter values with a
+  backslash, `{`, `}`, a line break or U+0000; quotes, `%`, other scripts and empty texts arrive unchanged.
 - **Cube overrides `statement_timeout`.** Cube's Postgres driver runs `SET statement_timeout` on every
   connection from `CUBEJS_DB_QUERY_TIMEOUT` (default 10 minutes, also its queue's execution timeout),
   which replaces the value from `PGOPTIONS`. The runner sets both from `cube.query_timeout_s`, so a query

@@ -791,8 +791,8 @@ def _privileges(conn, cfg, res: Result, hints: dict, server_version_num: int = M
     _no_write(conn, cfg, rows, res, hints, server_version_num)
 
 
-HOLDS_ITSELF = ("the check role can change source tables: revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on them and "
-                "CREATE on their schema, make another role own the tables and the schema (and drop the check role's "
+HOLDS_ITSELF = ("the check role can change source tables: revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on them (or its "
+                "membership in a role that has these rights) and CREATE on their schema, make another role own the tables and the schema (and drop the check role's "
                 "membership in those owners), or point source.dsn_env at a read-only role")
 
 
@@ -810,7 +810,10 @@ def _no_write(conn, cfg, rows: dict, res: Result, hints: dict, server_version_nu
         res.add(cid, _st(not (any(itself.values()) or others)), ref, **itself, **others)
         if any(itself.values()) or others:
             table, held = cfg.entities[name].table, [value for value in itself.values() if value]
-            text = write_access.hint(table, others) if attributes or not held else HOLDS_ITSELF
+            # a membership that has all of these rights as well comes first: while it lasts, REVOKE on the tables changes nothing
+            rights = {value for value in (*itself["held"].split(","), *(k for k, v in itself.items() if v is True)) if value}
+            by_membership = rights <= set(access.get(name, write_access.Access()).by_set_role)
+            text = write_access.hint(table, others) if attributes or by_membership else HOLDS_ITSELF
             if held == [write_access.MAINTAIN] and not attributes:
                 text = write_access.refresh_hint(f"the materialized view {table}", table)
             hints.setdefault(cid, text)
@@ -829,7 +832,7 @@ def _no_write(conn, cfg, rows: dict, res: Result, hints: dict, server_version_nu
             if found.own == (write_access.MAINTAIN,) and not attributes:
                 hints.setdefault(cid, write_access.refresh_hint(f"a materialized view that only gold query {gold.id} reads",
                                                                 "<materialized view>"))
-            hints.setdefault(cid, write_access.hint(place, others) if attributes or not found.own else
+            hints.setdefault(cid, write_access.hint(place, others) if attributes or set(found.own) <= set(found.by_set_role) else
                              f"the check role can change {place}: revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on "
                              "them, CREATE on their schema and any ownership, or point source.dsn_env at a read-only role")
     res.not_proven.append(write_access.UNCHECKED)

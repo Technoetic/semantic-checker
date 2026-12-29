@@ -505,10 +505,12 @@ class DoctorConnectTest(DsnCase):
 
 
 class FilterValueTest(unittest.TestCase):
-    """P4: in the generated model Cube reads a backslash as an escape and braces as a template. A filter with such a value
-    selected other rows, or Cube answered with HTTP 500, while the cube stage passed."""
+    """P4: in the generated model Cube reads a backslash as an escape and braces as a template, and it changes line breaks
+    (CubeTextTest). A filter with such a value selected other rows, or Cube answered with HTTP 500, while the cube stage
+    passed."""
 
-    REFUSED = ("back\\slash", "\\", "C:\\TEMP\\NEW", "{CUBE}", "{{ X }}", "${X}", "{X}", "A{B", "A}B")
+    REFUSED = ("back\\slash", "\\", "C:\\TEMP\\NEW", "{CUBE}", "{{ X }}", "${X}", "{X}", "A{B", "A}B", "A\nB", "A\r\nB", "A\rB",
+               "A\n", "\0", "A\0B")
     KEPT = ("O'BRIEN", "50%", "%S", 'SAY "HI"', "\ud655\uc815", "", "$1", "A;B", "A--B", "A:B", "A/*X*/B", "- A: [B", "A`B")
     # (key of the measure, column, measure in the demo, the line that is replaced)
     FILTERS = (("filter", "status", "firm_open", 'filter = { status = ["FIRM"] }'),
@@ -530,7 +532,7 @@ class FilterValueTest(unittest.TestCase):
                         config.loads(self.demo(key, column, line, ["FIRM", value]), DEMO)
                     self.assertEqual(caught.exception.exit_code, EXIT_CONFIG)
                     self.assertTrue(str(caught.exception).startswith(
-                        f"crosscheck.toml [measures.{measure}]: {key} '{column}': value 2 holds a backslash, {{ or }}, "))
+                        f"crosscheck.toml [measures.{measure}]: {key} '{column}': value 2 holds a backslash, {{, }}, a line break or U+0000, "))
 
     def test_ordinary_punctuation_and_other_scripts_are_kept(self):
         for key, column, measure, line in self.FILTERS:

@@ -427,6 +427,14 @@ class ClassCountsStageTest(unittest.TestCase):
                 self.assertNotIn("swapped", step)
                 self.assertNotIn("two different classes", step)
 
+    def test_one_table_for_items_and_lines_is_named_once(self):
+        h = self.cfg.hierarchies["has_component"]
+        self.cfg.entities[h.edge].table = self.cfg.entities[h.node].table
+        for counts in (class_counts(no_children_with_children=1, no_children_in_hierarchy=9), None):
+            with self.subTest(counts=counts is not None):
+                _c, res = self.owl_part(counts, consistent=False)
+                self.assertIn("fix the rows of sxc_demo.part, or the ", res.next_safe_action)
+
     def test_items_with_two_classes_name_the_class_column(self):
         _c, res = self.owl_part(class_counts(two_classes=2), consistent=False)
         self.assertTrue(res.next_safe_action.startswith("ontology.class_column: 2 items of sxc_demo.part have two different classes "
@@ -444,6 +452,7 @@ class ClassCountsStageTest(unittest.TestCase):
                 self.assertEqual((c.status, c.detail["reason"], c.detail["hermit_consistent"]), ("fail", "sql_disagrees", True))
                 self.assertIn("HermiT did not find this contradiction", res.next_safe_action)
                 self.assertIn("sxc_demo.part.part_id", res.next_safe_action)
+                self.assertIn("the collation of sxc_demo.part.part_class", res.next_safe_action)
                 self.assertEqual(get_check(res, "v5:closure:has_component").status, "pass", "HermiT answered, so V5 is compared")
 
     def test_a_contradiction_only_hermit_finds_is_called_a_defect(self):
@@ -954,6 +963,13 @@ class OntologyIriTest(unittest.TestCase):
         message = self.refused(f'"https://{HANGUL_WORD}.example/parts#"')
         self.assertIn("https://example.org/parts#", message)
         self.assertNotIn("%ED", message, "a percent-encoded host is no host")
+
+    def test_the_brackets_at_which_the_answer_of_the_reasoner_is_split(self):
+        """owlready2 splits HermiT's answer at ')('. An address that holds it ended reason with a bare ValueError."""
+        self.assertIn("without spaces, quotes, )( or any of", self.refused('"https://example.org/a)(b#"'))
+        message = self.refused(f'"https://example.org/{HANGUL_WORD})(b#"')
+        self.assertIn("https://example.org/parts#", message)
+        self.assertNotIn("%ED", message, "the encoded form would be refused as well")
 
     def test_other_addresses(self):
         for value in ("5", "true", '["https://example.org/a#"]', "{ a = 1 }"):
