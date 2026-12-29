@@ -14,7 +14,8 @@ import json
 import shutil
 
 from test_optional_stages import STAGES, ChallengeTest, DemoCase
-from semantic_crosscheck import config, report
+from semantic_crosscheck import config, pair_binding, report, seam_assembly
+from semantic_crosscheck.result import StageError, inputs_fingerprint
 
 UNIVERSES = """
 [decisions.firm]
@@ -199,6 +200,64 @@ class ChallengeResultsTest(UniverseCase):
         text = self.stage("challenge", "verify", "--universe", "peak")[1]
         self.assertIn("next: some stage results were made with another --universe: rerun these stages, then rerun "
                       "`sxc.py challenge verify`. Run verify with --universe peak\n", text)
+
+
+class BindingTest(UniverseCase):
+    """The two stages that compare the results of the stages with each other: `pairs`, and the seam check of `self-audit`."""
+
+    def bound(self, universe=None, **other):
+        """`ran`, and the source.json that sxc.py writes beside every result with [pairs]."""
+        self.ran(universe, **other)
+        for stage in STAGES:
+            for file in ("build/shapes.ttl", "cube/model.json"):
+                self.file(f".sxc/{file}", "{}\n")
+            doc = json.loads((self.out / stage / "result.json").read_text(encoding="utf-8"))
+            self.assertIsNotNone(pair_binding.write_source(self.cfg, self.out, stage, doc["inputs"]))
+
+    def test_pairs_compares_the_selection(self):
+        self.edit(append="\n[pairs]\nbind = true\n")
+        for made in CHOICES:
+            self.bound(made)
+            for asked in CHOICES:
+                with self.subTest(made=made, asked=asked):
+                    code, text = self.stage("pairs", *option(asked))
+                    pairs = self.result("pairs")["by_id"]["pair:source_binding"]["detail"]["mismatched_pairs"]
+                    self.assertEqual((code, pairs), (0, []) if made == asked else (1, ["gold->verify"]), text)
+        self.bound("peak", cube=None)
+        self.stage("pairs", "--universe", "peak")
+        self.assertEqual(self.result("pairs")["by_id"]["pair:source_binding"]["detail"]["mismatched_pairs"],
+                         ["build->cube", "cube->verify"])
+
+    def test_a_stage_does_not_start_on_another_selection(self):
+        self.edit(append="\n[pairs]\nbind = true\n")
+        peak = config.with_universe(self.cfg, "peak")[0]
+        self.bound("peak")
+        pair_binding.require_pairs(peak, self.out, "verify")              # the same selection starts, and so does none after none
+        with self.assertRaisesRegex(StageError, "^pair build->verify: source_id mismatch"):
+            pair_binding.require_pairs(self.cfg, self.out, "verify")
+        self.bound()
+        pair_binding.require_pairs(self.cfg, self.out, "verify")
+        with self.assertRaisesRegex(StageError, "^pair build->verify: source_id mismatch"):
+            pair_binding.require_pairs(peak, self.out, "verify")
+
+    def test_an_id_without_a_selection_is_that_of_earlier_versions(self):
+        """Otherwise a folder written before an update would be refused although nothing changed."""
+        inputs = {"config_sha256": "a" * 64, "gold_sha256": "b" * 64, "engine_sha256": "c" * 64, "revision_query_sha256": ""}
+        self.assertEqual(pair_binding.source_id_from_inputs(inputs), "684e91cbc8240cf4447aee84894a8595497212eb93af1c0bdaea084baebba63e")
+        self.assertEqual(pair_binding.source_id(self.cfg), pair_binding.source_id_from_inputs(inputs_fingerprint(self.cfg)))
+
+    def test_the_seam_check_compares_the_selection(self):
+        for made in CHOICES:
+            self.ran(made)
+            for asked in CHOICES:
+                with self.subTest(made=made, asked=asked):
+                    cfg = config.with_universe(self.cfg, asked)[0] if asked else self.cfg
+                    got = seam_assembly.verify_seam_assembly(cfg, self.out)["fingerprint_issues"]
+                    want = [] if made == asked else [f"live_fingerprint_mismatch:universe:{stage}" for stage in sorted(STAGES)]
+                    self.assertEqual(got, want)
+        self.ran(None, verify="peak")                                      # without a configuration, one result against the others
+        self.assertEqual(seam_assembly.verify_seam_assembly(None, self.out)["fingerprint_issues"],
+                         ["fingerprint_mismatch:universe:build!=verify"])
 
 
 class SelectionTest(UniverseCase):

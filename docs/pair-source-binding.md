@@ -6,7 +6,8 @@ With `[pairs] bind = true`, stages write `<stage>/source.json` beside their arti
      "artifact": "build/shapes.ttl", "artifact_sha256": "<sha256>"}
 
 `source_id` is the canonical SHA-256 of the configuration input fingerprint (config, gold SQL,
-engine, revision query). Paired stages `reason`, `cube` and `verify` compare their predecessors'
+engine, revision query) and, since v0.68.0, of the selection when the stage ran with `--universe`. Paired
+stages `reason`, `cube` and `verify` compare their predecessors'
 recorded `source_id` before starting and exit 2 on a difference (`pair_source_missing`,
 `source_id mismatch` with pair name and truncated hashes only).
 
