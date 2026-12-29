@@ -16,7 +16,7 @@ import signal
 import subprocess
 import time
 
-from . import cube_run, db, owl, procutil
+from . import cube_run, db, owl, procutil, shapes
 from .result import EXIT_ENV, StageError
 
 DATA_STAGES = ('build', 'reason', 'cube', 'verify')
@@ -460,7 +460,7 @@ def finish(cfg, result, start):
         result.not_proven.append(COLLATION_MISMATCH_NOTE)
     if not result.runtime_evidence.get('stable'):
         result.next_safe_action = ('the actual runtime could not be held stable: repair the configured runtime and '
-                                   'rerun build, reason, cube and verify before reusing cached comparisons')
+                                   f'rerun {shapes.rerun_stages(cfg)} before reusing cached comparisons')
     return result
 
 

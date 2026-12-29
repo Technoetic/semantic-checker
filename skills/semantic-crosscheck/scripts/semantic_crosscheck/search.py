@@ -114,7 +114,7 @@ def run(args, out):
     if generation:
         result.not_proven.append('Constraint witness generation is bounded; an exhausted, unsatisfiable or interrupted domain is not a general absence proof.')
     checked = attempted = invalid = 0
-    conn = None
+    conn, filled = None, set()
     def evaluate(tables):
         if spec is None:
             return ce.evaluate(conn, tables, reference, candidate, timeout, profile)
@@ -135,6 +135,7 @@ def run(args, out):
                 conn = ce.db.connect(args.dsn_env)
             answer = evaluate(tables)
             checked += 1
+            filled.update(table for table, rows in tables.items() if rows)
             if not answer['equal']:
                 found = index, tables
                 break
@@ -146,6 +147,8 @@ def run(args, out):
             result.not_proven.append('No disagreement found proves neither equivalence nor correctness on other inputs.')
             result.next_safe_action = (witness.INSTALL if generation and generation.reason == 'solver_unavailable' else
                                        'Review the supported domain, exact SQL and resource bounds.')
+            if checked and not replay and spec is None:
+                ce.note_empty_tables(result, scenario, seed, filled, reference, candidate)
             return result
         index, tables = found
         original = replay['original_tables'] if replay else tables

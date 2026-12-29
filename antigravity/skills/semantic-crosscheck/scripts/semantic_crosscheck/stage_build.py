@@ -509,8 +509,8 @@ def error_hint(cfg, c) -> str:
     if code == "42501" and c.id.startswith("shape:") and "sql" in c.detail.get("kind", "").split("+"):
         return (f"the check role may not read a table that the sql_violation of [{c.config_ref}] names, or may not use its "
                 "schema or a function in it, or it does not own the view that an earlier build made. Doctor looks for "
-                "SELECT only at the tables of the entities: grant the check role USAGE on the schema and SELECT on every "
-                "such table")
+                "SELECT only at the tables of the entities: grant the check role USAGE on the schema, SELECT on every such "
+                "table and EXECUTE on the function; when another role owns the view, let that role drop it")
     if code == "42501":
         needs = ("TEMPORARY on the database for the closure's temporary tables, " if c.id.startswith("closure:") else "")
         return (f"the check role lacks a privilege the build needs ({needs}SELECT on the source tables or CREATE on the "
@@ -577,8 +577,8 @@ def _next_action(cfg, res: Result) -> str:
     if clauses:
         return "; ".join(clauses) + "; then rerun build"
     if excluded:
-        return (f"this run left {', '.join(excluded)} out (--hierarchy): rerun build without --hierarchy before reason, "
-                "cube and verify, so every closure is current")
+        return (f"this run left {', '.join(excluded)} out (--hierarchy): rerun build without --hierarchy before "
+                f"{shapes.rerun_stages(cfg).removeprefix('build, ')}, so every closure is current")
     if not shapes.reason_compares(cfg):
         return ("run `sxc.py cube`: without an [ontology] and without a [[shapes]] entry that has a SHACL form, reason has "
                 "nothing to compare and report does not ask for it")

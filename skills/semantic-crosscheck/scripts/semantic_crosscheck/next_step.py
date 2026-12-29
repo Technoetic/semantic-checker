@@ -25,6 +25,8 @@ entry instead of the gold query that happened to notice, narrowed down by what t
               memory: columns moved into or out of zero_if_null, the members of two columns exchanged in map, one column
               reading another member (the value of another measure, another depth or count of the closure), the two ends
               of the closure exchanged. The change that removes the difference says what to look at
+  no value    when Cube returned no value of a measure in any row of the run although the gold SQL has some, the filters
+              that decide about its rows come first (unanswered): a misspelt value in a filter selects nothing
   binary      a measure over a real or double precision column comes first when no trial explains its difference: both sides
               can be right and still differ in the last digits (float_notes). So does the qty of a hierarchy whose quantity
               the closure oracle could not read exactly
@@ -51,6 +53,7 @@ WALKED = ("min_depth", "max_depth", "path_count")
 WALK = (*WALKED, "pairs")   # closure members that depend on the edges alone
 ONCE = "tried on one comparison"
 RERUN = "then rerun build, cube and verify"
+FILTERS = ("filter", "filter_normalized", "filter_not", "filter_range")
 # closure_oracle.KEY_TYPES, as a user writes them
 ORACLE_KEYS = "smallint, integer, bigint, numeric, text, varchar, char(n), uuid, boolean, date, timestamp and timestamptz"
 
@@ -119,6 +122,24 @@ def remember(differing: dict, gold_id: str, params: dict, result: dict) -> None:
         differing.setdefault(gold_id, {}).setdefault("columns", (params, sorted(result["mismatched_columns"])))
     if result.get("gold_rows") and (result.get("missing_in_cube") or result.get("extra_in_cube")):
         differing.setdefault(gold_id, {}).setdefault("rows", params)
+
+
+def count_values(answered: dict, gold, result: dict) -> None:
+    """Adds the values of one comparison, per Cube member: those that Cube returned (not NULL) and those of the gold SQL."""
+    for column, member in periods.members(gold.map).items() if "cube_values" in result else ():
+        cube = result["cube_values"][column]
+        found = answered.setdefault(member, [0, 0])
+        found[0] += cube
+        found[1] += result["filled_rows"][column] - cube
+
+
+def unanswered(tried: dict, cfg, answered: dict) -> None:
+    """Adds to the trials of every gold query, as `no_value`, the columns for whose member Cube returned no value in any row
+    of the run while the gold SQL has values."""
+    for gold in cfg.gold:
+        silent = [c for c, m in periods.members(gold.map).items() if m in answered and not answered[m][0] and answered[m][1]]
+        if silent:
+            tried.setdefault(gold.id, {})["no_value"] = silent
 
 
 def trials(conn, client, cfg, kinds: dict, differing: dict) -> dict[str, dict]:
@@ -304,8 +325,7 @@ def settings(m, node: str = "") -> dict:
         return {"agg": m.agg, "terms": ", ".join(f"{name} = {factor:f}" for name, factor in m.terms.items())}
     if m.agg == "ratio":
         return {"agg": m.agg, "numerator": m.numerator, "denominator": m.denominator, "scale": f"{m.scale:f}"}
-    filters = {key: ", ".join(getattr(m, key)) for key in ("filter", "filter_normalized", "filter_not", "filter_range")
-               if getattr(m, key)}
+    filters = {key: ", ".join(getattr(m, key)) for key in FILTERS if getattr(m, key)}
     return {"entity": f"entities.{m.entity}", "column": m.column, "agg": m.agg, "by": m.by, **({"node": node} if node else {}),
             **(filters or {"filter": "none"})}
 
@@ -323,6 +343,8 @@ class _Search:
             self.dropped[h.name] = sum(c.detail.get("dropped_cycle_edges", 0) for c in res.checks
                                        if c.id == f"v3:closure_oracle:{h.name}")
         self.lost = {node: self._lost(node) for node in cfg.entities}
+        self.silent = {s.map[c] for s in self.seen for c in self.tried.get(s.gold.id, {}).get("no_value", ())} & {
+            f"{naming.cube_measure(m)}.{naming.MEASURE_VALUE}" for m in cfg.measures}
 
     # -- what other gold queries confirm against a difference in this share of the rows
     def confirmed(self, share: float, member: str, also: str = "") -> bool:
@@ -548,6 +570,27 @@ class _Search:
         order = {"key": -2, "binary": -1, "repeated": 0, "": 2, "confirmed": 3}   # what a trial found comes in between
         return sorted(found.values(), key=lambda c: (order.get(c.why, 1), -len(c.differences)))
 
+    def no_value(self, cause: _Cause) -> tuple[list, dict]:
+        """The columns of this cause that Cube left without a value in every row, and the filters that can be the reason:
+        those of the measure, or of the parts that it adds up. For a ratio they are the parts of the denominator, because a
+        missing numerator counts as 0. Nothing when no such measure has a filter or when its definition is confirmed, nor when
+        the key of its node may be wrong or V3 found rows of it that join nothing: then its filters do select some."""
+        columns, filters, compared = [], {}, {m for s in self.seen for m in s.map.values()}
+        name = cause.entry.removeprefix("measures.") if "agg" in cause.parts and "node" not in cause.parts else ""
+        lost = tuple(c.id for c in self.checks if c.id.startswith("v3:additive:") and c.detail.get("orphan_rows"))
+        for s, c in [(s, c) for s, column in cause.differences for c in ([column] if column else s.map)]:
+            if not name or s.map.get(c) not in self.silent:
+                continue
+            m = self.cfg.measures[self.owners[s.map[c].split(".", 1)[0]][1]]
+            for t in [part.measure for part in m.parts if part.role != "numerator"] or [m]:
+                member = f"{naming.cube_measure(t.name)}.{naming.MEASURE_VALUE}"
+                found = {f"measures.{t.name}.{key}": ", ".join(getattr(t, key)) for key in FILTERS if getattr(t, key)}
+                if (found and name in (t.name, m.name) and (member in self.silent or member not in compared)
+                        and not any(member in cid for cid in lost)):
+                    filters.update(found)
+                    columns.append(c)
+        return columns, filters
+
     def attach(self, found: dict, left: list) -> list:
         """An entry that was found wrong explains a difference that is left all the same. Returns the others."""
         others = []
@@ -677,6 +720,15 @@ def _restrictions(cause: _Cause) -> str:
     return f"the {' and '.join(found)} of {s.ref.split()[0]}" if found and cause.why != "swapped" else ""
 
 
+def _filter_sentence(cause: _Cause, columns: list, filters: dict) -> str:
+    """The step when Cube returned no value of a measure at all: the filters that select its rows, then what is left of it."""
+    rest = _parts({k: v for k, v in cause.parts.items() if f"{cause.entry}.{k}" not in filters})
+    after = f", then {place}" if (place := _restrictions(cause)) else ""
+    return (f"{cause.entry}: {_differences(cause)}, and Cube returned no value for {_join(columns)} in any row, as when a filter "
+            f"selects nothing. Compare {_parts(filters)} first, then its {rest}{after}, with the gold SQL of "
+            f"{cause.differences[0][0].gold.id}, correct the wrong side, {RERUN}")
+
+
 def _entry_sentence(cfg, cause: _Cause) -> str:
     entry, gold_id = cause.entry, cause.differences[0][0].gold.id
     if cause.why == "binary":
@@ -722,12 +774,16 @@ def unjoined(cfg, members: set) -> tuple | None:
 def after_differences(cfg, res, tried: dict | None = None, floats: dict | None = None) -> str:
     """The next step when V1, V2 or V3 checks failed: at most two sentences, the entry to look at first; "" when no check of
     the result holds a difference and the V3 checks show no wrong key. `floats` comes from float_notes()."""
-    causes = _Search(cfg, res, tried or {}, floats or {}).causes()
+    search = _Search(cfg, res, tried or {}, floats or {})
+    causes = search.causes()
     if not causes:
         return ""
     first = causes[0]
+    columns, filters = search.no_value(first) if first.why == "" else ([], {})
     if first.why == "key":
         text = _key_sentence(cfg, first)
+    elif filters:
+        text = _filter_sentence(first, columns, filters)
     else:
         text = _gold_sentence(first) if first.entry.startswith("gold[") else _entry_sentence(cfg, first)
     if len(causes) > 1:

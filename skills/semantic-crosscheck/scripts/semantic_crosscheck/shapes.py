@@ -116,6 +116,11 @@ def reason_compares(cfg) -> bool:
     return bool(cfg.ontology.hierarchy) or len(only_in_sql(cfg)) < len(cfg.shapes)
 
 
+def rerun_stages(cfg) -> str:
+    """The stages from build to verify that this configuration needs, for a sentence that says to run them again."""
+    return "build, reason, cube and verify" if cfg is None or reason_compares(cfg) else "build, cube and verify"
+
+
 def only_in_sql_notes(cfg) -> list[str]:
     """What reason says about these shapes, for a report that does not require reason."""
     return [f"shacl:{sid}: no SHACL form (sql_violation); checked only in SQL (shape:{sid} in build)"

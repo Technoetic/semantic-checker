@@ -105,7 +105,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import (closure_limits, closure_oracle, compare, config, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, mutate, mutation_coverage, naming,
-               next_step, periods, shape_q, sweep)
+               next_step, periods, shape_q, shapes, sweep)
 from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage
 from .parameter_pairs import PairAudit
 
@@ -364,9 +364,9 @@ def _by_stratum(bindings: list) -> dict[str, list]:
 
 
 def _detail(r: dict) -> dict:
-    """A comparison as a check detail: without its verdict, its value_rows (kept for the evidence object) and its
-    filled_rows (kept for gold_values)."""
-    return {k: v for k, v in r.items() if k not in ("pass", "value_rows", "filled_rows")}
+    """A comparison as a check detail: without its verdict, its value_rows (kept for the evidence object), its filled_rows
+    (kept for gold_values) and its cube_values (kept for the next step)."""
+    return {k: v for k, v in r.items() if k not in ("pass", "value_rows", "filled_rows", "cube_values")}
 
 
 def mutation_suite(items: list) -> Callable:
@@ -394,6 +394,7 @@ class _Sweep:
         self.mismatched: dict[str, int] = {}
         self.errors: dict[str, int] = {}
         self.sqlstates: dict[str, int] = {}
+        self.names: dict = {}                  # what compare.names_action reads, from the first binding with an error
         self.failed_indexes: list[int] = []
         self.value_rows: dict[str, int] = {}   # per gold column, summed for the evidence object (not in detail())
         self.filled_rows: dict[str, int] = {}  # per gold column, summed for gold_values (not in detail())
@@ -418,6 +419,8 @@ class _Sweep:
         if len(self.failed_indexes) < MAX_INDEXES:
             self.failed_indexes.append(j)
         if "error" in r:
+            if not self.errored:
+                self.names = {k: r[k] for k in ("side", "error", "parameter", "gold_columns_missing") if k in r}
             self.errored += 1
             self.errors[r["error"]] = self.errors.get(r["error"], 0) + 1
             if r.get("sqlstate"):
@@ -436,6 +439,8 @@ class _Sweep:
             d["failed_indexes"] = self.failed_indexes
         if self.errors:
             d["errors"] = self.errors
+        if "parameter" in self.names or "gold_columns_missing" in self.names:
+            d.update(self.names)
         if self.sqlstates:
             d["sqlstates"] = self.sqlstates
         return d
@@ -458,6 +463,7 @@ class _Verify:
         self.suite_tests: list[dict] = []                # V3 tests in the V4 suite
         self.differing: dict[str, dict] = {}             # gold id -> its first differing bindings (next_step)
         self.tried: dict[str, dict] = {}                 # gold id -> the change that removed a difference (next_step)
+        self.answered: dict[str, list] = {}              # member -> its values from Cube and from gold SQL (next_step)
         self.obstacles: dict[str, str] = {}              # v3:closure_oracle:<h> -> why it compared nothing, and what to do
         self.empty_pairs: list[str] = []                 # passing V3 pair tests that compared no key (empty)
         # why suite items are missing (a survivor of an incomplete suite is not judged)
@@ -623,6 +629,7 @@ class _Verify:
                 self.res.not_proven.extend(shape_q.not_applicable(self.cfg, self.model))
             if self.differing:
                 self.tried = next_step.trials(conn, client, self.cfg, self.kinds, self.differing)
+                next_step.unanswered(self.tried, self.cfg, self.answered)
             if "v4" in self.only:
                 for iid, _cid, fn in self.items:
                     if iid not in self.baseline:
@@ -704,6 +711,7 @@ class _Verify:
         self.baseline[cid] = compare.status(r)
         self.res.add(cid, compare.status(r), ref, stratum=first[0], **_detail(r))
         next_step.remember(self.differing, g.id, first[1], r)
+        next_step.count_values(self.answered, g, r)
         if "error" not in r:
             self._count(g, "v1", 1, 0 if r.get("empty") else 1, r.get("value_rows", {}), r.get("filled_rows", {}))
 
@@ -730,6 +738,7 @@ class _Verify:
                     self.baseline[f"{cid}[{j}]"] = compare.status(r)
                 agg.add(j, r)
                 next_step.remember(self.differing, g.id, params, r)
+                next_step.count_values(self.answered, g, r)
             self.res.add(cid, agg.status(), ref, **agg.detail(),
                          **({"stratum_size": sizes[stratum]} if stratum in sizes else {}))
             ran = agg.bindings - agg.errored
@@ -1346,6 +1355,8 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
                     f"then the members, filters and parameters of {ref}, then rerun build, cube and verify")
         return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
                 f"parameters of {ref}, then rerun verify")
+    if named := compare.names_action(d, ref):
+        return f"{named}, {next_step.RERUN}"
     why = d.get("sqlstate") or d.get("error") or reason or "error"
     unread = _unread_quantity(c, res) if why == "ValueError" and cfg is not None and res is not None else None
     if unread is not None:
@@ -1364,7 +1375,7 @@ def _unread_quantity(c: Check, res: Result) -> Check | None:
 def _oracle_action(c: Check, obstacle: str, cfg) -> str:
     """A closure that the re-calculation did not judge: too large, or a type or a value of a key or quantity it cannot take."""
     why, limit = c.detail.get("reason", "not_run"), c.detail.get("limit", "")
-    again = "then rerun build, reason, cube and verify"
+    again = f"then rerun {shapes.rerun_stages(cfg)}"
     if obstacle:
         return f"{c.id} compared nothing, {obstacle}; {again}"
     if why == "budget_exceeded" and limit in closure_oracle.KEYS:

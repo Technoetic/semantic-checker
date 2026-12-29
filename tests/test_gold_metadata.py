@@ -1,8 +1,14 @@
 import json
+import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from pg8000.exceptions import InterfaceError
 
 import pgfixture  # adds scripts to sys.path
-from semantic_crosscheck import compare
+from semantic_crosscheck import compare, console, expect, stage_verify
+from semantic_crosscheck.result import Result
 from test_compare_unit import FakeClient, FakeConn, FakePs, demo_cfg, gold_of
 
 SECRET = 'SECRET-ROW-VALUE'
@@ -53,6 +59,22 @@ class GoldMetadataTest(unittest.TestCase):
     def test_missing_mapped_column_with_zero_rows_is_error(self):
         self.assert_rejected(metadata('max_depth'), [])
 
+    def test_the_missing_mapped_columns_are_named(self):
+        """Only `error=GoldMetadataError` was printed, a class name that stands in no page."""
+        for cols, missing, said in ((('max_depth', 'extra'), ['pairs'], 'returns no column pairs, which map names. Give the column '
+                                     'that name in the SELECT (... AS pairs), or correct map'),
+                                    (('Pairs',), ['max_depth', 'pairs'], 'returns no columns max_depth, pairs, which map names.')):
+            result = compare.run_binding(MetadataConn(metadata(*cols), [(SECRET,) * len(cols)]), FakeClient(), self.cfg, self.gold, {})
+            self.assertEqual((result['error'], result['gold_columns_missing']), ('GoldMetadataError', missing))
+            self.assertIn(said, compare.names_action(result, 'gold[3] q04_depth_histogram'))
+            self.assertNotIn(SECRET, json.dumps(result))
+
+    def test_other_faults_of_the_result_name_no_column(self):
+        for cols, rows in ((metadata('max_depth', 'pairs', 'pairs'), [(1, SECRET, 3)]), (metadata('max_depth', 'pairs'), [(SECRET,)])):
+            result = compare.run_binding(MetadataConn(cols, rows), FakeClient(), self.cfg, self.gold, {})
+            self.assertEqual(result, {'pass': False, 'side': 'gold', 'error': 'GoldMetadataError'})
+            self.assertEqual(compare.names_action(result, 'gold[3] q04_depth_histogram'), '')
+
     def test_invalid_metadata_is_error(self):
         for cols in (None, [], 'bad', [None], [{}], metadata('max_depth', ''),
                      metadata('max_depth', '  '), metadata('max_depth', 42)):
@@ -78,6 +100,67 @@ class GoldMetadataTest(unittest.TestCase):
         self.assertTrue(result['empty'])
         self.assertIn(('close', None), conn.calls)
         self.assertEqual(conn.statements()[-1], 'ROLLBACK')
+
+
+class ParameterNameTest(unittest.TestCase):
+    """A parameter that the entry does not declare is told by name, with the reading of the driver itself."""
+
+    def run_sql(self, sql, params=None, cube_query=None):
+        cfg = demo_cfg()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'q.sql'
+            path.write_text(sql, encoding='utf-8')
+            gold = replace(gold_of(cfg, 'q04_depth_histogram'), sql=str(path))
+            if cube_query:
+                gold.cube_query = {**gold.cube_query, **cube_query}
+            conn = MetadataConn(metadata('max_depth', 'pairs'), [])
+            return conn, compare.run_binding(conn, FakeClient(), cfg, gold, {'part_class': SECRET} if params is None else params)
+
+    def test_an_undeclared_parameter_of_the_gold_sql_is_named(self):
+        for sql in ('SELECT 1 WHERE a = :part_clas', "SELECT ':part_class', b::text WHERE a = :part_class AND c = :part_clas"):
+            conn, result = self.run_sql(sql)
+            self.assertEqual(result, {'pass': False, 'side': 'gold', 'error': 'UnboundParameter', 'parameter': 'part_clas'})
+            self.assertEqual(conn.calls, [], 'nothing is sent')
+        self.assertEqual(compare.names_action(result, 'gold[2] q03_stock'),
+                         'gold[2] q03_stock: its gold SQL uses the parameter :part_clas, which the entry does not declare. Correct '
+                         'the name in the gold SQL, or declare it under params or param_sets')
+
+    def test_an_undeclared_parameter_of_cube_query_is_named(self):
+        _conn, result = self.run_sql('SELECT 1', cube_query={'filters': [{'member': 'a.b', 'values': [':part_clas']}]})
+        self.assertEqual((result['side'], result['error'], result['parameter']), ('cube', 'UnboundParameter', 'part_clas'))
+        self.assertIn('its cube_query uses the parameter :part_clas', compare.names_action(result, 'gold[2] q03_stock'))
+
+    def test_casts_strings_comments_and_unused_parameters_are_no_mistake(self):
+        for sql in ('SELECT a::text, b :: date WHERE c = :part_class', "SELECT ':part_clas', E'\\':part_clas', $$ :part_clas $$",
+                    'SELECT 1 -- :part_clas\n/* :part_clas */', 'SELECT 1 AS ":part_clas"', 'SELECT 1'):
+            with self.subTest(sql):
+                self.assertTrue(self.run_sql(sql)[1]['pass'])
+
+    def test_a_text_behind_a_colon_is_not_repeated(self):
+        """psql's :'name' is no parameter for the driver: what stands there can be a value."""
+        _conn, result = self.run_sql(f"SELECT 1 WHERE a = :'{SECRET}'")
+        self.assertEqual(result, {'pass': False, 'side': 'gold', 'error': 'InterfaceError'})
+
+    def test_a_lost_connection_keeps_the_general_step(self):
+        res = Result('verify')
+        res.add('v1:q03_stock', 'error', 'gold[2] q03_stock', side='gold', **compare.error_detail(InterfaceError('network error')))
+        self.assertEqual(res.checks[0].detail, {'side': 'gold', 'error': 'InterfaceError'})
+        self.assertIn('v1:q03_stock could not run (InterfaceError): fix the gold SQL', stage_verify._next_action(res))
+
+    def test_verify_and_expect_say_it(self):
+        _conn, result = self.run_sql('SELECT 1 WHERE a = :part_clas')
+        sweep = stage_verify._Sweep()
+        for j in range(3):
+            sweep.add(j, result)
+        for cid, detail in (('v1:q03_stock', stage_verify._detail(result)), ('v2:q03_stock:values', sweep.detail())):
+            res = Result('verify')
+            res.add(cid, 'error', 'gold[2] q03_stock', **detail)
+            self.assertEqual(res.checks[0].detail['parameter'], 'part_clas')
+            self.assertTrue(stage_verify._next_action(res).endswith('params or param_sets, then rerun build, cube and verify'))
+            self.assertIn('parameter=part_clas', console.brief(detail, 500))
+        res = Result('expect')
+        res.add('expect:q03_stock[0]', 'error', 'gold[2].expect[0]', **stage_verify._detail(result))
+        self.assertTrue(expect.next_action(res).startswith('gold[2].expect[0]: its gold SQL uses the parameter :part_clas'))
 
 
 if __name__ == '__main__':

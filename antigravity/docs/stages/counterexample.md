@@ -65,7 +65,10 @@ python skills/semantic-crosscheck/scripts/sxc.py counterexample --metamorphic-sq
 ## Reading the result
 
 Only successful, unequal query results constitute a witness. Errors and timeouts are errors, never a witness. A bounded
-search without a witness is `not_run`, not a proof of equivalence. A witness is a failing comparison,
+search without a witness is `not_run`, not a proof of equivalence. A scenario fills only some of the tables: `nulls`
+and `bom_diamond` leave `sales_order` empty, for example, and only `function_boundary` fills all four. When a table that
+the queries read had no row in any example, `empty_tables` names it (since 0.68.0), and the `next:` line names the
+scenarios that fill it. A witness is a failing comparison,
 not a failure of the generator. Shrinking preserves that mismatch and may establish only row-deletion
 1-minimality; with a profile it covers only admissible single-row deletions. Invalid-domain deletions
 are rejected before SQL, without cascading. An exhausted budget leaves minimality unproven.

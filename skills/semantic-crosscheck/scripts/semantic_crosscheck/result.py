@@ -290,7 +290,7 @@ class Check:
     id: str
     status: str                      # pass | fail | error | not_run
     detail: dict = field(default_factory=dict)   # counts and ids only
-    config_ref: str = ""             # the crosscheck.toml entry to fix when it fails
+    config_ref: str = ""             # the crosscheck.toml entry the check belongs to; `next:` says what to correct first
 
     def __post_init__(self):
         if self.status not in STATUSES:

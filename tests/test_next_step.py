@@ -18,6 +18,7 @@ import shutil
 import tempfile
 import unittest
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -179,6 +180,67 @@ class NextStepTest(VerifyRun):
         text = self.step(on_hand=(sum, ("MAIN", "SUB", "CONSIGN")))
         self.assertTrue(text.startswith("measures.on_hand: "), text)
         self.assertIn("filter (none)", text)
+
+    # -- Cube returned no value at all: a filter that selects nothing
+    def test_a_filter_that_selects_nothing_comes_first(self):
+        """`filter_normalized = { location_id = ["MIAN", "SBU"] }`: the filter stood last, behind four right settings."""
+        self.assertEqual(self.step(on_hand=(sum, ("MIAN",))),
+                         "measures.on_hand: column on_hand differs in q03_stock, and Cube returned no value for on_hand in any row, "
+                         "as when a filter selects nothing. Compare measures.on_hand.filter_normalized (location_id) first, then "
+                         "its entity (entities.stock), column (qty), agg (sum) and by (part_id), with the gold SQL of q03_stock, "
+                         "correct the wrong side, then rerun build, cube and verify")
+        self.cfg.measures["firm_open_dated"].filter = {"status": ["FRIM"]}
+        text = self.step(firm_dated=(sum, "open", ("FRIM",)))
+        self.assertNotIn("FRIM", text)
+        self.assertTrue(text.startswith("measures.firm_open_dated: Cube lacks rows in q05_firm_window, and Cube returned no value for "
+                                        "firm_open in any row, as when a filter selects nothing. Compare "
+                                        "measures.firm_open_dated.filter (status) first, then its entity"), text)
+        self.assertIn("date_column (due_date), then the timeDimensions of gold[4], with the gold SQL", text)
+
+    def test_every_kind_of_filter_can_be_the_one(self):
+        m = self.cfg.measures["on_hand"]
+        m.filter, m.filter_not, m.filter_range = {"part_id": ["x"]}, {"location_id": ["y"]}, {"qty": {"min_inclusive": Decimal(7777)}}
+        text = self.step(on_hand=(sum, ("MIAN",)))
+        self.assertIn("Compare measures.on_hand.filter (part_id), measures.on_hand.filter_normalized (location_id), "
+                      "measures.on_hand.filter_not (location_id) and measures.on_hand.filter_range (qty) first, then its entity", text)
+        self.assertNotIn("7777", text)
+
+    def test_a_filter_is_not_blamed_when_something_else_shows(self):
+        old = "either measures.on_hand or the gold SQL is wrong. Compare its entity (entities.stock)"
+        self.assertIn(old, self.step(on_hand=(sum, ("SUB",))), "the filter selects some rows")
+        self.v3({"additive:m_on_hand.value:part.part_class": self.LOST})
+        self.assertIn(old, self.step(on_hand=(sum, ("MIAN",))), "V3 found rows of the measure that join no part")
+        self.v3({})
+        self.cfg.measures["on_hand"].filter_normalized = {}
+        self.assertIn(old, self.step(on_hand=(sum, ("MIAN",))), "there is no filter")
+
+    def test_no_value_on_either_side_is_no_difference(self):
+        found, tried = {}, {}
+        g = self.gold_of("q03_stock")
+        for gold, cube in ((0, None), (0, None)):
+            next_step.count_values(found, g, compare.compare_rows(
+                g, [dict(part_id=A, part_class="x", on_hand=gold, consigned=2)],
+                [dict(part_id=A, part_class="x", on_hand=cube, consigned=None)]))
+        next_step.unanswered(tried, self.cfg, found)
+        self.assertEqual(tried, {"q03_stock": {"no_value": ["consigned"]}}, "the gold SQL has no value of on_hand either")
+
+    def test_the_filters_of_a_composed_measure_are_those_of_its_parts(self):
+        q03 = self.gold_of("q03_stock")
+        q03.cube_query["measures"], q03.map = ["m_made.value"], {"part_id": "part.part_id", "on_hand": "m_made.value"}
+        silent = lambda _cube, _window: [{"part.part_id": p, "part.part_class": c, "m_made.value": None, "m_on_hand.value": 7,
+                                          "m_consigned.value": 7, "m_firm_open.value": 7} for p, c in CLASSES.items()]
+        q03.zero_if_null = ["on_hand"]
+        for kind, settings, named in (
+                ("combine", {"terms": {"on_hand": Decimal(1), "consigned": Decimal(1)}},
+                 "Compare measures.on_hand.filter_normalized (location_id) and measures.consigned.filter_normalized (location_id) "
+                 "first, then its agg (combine) and terms (on_hand = 1, consigned = 1), with the gold SQL"),
+                ("ratio", {"numerator": "on_hand", "denominator": "consigned"},     # without a numerator it would be 0
+                 "Compare measures.consigned.filter_normalized (location_id) first, then its agg (ratio)")):
+            self.made(kind, **settings)
+            self.cfg.gold = [q03]
+            text = self.step(rows=silent)
+            self.assertTrue(text.startswith("measures.made: column on_hand differs in q03_stock, and Cube returned no value"), text)
+            self.assertIn(named, text)
 
     def test_a_measure_other_queries_confirm_is_not_named(self):
         """firm_open and firm_open_dated have one definition: q05 confirms it, so of firm_open only the join is left."""
@@ -657,7 +719,9 @@ class NextStepTest(VerifyRun):
             with self.subTest(list(answers)):
                 self.v3(answers)
                 text = self.step(on_hand=(lambda found: None, ("MAIN", "SUB")))
-                self.assertTrue(text.startswith("measures.on_hand: column on_hand differs in q03_stock; either"), text)
+                self.assertTrue(text.startswith("measures.on_hand: column on_hand differs in q03_stock"), text)
+                self.assertEqual("; either" in text, bool(answers), "only V3 tells a wrong by from a filter that selects nothing")
+                self.assertIn("by (location_id)", text)
                 self.assertNotIn("entities.part.key", text)
 
     def test_one_wrong_gold_query_over_measures_of_two_tables_does_not_blame_the_key(self):

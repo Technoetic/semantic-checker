@@ -117,6 +117,7 @@ class RuntimeTests(unittest.TestCase):
                     result = provenance.finish(self.cfg, self.passed(), provenance.begin(self.cfg, 'verify'))
                 self.assertNotEqual(result.status, 'pass')
                 self.assertFalse(result.runtime_evidence['stable'])
+                self.assertIn('rerun build, cube and verify before', result.next_safe_action)       # no shape and no ontology
 
     def test_start_failure_is_sanitized_even_in_debug_traceback(self):
         self.need_runtime()
