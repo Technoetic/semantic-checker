@@ -641,7 +641,10 @@ def _render_md(summary: dict, generated_at: str, config_name: str) -> str:
     lines += ["", "## Checks that did not pass", ""]
     failing = [(stage, f) for stage, s in summary["stages"].items() for f in s["failing"]]
     for stage, f in failing:
-        fix = f", fix `{_md(f['config_ref'])}`" if f["config_ref"] else ""
+        # config_ref is the entry of the check. A gold query that noticed a difference, a measure whose mutant survived
+        # and the entry of a check that did not run can all be right.
+        word = "see" if f["status"] == "not_run" or stage == "verify" and f["status"] == "fail" else "fix"
+        fix = f", {word} `{_md(f['config_ref'])}`" if f["config_ref"] else ""
         brief = f": {_md(f['detail'])}" if f["detail"] else ""
         lines.append(f"- {stage}: `{f['status']}` `{_md(f['id'])}`{fix}{brief}")
     if not failing:

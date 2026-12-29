@@ -146,6 +146,24 @@ class PartialBuildAndHints(unittest.TestCase):
         self.assertIn("SELECT on the source tables or CREATE on the output schema", action)
         self.assertNotIn("TEMPORARY", action)                  # only the closure uses temporary tables
 
+    def test_a_right_that_an_sql_violation_needs_is_named(self):
+        """doctor looks for SELECT only at the tables of the entities: it passes and sends the user back to build."""
+        def action(kind, code="42501", check_id="shape:s"):
+            res = Result("build")
+            res.add(check_id, "error", "shapes[1] s", sqlstate=code, violations=None, kind=kind)
+            return stage_build.next_action(self.cfg, res)
+        for kind in ("sql", "class+sql", "class+bound+sql"):
+            with self.subTest(kind):
+                for words in ("the sql_violation of [shapes[1] s] names", "USAGE on the schema and SELECT on every such table",
+                              "does not own the view that an earlier build made", ", then rerun build"):
+                    self.assertIn(words, action(kind))
+                self.assertNotIn("sxc.py doctor", action(kind))
+        for kind in ("class", "bound", "class+bound"):
+            self.assertIn("run `sxc.py doctor --config crosscheck.toml` to see which privilege", action(kind), kind)
+        for code in ("42P01", "57014", "40P01", "2BP01"):
+            self.assertEqual(action("sql", code), action("class", code), "no other error changes")
+        self.assertIn("in the rule file", action("sql", check_id="rule_view:s"), "a data rule has its own file")
+
     def test_a_type_that_holds_a_name_of_build_is_named(self):
         """42710: PostgreSQL gives every table and view a row type of its own name, so an enum or domain is in the way."""
         for check_id, ref, detail, name in (

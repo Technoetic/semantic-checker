@@ -83,9 +83,12 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   never executed). `--out DIR` changes the directory; `--quiet` prints only the summary line. In a folder of your
   own build replaces files of the first three names, whoever wrote them. It replaces or deletes `build/fk_review.sql`
   only while every line of it is as build wrote it (since v0.67.0 the file carries a digest of its lines): a file that
-  somebody wrote or changed in any way stays, and a NOTE line says so. The exception is a file from v0.66.0 or before,
-  which has no digest: build misses some changes in it, for example a proposal that was taken out, and then replaces the
-  file without a NOTE line. If somebody worked on such a file, copy it to another folder before the first build.
+  somebody wrote or changed in any way stays, and a NOTE line says so. The exception is a file without a digest: one
+  from v0.66.0 or before, or one from which somebody took out both comment lines about editing and the digest, so
+  leave these two lines in. Build misses some changes in such a file, for example a proposal that was taken out, and
+  then replaces it without a NOTE line. If somebody worked on a file from v0.66.0 or before, copy it to another folder
+  before the first build. One that nobody touched stays as well, with the NOTE line, when a table or key that it names
+  has changed in `crosscheck.toml`: move it away and rerun build.
 - Since v0.67.0 the result also records the database, the source data and the generated tables, views and files
   (`origin`). `report` compares them with the current state, so a later change of the data or a hand edit of a
   generated table, view or file is no pass: see [/xc-report](xc-report.md), "Failures". Only `build/fk_review.sql` can
@@ -129,8 +132,10 @@ views: they are rewritten on every run.
   table of the items has rows, but no row of the target finds its item there, so the `next:` line names
   `entities.<class>.key` too; compare that key with `path` first.
 - `shape:<id>` is `error`: the view could not be built or counted (a broken `sql_violation`
-  predicate, a timeout). The detail has the SQLSTATE; the view is dropped and the other views are still
-  built. Fix the predicate in `crosscheck.toml` or raise `source.statement_timeout_ms`.
+  predicate, a timeout, a table in the predicate that the check role may not read). The detail has the
+  SQLSTATE; the view is dropped and the other views are still built. Fix the predicate in `crosscheck.toml`,
+  raise `source.statement_timeout_ms`, or, for 42501, grant the check role `USAGE` on the schema and `SELECT`
+  on the table: `doctor` looks for `SELECT` only at the tables of the entities.
 - `closure:<h>` fails with `reason = cycle`: the detail has `cycle_nodes` and `cycle_examples`; the
   example paths are in `<h>_cycles` for review. Fix the edges at their source, or set
   `on_cycle = "report"` when cycles are legitimate (edges inside each cycle are then left out of the

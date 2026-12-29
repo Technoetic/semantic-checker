@@ -11,9 +11,9 @@ checks that they agree with each other and with hand-written "gold" SQL:
 | Ontology | OWL 2 classes and axioms checked with HermiT (through owlready2) | `reason` |
 | Semantic layer | Cube Core data model (YAML) served on 127.0.0.1 | `cube` |
 
-Disagreement between two layers is a defect in one of them; the harness reports which check failed and
-which `crosscheck.toml` entry to fix. Everything is generated: the agent edits the configuration, never
-the generated SQL or YAML. This document is the contract the stages, the command documents and the tests
+Disagreement between two layers is a defect in one of them; the harness reports which check failed, the
+`crosscheck.toml` entry it belongs to and what to correct first. Everything is generated: the agent edits the
+configuration, never the generated SQL or YAML. This document is the contract the stages, the command documents and the tests
 follow; the configuration keys are in `skills/semantic-crosscheck/references/config.md`.
 
 ## 1. Stages and command line
@@ -1416,7 +1416,8 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   cube result without `cube:meta` (the stage stopped before Cube answered) is left to its own error.
 - **Optional stages** (`doctor` unless required by `doctor_observation = "require"` or `--require-doctor`, and
   `demo`): when optional, a present result that passed, failed or errored is mirrored (a failing doctor or demo
-  fails the report); one that is `not_run` or stale gets only a `not_proven` line, and a missing `doctor` adds
+  fails the report); one that is `not_run` gets only a `not_proven` line. Their recorded inputs are not compared,
+  so a result of an earlier version or configuration counts like a current one. A missing `doctor` adds
   the `not_proven` line that the check role's privileges were not verified. When `doctor` is required, a missing,
   `not_run`, configless or stale `doctor` (`config_sha256` or `engine_sha256` mismatch) counts as `not_run` and
   prevents `report` from passing.

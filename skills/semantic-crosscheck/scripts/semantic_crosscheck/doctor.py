@@ -843,7 +843,8 @@ def _no_write(conn, cfg, rows: dict, res: Result, hints: dict, server_version_nu
                     hints.setdefault(cid, write_access.refresh_hint(f"a materialized view that {reader}", "<materialized view>"))
                 hints.setdefault(cid, write_access.hint(place, others) if attributes or set(found.own) <= set(found.by_set_role) else
                                  f"the check role can change {place}: revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on "
-                                 "them, CREATE on their schema and any ownership, or point source.dsn_env at a read-only role")
+                                 "them (or its membership in a role that has these rights), CREATE on their schema and any "
+                                 "ownership, or point source.dsn_env at a read-only role")
         if failed:
             which = ", ".join(f"{key} (SQLSTATE {code})" if code else key for key, code in failed.items())
             unknown.append(f"privileges:no_write: PostgreSQL could not prepare the {several} {which}, so doctor does "

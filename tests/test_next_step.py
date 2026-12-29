@@ -25,7 +25,7 @@ import pgfixture
 import sxc
 from semantic_crosscheck import compare, console, cube_run, next_step, report, stage_verify
 from semantic_crosscheck.result import Result
-from test_report_evidence import recorded, run_report, write_pipeline
+from test_report_evidence import recorded, run_report, write_pipeline, write_stage
 from test_verify_evidence import VerifyRun
 
 CUBE_READY = cube_run.installed(cube_run.cube_home()) and bool(shutil.which("node"))
@@ -783,8 +783,33 @@ class BriefTest(unittest.TestCase):
         write_pipeline(out, recorded(), verify_checks=[
             ("v1:q03_stock", "fail", "gold[2] q03_stock", {"stratum": "values", "mismatched_columns": {"on_hand": 3}})])
         self.assertEqual(run_report(out)[0], 1)
-        self.assertIn("- verify: `fail` `v1:q03_stock`, fix `gold[2] q03_stock`: mismatched_columns: on_hand=3; stratum=values",
+        self.assertIn("- verify: `fail` `v1:q03_stock`, see `gold[2] q03_stock`: mismatched_columns: on_hand=3; stratum=values",
                       (out / "report.md").read_text(encoding="utf-8").split("\n"))
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            code = sxc.main(["report-audit", "--config", str(pgfixture.DEMO_CONFIG), "--out", str(out)])
+        self.assertEqual(code, 0, said.getvalue())
+
+    def test_only_an_entry_that_is_the_one_to_correct_gets_the_word_fix(self):
+        """The gold query of a failed comparison, the measure of a mutant that survived and the entry of a check that did not
+        run can be right. report-audit writes the same lines."""
+        gold, measure, hierarchy = "gold[2] q03_stock", "measures.on_hand", "hierarchies.has_component"
+        lines = [("verify", "v1:q03_stock", "fail", gold, "see"), ("verify", "v2:q03_stock:top", "fail", gold, "see"),
+                 ("verify", "v2:q03_stock:random", "not_run", gold, "see"), ("verify", "v2:q03_stock:empty", "error", gold, "fix"),
+                 ("verify", "v4:measure_agg_to_max:on_hand", "fail", measure, "see"),
+                 ("cube", "cube:gold_members:q03_stock", "fail", gold, "fix"),
+                 ("build", "shape:child_exists", "fail", "shapes[0] child_exists", "fix"),
+                 ("build", "shape:qty_positive", "error", "shapes[1] qty_positive", "fix"),
+                 ("build", "closure:has_component", "fail", hierarchy, "fix"),
+                 ("build", "closure:other", "not_run", hierarchy, "see")]
+        out = Path(tempfile.mkdtemp(prefix="sxc_t_word_"))
+        self.addCleanup(shutil.rmtree, out, True)
+        write_pipeline(out, recorded())
+        for minute, stage in ((2, "build"), (6, "cube"), (8, "verify")):
+            write_stage(out, stage, [(cid, status, ref, {}) for where, cid, status, ref, _word in lines if where == stage], minute)
+        self.assertEqual(run_report(out)[0], 1)
+        shown = [line for line in (out / "report.md").read_text(encoding="utf-8").split("\n")
+                 if line.startswith(("- build: `", "- cube: `", "- verify: `"))]
+        self.assertEqual(sorted(shown), sorted(f"- {stage}: `{status}` `{cid}`, {word} `{ref}`" for stage, cid, status, ref, word in lines))
         with contextlib.redirect_stdout(io.StringIO()) as said:
             code = sxc.main(["report-audit", "--config", str(pgfixture.DEMO_CONFIG), "--out", str(out)])
         self.assertEqual(code, 0, said.getvalue())

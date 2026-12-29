@@ -84,6 +84,7 @@ CASES = (
     ("source.output_schema", {"source.output_schema": "app"}, "the output schema must differ from the source schemas"),
     ("entities.part", {"entities.part.key": []}, "key is required"),
     ("entities.part", {"entities.part.table": "other.part"}, "table schema 'other' is not listed in source.schemas"),
+    ("entities.part.table", {"entities.part.table": "part"}, 'write the schema and the table, "schema.table"'),
     ("hierarchies.has", {"hierarchies.has.edge": "lines"}, "unknown entity 'lines'"),
     # [cube] and [verify]
     ("cube.version", {"cube.version": "1.0.0"}, "this release pins Cube"),
@@ -274,6 +275,13 @@ class RefusalTest(unittest.TestCase):
         # test_a_misspelled_key and test_a_missing_key reach the two other refusals of _known_keys
         left = [line for line, function in refusals().items() if function in WHOLE and line not in reached]
         self.assertEqual(len(left), 2, f"refusals of config.py without a case here: lines {left}")
+
+    def test_a_table_is_written_with_its_schema_and_nothing_else(self):
+        for table in ("", "part", "db.app.part", "app.part."):
+            with self.subTest(table):
+                self.assertTrue(self.refused({"entities.part.table": table}).startswith("crosscheck.toml [entities.part.table]: "))
+        self.assertIn("invalid identifier", self.refused({"entities.part.table": "app.Part"}))
+        self.assertEqual(self.load({"entities.part.table": "app.part2"}).entities["part"].table, "app.part2")
 
     # -- keys
     KEYS = {   # table -> (path in BASE, a misspelled key, some of its allowed keys, its required keys)

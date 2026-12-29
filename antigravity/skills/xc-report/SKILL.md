@@ -63,8 +63,9 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" report --config
 - **Narrowed**: a stage whose own status is `not_run` (for example a verify narrowed with `--only` or
   `--gold`, whose `scope:*` checks are `not_run`) is `stage:<name>` `not_run`.
 - **Optional** stages (`doctor`, `demo`): a present result that passed, failed or errored is mirrored, so a
-  failing doctor or demo still fails the report; one that is `not_run` or stale is only listed as not
-  proven. Without a doctor result the report notes that the check role's privileges were not verified (pass `--require-doctor` or set `[verify] doctor_observation = "require"` to require a current passing `doctor` result).
+  failing doctor or demo still fails the report; one that is `not_run` is only listed as not proven. A result
+  of an earlier version or of another `crosscheck.toml` counts like a current one unless `doctor` is required,
+  so run `doctor` again after an update. Without a doctor result the report notes that the check role's privileges were not verified (pass `--require-doctor` or set `[verify] doctor_observation = "require"` to require a current passing `doctor` result).
 - **Assumption allowlist (opt-in, since v0.36.0):** pass `--permitted-assumptions <csv|none>` to check the
   active closed-enum trust assumptions derived from structured stage receipts (for example
   `unbound_data_revision`, `unbound_runtime_evidence`, `doctor_not_run`, `collation_version_mismatch`,
@@ -103,9 +104,11 @@ stages it depends on and passed.
    `Metric evidence` table in `report.md` or the `metric_evidence` rows in `report.json`.
    Identify which facets had an authored value comparison, which had only mutation or generated
    evidence, and which still need an exercised case or a current verify run.
-2. List each failed or errored check with its `config_ref` (the `crosscheck.toml` entry to fix) and the
-   `next` action from the stage result. List each `WARN` line too (also under `## Warnings` in `report.md`): rows
-   violate a rule with `severity = "warning"`, which passes and changes neither the verdict nor the exit code.
+2. List each failed or errored check with its `config_ref` and the `next` action from the stage result. `next` says
+   what to correct first. `config_ref` is the `crosscheck.toml` entry that the check belongs to: for `v1:` and
+   `v2:` the gold query that noticed the difference, which can be right (`report.md` says `see`, not `fix`).
+   List each `WARN` line too (also under `## Warnings` in `report.md`): rows violate a rule with
+   `severity = "warning"`, which passes and changes neither the verdict nor the exit code.
 3. List every missing or stale stage, and every not proven item as written (empty strata, equivalent
    mutants, shapes compared only in SQL, sampled pair tests, components that are not installed). Do not
    call those parts verified.

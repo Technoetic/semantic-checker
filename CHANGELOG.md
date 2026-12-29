@@ -39,11 +39,14 @@ stage and no new runtime dependency; PostgreSQL 17 and Cube 1.8.47 are unchanged
   worked](skills/semantic-crosscheck/references/config.md)). Rows that break a rule with `severity = "warning"` are
   printed as `WARN` lines, also in `report`.
 - **A failed comparison names the entry to look at first.** The next step names the measure, hierarchy or shape of
-  `crosscheck.toml`, its filters and the period of the gold query, instead of the gold query alone. The key of a node
+  `crosscheck.toml`, its filters and the period of the gold query, instead of the gold query alone. `report.md` says
+  `see`, not `fix`, before a gold query that noticed a difference, because that query can be right. The key of a node
   entity comes first when nothing that Cube looks up by it is found. For a measure over a `real` or `double precision`
   column it names the column and its type, because the last digits can differ on correct data; there is no tolerance.
   A stage that stops names the option, the table of `crosscheck.toml`, the file or the variable, and the wrong key
-  before the list of the keys that are allowed.
+  before the list of the keys that are allowed; only a name with a capital letter, or with another character that needs
+  quotation marks in SQL, is still refused without its entry. When the check role may not read a table that only an
+  `sql_violation` names, `build` says which rights to grant instead of sending you to `doctor`, which passes.
 - **Correct data that failed before.** `v3:total` compares the total of a `min` or `max` over a date or timestamp
   column as a time; it failed whenever the time was not midnight. A materialized view can be the table of an entity;
   `cube` stopped with "not found or not readable" although `doctor` and `build` had passed. `report` requires

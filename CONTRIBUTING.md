@@ -85,6 +85,8 @@ that it still catches what it should.
     file first when it is the one with the old version. For a package that only the lock files name, add `--upgrade`,
     which moves the other indirect packages to their newest versions too;
   - it updates a direct package, Python or npm: change its row in `THIRD_PARTY.md`;
+  - a document names the old version (`git grep -nF <old version>`): correct it, except in `CHANGELOG.md`,
+    `docs/releases/` and measurements with a date;
   - an indirect Python package is new or gone: change the table "Pulled in by", as above;
   - it updates a package that `tools/npm-advisories.json` names: delete or correct the entry, and correct the number of
     entries in `THIRD_PARTY.md`, "Known npm advisories";

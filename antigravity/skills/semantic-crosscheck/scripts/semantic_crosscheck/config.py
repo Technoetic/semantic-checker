@@ -653,6 +653,8 @@ def _parse(text: str, p: Path) -> Config:
             _err(ref, "key is required")
         if type(e.get("allow_empty", False)) is not bool:
             _err(f"{ref}.allow_empty", "must be true or false")
+        if isinstance(e["table"], str) and e["table"].count(".") != 1:
+            _err(f"{ref}.table", 'write the schema and the table, "schema.table"')
         schema, _t = ident.split(e["table"])
         if schema not in src.schemas:
             _err(ref, f"table schema {schema!r} is not listed in source.schemas")

@@ -16,7 +16,7 @@ that they agree with each other and with hand-written gold SQL:
 | Semantic layer | Cube Core data model served on 127.0.0.1 | `cube`, `verify` |
 
 A disagreement between two layers is a defect in one of them. Every failed check names the
-`crosscheck.toml` entry to fix (`config_ref`).
+`crosscheck.toml` entry it belongs to (`config_ref`), and the `next:` line says what to correct first.
 
 ## When to use
 
@@ -147,9 +147,9 @@ plugin's `requirements/` files). The roles come from
    `v_rule_*` and `v_rules_subjects` views are rewritten on every run. An added or edited `.yml` or `.yaml`
    file in `cube/model/` stops `cube` (exit 2, `other_files`): move it out of that folder, and never delete
    it without asking the user. A `build/fk_review.sql` that a person has worked on is kept; copy one from
-   v0.66.0 or before first, because `build` misses some changes in it. When a check fails, fix the
-   configuration entry named in `config_ref` (for data rules, the rule in the `[data_rules]` rule file), the
-   gold SQL, or the source data.
+   v0.66.0 or before first, because `build` misses some changes in it. When a check fails, correct what
+   `next_safe_action` names: the configuration entry (for data rules, the rule in the `[data_rules]` rule
+   file), the gold SQL, or the source data.
 2. **A pass means only what the checks prove.** Show the NOT PROVEN lines with every verdict: empty
    strata, equivalent mutants, shapes compared only in SQL, vacuous defined classes, SHACL and closure
    comparisons of empty sets and pair tests that compared no key (`empty: true`), sampled or chunked
@@ -181,8 +181,9 @@ plugin's `requirements/` files). The roles come from
 
 `result.json` has `status` (fail-closed: any `error` > any `fail` > any `not_run` > all `pass`),
 `checks` (id, status, `config_ref`, `detail` with counts), `not_proven` and `next_safe_action`. Start
-from `next_safe_action`, fix the entry named in `config_ref`, rerun the stage, then rerun the stages
-after it.
+from `next_safe_action`: it says what to correct first. Then rerun the stage and the stages after it.
+`config_ref` is the entry that a check belongs to. For `v1:` and `v2:` that is the gold query that noticed
+the difference; it can be right, so do not change it only because it is named.
 
 - `not_run` means a check could not run or was left out, with the reason in its detail
   (`closure_not_passed`, `excluded_by_only`, `excluded_by_gold`, `excluded_by_option`, `suite_incomplete`,

@@ -656,7 +656,8 @@ class CleanTest(unittest.TestCase):
             with self.subTest(name):
                 code, console, _result, _conn, files = self.clean([], before={"fk_review.sql": text})
                 self.assertEqual((code, files.get("fk_review.sql")), (1, None if own else text), console)
-                self.assertEqual("NOTE  build/fk_review.sql was not written by build or was changed since, so it stays as it is"
+                self.assertEqual("NOTE  build/fk_review.sql was not written by build, was changed since, or comes from v0.66.0 or before "
+                                 "and proposes other keys than this configuration, so it stays as it is"
                                  in console, not own)
 
     def test_views_only(self):
