@@ -536,6 +536,16 @@ class AgreementTest(StageCase):
         self.assertEqual(res.inputs["data_rules_sha256"], w.spec.sha256)
         self.assertTrue(w.conn.closed)
 
+    def test_a_repeated_sql_row_is_a_disagreement(self):
+        """The two evaluations are compared as multisets: the same row twice in SQL and once in Python is a difference."""
+        w = self.world()
+        w.sql_rows["third_qty"] = [[9], [9]]
+        res = w.run()
+        self.assertEqual(statuses(res)["rule_xcheck:third_qty"], "fail")
+        self.assertEqual(statuses(res)["rule:third_qty"], "not_run")
+        w.sql_rows["third_qty"] = [[9]]
+        self.assertEqual(statuses(w.run())["rule_xcheck:third_qty"], "pass")
+
     def test_the_snapshot_is_one_read_only_repeatable_read_transaction(self):
         w = self.world()
         w.run()
@@ -946,6 +956,15 @@ class LookupTest(StageCase):
         second = by_id(res)["rule_lookup:orphan_lines"]
         self.assertEqual((second.status, second.detail["lookup_only"], second.detail["agreed_only"]), ("fail", 0, 1))
         self.assertIn("rerun `sxc.py build`", res.next_safe_action)
+
+    def test_a_repeated_view_row_is_counted(self):
+        """The rows are compared as a multiset: the row that the view returns twice is one row too many."""
+        w = self.world()
+        w.view_rows["third_qty"] = [[9, 1], [9, 2]]
+        lookup = by_id(w.run())["rule_lookup:third_qty"]
+        self.assertEqual((lookup.status, lookup.detail.get("lookup_only"), lookup.detail.get("agreed_only")), ("fail", 1, 0))
+        w.view_rows["third_qty"] = [[9, 1]]
+        self.assertEqual(statuses(w.run())["rule_lookup:third_qty"], "pass")
 
     def test_an_ord_order_other_than_the_canonical_one_fails(self):
         w = self.world()

@@ -432,6 +432,17 @@ class StageCubeHelpersTest(unittest.TestCase):
         self.assertEqual(detail["missing_members"], ["part.nope"])
         self.assertEqual(detail["hidden_members"], ["part.secret_col", "stock.sxc_pk"])
 
+    def test_a_hidden_member_alone_fails_the_gold_check(self):
+        """One cause per case: without `hidden` in the verdict, a query that reads a member Cube refuses would pass."""
+        everything = {"part.part_id", "part.count", "stock.sxc_pk"}
+        public = stage_cube.public_members(MODEL)
+        for case, member, expected in (("hidden", "stock.sxc_pk", ("fail", 0, 1)), ("missing", "part.nope", ("fail", 1, 0)),
+                                       ("public", "part.part_id", ("pass", 0, 0))):
+            with self.subTest(case=case):
+                gold = self._gold({"dimensions": [member], "measures": ["part.count"]}, {"k": member, "n": "part.count"})
+                status, detail = stage_cube.gold_check(gold, everything, public)
+                self.assertEqual((status, detail["missing"], detail["hidden"]), expected)
+
     def test_meta_check(self):
         public = stage_cube.public_members(MODEL)
         listed = {"cubes": [
@@ -446,6 +457,17 @@ class StageCubeHelpersTest(unittest.TestCase):
         self.assertEqual(status, "fail")
         self.assertEqual((detail["missing"], detail["extra"], detail["missing_members"], detail["extra_members"]),
                          (1, 1, ["stock.qty"], ["stock.sxc_pk"]))
+
+    def test_an_extra_or_a_missing_member_alone_fails_the_meta_check(self):
+        """One cause per case: a member that Cube shows although the model hides it is a failure of its own."""
+        public = {"part.part_id", "part.count"}
+        for case, names, expected in (("extra", ["part.count", "part.part_id", "part.sxc_pk"], ("fail", 0, 1)),
+                                      ("missing", ["part.part_id"], ("fail", 1, 0)),
+                                      ("equal", ["part.count", "part.part_id"], ("pass", 0, 0))):
+            with self.subTest(case=case):
+                meta = {"cubes": [{"name": "part", "dimensions": [{"name": name} for name in names]}]}
+                status, detail = stage_cube.meta_check(public, meta)
+                self.assertEqual((status, detail["missing"], detail["extra"]), expected)
 
     def test_error_helpers_keep_status_and_config_ref_only(self):
         self.assertEqual(stage_cube.http_status(Exception('HTTP 500: {"error": "value P-1"}')), 500)
