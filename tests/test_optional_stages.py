@@ -259,7 +259,9 @@ class ImpactTest(DemoCase):
                 _code, text = self.stage("impact", "--config-new", self.cfg_path, config=before)
                 self.assertEqual(self.lists("impact"), want)
                 self.assertEqual("`sxc.py semantic-preflight --contract FILE --plan FILE`" in text, stage in expected)
-                self.assertEqual("for example only in a comment or in the contract or plan. " in text, stage in expected)
+                self.assertEqual("for example only in a comment. report compares the whole file" in text, "build" in expected)
+                self.assertEqual("impact: the plan of [semantic_preflight] differs. " in text, change == "plan.json")
+                self.assertEqual("impact: the plan of [semantic_preflight] is missing. " in text, change == "missing")
                 self.stage("report", "--blast-radius", before)
                 self.assertEqual(self.lists("report"), want)
 
@@ -275,12 +277,39 @@ class ImpactTest(DemoCase):
         self.assertNotIn("next:", text)
         self.assertNotIn("the files differ", text)
 
+    def test_a_file_that_no_entry_shows_is_named(self):
+        """With the same crosscheck.toml twice, `impact` said that the files differ, for example only in a comment."""
+        lineage = '\n[verify.gold_lineage]\nddl = "other.sql"\nbase_tables = ["sxc_demo.stock"]\n'
+        contract = '\n[semantic_preflight]\ncontract = "other.sql"\nplan = "plan.json"\n'
+        revision = ("[source]\n", '[source]\ndata_revision_sql_file = "other.sql"\n')
+        comment = ("version = 1\n", "version = 1   # reviewed\n")
+        for name, pairs, append, again in (("DDL of [verify.gold_lineage]", (), lineage, ["verify"]),
+                                           ("contract of [semantic_preflight]", (), contract, ["semantic_preflight"]),
+                                           ("data revision query", (revision,), "", list(STAGES))):
+            self.fresh(name.split()[0])
+            self.edit(*pairs, append=append)
+            self.file("plan.json", "{}\n")
+            self.file("other.sql", "SELECT 'r1'\n")
+            before, line = self.changed("other.sql"), f"NOT PROVEN  impact: the {name} differs. No changed entry shows that"
+            for changed_too in (False, True):
+                with self.subTest(file=name, changed_too=changed_too):
+                    if changed_too:                            # crosscheck.toml differs as well: both are said
+                        self.edit(comment)
+                    text = self.stage("impact", "--config-new", self.cfg_path, config=before)[1]
+                    self.assertIn(line, text)
+                    self.assertEqual("the files differ" in text, changed_too)
+                    needed = report.required_stages(self.cfg)
+                    self.assertEqual(self.lists("impact")[0], needed if changed_too else again)
+            self.assertNotIn(line, self.stage("impact", "--config-new", self.cfg_path)[1])          # the same file twice
+
     def test_two_configurations_that_read_the_same_files_cannot_show_a_change_of_these(self):
-        """An old copy of crosscheck.toml beside the new one names the same gold files, contract, plan and revision query."""
+        """An old copy of crosscheck.toml beside the new one names the same gold files, contract, plan, DDL and revision query."""
         contract = '\n[semantic_preflight]\ncontract = "contract.json"\nplan = "plan.json"\n'
+        lineage = '\n[verify.gold_lineage]\nddl = "views.sql"\nbase_tables = ["sxc_demo.stock"]\n'
         revision = ("[source]\n", '[source]\ndata_revision_sql_file = "revision.sql"\n')
         for name, (pairs, append, files) in {
                 "plain": ((), "", "gold files"), "contract": ((), contract, "gold files and the same contract or plan"),
+                "lineage": ((), lineage, "gold files and the same DDL"),
                 "revision": ((revision,), "", "gold files and the same data revision query")}.items():
             with self.subTest(files=files):
                 self.fresh(name)
@@ -291,6 +320,25 @@ class ImpactTest(DemoCase):
                 self.assertIn(f"{words}{files}, so a change of their text does not show here\n",
                               self.stage("impact", "--config-new", self.cfg_path, config=old)[1])
                 self.assertNotIn(words, self.stage("impact", "--config-new", self.cfg_path, config=self.changed(None))[1])
+
+    def test_gold_files_are_compared_byte_by_byte_in_any_encoding(self):
+        """As report does. A file that was not UTF-8 ended the stage with `diagnostic_error`, also when the new one is repaired."""
+        path = self.project / "gold" / "q03_stock.sql"
+        text = path.read_text(encoding="utf-8")
+        versions = {"utf-8": ("-- 재고\n" + text).encode(), "cp949": ("-- 재고\n" + text).encode("cp949"),
+                    "line ends": ("-- 재고\n" + text).replace("\n", "\r\n").encode()}
+        for old, new in (("cp949", "utf-8"), ("utf-8", "cp949"), ("utf-8", "line ends"), ("cp949", "cp949"), ("utf-8", "utf-8")):
+            with self.subTest(old=old, new=new):
+                path.write_bytes(versions[old])
+                shutil.rmtree(self.tmp / "before-project", ignore_errors=True)
+                before = self.changed(None)
+                path.write_bytes(versions[new])
+                code, console_text = self.stage("impact", "--config-new", self.cfg_path, config=before)
+                self.assertEqual(code, 0, console_text)
+                again, changed = (["verify"], ["gold.q03_stock.sql"]) if old != new else ([], [])
+                self.assertEqual(self.lists("impact"), (again, [s for s in STAGES if s not in again]))
+                report_ = json.loads((self.out / "impact" / "blast_radius.json").read_text(encoding="utf-8"))
+                self.assertEqual([entry["path"] for entry in report_["changed_entries"]], changed)
 
     def test_a_stage_that_the_configuration_does_not_need_is_in_neither_list(self):
         text = self.cfg_path.read_text(encoding="utf-8")
@@ -335,9 +383,12 @@ class ImpactTest(DemoCase):
 class CensusTest(DemoCase):
     """`census` fails for a gold query that shares its name with a test file, and says where that file is."""
 
-    def census(self):
+    LINEAGE = '\n[verify.gold_lineage]\nddl = "ddl/views.sql"\nbase_tables = ["sxc_demo.stock"]\n'
+    RULES = '\n[data_rules]\nfile = "rules/limits.json"\n'
+
+    def census(self, *more, root=None):
         """(exit code, console text, detail of the check on names)."""
-        code, text = self.stage("census", "--root", self.project)
+        code, text = self.stage("census", "--root", root or self.project, *more)
         check = self.result("census")["by_id"]["census:name_collision"]
         self.assertEqual(check["status"], "fail" if code else "pass", text)
         return code, text, check["detail"]
@@ -382,6 +433,70 @@ class CensusTest(DemoCase):
                 code, text, _detail = self.census()
                 self.assertEqual(code, 1)
                 self.assertIn(f"NOTE  {line}", text)
+
+    def with_ddl_and_rules(self):
+        """The project names a DDL file with one view and a rule file besides its gold queries."""
+        self.edit(append=self.LINEAGE + self.RULES)
+        self.file("ddl/views.sql", "CREATE VIEW sxc_demo.v_stock AS SELECT * FROM sxc_demo.stock;\n")
+        self.file("rules/limits.json", "{}\n")
+
+    def test_a_project_in_a_folder_of_examples_or_tests_does_not_collide_with_itself(self):
+        """Until this release the gold file, the DDL and the rule file were listed as the test files that collide with them."""
+        for number, folder in enumerate(("projects", "examples", "tests", "sub/fixtures")):
+            with self.subTest(folder=folder):
+                root = self.tmp / str(number)
+                self.fresh(f"{number}/{folder}/shop")
+                self.with_ddl_and_rules()
+                code, text, detail = self.census(root=root)
+                self.assertEqual((code, detail["collisions"]), (0, []), text)
+                # a second file still fails, and it alone is printed
+                self.file("tests/q01_explosion.sql", "SELECT 1\n")
+                other = root / "examples" / "other" / "limits.json"
+                other.parent.mkdir(parents=True)
+                other.write_text("{}\n", encoding="utf-8", newline="\n")
+                code, text, detail = self.census(root=root)
+                self.assertEqual((code, detail["collisions"]), (1, ["limits", "q01_explosion"]), text)
+                self.assertIn("NOTE  limits ([data_rules] file): examples/other/limits.json\n", text)
+                self.assertIn(f"NOTE  q01_explosion (gold/q01_explosion.sql): {folder}/shop/tests/q01_explosion.sql\n", text)
+
+    def test_a_folder_of_gold_queries_may_be_called_tests(self):
+        shutil.move(self.project / "gold", self.project / "tests")
+        self.cfg_path.write_text(self.cfg_path.read_text(encoding="utf-8").replace('sql = "gold/', 'sql = "tests/'), encoding="utf-8")
+        self.assertEqual(self.census()[0], 0)
+        self.file("tests/q03_stock.json", "{}\n")
+        code, text, _detail = self.census()
+        self.assertEqual(code, 1)
+        self.assertIn("NOTE  q03_stock (tests/q03_stock.sql): tests/q03_stock.json\n", text)
+
+    def test_the_next_step_calls_the_entry_what_it_is(self):
+        for path, first, last in (("tests/q03_stock.sql", "rename the gold query or the other file", "the gold query"),
+                                  ("tests/views.sql", "rename the DDL file or the other file", "the DDL file"),
+                                  ("tests/limits.json", "rename the rule file or the other file", "the rule file"),
+                                  ("tests/v_stock.sql", "rename the other file", "the table of the DDL")):   # the table keeps its name
+            with self.subTest(path=path):
+                self.fresh(path.partition(".")[0].replace("/", "-"))
+                self.with_ddl_and_rules()
+                self.file(path, "x\n")
+                code, text, _detail = self.census()
+                self.assertEqual(code, 1)
+                self.assertIn(f"next: {first}, so that a search by name cannot take the test or generated file for {last}, then rerun", text)
+
+    def test_include_fixtures_says_which_names_it_did_not_compare(self):
+        self.file("tests/q03_stock.sql", "SELECT 1\n")
+        skipped = ("NOT PROVEN  census: with --include-fixtures the files of test and example folders were listed like the others, and "
+                   "neither their names nor the tables they create were compared with the gold queries\n")
+        code, text, _detail = self.census("--include-fixtures")
+        self.assertEqual(code, 0)
+        self.assertIn("a pass says only that no gold query shares its name with a file in a generated folder.", text)
+        self.assertIn(skipped, text)
+        self.file("build/q03_stock.sql", "SELECT 1\n")         # the name of a generated file still counts
+        code, text, _detail = self.census("--include-fixtures")
+        self.assertEqual(code, 1)
+        self.assertIn(skipped, text)
+        code, text, _detail = self.census()
+        self.assertEqual(code, 1)
+        self.assertIn("NOTE  q03_stock (gold/q03_stock.sql): build/q03_stock.sql, tests/q03_stock.sql\n", text)
+        self.assertNotIn("--include-fixtures", text)
 
     def test_a_long_list_is_cut(self):
         gold = self.cfg.gold
@@ -445,6 +560,18 @@ class ConstantSensitivityTest(DemoCase):
                 self.assertIn("NOT PROVEN  constant-sensitivity: a pass says only that a constant was found in both places.", text)
                 self.assertNotIn(condition, text + (self.out / "constant_sensitivity" / "result.json").read_text(encoding="utf-8"))
 
+    def test_the_line_says_that_only_names_and_values_are_compared(self):
+        """The column can be one of the same name in another table: the reader has to look before changing the query."""
+        self.edit(self.FILTER)
+        for table, condition in (("the same", "l.line_no = 1"), ("another", "EXISTS (SELECT 1 FROM sxc_demo.purchase_order_line p "
+                                                                    "WHERE p.part_id = l.child_id AND p.line_no = 1)")):
+            with self.subTest(table=table):
+                self.gold(condition)
+                text, checks = self.constants(0)
+                self.assertEqual(checks["alter:in_gold:first_lines.filter.line_no"]["detail"]["gold_ids"], ["q04_depth_histogram"])
+                self.assertIn("when the rule changes, change the query too, unless its column belongs to another table "
+                              "(only names and values are compared)\n", text)
+
     def test_the_values_of_one_filter_are_looked_at_one_by_one(self):
         self.edit(self.FILTER)
         self.gold("l.line_no = 1")
@@ -468,6 +595,17 @@ class ConstantSensitivityTest(DemoCase):
                 self.gold(condition)
                 _text, checks = self.constants(0 if found else 1)
                 self.assertEqual("alter:in_gold:qty_positive.max_inclusive" in checks, found)
+
+    def test_a_gold_file_that_is_not_utf_8_is_named(self):
+        path = self.project / "gold" / "q04_depth_histogram.sql"
+        text = "-- 깊이\n" + path.read_text(encoding="utf-8")
+        path.write_bytes(text.encode("cp949"))
+        text_shown, _checks = self.constants(2)
+        self.assertIn("ERROR   stage  [gold[3] q04_depth_histogram]  reason=invalid_diagnostic_inputs", text_shown)
+        self.assertIn("next: [gold[3] q04_depth_histogram] in crosscheck.toml is refused: the SQL file is not valid UTF-8, save it "
+                      "as UTF-8. Correct it, then rerun constant-sensitivity", text_shown)
+        path.write_bytes(text.encode("utf-8"))
+        self.assertIn("nothing has to be corrected", self.constants(1)[0])       # as before for the demo
 
     def test_a_date_of_an_expectation(self):
         self.edit(append='[[gold.expect]]\nsource = "authored"\nspec = "section 1"\n'      # of q05_firm_window, the last entry

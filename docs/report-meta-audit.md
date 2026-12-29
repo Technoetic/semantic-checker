@@ -23,6 +23,9 @@ Four checks report closed finding enums with counts and at most 50 logical ids:
   targets and ranges, gold/config input hashes, completeness of stage rows.
 - `meta_audit:T4_numbers`: root required/status/next-safe-action, used marks, counts, staleness.
 
+Since v0.68.0 all four checks are `not_run` (`other_universe`) when `report` ran with another `--universe` than this
+stage, or only one of the two had the option. The next step names the option to use.
+
 Since v0.67.0 a stage result records the database, source data and generated objects it belongs to
 ([design](design.md#what-a-result-belongs-to)). When `report` compared them with the database, the audit reads the
 database again, so the DSN variable must be set. Without it the audit checks the rest and says so in a NOT PROVEN line;

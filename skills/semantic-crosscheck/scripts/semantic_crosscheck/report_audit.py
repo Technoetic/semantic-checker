@@ -40,6 +40,7 @@ from pathlib import Path
 from . import config, console, cube_run, evidence as kinds, metric_evidence, origin, provenance, runtime_provenance, shapes
 from .result import Result, inputs_fingerprint
 from .result_contract import ResultContractError, decode_result, invalid_result, validate_result
+from . import astra_spec
 
 MAX_IDS = 50
 PIPELINE = ("doctor", "demo", "build", "reason", "cube", "verify")
@@ -66,6 +67,7 @@ STALE_WHY = {
     "newer": "{stage} ran before the latest {dep} run finished",
     "stale_dependency": "{stage} depends on {dep}, which is stale",
     "no_timestamp": "{stage} or {dep} has no readable run time, so {stage} cannot be shown to be current",
+    "universe_changed": "{stage} ran {names}, and this report did not",
     "inputs_changed": "{stage} ran with a different {dep} than the current files",
     "stopped": "{stage} stopped before it finished, and {stage}/result.json says why",
     "data_revision_missing": "{stage} has no stable evidence for the configured data revision",
@@ -196,6 +198,16 @@ def _read_results(out: Path) -> dict:
     return results
 
 
+def _report_inputs(out: Path) -> dict | None:
+    """What the run of report recorded as its inputs, None when its result cannot be read."""
+    raw = _plain_read(out / "report" / "result.json")
+    try:
+        made = decode_result(raw.decode("utf-8"), expected_stage="report") if raw is not None else {}
+    except (UnicodeDecodeError, ValueError, ResultContractError):
+        return None
+    return made.get("inputs") if isinstance(made.get("inputs"), dict) else None
+
+
 def _when(text):
     try:
         return datetime.strptime(text, _TIME)
@@ -245,6 +257,10 @@ def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_
             if changed:
                 stale[stage] = ({"after": "its own stop", "why": "stopped"} if _stopped(results[stage])
                                 else {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"})
+                continue
+            other = astra_spec.other_universe(recorded, current_inputs) if stage in INPUTS else None
+            if other:
+                stale[stage] = other
                 continue
         if stage == "cube":
             why = _cube_runtime_staleness(results[stage], current_cube)
@@ -501,7 +517,7 @@ def _active_assumptions(summary: dict, results: dict, cfg) -> list[str]:
 
 def _derive(cfg, out: Path, view: dict) -> dict:
     results = _read_results(out)
-    fingerprint = inputs_fingerprint(cfg)
+    fingerprint = astra_spec.with_selection(inputs_fingerprint(cfg), cfg)
     required = _required(cfg)
     try:
         current_prov = provenance.current_probe(cfg)
@@ -539,6 +555,7 @@ def _derive(cfg, out: Path, view: dict) -> dict:
     if current_runtime.get("binding") != "unbound":
         not_proven.append(runtime_provenance.BOUND_NOTE)
     not_proven.extend(origin.notes(results, found, stale, say_not_contacted=repeated))
+    not_proven.extend(astra_spec.selection_note(cfg))
     if getattr(cfg, "data_rules", None) is not None:
         not_proven.append(DATA_RULES_NOTE)
     if "reason" not in required:
@@ -560,7 +577,8 @@ def _derive(cfg, out: Path, view: dict) -> dict:
         "missing_required": missing_required, "stale": [{"stage": s, **info} for s, info in stale.items()],
         "not_proven": not_proven, "trusted_sql": _trusted(cfg), "provenance": current_prov,
         "runtime_evidence": current_runtime,
-        "next_safe_action": origin.next_action(stale, _next_action(results, counted, required, stale)),
+        "next_safe_action": origin.next_action(stale, astra_spec.next_action(
+            stale, results, _next_action(results, counted, required, stale))),
     }
     if found["contact"] != "not_recorded":
         derived["origin"] = origin.summary(results, found)
@@ -765,6 +783,12 @@ def audit(cfg, out: Path) -> Result:
         return res
     res.not_proven.append("report-audit: a pass says that the report repeats the stored results of the stages. Whether those "
                           "results are right was not looked at.")
+    made = _report_inputs(out)
+    if made is not None and astra_spec.other_universe(made, astra_spec.with_selection({}, cfg)):
+        for cid, _enums in CHECKS:
+            res.add(cid, "not_run", "", reason="other_universe")
+        res.next_safe_action = f"report ran {astra_spec.ran(made)}: rerun report-audit {astra_spec.ran(made)} too"
+        return res
     derived = _derive(cfg, out, view)
     dsum = derived["summary"]
     results = derived["results"]

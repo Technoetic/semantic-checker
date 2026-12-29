@@ -29,7 +29,7 @@ import tomllib
 from pathlib import Path
 
 from . import config as config_mod
-from . import console, shapes, signature
+from . import astra_spec, console, shapes, signature
 from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 CHALLENGE_FORMAT = "sxc-challenge/v1"
@@ -406,13 +406,16 @@ def dependencies_check(cfg, spec: dict, out: Path) -> dict:
             "unused": len(unused), "unused_ids": unused[:10]}
 
 
-def _next_action(problems: list, statement: dict, assumptions: dict, dependencies: dict, manifest: str) -> str:
-    """What to do about the first check that did not pass; the names come from the configuration and the code."""
+def _next_action(problems: list, statement: dict, assumptions: dict, dependencies: dict, manifest: str, universe: str) -> str:
+    """What to do about the first check that did not pass; the names come from the configuration and the code. `universe` is
+    the step for results of another --universe."""
     again = "then rerun `sxc.py challenge verify`"
     if "challenge_document_missing" in problems:
         return f"run `sxc.py challenge build` first, {again}"
     if set(problems) & {"stage_config_mismatch", "stage_gold_mismatch"}:
         return f"some stage results were made with another configuration or other gold SQL: rerun these stages, {again}"
+    if "stage_universe_mismatch" in problems:
+        return universe
     if problems:
         return ("the challenge document does not belong to the present configuration, gold SQL or plugin version: read the "
                 f"change, run `sxc.py challenge build`, {again}")
@@ -487,7 +490,7 @@ def run_challenge(cfg, args, out) -> Result:
                               "nothing; `sxc.py challenge verify` does that")
         return res
     # verify (default)
-    fingerprint = inputs_fingerprint(cfg)
+    fingerprint = astra_spec.with_selection(inputs_fingerprint(cfg), cfg)
     stored = _strict_doc(out / "challenge" / "challenge.json")
     expected = expected_statement(cfg)
     sources_problems = []
@@ -507,10 +510,14 @@ def run_challenge(cfg, args, out) -> Result:
         if stored.get("statement_sha256") != _sha({k: v for k, v in stored.items() if k != "statement_sha256"}):
             sources_problems.append("statement_digest_mismatch")
     results = _read_results(cfg, out)
+    others = {}                       # the stages that ran with another --universe than this one
     for stage, doc in results.items():
         recorded = doc.get("inputs") if isinstance(doc.get("inputs"), dict) else {}
         if recorded.get("config_sha256") and recorded["config_sha256"] != fingerprint["config_sha256"]:
             sources_problems.append("stage_config_mismatch")
+        elif recorded.get("config_sha256") and astra_spec.other_universe(recorded, fingerprint):
+            sources_problems.append("stage_universe_mismatch")
+            others[stage] = astra_spec.other_universe(recorded, fingerprint)
         if stage == "verify" and recorded.get("gold_sha256") and recorded["gold_sha256"] != fingerprint["gold_sha256"]:
             sources_problems.append("stage_gold_mismatch")
     res.inputs = {"challenge": {"action": "verify", "challenge_sha256": _sha_bytes(raw_spec),
@@ -551,7 +558,9 @@ def run_challenge(cfg, args, out) -> Result:
                 "challenge", **diff)
     res.not_proven.append("challenge:statement: looks whether every expected check is in the stage results, not whether it "
                           "passed; `sxc.py report` says that, and whether the results are up to date")
-    res.next_safe_action = _next_action(*details, res.checks[-1].status)
+    verify = "`sxc.py challenge verify`"
+    res.next_safe_action = _next_action(*details, res.checks[-1].status, astra_spec.next_action(
+        others, results, f"some stage results were made with another --universe: rerun these stages, then rerun {verify}", verify))
     return res
 
 

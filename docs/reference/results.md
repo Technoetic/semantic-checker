@@ -55,6 +55,7 @@ flowchart TD
 - 단계가 실행되는 동안 원본이 바뀌면 그 단계가 어느 항목인지 `NOT PROVEN` 줄로 알립니다. 그때 비교까지 실패했다면 설정이나 gold SQL을 고치기 전에, 바뀌지 않는 DB 사본에서 단계를 다시 실행합니다.
 - 계속 바뀌는 DB에서는 `[source] data_fingerprint = "disclose"`로 두면 통과를 막지 않고 달라진 항목만 `NOT PROVEN` 줄로 알립니다. `"off"`는 원본 데이터를 읽지 않습니다. 무엇을 견주고 무엇을 보지 못하는지는 [설정 레퍼런스](../../skills/semantic-crosscheck/references/config.md)의 "What a pass belongs to"에 있습니다.
 - DSN 변수가 없으면 `report`는 DB에 연결하지 않고 저장된 결과만으로 판정하며, 그 뒤에 바뀐 것은 알 수 없다는 `NOT PROVEN` 줄을 남깁니다.
+- 0.68.0부터 `--universe`로 고른 선택도 견줍니다. 선택지는 같은 `crosscheck.toml`에서 다른 값을 내기 때문입니다. 다른 선택으로 만든 결과, 또는 한쪽만 `--universe`를 쓴 결과는 `why=universe_changed`로 표시하고 통과로 세지 않습니다. `report`와 `report-audit`에도 단계를 실행할 때와 같은 `--universe ID`를 주면 됩니다. 그 판정은 고른 선택에 대한 것이며, 선택하지 않은 설정 자체는 판정하지 않았다는 `NOT PROVEN` 줄이 함께 나옵니다.
 - 결과 파일에는 서명이 없어 누구나 손으로 통과한 결과를 만들 수 있습니다. **전달받은 결과 폴더는 근거가 아니므로** 단계를 직접 실행해 확인합니다.
 
 <a id="evidence-kinds"></a>

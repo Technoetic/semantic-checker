@@ -34,7 +34,7 @@ import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from . import canon, db, ident, ontop, shapes
+from . import canon, console, db, ident, ontop, shapes
 from .result import EXIT_CONFIG, Result, StageError
 
 SAME_SOURCE = ("ontop: both answers use the table and the key that entities.<name> declares, so a wrong table or key in the "
@@ -64,9 +64,12 @@ def _entities(cfg, wanted):
     by one IRI template (ontop.build_obda_mapping) and are not_run with a
     reason instead of being silently skipped."""
     if wanted:
-        for name in wanted:
-            if name not in cfg.entities:
-                raise StageError(f"ontop: unknown entity {name!r}", EXIT_CONFIG)
+        if not set(wanted) <= set(cfg.entities):             # what was typed is not repeated
+            refused = StageError("--entity: crosscheck.toml has no [entities.<name>] table for this name, only for "
+                                 + console.listed(list(cfg.entities)), EXIT_CONFIG)
+            setattr(refused, "names", {"option": "--entity"})
+            setattr(refused, "next_action", "correct the name, then rerun ontop")
+            raise refused
         return list(wanted)
     return list(cfg.entities)
 
