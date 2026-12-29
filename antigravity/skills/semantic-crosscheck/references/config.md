@@ -54,7 +54,9 @@ The other top-level keys are the tables `source`, `entities`, `hierarchies`, `sh
 `ontology`, `cube`, `verify` and `gold`, and the optional `semantic_preflight`, `data_rules`, `decisions`,
 `prior_insights`, `findings`, `claims`, `universes`, `census`, `challenge` and `pairs`; any other key is exit 2.
 `entities`, `hierarchies` and `measures` hold one table per entry with its name (`[measures.on_hand]`), `shapes` and
-`gold` one `[[shapes]]` or `[[gold]]` table per entry.
+`gold` one `[[shapes]]` or `[[gold]]` table per entry. Shapes and hierarchies are optional: since v0.68.0 a file with
+entities, measures and gold queries alone can pass `build`, which then checks the entities and the measures and makes
+nothing in the database.
 
 ## `[source]`
 
@@ -63,7 +65,7 @@ The other top-level keys are the tables `source`, `entities`, `hierarchies`, `sh
 | `dsn_env` | string | `"SXC_PG_DSN"` | Name of the environment variable holding the check role's DSN (`postgresql://user@host:port/database`). |
 | `owner_dsn_env` | string | `"SXC_PG_OWNER_DSN"` | Name of the environment variable holding the loader role's DSN; used only by `demo`. |
 | `schemas` | list of strings | required | Source schemas. Every entity table must be in one of them. |
-| `output_schema` | string | `"sxc_out"` | Schema owned by the check role, where closures, cycle examples and `v_shape_<id>` views are created. Must differ from every source schema. Give every configuration its own: two that share one replace each other's objects of the same name. Build marks what it creates there with a comment; a table or view of yours that has one of these names without the mark stops build (exit 2) and stays as it is. `build --clean` drops the marked objects. |
+| `output_schema` | string | `"sxc_out"` | Schema owned by the check role, where closures, cycle examples and `v_shape_<id>` views are created. Must differ from every source schema. Give every configuration its own: two that share one replace each other's objects of the same name. Build marks what it creates there with a comment; a table or view of yours that has one of these names without the mark stops build (exit 2) and stays as it is. `build --clean` drops the marked objects. Since v0.68.0 a file without shapes, hierarchies and data rule views needs no such schema. |
 | `statement_timeout_ms` | integer | `60000` | `statement_timeout` for the stages' database transactions; at least 1000. Until v0.66 a statement that ran longer than 30 seconds failed whatever the value was. A build waiting for another build of the same output schema counts against it. |
 | `data_fingerprint` | string | `"require"` | Since 0.67.0. What `report` does when source data changed after the checks, or could not be read to compare it: `"require"` does not pass, `"disclose"` passes with a NOT PROVEN line that names the changed entries, `"off"` does not read source data for this at all and says so. See "What a pass belongs to" below. |
 | `data_revision_sql_file` | string | `""` | Optional configuration-relative trusted SQL file returning exactly one nonempty text revision. Start/end probes and report freshness checks record only its hash. |

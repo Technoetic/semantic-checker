@@ -23,6 +23,9 @@ With a configuration it also checks the privileges of the check role (design sec
                                   have this check
   privileges:no_write_shape:<shape>   the same for tables that only the sql_violation of this shape reads
   output_schema                   the output schema exists with CREATE and USAGE, or the role may create it
+Only build needs temporary tables and the output schema, for shapes, hierarchies and data rule views (marks.made_by_build).
+Without such an entry privileges:temporary and output_schema pass also when the role lacks them (needed = false), and one
+not_proven line says why.
 It also counts the lines and nodes of every hierarchy it can read and looks at the types of its keys. A hierarchy that
 verify will not be able to re-calculate gets a WARN line (closure_limits.py), which changes no status.
 Privileges are read by OID from the catalogs inside a read-only transaction, so a missing schema or table is
@@ -50,7 +53,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import (closure_limits, config, coverage_matrix, cube_install, cube_run, db, demo, ident, procutil, stage_maturity,
+from . import (closure_limits, config, coverage_matrix, cube_install, cube_run, db, demo, ident, marks, procutil, stage_maturity,
                write_access)
 from .result import EXIT_CONFIG, Result, StageError
 
@@ -859,10 +862,26 @@ def _no_write(conn, cfg, rows: dict, res: Result, hints: dict, server_version_nu
     res.not_proven += unknown
 
 
-def _temporary(conn, ref: str, res: Result, hints: dict):
+def _only_for_build(cfg, res: Result, cid: str, ok, ref: str, **detail) -> bool:
+    """Adds a check of what only build needs, to make tables and views; returns whether it failed. A configuration for which
+    build makes nothing does not miss it: the check passes with needed = false (see _not_needed)."""
+    needed = cfg is None or marks.made_by_build(cfg)
+    res.add(cid, _st(ok or not needed), ref, **detail, **({} if ok or needed else {"needed": False}))
+    return needed and not ok
+
+
+def _not_needed(res: Result):
+    """One line for what the check role lacks and this configuration does not need."""
+    lacks = [c.id for c in res.checks if c.detail.get("needed") is False]
+    if lacks:
+        res.not_proven.append(f"{' and '.join(lacks)}: the check role lacks {'these rights' if len(lacks) > 1 else 'this right'}, "
+                              "which does not matter as long as the configuration has no [[shapes]], no [hierarchies] and no data "
+                              "rule views, because build makes nothing in the database then")
+
+
+def _temporary(conn, cfg, ref: str, res: Result, hints: dict):
     ok = bool(db.scalar(conn, "SELECT has_database_privilege(current_database(), 'TEMPORARY')"))
-    res.add("privileges:temporary", _st(ok), ref, temporary=ok)
-    if not ok:
+    if _only_for_build(cfg, res, "privileges:temporary", ok, ref, temporary=ok):
         hints["privileges:temporary"] = ("grant the check role TEMPORARY on the database (GRANT TEMPORARY ON DATABASE "
                                          "<database> TO <check role>): build computes the closure in temporary tables")
 
@@ -871,9 +890,8 @@ def _output_schema(conn, cfg, res: Result, hints: dict):
     schema = cfg.source.output_schema
     r = db.rows(conn, _OUTPUT_SCHEMA_SQL, schema=schema)[0]
     ok = (r["schema_exists"] and r["can_create"] and r["can_use"]) or (not r["schema_exists"] and r["may_create_schema"])
-    res.add("output_schema", _st(ok), "source.output_schema", exists=r["schema_exists"], create=r["can_create"],
-            usage=r["can_use"], may_create_schema=r["may_create_schema"])
-    if not ok:
+    if _only_for_build(cfg, res, "output_schema", ok, "source.output_schema", exists=r["schema_exists"], create=r["can_create"],
+                       usage=r["can_use"], may_create_schema=r["may_create_schema"]):
         hints["output_schema"] = (f"create schema {schema} owned by the check role (CREATE SCHEMA {schema} AUTHORIZATION "
                                   f"<check role>) or grant it CREATE and USAGE on {schema}, then rerun doctor")
 
@@ -950,10 +968,11 @@ def _database(cfg, res: Result, hints: dict, have_pg8000: bool):
                 res.not_proven.extend(collation_version_warnings({"db_collation_version_mismatch": True}))
             if not pg_version_ok(num):
                 hints["pg_version"] = "use PostgreSQL 17 or newer (the closure uses MERGE ... RETURNING merge_action())"
-            _temporary(conn, ref, res, hints)
+            _temporary(conn, cfg, ref, res, hints)
             if cfg:
                 _privileges(conn, cfg, res, hints, num)
                 _output_schema(conn, cfg, res, hints)
+                _not_needed(res)
         if cfg:
             _hierarchies(conn, cfg, res)
     except (DatabaseError, InterfaceError) as e:

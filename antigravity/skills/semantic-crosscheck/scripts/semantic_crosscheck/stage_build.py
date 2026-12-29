@@ -14,9 +14,11 @@ Order of work:
      compares anything; entities.<name>.allow_empty = true accepts it with a not_proven line. The same holds for a
      hierarchy when no row of its edge table has both ends (hierarchies.<name>.allow_empty). One key of a node table
      must belong to one row (node_key:<entity>, see node_keys.py). The rest is built either way. A build with no shape,
-     hierarchy or rule view asks neither, so it stays not_run.
+     hierarchy, rule view or measure asks neither, so it stays not_run.
   5. The output schema must exist and accept new objects from the check role. It is created when missing and
      the role may create it; otherwise the stage stops with exit 3 and the statement an administrator should run.
+     A configuration without a shape, a hierarchy or rule views needs none (marks.made_by_build): build then writes
+     nothing to the database. With a measure it passes on the checks of 2 and 4, and a not_proven line says so.
   6. All shape views in one write transaction, each counted (shape:<id>). A warning shape passes and reports its
      count. A database error in one view (a broken trusted predicate, a timeout) becomes an `error` check with
      its SQLSTATE while the other views still build (shapes.create_views).
@@ -59,6 +61,8 @@ EXCLUDED = "excluded_by_option"
 CLEANED = "cleaned"
 SOURCE_ROWS = "source:rows"
 EMPTY_SOURCE = "empty_source"
+NOTHING_MADE = ("nothing was made in the database, because the configuration has no shape and no hierarchy. No rule about the data "
+                "was checked")
 CONCURRENT_SQLSTATES = ("23505", "40001", "40P01", "42P06", "42P07")   # unique, serialization, deadlock, duplicates
 DEPENDENT_OBJECTS, NOT_OWNER, TYPE_EXISTS = "2BP01", "42501", "42710"
 # exact-name catalog lookup: to_regclass() raises instead of answering when the role lacks USAGE on the schema
@@ -521,7 +525,8 @@ def next_action(cfg, res: Result) -> str:
 
 def _next_action(cfg, res: Result) -> str:
     if not res.checks:
-        return "the configuration has no [[shapes]] or [hierarchies] entries to build: add some, then rerun build"
+        return ("the configuration has no [[shapes]], [hierarchies] or [measures] entries, so build has nothing to check: add "
+                "some, then rerun build")
     errors = [c for c in res.checks if c.status == "error"]
     if errors:
         c = errors[0]
@@ -711,6 +716,7 @@ def run(cfg, args, out: Path) -> Result:
         shapes.violation_sql(cfg, shape)   # a bad entry stops here with exit 2, before the database is touched
     ttl, _no_shacl = shapes.shapes_ttl(cfg)   # shapes without a SHACL form are reported by the reason stage
     fk_sql = shapes.fk_review_sql(cfg) if any(s.fk_ddl == "review_only" for s in cfg.shapes) else ""
+    makes = marks.made_by_build(cfg)
     rules = rule_file(cfg, out)        # [data_rules] views = true only; an invalid rule file stops here with exit 2
     if rules is not None:
         res.inputs["data_rules_sha256"] = rules.sha256     # the result says which rules these views are
@@ -721,10 +727,13 @@ def run(cfg, args, out: Path) -> Result:
         plan = prepare_rule_views(conn, cfg, rules) if rules is not None else None
         marks.check(conn, cfg, planned_objects(cfg, hierarchies, rules, plan))    # exit 2 before anything is changed
         node_keys.check_types(conn, cfg)
-        if cfg.shapes or cfg.hierarchies or rules is not None:   # one pass would make a build with nothing to build a pass
+        if makes or cfg.measures:            # one pass would make a build with nothing to build or to check a pass
             source_rows(conn, cfg, res)
             node_keys.add_checks(conn, cfg, res)
-        executed += ensure_output_schema(conn, cfg)
+        if makes:
+            executed += ensure_output_schema(conn, cfg)
+        elif cfg.measures:
+            res.not_proven.append(NOTHING_MADE)
         build_shapes(conn, cfg, res, executed)
         if rules is not None:
             build_rule_views(conn, cfg, rules, plan, res, executed)

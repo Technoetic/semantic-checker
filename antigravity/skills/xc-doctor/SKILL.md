@@ -71,6 +71,10 @@ check), `output_schema` (it can create objects in the output schema, or create t
 required components. The `next:` line then reads `ready: run sxc.py build`. doctor looks at tables and rights, not at
 columns: `build` stops with exit 2 when a column that the configuration names does not exist.
 
+Since v0.68.0 `privileges:temporary` and `output_schema` also pass without these rights (`needed=False`) when the
+configuration has no shape, no hierarchy and no data rule views, because `build` makes nothing in the database then. A
+NOT PROVEN line says so; no grant is necessary.
+
 Since v0.68.0 doctor also counts the lines and nodes of every hierarchy and looks at the type of its key columns. A `WARN`
 line that starts with `hierarchies.<h>: verify will end as NOT_RUN` says that `verify` will not be able to re-calculate this
 closure, and what to do: raise the named key of `[verify]` to the named value

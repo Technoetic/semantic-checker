@@ -35,6 +35,10 @@ NEXT = ("[{entity}] has no rows: load rows into {table}, or set allow_empty = tr
         "to be empty; then rerun build")
 FLAT = ("no row of {table} has both parent_id and child_id: correct parent and child in [hierarchies.has_component] or the rows, "
         "or set allow_empty = true there if no item is meant to have a parent; then rerun build")
+TABLES = ('version = 1\n[source]\nschemas = ["sxc_demo"]\n[entities.part]\ntable = "sxc_demo.part"\nkey = ["part_id"]\n'
+          '[entities.stock]\ntable = "sxc_demo.stock"\nkey = ["part_id", "location_id"]\n')
+MEASURE = '[measures.on_hand]\nentity = "stock"\ncolumn = "qty"\nagg = "sum"\nby = "part_id"\nnode = "part"\n'
+SHAPE = '[[shapes]]\nid = "qty_not_negative"\ntarget = "stock"\npath = "qty"\nmin_inclusive = 0\n'
 
 
 class Relations:
@@ -240,14 +244,29 @@ class BuildOrderTest(unittest.TestCase):
         _res, calls = self.build(demo())
         self.assertEqual(calls, ["sources", "types", "rows", "keys", "schema", "shapes", "closure"])
 
+    def loaded(self, *entries: str) -> config.Config:
+        return config.loads("".join((TABLES, *entries)).encode("utf-8"), pgfixture.DEMO_CONFIG)
+
     def test_a_build_with_nothing_to_build_stays_not_run(self):
-        """One passing check would turn a configuration without shapes and hierarchies into a passing build."""
-        cfg = demo()
-        cfg.shapes, cfg.hierarchies = [], {}
-        res, calls = self.build(cfg)
-        self.assertEqual({"rows", "keys"} & set(calls), set())
-        self.assertEqual((res.checks, res.status), ([], "not_run"))
-        self.assertIn("no [[shapes]] or [hierarchies] entries to build", res.next_safe_action)
+        """One passing check would turn a configuration without shapes, hierarchies and measures into a passing build."""
+        res, calls = self.build(self.loaded())
+        self.assertEqual(calls, ["sources", "types", "shapes"])           # no question to the rows and no output schema
+        self.assertEqual((res.checks, res.status, res.not_proven), ([], "not_run", []))
+        self.assertEqual(res.next_safe_action, "the configuration has no [[shapes]], [hierarchies] or [measures] entries, so build "
+                                               "has nothing to check: add some, then rerun build")
+
+    def test_measures_alone_are_checked_and_nothing_is_made(self):
+        """Whoever compares only gold SQL with Cube needs no shape and no hierarchy, and no output schema."""
+        res, calls = self.build(self.loaded(MEASURE))
+        self.assertEqual(calls, ["sources", "types", "rows", "keys", "shapes"])
+        self.assertEqual((res.status, res.not_proven), ("pass", [stage_build.NOTHING_MADE]))
+        self.assertTrue(res.next_safe_action.startswith("run `sxc.py cube`"), res.next_safe_action)
+        res, calls = self.build(self.loaded(MEASURE, SHAPE))              # the neighbour: one shape, and build makes something
+        self.assertEqual((calls, res.not_proven), (["sources", "types", "rows", "keys", "schema", "shapes"], []))
+
+    def test_an_empty_table_of_a_measure_stays_not_run(self):
+        check, _res = rows_check(Relations(empty=["sxc_demo.stock"]), self.loaded(MEASURE))
+        self.assertEqual((check.status, check.detail["empty"]), ("not_run", "entities.stock"))
 
 
 class ReportTest(unittest.TestCase):

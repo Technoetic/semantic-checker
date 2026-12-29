@@ -58,6 +58,9 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" build --config 
   these write transactions, so it relies on the check role's privileges, which doctor checks. The output
   schema is created when missing and the check role may create it; otherwise the stage stops with exit
   code 3 and prints the statement an administrator should run.
+- Shapes and hierarchies are optional. Since v0.68.0 a configuration with `[measures.<name>]` entries alone passes on
+  `source:rows`, `node_key:<entity>` and the types of the measures. Build then neither needs nor creates the output
+  schema, and a NOT PROVEN line says that nothing was made in the database.
 - Build replaces only what it made. Every table and view it creates carries a comment as its mark, for example
   `semantic-crosscheck closure table: hierarchy has_component, definition <sha256>`. Before the first change it
   looks up every name it is going to use: a table or view without the mark stops the run with exit code 2 and
