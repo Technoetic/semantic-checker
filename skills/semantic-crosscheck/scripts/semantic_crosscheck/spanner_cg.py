@@ -283,8 +283,12 @@ def run_census(cfg, args, out) -> Result:
                               "generated names; excluded files must not be auto-selected for name resolution")
         _collision_notes(res, collisions, authored_names, fixture_names)
     else:
-        res.not_proven.append("census: a pass says only that no gold query shares its name with a file in a test, example or "
-                              "generated folder. It reads no data and does not check what a query returns")
+        folders = "a generated folder" if include_fixtures else "a test, example or generated folder"
+        res.not_proven.append(f"census: a pass says only that no gold query shares its name with a file in {folders}. "
+                              "It reads no data and does not check what a query returns")
+    if include_fixtures:
+        res.not_proven.append("census: with --include-fixtures the files of test and example folders were listed like the others, and "
+                              "neither their names nor the tables they create were compared with the gold queries")
     if not complete:
         res.not_proven.append(f"census: the scan ended after {CENSUS_MAX_FILES} files, so the names of the others were not "
                               "compared. Name a smaller folder with --root")

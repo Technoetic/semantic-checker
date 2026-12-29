@@ -433,6 +433,23 @@ class CensusTest(DemoCase):
                 self.assertEqual(code, 1)
                 self.assertIn(f"next: {first}, so that a search by name cannot take the test or generated file for {last}, then rerun", text)
 
+    def test_include_fixtures_says_which_names_it_did_not_compare(self):
+        self.file("tests/q03_stock.sql", "SELECT 1\n")
+        skipped = ("NOT PROVEN  census: with --include-fixtures the files of test and example folders were listed like the others, and "
+                   "neither their names nor the tables they create were compared with the gold queries\n")
+        code, text, _detail = self.census("--include-fixtures")
+        self.assertEqual(code, 0)
+        self.assertIn("a pass says only that no gold query shares its name with a file in a generated folder.", text)
+        self.assertIn(skipped, text)
+        self.file("build/q03_stock.sql", "SELECT 1\n")         # the name of a generated file still counts
+        code, text, _detail = self.census("--include-fixtures")
+        self.assertEqual(code, 1)
+        self.assertIn(skipped, text)
+        code, text, _detail = self.census()
+        self.assertEqual(code, 1)
+        self.assertIn("NOTE  q03_stock (gold/q03_stock.sql): build/q03_stock.sql, tests/q03_stock.sql\n", text)
+        self.assertNotIn("--include-fixtures", text)
+
     def test_a_long_list_is_cut(self):
         gold = self.cfg.gold
         self.edit(('id = "q04_depth_histogram"', 'id = "depths"'))          # its file still has the old name: six names
