@@ -53,8 +53,8 @@ names exists and is public). Then continue with [/xc-verify](xc-verify.md).
 Since v0.68.0 the stage also reads the source rows behind the measures. None of this changes a status; ask the user
 instead of deciding:
 
-- `WARN  cube:filter_spelling:<measure>:<column>: <n>`: that many rows hold a value of the filter in another spelling
-  (capital letters, blanks around it), and only the exact filter decides about them. If they are meant too, use
+- `WARN  cube:filter_spelling:<measure>:<column>  ...  violations=<n>`: n rows hold a value of the filter in another
+  spelling (capital letters, blanks around it), and only the exact filter decides about them. If they are meant too, use
   `filter_normalized`. `NOT PROVEN  filters over text: ...` means that no row has another spelling today, so no check can
   show whether one should count.
 - `NOT PROVEN  measures.<m>: days are days in UTC here, ...`: set `timezone` next to `date_column` when the user thinks

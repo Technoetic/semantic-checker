@@ -92,7 +92,8 @@ stands word for word in the engine's code (`stops.py`).
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
 result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did
 not pass with its `config_ref` and a short detail, a `WARN` line for every passed check of a rule with
-`severity = "warning"` that rows violate (`violations` above 0), every `NOT PROVEN` line, the `NOTE` lines of
+`severity = "warning"` that rows violate (`violations` above 0) and, since 0.68.0, for every `cube:filter_spelling:*`, every
+`NOT PROVEN` line, the `NOTE` lines of
 `build` (what it replaced or deleted, and how many source tables its views hold in place) and a `next:` line.
 `cube-install` prints its progress on stderr, and so does `verify`, with one line before each mutant of V4
 (`V4 12/47 measure_agg_to_max:on_hand`); `--quiet` turns both off. A character that the encoding of a pipe lacks is
@@ -738,7 +739,7 @@ compared in the form of its Cube member type in `cube/model.json`:
 | Member type | Canonical form |
 |---|---|
 | `string` | text exactly as written: `'1.10'` differs from `'1.1'`, `'1e3'` from `'1000'`, `'true'` stays text; a gold value that is not text takes its untyped form |
-| `number` | exact decimals: `'2.50'` equals `2.5`, `'1e3'` equals `1000`; no tolerance |
+| `number` | exact decimals: `'2.50'` equals `2.5`, `'1e3'` equals `1000`; no tolerance, except in a column with `decimals` (below) |
 | `time` | `YYYY-MM-DDTHH:MM:SS.mmm` in UTC: a date equals its midnight, an aware timestamp is converted to UTC, Cube's `YYYY-MM-DDTHH:MM:SS.mmm` is parsed (naive values count as UTC); digits finer than a millisecond are cut off on both sides, because Cube does not return them |
 | `boolean` | booleans; the texts `true`/`false` and `t`/`f` become booleans |
 
@@ -1467,7 +1468,8 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   not-proven line, every stage's next action and the trusted code (`sql_violation` shapes and gold SQL files).
 - **Warnings** (since 0.67.0): when rows violate a rule with `severity = "warning"` in a stage that is not stale,
   `report.json` has `warnings` (`stage`, `id`, `config_ref`, `violations`; each rule once, from the first stage that
-  recorded it), `report.md` a `## Warnings` section and the console a `WARN` line per rule. No status changes.
+  recorded it), `report.md` a `## Warnings` section and the console a `WARN` line per rule. No status changes. Since
+  0.68.0 the `cube:filter_spelling:*` checks of `cube` are among them.
 - **Evidence** (since 0.23.0, only when a verify result is among the results): `report.json` gains `evidence` (its
   last key), `report.md` a `## Evidence` section before `## Not proven`, and the console `  EVIDENCE  ` lines after
   the NOT PROVEN lines. Since 0.67.0 they also count the gold queries with authored expected rows (a mistake that the
