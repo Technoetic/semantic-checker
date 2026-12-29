@@ -12,7 +12,7 @@ only and writes ``challenge/challenge.json`` and its dependency manifest.
 untrusted and emits ``challenge:sources``, ``challenge:statement``,
 ``challenge:assumptions``, ``challenge:dependencies`` and ``challenge:manifest``.
 The check ids are derived again from the configuration, never taken from
-``challenge.json``: a document of another plugin version is named as outdated.
+``challenge.json``: a document that holds another list is named as outdated.
 ``sxc.py challenge manifest`` re-snapshots the observed dependency manifest and
 reports added/removed/changed counts.
 
@@ -417,8 +417,8 @@ def _next_action(problems: list, statement: dict, assumptions: dict, dependencie
     if "stage_universe_mismatch" in problems:
         return universe
     if problems:
-        return ("the challenge document does not belong to the present configuration, gold SQL or plugin version: read the "
-                f"change, run `sxc.py challenge build`, {again}")
+        return ("the challenge document does not belong to the present configuration or gold SQL, or holds another list of "
+                f"expected checks: read the change, run `sxc.py challenge build`, {again}")
     if statement["missing_ids"]:
         return (f"these checks are not in the stage results: {console.listed(statement['missing_ids'])}. Run their stages "
                 f"without --only and --gold, {again}")
@@ -497,7 +497,7 @@ def run_challenge(cfg, args, out) -> Result:
     if stored is None:
         sources_problems.append("challenge_document_missing")
     else:
-        if stored.get("expected") != expected:   # written by another plugin version, or changed by hand
+        if stored.get("expected") != expected:   # after an update that derives other checks, or a change by hand
             sources_problems.append("expected_checks_changed")
         if stored.get("format") != CHALLENGE_FORMAT or stored.get("schema_version") != 1:
             sources_problems.append("challenge_document_invalid")
