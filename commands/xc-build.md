@@ -10,9 +10,9 @@ code: pass each one as its own argument and never splice them into a shell strin
 
 - After [/xc-doctor](xc-doctor.md) passes with `--config` (for the demo: after [/xc-demo](xc-demo.md)
   and doctor).
-- Again after every change to `entities`, `hierarchies` or `shapes` in `crosscheck.toml`, and after the
-  source data changes. `reason`, `cube` and `verify` read what `build` produced, and `report` counts
-  them as stale until they run again after it.
+- Again after every change to `crosscheck.toml`, whichever entry it concerns (also a measure, a gold query or a
+  comment: `report` compares the whole file), and after the source data changes. `reason`, `cube` and `verify` read
+  what `build` produced, and `report` counts them as stale until they run again after it.
 - With `[data_rules]` and `views = true`: again after every change to the rule file, before
   [/xc-data-rules](xc-data-rules.md), which certifies the rule views only when build created them from the
   rule file as it is now.

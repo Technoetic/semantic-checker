@@ -33,7 +33,7 @@ import test_docs_catalogue as catalogue
 from test_docs_cli import COMMAND_DOC, STAGE_PAGE, load_text, stage_options, stage_parsers, with_value
 
 from semantic_crosscheck import (bom_exhaustive, canon, config, cube_client, cube_install, cube_run, db, doctor, evidence,
-                                 metamorphic, mutate, next_step, origin, provenance, runtime_provenance, shacl_check,
+                                 metamorphic, mutate, next_step, origin, provenance, report, runtime_provenance, shacl_check,
                                  stage_check_model)
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL
 
@@ -688,6 +688,15 @@ class ReportTest(unittest.TestCase):
         for page in (TROUBLE, DATA_VERSIONS):
             with self.subTest(document=page.name):
                 self.assertIn("(reference/results.md#changed-after-the-check)", read(page))
+
+
+    def test_build_runs_again_after_a_change_of_any_entry(self):
+        """report compares the digest of the whole file for every stage, so a changed measure makes the result of build stale as
+        well. The page named only entities, hierarchies and shapes."""
+        self.assertIn("config_sha256", report.INPUTS["build"])
+        bullet = read(ROOT / "commands" / "xc-build.md").split("\n- Again after ", 1)[1].split("\n- ", 1)[0]
+        self.assertTrue(" ".join(bullet.split()).startswith("every change to `crosscheck.toml`, whichever entry it concerns (also a "
+                                                            "measure, a gold query or a comment"), bullet)
 
 
 class WrongKeyTest(unittest.TestCase):
