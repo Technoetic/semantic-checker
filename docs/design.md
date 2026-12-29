@@ -62,10 +62,10 @@ Common options:
 - `--out DIR` is the output directory. Default: `.sxc` next to the configuration, or `./.sxc` in the current
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone
   synthetic stage). `sxc.py` makes a relative path absolute before a stage uses it, so `--out ../x` is the same folder in
-  every stage. The stages that write the log of Cube there (`cube`, `verify`, `expect`) refuse a path that leads through a
-  symbolic link or a junction with exit 2, and the message names `--out`. A stage replaces the files that the table names
-  for it, whoever wrote them, with two exceptions since v0.67.0: `cube/model/*.yml` and `build/fk_review.sql` are
-  replaced or deleted only when an earlier run wrote them (section 5).
+  every stage. The stages that write the log of Cube there (`cube`, `verify`, `expect`) and `report` refuse a path that
+  leads through a symbolic link or a junction with exit 2, and the message names `--out`. A stage replaces the files that
+  the table names for it, whoever wrote them, with two exceptions since v0.67.0: `cube/model/*.yml` and
+  `build/fk_review.sql` are replaced or deleted only when an earlier run wrote them (section 5).
 - `--quiet` prints only the summary line.
 
 A run goes through these steps:

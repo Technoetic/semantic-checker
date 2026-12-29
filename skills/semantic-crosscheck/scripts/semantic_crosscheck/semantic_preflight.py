@@ -25,6 +25,10 @@ class _Invalid(Exception):
     pass
 
 
+class _Linked(_Invalid):
+    """The path, or a folder on the way to it, is a link."""
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         raise _Invalid(message)   # it quotes what was typed: only stops.refused reads it
@@ -67,7 +71,7 @@ def _inspect(path, *, directory=False, missing=False):
         is_dir = item != path or directory
         if linked:
             if not is_dir or not _darwin_alias(item, meta):
-                raise _Invalid()
+                raise _Linked()
         elif is_dir:
             if not stat.S_ISDIR(meta.st_mode):
                 raise _Invalid()

@@ -341,6 +341,22 @@ class OneFolderTest(ConsoleCase):
         self.assertEqual(refused.exception.exit_code, EXIT_CONFIG)
         self.assertRegex(str(refused.exception), "^--out: ")
 
+    def test_a_report_behind_a_link_names_the_option_and_an_input_behind_one_does_not(self):
+        real, link, out = self.tmp / "real", self.link("link"), self.tmp / "out"
+        for name, text in (("crosscheck.toml", CONFIG), ("stock.sql", STOCK_SQL), ("lock.json", "{}")):
+            (real / name).write_text(text, encoding="utf-8", newline="\n")
+        written = sorted(real.rglob("*"))
+        output = "message=--out: report writes nothing through a symbolic link or a junction; give the real path of the folder\n"
+        inputs = "message=report: crosscheck.toml, the lock of --spec-lock or a file of [semantic_preflight] is missing or a link, "
+        for name, config_file, folder, more, message in (
+                ("the folder", real, link, (), output), ("a new folder", real, link / "x", (), output),
+                ("the lock", real, out, ("--spec-lock", link / "lock.json"), inputs), ("the configuration", link, out, (), inputs)):
+            with self.subTest(link=name):
+                code, text = self.sxc("report", "--config", config_file / "crosscheck.toml", "--out", folder, *more)
+                self.assertEqual(code, EXIT_CONFIG, text)
+                self.assertIn(message, text)
+                self.assertEqual((sorted(real.rglob("*")), out.exists()), (written, False))
+
 
 class ProgressTest(VerifyRun):
     """V4 starts Cube once per mutant and is the slowest part of verify."""

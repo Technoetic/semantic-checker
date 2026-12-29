@@ -22,6 +22,7 @@ NOTE = ('Business contract evidence compares authored declarations only. Local h
         'or a shared cross-engine snapshot.')
 PROTECTED = ('report: crosscheck.toml, the lock of --spec-lock or a file of [semantic_preflight] is missing or a link, or '
              'report would write over it (--out)')
+LINKED = '--out: report writes nothing through a symbolic link or a junction; give the real path of the folder'
 _TIME = '%Y-%m-%dT%H:%M:%S%z'
 _GENERATOR_FILES = ('business_contracts.py', 'config.py', 'contract_evidence.py', 'naming.py',
                     'result.py', 'result_contract.py', 'semantic_preflight.py')
@@ -48,8 +49,19 @@ def fingerprints(inputs):
     return result
 
 
+def _behind_link(out):
+    """Whether --out, its folder report or a folder above them is a link: no input is at fault then."""
+    try:
+        guarded._inspect(Path(out).absolute() / 'report', directory=True, missing=True)
+    except Exception as error:
+        return isinstance(error, guarded._Linked)
+    return False
+
+
 def protect_paths(paths, out):
     """Reject input aliases of every CLI cleanup/write target before mutation."""
+    if _behind_link(out):
+        raise StageError(LINKED, EXIT_CONFIG)
     try:
         output = Path(out).absolute()
         stage = output / 'report'
