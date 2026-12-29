@@ -159,6 +159,17 @@ class AnchorTest(unittest.TestCase):
                     with self.subTest(document=path.name, readme_anchor=fragment):
                         self.assertIn(fragment, ANCHOR.findall(read(README)))
 
+    def test_links_reach_their_heading_in_the_package_too(self):
+        """The Antigravity package has the same pages below its own README.md, which has other headings."""
+        package = ROOT / "antigravity"
+        for path in [*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md"), *package.glob("**/*.md")]:
+            prose = re.sub(r"(?ms)^```.*?^```$", "", read(path))
+            for name, fragment in re.findall(r"\]\(([^)\s:#]*)#([^)\s]+)\)", prose):
+                target = (path.parent / name).resolve() if name else path
+                if target.suffix == ".md":
+                    with self.subTest(document=path.relative_to(ROOT).as_posix(), link=f"{name}#{fragment}"):
+                        self.assertIn(fragment, anchors_of(target))
+
     def test_the_table_of_topics_links_no_page_twice(self):
         links = re.findall(r"\]\(([\w-]+\.md)\)", section_behind(read(ROOT / "docs" / "concepts.md"), "more-documents")[1])
         self.assertGreater(len(links), 15)

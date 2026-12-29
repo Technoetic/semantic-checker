@@ -1,6 +1,6 @@
 # 단계·옵션·종료 코드
 
-모든 단계의 역할, 옵션, 산출물과 종료 코드입니다. 설치와 첫 실행은 [README의 빠른 시작](../../README.md#quick-start-with-the-demo)에 있습니다.
+모든 단계의 역할, 옵션, 산출물과 종료 코드입니다. 설치와 첫 실행은 [빠른 시작](../quick-start.md)에 있습니다.
 
 ```text
 python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--universe ID] [--out DIR] [--quiet] [options]

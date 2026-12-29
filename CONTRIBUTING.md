@@ -51,6 +51,7 @@ semantic-crosscheck/
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
 ├── LICENSE
+├── README.en.md
 ├── README.md
 ├── SECURITY.md
 └── THIRD_PARTY.md

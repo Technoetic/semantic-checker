@@ -488,6 +488,7 @@ class PageFactsTest(unittest.TestCase):
         tree = read(ROOT / "CONTRIBUTING.md").split("## Folders", 1)[1].split("```")[1]
         names = re.findall(r"^[├└]── (\S+)", tree, re.M)
         self.assertGreater(len(names), 15)
+        self.assertEqual([name for name in names if name.endswith(".md")], sorted(path.name for path in ROOT.glob("*.md")))
         for name in names:
             with self.subTest(name=name):
                 self.assertTrue((ROOT / name).is_dir() if name.endswith("/") else (ROOT / name).is_file())
