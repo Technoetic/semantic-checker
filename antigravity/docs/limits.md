@@ -113,11 +113,11 @@ V4는 변이마다 Cube 프로세스를 새로 시작하므로 `verify`가 오�
 <a id="supported"></a>
 ## 지원하는 모델과 실행 환경
 
-- **지표의 종류.** `crosscheck.toml`의 지표는 `sum`, `count`, `min`, `max`입니다. <<KINDS: v0.68.0에서 더해진 종류와 여전히 안 되는 것>>
-- **`real`과 `double precision` 열.** 합계·최솟값·최댓값의 마지막 자릿수가 Cube와 PostgreSQL에서 다를 수 있고, 합은 더하는 순서에 따라 달라집니다. 그래서 데이터가 옳아도 비교가 실패할 수 있습니다. 열을 `numeric`으로 바꾼 뷰를 엔터티의 `table`로 씁니다.
+- **지표의 종류.** `crosscheck.toml`의 지표는 `sum`, `count`, `min`, `max`, `avg`, `count_distinct`입니다. 다른 지표로 만드는 `combine`(더하고 빼기)과 `ratio`(비율)도 있습니다. 지표 하나는 표 하나의 열을 읽습니다. 행마다 계산하는 식, 다른 표의 열, 두 열을 견주는 필터는 [뷰에 담아](../skills/semantic-crosscheck/references/config.md#what-still-needs-a-view) 씁니다. 중앙값과 백분위수, 앞선 기간과 견준 값, 움직이는 기간의 서로 다른 값 개수는 지원하지 않습니다.
+- **`real`과 `double precision` 열.** 합계·최솟값·최댓값의 마지막 자릿수가 Cube와 PostgreSQL에서 다를 수 있고, 합은 더하는 순서에 따라 달라집니다. 그래서 데이터가 옳아도 비교가 실패할 수 있습니다. 열을 `numeric`으로 바꾼 뷰를 엔터티의 `table`로 쓰고, gold SQL도 그 뷰를 읽게 합니다. 한쪽만 바꾸면 차이가 남습니다.
 - **gold 질의의 파라미터.** 값을 바꿔 가며 도는 파라미터는 질의마다 하나입니다. 여러 파라미터는 `param_sets`에 적습니다. [조합 범위](parameter-pair-coverage.md)를 선언하면 실제 V2 비교에서 확인된 쌍과 남은 쌍을 볼 수 있습니다.
-- **gold 질의의 날짜.** `timeDimensions`에는 `granularity` 대신 `dateRange`를 씁니다. <<KINDS: v0.68.0에서 `granularity`를 쓸 수 있는지>>
-- **계층에 이은 지표.** `closure_join`에는 정확히 하나의 계층이 필요합니다.
+- **gold 질의의 날짜.** `timeDimensions`의 날짜 범위는 `dateRange`로 적습니다. 기간별로 묶으려면 `granularity`에 `day`·`week`·`month`·`quarter`·`year` 가운데 하나를 적고, `map`에는 `<cube>.<시간 차원>.<granularity>`로 적습니다.
+- **계층에 이은 지표.** `closure_join`에는 정확히 하나의 계층이 필요합니다. 여러 키의 값을 더할 수 없는 `avg`·`count_distinct`·`ratio`에는 쓸 수 없습니다.
 - **OWL.** OWL은 적혀 있지 않은 것을 거짓으로 보지 않습니다(열린 세계 의미론). 그래서 SQL과 의미가 맞는 지원 정의만 비교합니다. 범용 RDF/OWL 가져오기·동기화 서비스는 제공하지 않습니다.
 - **Cube의 응답 형식.** 응답이 약속된 형식이 아니거나 요청한 멤버가 빠져 있으면 `error`입니다. 빈 결과, NULL, 0으로 읽지 않습니다. 멤버가 있고 값이 NULL인 것은 허용합니다. V4는 이런 응답을 받은 항목을 한 번 재시도합니다. 다시 그러면 변이를 `suite_error`(판정 보류)로 남기고 검출로 세지 않습니다. 오류의 종류는 [자주 틀리는 곳](../skills/semantic-crosscheck/references/pitfalls.md)에 있습니다.
 - **이름.** 소문자 SQL 이름만 지원합니다. 인용한 혼합 대소문자 이름은 지원하지 않습니다.

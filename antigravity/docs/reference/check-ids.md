@@ -1,6 +1,6 @@
 # 검사 ID 목록
 
-이 문서는 README의 '검사 ID 목록' 절을 옮긴 참조 문서입니다(v0.27.0). 정식 목록과 판정 규칙은 [설계 문서 6절](../design.md#6-check-catalogue)입니다.
+화면과 `result.json`에 나오는 검사 이름(검사 ID)이 무엇을 확인하는지 적은 목록입니다. 정식 목록과 판정 규칙은 [설계 문서 6절](../design.md#6-check-catalogue)입니다.
 
 
 <details>
@@ -86,14 +86,14 @@
 | check-model | `gold:<file>`, `model:values`, `model:coverage`, `model:unchanged` | 0.68.0부터: 모든 사례에서 정답 SQL과 Cube의 행이 일치하고, 비교한 지표마다 NULL·0이 아니고 `decimals` 허용 오차로도 0과 구분되는 정답 값이 있으며, 정답 파일을 하나 이상 비교했고, 실행 중 모델과 정답 파일이 바뀌지 않음. 비교하지 않은 것이 있으면 not_run |
 | guardrail | `guardrail:commit`, `guardrail:receipt` | 0.61.0부터: FlashProve Proof of Safeguards. 실행 전에 설정·gold SQL·검증 엔진·규칙의 해시와 실행 범위를 적어 두고(`commit`), 실행 뒤에 결과가 그 실행의 것인지 확인(`receipt`). 0.67.0부터 실행된 검사가 없음(`no_check_executed`), 필수 단계 빠짐(`stage_not_executed`), 단계가 읽은 파일(설정·데이터 버전 질의, `verify`는 gold SQL, `build`는 뷰로 만든 데이터 규칙)이나 검증 엔진이 `commit`과 다른 결과(`stage_inputs_differ`), 다른 실행 범위(`scope_differs`)는 모두 fail. 통과한 기록은 검사가 실행되었다는 것만 보이고, 검사가 통과했다는 것, 규칙의 효과, `commit`을 언제 적었는지는 증명하지 않음 |
 | constant-sensitivity | `constant_sensitivity:plan`, `constant_sensitivity:output` | 0.61.0부터: PFE altered-constant 변조 사례 계획(닫힌 5종)과 상수 다이제스트만 기록. 0.68.0부터 설정의 상수를 직접 적은 gold 쿼리가 하나도 없으면 살펴본 것이 없으므로 `not_run`(`no_constant_in_gold`) |
-| constant-sensitivity | `alter:<kind>:<target>` | 0.68.0부터 `<kind>`는 항상 `in_gold`: gold 쿼리가 같은 열을 설정과 같은 값과 비교함(또는 같은 날짜를 적음). 독립적으로 쓴 쿼리라면 당연한 일이므로 실패가 아니라 설정 항목과 gold ID를 `NOT PROVEN` 줄에 적음. 이 단계에서 fail이 되는 검사는 없음. 0.67.0까지는 이런 쿼리가 `hardcoded_constant`로 실패했음 |
+| constant-sensitivity | `alter:<kind>:<target>` | 0.68.0부터 `<kind>`는 항상 `in_gold`: gold 쿼리가 같은 열을 설정과 같은 값과 비교함(또는 같은 날짜를 적거나, 그 지표를 읽는 쿼리가 `terms`의 계수나 `scale`과 같은 수를 적음). 독립적으로 쓴 쿼리라면 당연한 일이므로 실패가 아니라 설정 항목과 gold ID를 `NOT PROVEN` 줄에 적음. 이 단계에서 fail이 되는 검사는 없음. 0.67.0까지는 이런 쿼리가 `hardcoded_constant`로 실패했음 |
 | reason | `reason:subset:jena:<group>` | 0.61.0부터, `reason --jena --subset-acceptance`: 빠른 엔진(pySHACL) 수락 집합 ⊆ 참조 오라클(Jena) 수락 집합. 참조만 수락하는 차이는 공시하며 실패가 아님 |
 | claims | `claims:status`, `claims:revisions`, `claims:withdrawn_ref` | 0.62.0부터(확장 필드가 있을 때만): `active|withdrawn|superseded` 상태·gap 사유·retraction 링크, 연속 판본과 이전 source 보존(`previous_edition_missing`), namespace 불일치(`namespace_mismatch`, `needs_confirmation`), 철회·대체 claim 참조 실패. 산문·URL은 해시만 기록 |
 | pairs | `pair:source_binding`, `pair:artifact_digest`, `pair:legacy` | 0.62.0부터, `[pairs] bind = true`: 짝 아티팩트 `source.json`의 `source_id` 일치, 산출물 바이트 해시 일치, `source.json` 없는 산출물은 `not_run`·`not_proven`(`source_id_absent`)으로 공시 |
 | challenge | `challenge:sources`, `challenge:statement`, `challenge:assumptions`, `challenge:dependencies`, `challenge:manifest`, `challenge:output`, `challenge:summary` | 0.62.0부터: 고정 challenge 해시·입력 지문, 설정에서 독립 계산한 검사 문장과 서명, 허용 가정·의존성 화이트리스트, 의존성 매니페스트 diff. `sql_violation` 규칙은 SHACL 형식이 없으므로 `shacl:<id>` 대신 `build`의 `shape:<id>`를 요구함(0.68.0). 검사가 있는지만 보고, 통과했는지는 `report`가 봄. `report --challenge-check`가 다섯 검사 요약을 붙임 |
 | signature | `signature:elaborated`, `signature:mismatch`, `signature:lock` | 0.62.0부터: 완전 전개 명세 서명 비교. `diff_kind` 닫힌 7종(`implicit_cast`, `alias`, `default`, `type`, `nullability`, `key`, `column_order`). 스냅샷 누락은 `not_run`·`not_proven`(`catalog_snapshot_missing`) |
 | report-audit | `meta_audit:T1_names`, `meta_audit:T2_dependencies`, `meta_audit:T3_source`, `meta_audit:T4_numbers` | 0.62.0부터: 신뢰한 단계 결과에서 report 뷰를 독립 재유도해 대조. 닫힌 finding 19계열(예: `ext_project`, `drop_edge`, `rename`, `source_text`, `range`, `cone`, `dominator`)의 건수·논리 id만 기록 |
-| ossie | `ossie:schema`, `ossie:export`, `ossie:coverage` | 0.63.0부터: `crosscheck.toml`을 Apache Ossie(OSI 0.1.1) YAML로 결정적 내보내기 후 독립 재독·`loss_disclosure` 대조. 0.68.0부터 공식 스키마의 규칙에 맞는지도 보고(`ossie:schema`) 어긋나면 파일을 쓰지 않으며, 필터가 있는 지표는 metric으로 내보내지 않고 이름을 알린다(`--require-full-coverage`는 부분 지표·미표현 선언 시 실패). 필터 값·신뢰 SQL은 내보내지 않음 |
+| ossie | `ossie:schema`, `ossie:export`, `ossie:coverage` | 0.63.0부터: `crosscheck.toml`을 Apache Ossie(OSI 0.1.1) YAML로 결정적 내보내기 후 독립 재독·`loss_disclosure` 대조. 0.68.0부터 공식 스키마의 규칙에 맞는지도 보고(`ossie:schema`) 어긋나면 파일을 쓰지 않으며, 필터가 있는 지표와 `combine`·`ratio` 지표는 metric으로 내보내지 않고 이름을 알린다(`--require-full-coverage`는 부분 지표·미표현 선언 시 실패). 필터 값·신뢰 SQL은 내보내지 않음 |
 | self-audit | `self_audit:stratified_falsify`, `self_audit:sql_refutation`, `self_audit:ddl_equivalence`, `self_audit:epistemic_contracts` | 0.63.0부터: 4×3 계층화 변조 행렬·청정 입력 FPR(`--stratified-falsify`), SQLWitness 포화·ParSEval 비공백 분기 커버리지·SQLution 정렬/집합 분류(`--refutation-audit`), DDLCheck 진화 vs 신규 CREATE 등가·`attnum` 드리프트(`--ddl-equivalence`), BioQ/AstroQ 오프라인 인식론 계약 묶음(`--epistemic-contracts`) |
 
 조기 중단의 `stage`, doctor의 `database`, demo의 `demo:load`, verify의 `v4:suite`, 범위를 나타내는 `scope:*`, 설치의 `cube_install:*`까지 포함한 전체 목록은 [설계 문서의 카탈로그](../design.md#6-check-catalogue)를 참고합니다.

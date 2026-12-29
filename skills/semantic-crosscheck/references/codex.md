@@ -8,7 +8,7 @@ default. The stages without a command document are described below `docs/`.
 ## Invocation
 
 - The plugin is installed with `codex plugin marketplace add Technoetic/semantic-crosscheck --ref <tag>`
-  and `codex plugin add semantic-crosscheck@semantic-crosscheck-local` (see the README). The skill is
+  and `codex plugin add semantic-crosscheck@semantic-crosscheck-local` (see [Installation](../../../docs/install.md#codex)). The skill is
   `semantic-crosscheck:semantic-crosscheck`. Ask for a stage with
   `$semantic-crosscheck:semantic-crosscheck <stage> [arguments]`, for example
   `$semantic-crosscheck:semantic-crosscheck verify --only v1,v2`.

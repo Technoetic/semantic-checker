@@ -123,6 +123,15 @@ class AnchorTest(unittest.TestCase):
                     with self.subTest(document=path.name, anchor=line):
                         self.assertRegex(below, r"^#{2,3} \S")
 
+    def test_no_section_stands_twice_in_a_page(self):
+        """Two branches that bring the same section merge without a conflict: cli.md once held a table of 41 rows twice."""
+        pages = {*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md"), *ROOT.glob("commands/*.md"), *ROOT.glob("skills/**/*.md")}
+        for path in sorted(pages - {ROOT / "CHANGELOG.md"}):
+            prose = re.sub(r"(?ms)^```.*?^```$", "", read(path))
+            found = ANCHOR.findall(prose) + re.findall(r"^## .+$", prose, re.M)
+            with self.subTest(document=path.relative_to(ROOT).as_posix()):
+                self.assertEqual(sorted(found), sorted(set(found)))
+
     def test_links_with_an_anchor_reach_it(self):
         """In README.md, in the pages that took its sections over and in docs/reference/, and in every document of this
         repository that links to an anchor of README.md."""
@@ -153,7 +162,7 @@ class FrontPageTest(unittest.TestCase):
 
     BYTES, FIRST_COMMAND = 25_000, 3_000          # at most this many bytes; the first code block within these characters
     PICTURES = ["hero", "stages", "layers", "evidence"]
-    KINDS = {"sum": "합계", "count": "개수", "min": "최솟값", "max": "최댓값"}      # measures.agg -> its name in the text
+    KINDS = {"avg": "평균", "count_distinct": "서로 다른 값의 개수", "sum": "합계", "count": "개수", "min": "최솟값", "max": "최댓값"}      # measures.agg -> its name in the text
 
     def picture(self, name: str) -> tuple[str, str]:
         """(the block between the markers, the alt text)"""
