@@ -394,6 +394,7 @@ class _Sweep:
         self.mismatched: dict[str, int] = {}
         self.errors: dict[str, int] = {}
         self.sqlstates: dict[str, int] = {}
+        self.names: dict = {}                  # what compare.names_action reads, from the first binding with an error
         self.failed_indexes: list[int] = []
         self.value_rows: dict[str, int] = {}   # per gold column, summed for the evidence object (not in detail())
         self.filled_rows: dict[str, int] = {}  # per gold column, summed for gold_values (not in detail())
@@ -418,6 +419,8 @@ class _Sweep:
         if len(self.failed_indexes) < MAX_INDEXES:
             self.failed_indexes.append(j)
         if "error" in r:
+            if not self.errored:
+                self.names = {k: r[k] for k in ("side", "error", "parameter", "gold_columns_missing") if k in r}
             self.errored += 1
             self.errors[r["error"]] = self.errors.get(r["error"], 0) + 1
             if r.get("sqlstate"):
@@ -436,6 +439,8 @@ class _Sweep:
             d["failed_indexes"] = self.failed_indexes
         if self.errors:
             d["errors"] = self.errors
+        if "parameter" in self.names or "gold_columns_missing" in self.names:
+            d.update(self.names)
         if self.sqlstates:
             d["sqlstates"] = self.sqlstates
         return d
@@ -1346,6 +1351,8 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
                     f"then the members, filters and parameters of {ref}, then rerun build, cube and verify")
         return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
                 f"parameters of {ref}, then rerun verify")
+    if named := compare.names_action(d, ref):
+        return f"{named}, {next_step.RERUN}"
     why = d.get("sqlstate") or d.get("error") or reason or "error"
     return (f"{c.id} could not run ({why}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
