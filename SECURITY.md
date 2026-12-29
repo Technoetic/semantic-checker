@@ -34,6 +34,9 @@ Python and npm packages. The packages themselves, the native module of Cube, Nod
 own publishers and are not in it, so keep copies if you must be able to install without the network. The MIT licence lets
 anyone continue the project as a fork.
 
+Changes are merged without a review by a second person. What every change has to pass are the 11 automatic checks of the
+Tests workflow that `main` requires, from administrators as well.
+
 ## What is protected
 
 1. **Source data integrity.** No stage may change the source tables.
