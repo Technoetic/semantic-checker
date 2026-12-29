@@ -484,7 +484,18 @@ class BuildChecks(unittest.TestCase):
             f"measures.hours: {start}, for which {lookup} finds no row: {by}add the missing rows to shop.time_factor (entities.time_factor){rest('hours')}",
             f"measures.avg_hours: {start}, for which {lookup} finds no row: as for measures.hours"])
         self.assertEqual(said(hours={"no_factor": 12, "no_factor_row": 5}),
-                         [f"measures.hours: {start}, and for 5 of them {lookup} finds no row: {by}{complete}{rest('hours')}"])
+                         [f"measures.hours: {start}, and for 5 of them {lookup} finds no row: {by}{complete}, add the missing rows to shop.time_factor "
+                          f"(entities.time_factor){rest('hours')}"])
+        # a key that is NULL: the looked-up table is complete, so the key is named and that table only for the other rows
+        empty, key = " (cap_unit_code is NULL for {})", "complete cap_unit_code in shop.capacity_entry (entities.capacity_entry)"
+        add = "add the missing rows to shop.time_factor (entities.time_factor)"
+        for found, said_of, todo in (
+                ({"no_factor_row": 12, "no_factor_key": {"cap_unit_code": 12}}, f", for which {lookup} finds no row{empty.format(12)}", key),
+                ({"no_factor_row": 12, "no_factor_key": {"cap_unit_code": 5}}, f", for which {lookup} finds no row{empty.format(5)}", f"{key}, {add}"),
+                ({"no_factor_row": 5, "no_factor_key": {"cap_unit_code": 5}}, f", and for 5 of them {lookup} finds no row{empty.format(5)}",
+                 f"{key} and minutes in shop.time_factor (entities.time_factor)")):
+            with self.subTest(found):
+                self.assertEqual(said(hours={"no_factor": 12, **found}), [f"measures.hours: {start}{said_of}: {by}{todo}{rest('hours')}"])
         self.assertEqual(said(hours={"no_factor": 12}), [f"measures.hours: {start}: {by}{complete}{rest('hours')}"])
         self.assertEqual(said(shown={"no_divisor": 50, "no_divisor_row": 50}), [
             "measures.shown: target.minutes is NULL or 0 for 50 row(s) that have a run_time, for which entities.capacity_entry.lookup.target finds no row: "
@@ -512,6 +523,9 @@ class BuildChecks(unittest.TestCase):
         for sql in (own, only):                                               # the own row and the only row are always there
             self.assertNotIn("sxc_", sql)
             self.assertEqual(sql.count("(WHERE false)"), 3)
+        for text in ('AS "sxc_factor_key0"', 'AS "sxc_factor_key1"', "(WHERE t.sxc_factor_key0 IS NULL)",
+                     "(WHERE t.sxc_factor_key1 IS NULL AND NOT (t.sxc_factor_key0 IS NULL))", "(WHERE t.sxc_divisor_key0 IS NULL)"):
+            self.assertIn(text, both)
 
     def test_the_next_step_after_a_total_that_stopped(self):
         cfg = load({"hours": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n', "new": COUNT})

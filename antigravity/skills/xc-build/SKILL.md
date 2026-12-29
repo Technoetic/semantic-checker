@@ -189,7 +189,8 @@ views: they are rewritten on every run.
 - `factor:<measure>` fails: rows have a value and no factor (`no_factor`), or a divisor that is NULL or 0 (`no_divisor`), and
   would be missing in the total. The `next:` line names the lookup that finds the number and then its table. Check `by` of the
   lookup first: a wrong key column finds no row (`no_factor_row` and `no_divisor_row` count these) or another one. When it is
-  right, complete the table, or leave the rows that have none on purpose out with a filter in the measure. Do not write a view
+  right, fill in the key column where it is NULL (`no_factor_key` and `no_divisor_key` count these per column), complete the
+  looked-up table, or leave the rows that have none on purpose out with a filter in the measure. Do not write a view
   that puts 1 or 0 in their place.
 - A NOT PROVEN line `hierarchies.<h>: N line(s) of ... have no quantity`: the closure sums the quantities it
   knows and leaves these lines out. A path over a parent/child pair without any quantity adds nothing to `qty`

@@ -400,14 +400,29 @@ class ChangeTest(ShopTest):
                  {"factor:run_time": ("fail", {"rows": run, "no_factor": 1, "no_divisor": 0, "reason": "no_factor", "no_factor_row": 1})},
                  "measures.run_time: unit.minutes is NULL for 1 row(s) that have a run_time, for which entities.capacity_entry.lookup.unit finds no row: "
                  "correct by of entities.capacity_entry.lookup.unit (cap_unit_code) if it names the wrong column, add the missing rows to shop.time_factor "),
+                (["UPDATE shop.capacity_entry SET cap_unit_code = NULL WHERE entry_no IN (1, 13)"],      # 13 has no run_time: not counted
+                 ["UPDATE shop.capacity_entry SET cap_unit_code = 'HOUR' WHERE entry_no IN (1, 13)"],
+                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 1, "no_divisor": 0, "reason": "no_factor", "no_factor_row": 1,
+                                               "no_factor_key": {"cap_unit_code": 1}})},
+                 "measures.run_time: unit.minutes is NULL for 1 row(s) that have a run_time, for which entities.capacity_entry.lookup.unit finds no row "
+                 "(cap_unit_code is NULL for 1): correct by of entities.capacity_entry.lookup.unit (cap_unit_code) if it names the wrong column, "
+                 "complete cap_unit_code in shop.capacity_entry (entities.capacity_entry), or leave out"),
+                (["UPDATE shop.capacity_entry SET cap_unit_code = CASE entry_no WHEN 1 THEN 'WEEK' END WHERE entry_no IN (1, 4)"],
+                 ["UPDATE shop.capacity_entry SET cap_unit_code = 'HOUR' WHERE entry_no IN (1, 4)"],
+                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 2, "no_divisor": 0, "reason": "no_factor", "no_factor_row": 2,
+                                               "no_factor_key": {"cap_unit_code": 1}})},
+                 "finds no row (cap_unit_code is NULL for 1): correct by of entities.capacity_entry.lookup.unit (cap_unit_code) if it names the wrong "
+                 "column, complete cap_unit_code in shop.capacity_entry (entities.capacity_entry), add the missing rows to shop.time_factor "),
                 (["UPDATE shop.time_factor SET minutes = NULL WHERE unit_code = 'DAY'"], ["UPDATE shop.time_factor SET minutes = 1440 WHERE unit_code = 'DAY'"],
                  {"factor:run_time": ("fail", {"rows": run, "no_factor": days, "no_divisor": 0, "reason": "no_factor"})},
                  f"measures.run_time: unit.minutes is NULL for {days} row(s) that have a run_time: correct by of entities.capacity_entry.lookup.unit "
                  "(cap_unit_code) if it names the wrong column, complete minutes in shop.time_factor (entities.time_factor), or "),
                 (["UPDATE shop.setup SET show_capacity_in = NULL"], ["UPDATE shop.setup SET show_capacity_in = 'HOUR'"],
-                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 0, "no_divisor": run, "reason": "no_divisor", "no_divisor_row": run}),
-                  "factor:setup_hours": ("fail", {"rows": setup, "no_factor": 0, "no_divisor": setup, "reason": "no_divisor", "no_divisor_row": setup})},
-                 f"measures.setup_hours: target.minutes is NULL or 0 for {setup} row(s) that have a setup_minutes"),
+                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 0, "no_divisor": run, "reason": "no_divisor", "no_divisor_row": run,
+                                               "no_divisor_key": {"setup.show_capacity_in": run}}),
+                  "factor:setup_hours": ("fail", {"rows": setup, "no_factor": 0, "no_divisor": setup, "reason": "no_divisor", "no_divisor_row": setup,
+                                                  "no_divisor_key": {"setup.show_capacity_in": setup}})},
+                 "if it names the wrong column, complete show_capacity_in in shop.setup (entities.manufacturing_setup), or leave out"),
                 (["UPDATE shop.time_factor SET minutes = 0 WHERE unit_code = 'HOUR'"], ["UPDATE shop.time_factor SET minutes = 60 WHERE unit_code = 'HOUR'"],
                  {"factor:run_time": ("fail", {"rows": run, "no_factor": 0, "no_divisor": run, "reason": "no_divisor"}),
                   "factor:setup_hours": ("fail", {"rows": setup, "no_factor": 0, "no_divisor": setup, "reason": "no_divisor"})},
@@ -421,6 +436,23 @@ class ChangeTest(ShopTest):
                 self.assertEqual({i: found for i, found in self.details(build, "node_key:", "lookup:", "factor:").items() if found[0] != "pass"}, expected)
                 self.assertIn(named, build["next_safe_action"])
         self.stage("build")
+
+    def test_a_missing_factor_is_counted_at_the_lookup_that_loses_it(self):
+        """The factor of a line is found through its order and the customer of that order: either key can be NULL, and the customer missing."""
+        self.write({"far": world._LINE + 'column = "pieces"\nagg = "sum"\nfactor = "buyer.customer_id"\n'}, {}, rest=CUBE)
+        orders, customers = {o[0]: o[1] for o in world.ORDERS}, {c[0] for c in world.CUSTOMER}
+        lines = [line for line in world.LINE if line[2] is not None and line[3] is not None]
+        no_order = sum(line[1] is None for line in lines)
+        no_buyer = sum(line[1] is not None and orders[line[1]] is None for line in lines)
+        unknown = sum(line[1] is not None and orders[line[1]] is not None and orders[line[1]] not in customers for line in lines)
+        self.assertTrue(no_order and no_buyer and unknown)
+        lost = no_order + no_buyer + unknown
+        build = self.stage("build", code=1)
+        self.assertEqual(self.details(build, "factor:"), {"factor:far": ("fail", {
+            "rows": len(lines), "no_factor": lost, "no_divisor": 0, "reason": "no_factor", "no_factor_row": lost,
+            "no_factor_key": {"order_id": no_order, "order.bill_to_id": no_buyer}})})
+        self.assertIn("complete order_id in shop.order_line (entities.order_line) and bill_to_id in shop.orders (entities.order), add the missing rows to "
+                      "shop.orders (entities.order) or shop.customer (entities.customer), or leave out", build["next_safe_action"])
 
     def test_a_lookup_is_counted_with_one_join(self):
         """Not with a search of the looked-up table per row, which takes minutes for 150,000 rows and 50,000 keys without an index."""
