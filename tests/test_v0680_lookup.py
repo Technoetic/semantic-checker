@@ -636,6 +636,11 @@ class NextStep(unittest.TestCase):
         for shown, gold in ((Decimal("100.00000000000001"), 100.0), (Decimal(0), 5.8e-11)):
             with self.subTest(shown=shown):
                 self.assertTrue(self.noted(cfg, model, shown, gold).startswith("measures.run_minutes: column unit.minutes is double precision, whose last digits "))
+        # PostgreSQL adds real in single precision: over a million rows of 0.1, two right sums are 0.95 % apart
+        single = model_of(cfg, time_factor={"minutes": "real"})
+        for shown, last in ((Decimal("100.95"), True), (Decimal(102), False)):
+            with self.subTest(shown=shown):
+                self.assertEqual("column unit.minutes is real, whose last digits " in self.noted(cfg, single, shown), last)
         # one binding with last digits and another one with a wrong amount: the largest difference counts
         differing = {}
         for apart in (1e-13, 0.5, 1e-13):
