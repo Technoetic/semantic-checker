@@ -106,6 +106,9 @@ class KeyTypesPgTest(unittest.TestCase):
         self.assertEqual(closure_limits.next_step(self.conn, cfg, h, detail), f"because {why}: {what}")
         return texts[0]
 
+    JOINED = (", do the same with the columns compared with them (the key of entities.part, by of its measures), and read the views "
+              "in the gold SQL too.")
+
     def test_other_types_are_refused_and_named_before_verify(self):
         cases = {("text", "character varying(9)"):
                  "hierarchies.tree: verify will end as NOT_RUN, because parent of sxc_demo.line has the type text and child the type "
@@ -116,7 +119,7 @@ class KeyTypesPgTest(unittest.TestCase):
                  "the type of sxc_demo.part.part_id.",
                  ("sxc_demo.kind", "sxc_demo.kind"):
                  "hierarchies.tree: verify will end as NOT_RUN, because parent and child of sxc_demo.line have the type sxc_demo.kind, "
-                 "which Python cannot compare as PostgreSQL does. Point [entities.line] to a view that casts both to text."}
+                 f"which Python cannot compare as PostgreSQL does. Point [entities.line] to a view that casts both to text{self.JOINED}"}
         for (parent, child), said in cases.items():
             with self.subTest(parent=parent, child=child):
                 self.assertEqual(self.refused(*self.hierarchy(parent, child)), said)
@@ -126,14 +129,14 @@ class KeyTypesPgTest(unittest.TestCase):
         said = self.refused(*self.hierarchy(kind, kind))
         self.assertIn("because parent and child of sxc_demo.line have the type text with a collation that takes different texts "
                       'for equal. Point [entities.line] to a view that casts both to text in one spelling, for example '
-                      'lower(parent::text) COLLATE "C".', said)
+                      f'lower(parent::text) COLLATE "C"{self.JOINED}', said)
 
     def test_citext_is_refused(self):
         if not self.admin.run("SELECT 1 FROM pg_available_extensions WHERE name = 'citext'"):
             self.skipTest("this server has no citext")
         self.admin.run("CREATE EXTENSION IF NOT EXISTS citext SCHEMA sxc_demo")
         said = self.refused(*self.hierarchy("sxc_demo.citext", "sxc_demo.citext"))
-        self.assertIn("a view that casts both to text in one spelling, for example lower(parent::text).", said)
+        self.assertIn(f"a view that casts both to text in one spelling, for example lower(parent::text){self.JOINED}", said)
 
     def test_the_view_that_the_warning_asks_for_is_judged(self):
         self.hierarchy("text", "character varying(9)")

@@ -26,7 +26,8 @@ entry instead of the gold query that happened to notice, narrowed down by what t
               reading another member (the value of another measure, another depth or count of the closure), the two ends
               of the closure exchanged. The change that removes the difference says what to look at
   binary      a measure over a real or double precision column comes first when no trial explains its difference: both sides
-              can be right and still differ in the last digits (float_notes)
+              can be right and still differ in the last digits (float_notes). So does the qty of a hierarchy whose quantity
+              the closure oracle could not read exactly
 
 A comparison cannot tell which side is wrong, so every sentence keeps the gold SQL as the other candidate. Nothing here
 changes a status. The text holds names from the configuration and counts, never a row value.
@@ -50,20 +51,47 @@ WALKED = ("min_depth", "max_depth", "path_count")
 WALK = (*WALKED, "pairs")   # closure members that depend on the edges alone
 ONCE = "tried on one comparison"
 RERUN = "then rerun build, cube and verify"
+# closure_oracle.KEY_TYPES, as a user writes them
+ORACLE_KEYS = "smallint, integer, bigint, numeric, text, varchar, char(n), uuid, boolean, date, timestamp and timestamptz"
 
 
-def float_notes(cfg, model: dict) -> dict[str, str]:
+def oracle_notes(cfg, h) -> dict[str, str]:
+    """{reason of v3:closure_oracle: what to do} for the reasons that lie in the columns of the hierarchy and not in a stage
+    before verify. The reason alone does not say which column it is, nor whether the type or a value is behind it;
+    closure_limits.next_step reads the types of the keys and says more."""
+    table = cfg.entities[h.edge].table
+    return {"unsupported_key_type_or_collation":
+            f"hierarchies.{h.name}: the independent recomputation compares parent ({h.parent}) and child ({h.child}) of {table} "
+            f"only when both have the same type, one of {ORACLE_KEYS}, with a deterministic collation (a domain counts as the "
+            f"type under it). Cast both, and the columns compared with them (the key of entities.{h.node}, by of its measures), to "
+            "one such type in views, use the views as the tables of the entities and read them in the gold SQL too",
+            "unsupported_key":
+            f"hierarchies.{h.name}: parent ({h.parent}) or child ({h.child}) of {table} holds NaN or an infinity, which is no key; "
+            "correct these lines",
+            "unsupported_quantity":
+            f"hierarchies.{h.name}: quantity ({h.quantity}) of {table} is real or double precision, or holds NaN or an "
+            "infinity, so the closure has no exact quantity to compare; cast it to numeric in a view, correct NaN and infinite "
+            f"values, use the view as the table of entities.{h.edge} and read it in the gold SQL too"}
+
+
+def float_notes(cfg, model: dict, res=None) -> dict[str, str]:
     """{Cube member: what to do} for the measures whose value comes from a real or double precision column (cube_gen
-    records that type as meta.sxc_type), also through a term of a combine measure. There is no tolerance: numeric gives both
-    sides the same digits. An average or a ratio is calculated in numeric already."""
+    records that type as meta.sxc_type), also through a term of a combine measure, and for the qty of a hierarchy whose quantity
+    the closure oracle of `res` could not read exactly. There is no tolerance: numeric gives both sides the same digits. An
+    average or a ratio is calculated in numeric already."""
     types = {f"{c.get('name')}.{x.get('name')}": (x.get("meta") or {}).get("sxc_type")
              for c in model.get("cubes", []) for x in c.get("measures", [])}
     members = {m.name: f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}" for m in cfg.measures.values()}
-    return {members[m.name]: f"measures.{t.name}: column {t.column} is {types[members[t.name]]}, whose last digits differ between "
-                             "Cube and PostgreSQL and with the order of addition; cast it to numeric in a view and use that view "
-                             "as the entity"
-            for m in cfg.measures.values() if m.agg != "ratio"
-            for t in reversed(m.sources) if types.get(members[t.name])}       # the first of several terms stays
+    notes = {members[m.name]: f"measures.{t.name}: column {t.column} is {types[members[t.name]]}, whose last digits differ between "
+                              "Cube and PostgreSQL and with the order of addition; cast it to numeric in a view, use the view as "
+                              f"the table of entities.{t.entity} and read it in the gold SQL too"
+             for m in cfg.measures.values() if m.agg != "ratio"
+             for t in reversed(m.sources) if types.get(members[t.name])}       # the first of several terms stays
+    for h in cfg.hierarchies.values():
+        if any(c.id == f"v3:closure_oracle:{h.name}" and c.detail.get("reason") == "unsupported_quantity"
+               for c in (res.checks if res is not None else ())):
+            notes[f"{naming.cube_closure(h.name)}.qty"] = oracle_notes(cfg, h)["unsupported_quantity"]
+    return notes
 
 
 def float_step(note: str) -> str:
@@ -204,7 +232,8 @@ class _Seen:
     rows: int = 0                                 # rows the gold SQL returned
     missing: int = 0                              # keys only the gold SQL returned
     extra: int = 0                                # keys only Cube returned
-    repeated: int = 0                             # keys that came more than once on a side
+    repeated: int = 0                             # keys that came more than once from Cube
+    repeated_gold: int = 0                        # the same for the gold SQL
     whole: dict = field(default_factory=dict)     # gold column with values -> whether every one of them differs
 
     @property
@@ -214,7 +243,7 @@ class _Seen:
 
     @property
     def rows_agree(self) -> bool:
-        return not (self.missing or self.extra or self.repeated)
+        return not (self.missing or self.extra or self.repeated or self.repeated_gold)
 
     def uses(self, name: str) -> bool:
         """Whether the query uses a member, or any member of a cube."""
@@ -245,7 +274,8 @@ def _seen(cfg, res) -> list[_Seen]:
             s.rows += d.get("rows_compared", d.get("gold_rows", 0))
             s.missing += d.get("missing_in_cube", 0)
             s.extra += d.get("extra_in_cube", 0)
-            s.repeated += d.get("duplicate_keys_gold", 0) + d.get("duplicate_keys_cube", 0)
+            s.repeated += d.get("duplicate_keys_cube", 0)
+            s.repeated_gold += d.get("duplicate_keys_gold", 0)
         s.whole = {column: sum(d.get("mismatched_columns", {}).get(column, 0) for d in v1 + v2) >= e["value_rows"][member]
                    for column, member in g.map.items() if e.get("value_rows", {}).get(member)}
         found.append(s)
@@ -484,7 +514,7 @@ class _Search:
         left: list[tuple] = []
         for s in self.seen:
             tried, cubes = self.tried_causes(s), {m.split(".", 1)[0] for m in s.members}
-            if s.repeated:
+            if s.repeated or s.repeated_gold:
                 found[s.ref, "repeated"] = _Cause(s.ref, {"key": ", ".join(s.gold.key)}, "repeated", [(s, "")])
             for column in [*([""] if s.missing or s.extra else []), *s.columns]:
                 read = {s.gold.map[column].split(".", 1)[0]} if column in s.gold.map else cubes
@@ -494,6 +524,8 @@ class _Search:
                 elif column in tried:
                     cause = found.setdefault((tried[column].entry, tried[column].why), tried[column])
                     cause.differences.append((s, column))
+                elif s.repeated and not s.repeated_gold:   # rows of other parameters, or cut finer: the rest follows from that
+                    found[s.ref, "repeated"].differences.append((s, column))
                 elif s.gold.map.get(column) in self.floats:
                     note = self.floats[s.gold.map[column]]
                     cause = _Cause(note.split(":")[0], {"note": note}, "binary")
@@ -565,7 +597,7 @@ def _differences(cause: _Cause, where: bool = True) -> str:
             "Cube has extra rows"] if lacks or more else []
     if columns:
         said.append(f"column {columns[0]} differs" if len(columns) == 1 else f"columns {_join(columns)} differ")
-    return ((" and ".join(said) or "a key came more than once")
+    return (("a key came more than once" if cause.why == "repeated" else " and ".join(said))
             + (f" in {_join([s.gold.id for s, _c in cause.differences])}" if where else ""))
 
 
@@ -576,13 +608,23 @@ def _parts(parts: dict) -> str:
 
 def _gold_sentence(cause: _Cause) -> str:
     """The step when the gold query's own entry is the likely place."""
-    ref, gold = cause.entry, cause.differences[0][0].gold
-    columns = [c for _s, c in cause.differences if c]
+    ref, seen = cause.entry, cause.differences[0][0]
+    gold, columns = seen.gold, [c for _s, c in cause.differences if c]
     it, agree = ("it", "agrees") if len(columns) == 1 else ("them", "agree")
     said = _differences(cause, where=False)
     if cause.why == "repeated":
-        return (f"{ref}: the same key came more than once, so those rows were not compared. List every column that makes "
-                f"a row unique in key (now {cause.parts['key']}) or let the gold SQL return one row per key, {RERUN}")
+        unique = f"every column that makes a row unique in key (now {cause.parts['key']})"
+        if not seen.repeated_gold:   # Cube groups by its dimensions: rows of other parameters, or one dimension too many
+            filters = "filters" if gold.cube_query.get("filters") else "filters (none)"
+            return (f"{ref}: Cube returned a key more than once and the gold SQL did not, so those rows were not compared. "
+                    f"Compare the {filters}, then the dimensions of its cube_query with the WHERE and GROUP BY of the gold SQL "
+                    f"first and correct the wrong side; if they agree, list {unique}, {RERUN}")
+        if not seen.repeated:
+            return (f"{ref}: the gold SQL returned a key more than once and Cube did not, so those rows were not compared. "
+                    f"Let the gold SQL return one row per key ({cause.parts['key']}): look at its joins, its WHERE and its "
+                    f"GROUP BY first, {RERUN}")
+        return (f"{ref}: the same key came more than once, so those rows were not compared. List {unique} or let the gold SQL "
+                f"return one row per key, {RERUN}")
     if cause.why == "zero_if_null" and columns[0] in gold.zero_if_null:
         return (f"{ref}: {said}, but {agree} without zero_if_null, which reads Cube's missing values as 0 ({ONCE}). Take "
                 f"{it} out of zero_if_null or let the gold SQL return 0 instead of NULL, {RERUN}")

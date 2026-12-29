@@ -256,7 +256,7 @@ def run(cfg, args, out: Path) -> Result:
                   gold_sha256=str(inputs.get("gold_sha256", "")))
         st = challenge_contract.verify_statement_check(cfg, spec, v.res.to_dict())
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
-    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model), v.obstacles)
+    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model, v.res), v.obstacles)
     return v.res
 
 
@@ -1340,35 +1340,31 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
 
 
-def _oracle_action(c: Check, obstacle: str) -> str:
-    """A closure that the re-calculation did not judge: too large, or a type of key or quantity it cannot take."""
+def _oracle_action(c: Check, obstacle: str, cfg) -> str:
+    """A closure that the re-calculation did not judge: too large, or a type or a value of a key or quantity it cannot take."""
     why, limit = c.detail.get("reason", "not_run"), c.detail.get("limit", "")
-    again = "in crosscheck.toml, then rerun build, reason, cube and verify"
+    again = "then rerun build, reason, cube and verify"
     if obstacle:
-        return f"{c.id} compared nothing, {obstacle}; then rerun build, reason, cube and verify"
-    if limit in closure_oracle.KEYS:
+        return f"{c.id} compared nothing, {obstacle}; {again}"
+    if why == "budget_exceeded" and limit in closure_oracle.KEYS:
         return (f"{c.id} compared nothing, because the hierarchy is above the limit {limit}: raise "
-                f"verify.{closure_oracle.KEYS[limit]} {again}")
+                f"verify.{closure_oracle.KEYS[limit]} in crosscheck.toml, {again}")
     if why == "budget_exceeded":
         return (f"{c.id} compared nothing, because a quantity, or a product of quantities along a path, has too many digits "
-                f"(limit {limit}): point [entities] of the hierarchy's edge to a view that rounds the quantity {again}")
-    if why == "unsupported_key_type_or_collation":
-        return (f"{c.id} compared nothing, because Python cannot compare the parent and child columns as PostgreSQL does: "
-                f"point the edge entity of {c.config_ref} to a view that casts both to text {again}")
-    return (f"{c.id} compared nothing ({why}): correct the parent, child and quantity values of the edge table of "
-            f"{c.config_ref} that are not finite numbers, then rerun build, reason, cube and verify")
+                f"(limit {limit}): point [entities] of the hierarchy's edge to a view that rounds the quantity, {again}")
+    return f"{next_step.oracle_notes(cfg, cfg.hierarchies[c.id.removeprefix('v3:closure_oracle:')])[why]}, {again}"
 
 
 ORACLE_REASONS = ("budget_exceeded", "unsupported_key_type_or_collation", "unsupported_key", "unsupported_quantity")
 
 
-def _not_run_action(c: Check, obstacle: str = "") -> str:
+def _not_run_action(c: Check, obstacle: str = "", cfg=None) -> str:
     why = c.detail.get("reason", "not_run")
     if why == "suite_budget":
         return (f"{c.id} reached verify.mutant_max_items before the suite finished: raise that explicit item budget "
                 "or narrow the selected model, then rerun verify; no survival verdict was established")
-    if c.id.startswith("v3:closure_oracle:") and why in ORACLE_REASONS:
-        return _oracle_action(c, obstacle)
+    if c.id.startswith("v3:closure_oracle:") and why in ORACLE_REASONS and (cfg is not None or why == "budget_exceeded"):
+        return _oracle_action(c, obstacle, cfg)
     if why == "suite_incomplete" and c.detail.get("killed_by"):
         return (f"{c.id}: killed only by {_killer(c.detail)}, while gold items were left out "
                 f"({', '.join(c.detail.get('excluded', []))}): make every gold query and closure run (full verify, "
@@ -1384,7 +1380,11 @@ def _not_run_action(c: Check, obstacle: str = "") -> str:
     if why == "no_passing_suite_item":
         return "V4 needs suite items that pass on the unmutated model: fix the V1-V3 checks first, then rerun verify"
     if why == "no_binding":
-        return f"{c.id} has no binding (every stratum is empty): check the params of {c.config_ref} or the data"
+        gold = next((g for g in (cfg.gold if cfg is not None else ()) if c.id == f"v1:{g.id}"), None)
+        strata = [s for param in (gold.params.values() if gold is not None else ()) for s in param.strata or ()]
+        meant = ('; when the hierarchy is meant to be empty, add the stratum "empty" (nodes without children) or give fixed '
+                 "values instead of strata") if strata and "empty" not in strata else ""
+        return f"{c.id} has no binding (every stratum is empty): check the params of {c.config_ref} or the data{meant}"
     if why == "witness_incomplete":
         d = c.detail
         return (f"{c.id} left {d.get('undecided_keys')} key(s) undecided (together_absent {d.get('together_absent')} "
@@ -1517,9 +1517,14 @@ def _next_action(res: Result, cfg=None, tried: dict | None = None, floats: dict 
     well, because a run without the other failure would end there."""
     obstacles = obstacles or {}
     first = next((c for c in res.checks if c.status == res.status and not c.id.startswith("scope:")), None)
-    also = [_not_run_action(c, obstacles.get(c.id, "")) for c in res.checks if c is not first and c.status == "not_run"
-            and c.id.startswith("v3:closure_oracle:") and c.detail.get("reason") in ORACLE_REASONS]
-    return "; also, ".join([_first_action(res, first, cfg, tried, floats or {}, obstacles), *also])
+    text = _first_action(res, first, cfg, tried, floats or {}, obstacles)
+    for c in res.checks:
+        if (c is not first and c.status == "not_run" and c.id.startswith("v3:closure_oracle:")
+                and c.detail.get("reason") in ORACLE_REASONS):
+            step = _not_run_action(c, obstacles.get(c.id, ""), cfg)
+            if step.split(", then rerun ")[0] not in text:      # float_notes says the same about the qty of a hierarchy
+                text += f"; also, {step}"
+    return text
 
 
 def _first_action(res: Result, first: Check | None, cfg, tried: dict | None, floats: dict, obstacles: dict) -> str:
@@ -1554,4 +1559,4 @@ def _first_action(res: Result, first: Check | None, cfg, tried: dict | None, flo
                 "inspect the source edges and generated closure, rerun build and cube, then rerun verify")
     if st == "fail":
         return _fail_action(res, first, cfg, tried, floats)
-    return _not_run_action(first, obstacles.get(first.id, ""))
+    return _not_run_action(first, obstacles.get(first.id, ""), cfg)

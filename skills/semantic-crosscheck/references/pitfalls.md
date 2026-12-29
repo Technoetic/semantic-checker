@@ -135,12 +135,14 @@ gold SQL and `crosscheck.toml` avoid them too.
 - **min and max keep their column's kind.** A min or max over a text column is compared as text
   (`'007'` is not `'7'`) and over a date or timestamp column as time; sums and counts as numbers. This
   holds for the gold queries and, since v0.67.0, for the totals of V3.
-- **Dates arrive as text, and a `DateStyle` that is not ISO changes it.** When the database or the role sets
-  `DateStyle` to `German`, `SQL` or `Postgres`, a min or max over a `date` or `timestamp` column can fail on correct
-  data, and the next step names the measure. PostgreSQL is installed with an ISO style; `SHOW DateStyle` tells. Add
-  `?options=-c%20DateStyle%3DISO` to the DSN (`SXC_PG_DSN`, and the one of `cube.dsn_env` if you use it): it holds for
-  the stages and for Cube. Day and month then have the order of the server's configuration file, so write dates in
-  gold SQL as `'2026-09-03'`, or name the order in the option too (`-c%20DateStyle%3DISO%2CDMY`).
+- **Dates arrive as text, and only the ISO style is read right.** With `DateStyle` set to `German` for the database or
+  the role, March 9 arrives as `09.03.2026`, which pg8000 and Cube read as September 3. Since 0.68.0 `cube` stops with
+  exit 3 when a gold query or a check of `verify` compares a date and the session shows dates in another style than ISO
+  (`German`, `SQL`, `Postgres`); before, a min or max over such a column failed on correct data. The message names both
+  ways out: `ALTER ROLE ... SET DateStyle`, or `options=-c%20DateStyle%3DISO%2CDMY` among the parameters of the DSN
+  (`SXC_PG_DSN`, and the one of `cube.dsn_env` if you use it). Name the order of day and month as well: an option without
+  it takes the order of the server's configuration file. PostgreSQL is installed with an ISO style; `SHOW DateStyle`
+  tells. In gold SQL write dates as `'2026-09-03'`, which every order reads alike.
 
 ## PostgreSQL 17
 
@@ -267,7 +269,8 @@ gold SQL and `crosscheck.toml` avoid them too.
   than PostgreSQL (`120.33333333333331` for `120.33333333333333`), and a sum of such values depends on the order of
   addition, so the sum of the groups can differ from the total. Since v0.67.0 the `next:` line of `verify` names the
   column and its type first when V1, V2, `v3:total` or `v3:additive` fails for such a measure. Cast the column to
-  `numeric` in a view and use that view as the entity. A `count` is not affected.
+  `numeric` in a view, use that view as the table of the entity and read it in the gold SQL too; a gold query that still
+  reads the original column keeps differing. A `count` is not affected.
 - **Times are compared in UTC, to the millisecond.** Cube answers `YYYY-MM-DDTHH:MM:SS.mmm`, so finer digits of a
   gold value are cut off before the comparison and two timestamps within one millisecond count as equal. A date
   equals its midnight, an aware timestamp is converted to UTC, and Cube's output is read as UTC (which is how the

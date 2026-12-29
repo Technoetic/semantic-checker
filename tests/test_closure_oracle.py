@@ -409,6 +409,45 @@ class OracleNextActionTest(unittest.TestCase):
         result.add("v3:closure_oracle:example", status, "hierarchies.example", **detail)
         return stage_verify._next_action(result)
 
+    def test_columns_that_the_oracle_cannot_read_are_named_with_a_way_out(self):
+        # Break caught: sending the user back to a build that passed, or calling the type the only cause of a quantity
+        # that has no exact value (NaN and infinities in a numeric column give the same reason).
+        cfg = demo_cfg()
+        for reason, wanted in (
+                ("unsupported_key_type_or_collation",
+                 "hierarchies.has_component: the independent recomputation compares parent (parent_id) and child (child_id) of "
+                 "sxc_demo.bom_line only when both have the same type, one of smallint, integer, bigint, numeric, text, varchar, "
+                 "char(n), uuid, boolean, date, timestamp and timestamptz, with a deterministic collation (a domain counts as the "
+                 "type under it). Cast both, and the columns compared with them (the key of entities.part, by of its measures), to "
+                 "one such type in views, use the views as the tables of the entities and read them in the gold SQL too, then rerun "
+                 "build, reason, cube and verify"),
+                ("unsupported_key",
+                 "hierarchies.has_component: parent (parent_id) or child (child_id) of sxc_demo.bom_line holds NaN or an infinity, "
+                 "which is no key; correct these lines, then rerun build, reason, cube and verify"),
+                ("unsupported_quantity",
+                 "hierarchies.has_component: quantity (qty_per) of sxc_demo.bom_line is real or double precision, or holds NaN or "
+                 "an infinity, so the closure has no exact quantity to compare; cast it to numeric in a view, correct NaN and "
+                 "infinite values, use the view as the table of entities.bom_line and read it in the gold SQL too, then rerun "
+                 "build, reason, cube and verify")):
+            result = Result("verify")
+            result.add("v3:closure_oracle:has_component", "not_run", "hierarchies.has_component", reason=reason)
+            with self.subTest(reason):
+                self.assertEqual(stage_verify._next_action(result, cfg), wanted)
+
+    def test_the_other_reasons_keep_their_text(self):
+        cfg = demo_cfg()
+        for detail, wanted in (
+                ({"reason": "closure_not_passed"},
+                 "v3:closure_oracle:has_component did not run (closure_not_passed): make its prerequisite pass (for a closure: "
+                 "build until closure:<h> passes, then cube), then rerun verify"),
+                ({"reason": "budget_exceeded", "limit": "max_nodes"},
+                 "v3:closure_oracle:has_component compared nothing, because the hierarchy is above the limit max_nodes: raise "
+                 "verify.closure_max_nodes in crosscheck.toml, then rerun build, reason, cube and verify")):
+            result = Result("verify")
+            result.add("v3:closure_oracle:has_component", "not_run", "hierarchies.has_component", **detail)
+            with self.subTest(detail["reason"]):
+                self.assertEqual(stage_verify._next_action(result, cfg), wanted)
+
     def test_budget_action_identifies_the_exhausted_oracle_limit(self):
         self.assertIn("max_raw_rows", self.action("not_run", reason="budget_exceeded", limit="max_raw_rows"))
 

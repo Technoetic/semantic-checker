@@ -106,11 +106,13 @@ def other_keys(conn, cfg, h, ends) -> Obstacle | None:
     if kind != other:
         node = cfg.entities[h.node]
         return Obstacle(why, f"{view} to the type of {node.table}.{node.key[0]}")
+    joined = (f", do the same with the columns compared with them (the key of entities.{h.node}, by of its measures), and read "
+              "the views in the gold SQL too")
     if not (exact and other_exact):
         return Obstacle(f"{why} with a collation that takes different texts for equal",
-                        f"{view} to text in one spelling, for example lower({h.parent}::text) COLLATE \"C\"")
+                        f"{view} to text in one spelling, for example lower({h.parent}::text) COLLATE \"C\"{joined}")
     spelling = f" in one spelling, for example lower({h.parent}::text)" if "citext" in (parent + child) else ""
-    return Obstacle(f"{why}, which Python cannot compare as PostgreSQL does", f"{view} to text{spelling}")
+    return Obstacle(f"{why}, which Python cannot compare as PostgreSQL does", f"{view} to text{spelling}{joined}")
 
 
 # ---- what the stages say --------------------------------------------------------------------------------

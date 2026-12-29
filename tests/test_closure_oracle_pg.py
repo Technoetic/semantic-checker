@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pgfixture
-from semantic_crosscheck import closure, closure_oracle, config, db, stage_verify
+from semantic_crosscheck import closure, closure_limits, closure_oracle, config, db, stage_verify
 from semantic_crosscheck.config import Entity, Hierarchy
 from semantic_crosscheck.result import Result
 
@@ -200,6 +200,65 @@ class ClosureOraclePgTest(unittest.TestCase):
             res = self.verify(tmp)
         check = next(c for c in res.checks if c.id == "v3:closure_oracle:oracle")
         self.assertEqual((check.status, check.detail["reason"]), ("fail", "cycle"))
+
+    def test_the_step_for_columns_that_the_oracle_cannot_read_leads_to_a_pass(self):
+        # Break caught: a hierarchy that is right stays not_run for ever, because the step names a build that passed.
+        key, quantity = "unsupported_key_type_or_collation", "unsupported_quantity"
+        run = self.admin.run
+        run("CREATE DOMAIN sxc_demo.oracle_code AS varchar(12)")
+        run("CREATE COLLATION sxc_demo.oracle_ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)")
+        self.addCleanup(run, "DROP DOMAIN sxc_demo.oracle_code")
+        self.addCleanup(run, "DROP COLLATION sxc_demo.oracle_ci")
+        cfg = copy.deepcopy(self.cfg)
+        for name, parent, child, qty, value, reason in (
+                ("two text types", "varchar(8)", "text", "numeric", "2", key),
+                ("two integer types", "bigint", "integer", "numeric", "2", key),
+                ("a nondeterministic collation", "text COLLATE sxc_demo.oracle_ci", "text COLLATE sxc_demo.oracle_ci", "numeric", "2", key),
+                ("an infinite key", "numeric", "numeric", "numeric", "2), ('Infinity', '3', 2", "unsupported_key"),
+                ("double precision", "text", "text", "double precision", "2", quantity),
+                ("real", "text", "text", "real", "0.1", quantity),
+                ("NaN in a numeric column", "text", "text", "numeric", "'NaN'", quantity),
+                ("char(n)", "char(8)", "char(8)", "numeric", "2", None),
+                ("a domain", "sxc_demo.oracle_code", "sxc_demo.oracle_code", "numeric", "2", None),
+                ("two lengths of one type", "varchar(8)", "varchar(20)", "numeric", "2", None),
+                ("one type and an integer quantity", "bigint", "bigint", "integer", "2", None)):
+            with self.subTest(name), TemporaryDirectory() as tmp:
+                run(f"CREATE TABLE sxc_demo.oracle_case (parent {parent}, child {child}, qty {qty})")
+                try:
+                    run(f"INSERT INTO sxc_demo.oracle_case VALUES ('1', '2', {value}), ('2', '3', 5)")
+                    run('CREATE VIEW sxc_demo.oracle_cast AS SELECT parent::text COLLATE "C" AS parent, child::text COLLATE "C" '
+                        "AS child, nullif(qty::numeric, 'NaN') AS qty FROM sxc_demo.oracle_case")
+                    run(f'GRANT SELECT ON sxc_demo.oracle_case, sxc_demo.oracle_cast TO "{self.fx.check}"')
+                    said = []
+                    for table in ("oracle_case", "oracle_cast"):
+                        cfg.entities["oracle_edge"].table = f"sxc_demo.{table}"
+                        with db.write_tx(self.conn):
+                            checks, _ = closure.build(self.conn, cfg, cfg.hierarchies["oracle"])
+                        self.assertEqual([c[1] for c in checks], ["pass", "pass"])
+                        res = self.verify_cfg(cfg, tmp)
+                        check = next(c for c in res.checks if c.id == "v3:closure_oracle:oracle")
+                        obstacle = closure_limits.next_step(self.conn, cfg, cfg.hierarchies["oracle"], check.detail)
+                        said.append((check.status, check.detail.get("reason"), stage_verify._next_action(res, cfg),
+                                     stage_verify._next_action(res, cfg, obstacles={check.id: obstacle})))
+                    passed = ("pass", None, *["run `sxc.py report` to summarise every stage"] * 2)
+                    self.assertEqual(said[1], passed)
+                    if reason is None:
+                        self.assertEqual(said[0], passed)
+                        continue
+                    self.assertEqual(said[0][:2], ("not_run", reason))
+                    column = {key: "parent (parent) and child (child)", quantity: "quantity (qty)"}.get(
+                        reason, "parent (parent) or child (child)")
+                    self.assertIn(f"{column} of sxc_demo.oracle_case ", said[0][2])
+                    if reason != "unsupported_key":           # a wrong value, not a type: there is nothing to cast
+                        self.assertIn("read ", said[0][2].split("in the gold SQL too")[0])
+                    self.assertNotIn("closure:<h>", said[0][2])
+                    if reason == key:                         # with a look into the catalogs it names the types
+                        self.assertIn("of sxc_demo.oracle_case ha", said[0][3])
+                        self.assertIn("point [entities.oracle_edge] to a view that casts both to ", said[0][3])
+                    else:
+                        self.assertEqual(said[0][3], said[0][2])
+                finally:
+                    run("DROP TABLE sxc_demo.oracle_case CASCADE")
 
 
 if __name__ == "__main__":

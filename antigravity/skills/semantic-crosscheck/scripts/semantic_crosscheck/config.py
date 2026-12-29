@@ -318,6 +318,7 @@ class Measure:
     denominator: str = ""
     scale: object = 1                # ratio: the quotient is multiplied by it (Decimal after validation)
     parts: list = field(default_factory=list, metadata={"derived": True})   # combine, ratio: the Parts (check_measures)
+    node_defaulted = False           # whether node was left out; no annotation, so no key of the table
 
     @property
     def columns(self) -> list:
@@ -735,7 +736,7 @@ def _measure(cfg: Config, name: str, table: dict) -> Measure:
             _err(ref, "timezone says whose days date_column has: set date_column as well, or remove timezone")
         _zone(f"{ref}.timezone", mm.timezone)
     if not mm.node and len(cfg.hierarchies) == 1:
-        mm.node = next(iter(cfg.hierarchies.values())).node
+        mm.node, mm.node_defaulted = next(iter(cfg.hierarchies.values())).node, True
     if mm.node:
         cfg.entity(mm.node, ref)
     return mm
