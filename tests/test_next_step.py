@@ -483,12 +483,15 @@ class NextStepTest(VerifyRun):
         self.assertIn("then the dimensions of its cube_query with the WHERE and GROUP BY", text)
 
     def test_a_key_repeated_by_the_gold_sql(self):
-        """By the gold SQL alone: it is the side to change. On both sides: key is too short, or the gold SQL as before."""
+        """By the gold SQL alone: its joins and its grouping come first, but its rows can also be meant, with one of its columns
+        forgotten in the entry; then a grouping without that column would pass and hide it. On both sides: key is too short, or
+        the gold SQL as before."""
         rows, q03 = self.gold_rows, self.gold_of("q03_stock")
         self.gold_rows = lambda gid, params: rows(gid, params) * (2 if gid == "q03_stock" else 1)
         self.assertEqual(self.step(), "gold[2] q03_stock: the gold SQL returned a key more than once and Cube did not, so those "
                                       "rows were not compared. Let the gold SQL return one row per key (part_id): look at its "
-                                      "joins, its WHERE and its GROUP BY first, then rerun build, cube and verify")
+                                      "joins, its WHERE and its GROUP BY first; when these rows are meant, add the column that "
+                                      "tells them apart to dimensions, map and key instead, then rerun build, cube and verify")
         self.gold_rows = lambda gid, params: rows(gid, params) * (2 if gid in ("q02_where_used", "q03_stock") else 1)
         self.assertTrue(self.step().endswith("; also look at gold[2] q03_stock (a key came more than once in q03_stock)"))
         self.gold_rows, q03.key = rows, ["part_class"]

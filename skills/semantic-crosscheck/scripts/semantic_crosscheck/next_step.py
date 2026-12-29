@@ -579,7 +579,8 @@ def _gold_sentence(cause: _Cause) -> str:
         if not seen.repeated:
             return (f"{ref}: the gold SQL returned a key more than once and Cube did not, so those rows were not compared. "
                     f"Let the gold SQL return one row per key ({cause.parts['key']}): look at its joins, its WHERE and its "
-                    f"GROUP BY first, {RERUN}")
+                    f"GROUP BY first; when these rows are meant, add the column that tells them apart to dimensions, map and key "
+                    f"instead, {RERUN}")
         return (f"{ref}: the same key came more than once, so those rows were not compared. List {unique} or let the gold SQL "
                 f"return one row per key, {RERUN}")
     if cause.why == "zero_if_null" and columns[0] in gold.zero_if_null:
