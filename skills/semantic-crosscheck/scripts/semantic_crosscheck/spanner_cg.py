@@ -518,10 +518,7 @@ def prepare_impact(args, out):
 
 def run_impact(cfg, args, out) -> Result:
     res = Result("impact")
-    try:
-        new_cfg = config.load(args.config_new)
-    except StageError:
-        raise
+    new_cfg = config.load_other(args.config_new, "--config-new", "impact")
     report = impact_report(cfg, new_cfg)
     res.add("impact:config", "pass", "verify",
             changed_count=report["changed_count"], must_rerun=report["must_rerun_stages"],

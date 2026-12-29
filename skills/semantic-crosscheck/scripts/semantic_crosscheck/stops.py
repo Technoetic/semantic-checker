@@ -3,9 +3,10 @@
 The optional stages keep fixed reason codes, because an error text can quote what was typed (a password behind a mistyped
 option) or what a local file holds. The words of the engine itself are no such values: the options of the stage, the
 tables of crosscheck.toml, the environment variables, and an error text that stands literally in the code. This module
-names the place with those words only. What was typed and what a file holds is not repeated, with two exceptions: the
-entry of crosscheck.toml that a configuration error names, which every other stage prints too, and the tables in a query
-of counterexample that its search does not have (fixture_relations).
+names the place with those words only. What was typed and what a file holds is not repeated, with three exceptions: the
+entry of crosscheck.toml that a configuration error names, which every other stage prints too, the name and the keys of a
+second configuration file (config.load_other), and the tables in a query of counterexample that its search does not have
+(fixture_relations).
 """
 
 import argparse

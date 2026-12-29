@@ -48,6 +48,7 @@ NULL_CELL = {"null": True}       # TOML has no NULL: an expected cell written { 
 _SCALARS = (str, int, float, datetime.date, datetime.time)   # bool is an int and datetime a date: both accepted
 _MEMBER = re.compile(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _IRI = re.compile(r"https?://(?:(?!\)\()[^\s\x00-\x1f\x7f<>\"{}|\\^`])+[#/]")     # owlready2 splits HermiT's answer at ")("
 _ZONE = re.compile(r"[A-Za-z][A-Za-z0-9_+\-/]{0,60}")
 _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -108,20 +109,13 @@ def _id(ref: str, name, made: str = "") -> None:
     _name(ref, name)
 
 
-def _name(ref: str, value) -> str:
-    """The name of a schema, table, column or parameter, refused with the entry in which it stands."""
+def _name(ref: str, value, check=ident.check):
+    """What ident.check or ident.split makes of the name of a schema, table, column or parameter, refused with the entry in
+    which it stands."""
     try:
-        return ident.check(value)
+        return check(value)
     except ident.IdentError as e:
         _err(ref, str(e))
-
-
-def _table_schema(ref: str, table) -> str:
-    """The schema of a table = "schema.table" entry whose two parts are plain names."""
-    parts = table.split(".") if isinstance(table, str) else []
-    if len(parts) != 2:
-        _err(ref, f'table needs the schema and the name, as in "app.part" (got {table!r})')
-    return [_name(ref, part) for part in parts][0]
 
 
 def _known_keys(table: dict, allowed: tuple[str, ...], ref: str, required: tuple[str, ...] = ()):
@@ -160,6 +154,74 @@ def _table_array(raw: dict, section: str) -> list:
     if not isinstance(found, list) or not all(isinstance(entry, dict) for entry in found):
         _err(section, f"write each entry as [[{section}]]")
     return found
+
+
+def _all(kind, v) -> bool:
+    return isinstance(v, list) and all(isinstance(entry, kind) for entry in v)
+
+
+_FITS = {   # what a key must hold, in the words of the message -> the test
+    "a string": lambda v: isinstance(v, str),
+    "a string of the form schema.table": lambda v: isinstance(v, str) and v.count(".") == 1,
+    "a number": lambda v: isinstance(v, (int, float, str)),   # true and a string have their own message (_decimal)
+    "a list": lambda v: isinstance(v, list),
+    "a list of strings": lambda v: _all(str, v),
+    "a list of tables": lambda v: _all(dict, v),
+    "a string or a list of strings": lambda v: isinstance(v, str) or _all(str, v),
+    "a table": lambda v: isinstance(v, dict),
+    "a table of strings": lambda v: isinstance(v, dict) and _all(str, [*v.values()]),
+    "a table of lists": lambda v: isinstance(v, dict),        # an entry that is no list has its own (_filter_values)
+}
+# The keys that are used without a check of their type, per table; * is a name or a position. A wrong type there ends in an
+# error of Python, in a message about another entry, or in one that repeats the value.
+_TYPES = {
+    "source": {"a list of strings": "schemas", "a string": "output_schema"},
+    "entities.*": {"a string of the form schema.table": "table", "a list of strings": "key"},
+    "hierarchies.*": {"a string": "edge node parent child"},
+    "shapes.*": {"a string": "id target path class", "a number": "min_exclusive min_inclusive max_inclusive"},
+    "measures.*": {"a string": "entity column by date_column node", "a table of lists": "filter filter_normalized"},
+    "ontology": {"a string": "hierarchy class_column", "a table of strings": "classes", "a list of strings": "no_children",
+                 "a list of tables": "defined"},
+    "ontology.defined.*": {"a string": "name class"},
+    "gold.*": {"a string": "id sql", "a string or a list of strings": "key", "a table": "cube_query params", "a table of strings": "map",
+               "a list of strings": "zero_if_null", "a list of tables": "param_sets"},
+    "gold.*.cube_query": {"a list of strings": "dimensions measures", "a list of tables": "timeDimensions"},
+    "gold.*.cube_query.timeDimensions.*": {"a string": "dimension"},
+    "gold.*.params.*": {"a list of strings": "strata", "a string": "values_of hierarchy", "a list": "values"},
+    "universes.*": {"a table of strings": "decisions"},
+}
+
+
+def _walk(node, path: tuple = ()):
+    """(path, value) for everything in a parsed document, at most eight levels deep."""
+    for key, value in node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ():
+        yield (*path, key), value
+        if len(path) < 7:
+            yield from _walk(value, (*path, key))
+
+
+def _place(raw: dict, path) -> str:
+    """A path of the document as the messages write it: measures.on_hand, gold[0] stock params.p."""
+    place = "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in path)[1:]
+    entry = raw[path[0]][path[1]] if len(path) > 1 and path[0] in ("shapes", "gold") else None
+    name = entry.get("id") if isinstance(entry, dict) else None
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        return place
+    head, _, rest = place.partition("]")
+    return f"{head}] {name} {rest.lstrip('.')}".rstrip()
+
+
+def _wrong_type(raw: dict) -> tuple[str, str] | None:
+    """The place of the first value of a wrong type and what its key must hold. An entry whose own name is refused is left out."""
+    for (*table, key), value in _walk(raw):
+        for pattern, wanted in _TYPES.items():
+            names = pattern.split(".")
+            if len(names) == len(table) and all(part == name or name == "*" and (isinstance(part, int) or _NAME.fullmatch(part))
+                                                for part, name in zip(table, names)):
+                for kind, keys in wanted.items():
+                    if key in keys.split() and not _FITS[kind](value):
+                        return _place(raw, table), f"{key} must be {kind}"
+    return None
 
 
 def _decimal(ref: str, v) -> Decimal:
@@ -891,6 +953,60 @@ def loads(raw: bytes, path: str | Path) -> Config:
         raise StageError(f"crosscheck.toml: {e}", EXIT_CONFIG) from e
 
 
+def _repeats(words: str, value) -> int:
+    """How much of a value of the file the text of a refusal holds: 2 for all of it, 1 for one part of a.b, 0 for nothing."""
+    if not isinstance(value, str):
+        return 2 * words.endswith(f", got {value!r}")
+    own = {*AGGS, *COMPOSED, *DEFINED_KINDS, *STRATA, *([""] if "must be ''" in words else [])}      # words of the text itself
+    if (value not in own and repr(value) in words or words.endswith(f": {value}")
+            or len(value) > 2 and not value.isidentifier() and value in urllib.parse.unquote(words)):
+        return 2
+    return int(any(repr(part) in words for part in {*value.split(".")} - own))
+
+
+def _refused_key(path: Path, place: str, words: str) -> tuple[str, str]:
+    """The key below the place that a refusal is about, and the text of the refusal without a value of the file."""
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError:
+        return "", words                                # no TOML: the text gives the line
+    below = re.compile(re.escape(place) + r"(?!\w)[ .]?(.*)" if place else "(.*)", re.DOTALL)
+    inside = [(below.fullmatch(_place(raw, where)), value) for where, value in _walk(raw)]
+    # A name in the file that is no identifier can be a pasted secret, so it counts as a value of the table that holds it.
+    inside += [(below.fullmatch(_place(raw, where[:-1])), where[-1]) for where, _ in _walk(raw)
+               if isinstance(where[-1], str) and not _NAME.fullmatch(where[-1])]
+    entries = [(m[1], value) for m, value in inside if m] or [("", value) for _, value in inside]
+    ranked = [(_repeats(words, value), key) for key, value in entries if not isinstance(value, (dict, list))]
+    best = max((rank for rank, _ in ranked), default=0)
+    if best:
+        keys = [re.match(r"(?:timeDimensions|[a-z_][a-z0-9_]*(?:\[\d+\])*|\.)*", key)[0].rstrip(".")
+                for rank, key in ranked if rank == best]
+        key = " or ".join(dict.fromkeys(filter(None, keys)))
+        return key, f"{key or 'the value'} is refused, and doctor with this file as --config prints why"
+    m = re.match(r"(?:unknown configuration keys?|missing required key\(s\):) ([a-z_]+(?:, [a-z_]+)*)|([a-z_]+) (?:must|needs|is) ",
+                 words)
+    return (m[1] or (m[2] if any(key == m[2] for key, _ in entries) else "")) if m else "", words
+
+
+def load_other(path: str | Path, option: str, stage: str) -> Config:
+    """load for the file of an option that names a second configuration. A refusal says so, because crosscheck.toml is the other
+    file there, and names the key, but repeats no value: where its text holds one, doctor with this file prints it."""
+    try:
+        return load(path)
+    except StageError as refusal:
+        if not Path(path).is_file():
+            raise                        # stops.py names the option
+        m = re.fullmatch(r"crosscheck\.toml(?: \[(.*?)\])?: (.*)", str(refusal), re.DOTALL)
+        place, words = (m[1] or "", m[2]) if m else ("", str(refusal))
+        key, words = _refused_key(Path(path), place, words)
+        file, at = f"{option} {Path(path).name}", f"[{place}]" if place else ""
+        where = " in ".join(filter(None, (key, at)))
+        refusal.args = (f"{file}{at and ' ' + at}: {words}",)
+        refusal.next_action = f"correct {where + ' of ' if where else ''}{file}, then rerun {stage}"
+        refusal.names = {"option": option}
+        raise
+
+
 def _load(path: str | Path) -> Config:
     p = Path(path)
     if not p.is_file():
@@ -903,6 +1019,16 @@ def _parse(text: str, p: Path) -> Config:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise StageError(f"crosscheck.toml: {e}", EXIT_CONFIG) from e
+    try:
+        return _config(raw, p)
+    except (StageError, KeyError, TypeError, ValueError, AttributeError):
+        wrong = _wrong_type(raw)      # only now, so that all that could be loaded before still can
+        if wrong is None:
+            raise
+    _err(*wrong)                      # says more than what followed from the wrong type
+
+
+def _config(raw: dict, p: Path) -> Config:
     if raw.get("version") != 1:
         _err("version", "only version = 1 is supported")
     _top_level(raw)
@@ -933,11 +1059,9 @@ def _parse(text: str, p: Path) -> Config:
         _known_keys(e, ("table", "key", "allow_empty"), ref, ("table", "key"))
         if not e.get("key"):
             _err(ref, "key is required")
-        if not isinstance(e["key"], list):
-            _err(ref, 'key must be a list of columns, such as ["item_id"]')
         if type(e.get("allow_empty", False)) is not bool:
             _err(f"{ref}.allow_empty", "must be true or false")
-        schema = _table_schema(ref, e["table"])
+        schema, _t = _name(ref, e["table"], ident.split)
         if schema not in src.schemas:
             _err(ref, f"table schema {schema!r} is not listed in source.schemas")
         for k in e["key"]:
@@ -1096,10 +1220,6 @@ def _parse(text: str, p: Path) -> Config:
     o = raw.get("ontology", {})
     if o:
         _known_keys(o, ("iri", "hierarchy", "class_column", "classes", "no_children", "defined"), "ontology")
-        if not isinstance(o.get("classes", {}), dict):
-            _err("ontology.classes", 'must be a table of column values and class names, such as { raw = "RawMaterial" }')
-        if not isinstance(o.get("no_children", []), list):
-            _err("ontology.no_children", 'must be a list of keys of ontology.classes, such as ["raw"]')
         ont = Ontology(iri=o.get("iri", Ontology.iri), hierarchy=o.get("hierarchy", ""), class_column=o.get("class_column", ""),
                        classes=dict(o.get("classes", {})), no_children=list(o.get("no_children", [])))
         if not ont.hierarchy or ont.hierarchy not in cfg.hierarchies:

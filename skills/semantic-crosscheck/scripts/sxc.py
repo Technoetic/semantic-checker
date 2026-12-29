@@ -275,7 +275,7 @@ def _summary(res: Result, path, quiet: bool) -> str:
             from semantic_crosscheck import coverage_matrix
             lines.append(coverage_matrix.format_coverage_summary(coverage))
         if res.next_safe_action:
-            lines.append(f"  next: {expand(res.next_safe_action)}")
+            lines.append(f"  next: {expand(res.next_safe_action) if literal else res.next_safe_action}")
     text = "\n".join(lines)
     return text if literal else expand(text)
 
@@ -444,10 +444,11 @@ def run(args, argv, cli) -> int:
                 report_raw = cfg_file.read_bytes()
                 report_cfg_sha = hashlib.sha256(report_raw).hexdigest()
                 contract_evidence.preflight_configuration(report_raw, cfg_file, out)
-            except Exception:
+            except Exception as error:
                 discard_own_report(out, protected_paths=argv, config_hint=cfg_file)
                 out = None
-                raise StageError(contract_evidence.PROTECTED, EXIT_CONFIG) from None
+                linked = str(error) == contract_evidence.LINKED
+                raise StageError(contract_evidence.LINKED if linked else contract_evidence.PROTECTED, EXIT_CONFIG) from None
             # Legacy parse/validation errors still clear old PASS summaries.
             # Explicit selections were protected above before that can happen.
             report_cfg = config.loads(report_raw, cfg_file)

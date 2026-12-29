@@ -1,8 +1,8 @@
 """What sxc.py prints can be printed everywhere, and a printed command runs when it is pasted; --out is one folder.
 
 - a character that the encoding of a pipe lacks is printed as its code, and the exit code stays that of the stage;
-- the command that installs missing packages runs in cmd and PowerShell (elsewhere in sh) as it stands on the console, and
-  it names the requirements file that holds every missing package;
+- the command that installs missing packages runs in cmd and PowerShell (elsewhere in sh) as it stands on the console, or
+  in the shell that the line below it names, and it names the requirements file that holds every missing package;
 - --out ../x is the same folder as its absolute path in every stage, and a folder behind a link stops with the option's name;
 - verify says on stderr which mutant of V4 comes next, unless --quiet, and never on stdout.
 """
@@ -160,7 +160,8 @@ class PrintedCommandTest(ConsoleCase):
         for path, printed in ((r"C:\Python313\python.exe", "C:/Python313/python.exe"),
                               ("D:\\\ubd80\ud488\\RUNNER~1\\a_b-c.d@x+y\\python.exe", "D:/\ubd80\ud488/RUNNER~1/a_b-c.d@x+y/python.exe"),
                               (r"C:\Program Files\Python\python.exe", r'cmd /c call "C:\Program Files\Python\python.exe"'),
-                              (r"C:\R&D\python.exe", r'cmd /c call "C:\R&D\python.exe"'),
+                              (r"C:\R&D (x86)\python.exe", r'cmd /c call "C:\R&D (x86)\python.exe"'),
+                              (r"C:\50%\python.exe", r'cmd /c call "C:\50%\python.exe"'),
                               (r"C:\it's\python.exe", r'cmd /c call "C:\it' + r"'s\python.exe" + '"'),
                               (r"\\server\tools\python.exe", r'cmd /c call "\\server\tools\python.exe"'), ("", "python")):
             with self.subTest(path=ascii(path)):
@@ -169,6 +170,29 @@ class PrintedCommandTest(ConsoleCase):
                               ("", "python")):
             with self.subTest(path=path):
                 self.assertEqual(self.python("posix", path), printed)
+
+    def test_a_path_that_would_lose_its_quotes_gets_the_command_of_powershell(self):
+        """PowerShell hands a path without a blank on without its quotes; `call` changes ^ and %NAME% inside quotes."""
+        for folder in ("R&D", "a(b", "a)b", "x;y", "a,b", "a=b", "a^b", "b c^d", "%PATH%", "b c%PATH%"):
+            with self.subTest(python=folder):
+                self.assertEqual(self.python("nt", rf"C:\{folder}\python.exe"), rf'& "C:\{folder}\python.exe"')
+        for folder, path, printed in (("R&D", r"C:\b c\python.exe", r'& "C:\b c\python.exe"'),
+                                      ("R&D", r"C:\Python313\python.exe", "C:/Python313/python.exe"),
+                                      ("R&D (1)", r"C:\b c\python.exe", r'cmd /c call "C:\b c\python.exe"')):
+            with self.subTest(plugin=folder, python=path), mock.patch.object(console, "PLUGIN_ROOT", rf"D:\{folder}\plugin"):
+                self.assertEqual(self.python("nt", path), printed)
+
+    def test_one_line_below_the_commands_names_their_shell(self):
+        def printed(path, text):
+            with mock.patch.object(console.os, "name", "nt"), mock.patch.object(console.sys, "executable", path):
+                return console.expand(text)
+        hint, below = doctor.pip_hint("core"), "\n        A command that starts with & is for PowerShell. In cmd, leave out this &."
+        for text in (hint, f"{hint} first\n  next: {hint}"):
+            with self.subTest(commands=text.count("<python>")):
+                self.assertTrue(printed(r"C:\R&D\python.exe", text).endswith('/requirements/core.txt"' + below))
+                self.assertEqual(printed(r"C:\R&D\python.exe", text).count(below), 1)
+                self.assertNotIn("PowerShell", printed(r"C:\b c\python.exe", text))
+        self.assertEqual(printed(r"C:\R&D\python.exe", "no command"), "no command")
 
     def environment(self, folder: Path) -> Path:
         """The interpreter of a new virtual environment whose pip only prints how it was called."""
@@ -181,30 +205,37 @@ class PrintedCommandTest(ConsoleCase):
 
     @staticmethod
     def shells(line: str) -> dict:
-        """The line as a user of each shell of this computer pastes it."""
+        """The line as a user of each shell of this computer pastes it, in cmd without the & of a command for PowerShell."""
         if os.name != "nt":
             return {"sh": ["sh", "-c", line]}
         encoded = base64.b64encode(line.encode("utf-16-le")).decode("ascii")
-        return {"cmd": f'cmd /d /s /c "{line}"',
+        return {"cmd": f'cmd /d /s /c "{line.removeprefix("& ")}"',
                 **{name: [name, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
                    for name in ("powershell", "pwsh") if shutil.which(name)}}
 
     def test_the_command_of_doctor_runs_as_it_is_printed(self):
-        for name in ("plain", "b c (x86) & d's"):
-            python = self.environment(self.tmp / name)
+        odd = self.tmp / "p&q"
+        (odd / "requirements").mkdir(parents=True)
+        (odd / "requirements" / "reason.txt").write_text("", encoding="utf-8")
+        for name, plugin in (("plain", ROOT), ("plain", odd), ("b c (x86) & d's", ROOT), ("b c (x86) & d's", odd), ("R&D(x),y=z^1", ROOT)):
+            python = self.tmp / name / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            if not python.exists():
+                self.environment(self.tmp / name)
             with mock.patch.object(sys, "executable", str(python)), mock.patch.object(doctor, "_have_pg8000", return_value=False), \
+                    mock.patch.object(console, "PLUGIN_ROOT", plugin), \
                     mock.patch.object(doctor, "probe_module", lambda *_a, **_k: (False, {}, doctor.pip_hint("reason"))):
                 _code, text = self.sxc("doctor", "--require", "core,reason", "--out", self.tmp / "out")
             shells = self.shells(self.next_step(text) + " --dry-run")
             self.assertGreaterEqual(len(shells), 2 if os.name == "nt" else 1)
+            self.assertEqual("is for PowerShell" in text, self.next_step(text).startswith("& "), text)
             for shell, command in shells.items():
-                with self.subTest(folder=name, shell=shell):
+                with self.subTest(folder=name, plugin=plugin.name, shell=shell):
                     run = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
                     self.assertEqual(run.returncode, 0, run.stderr[-400:])
                     prefix, *arguments = json.loads(run.stdout)
                     self.assertEqual(Path(prefix).resolve(), (self.tmp / name).resolve())
                     self.assertEqual(arguments[:2] + arguments[3:], ["install", "-r", "--dry-run"])
-                    self.assertEqual(Path(arguments[2]).resolve(), ROOT / "requirements" / "reason.txt")
+                    self.assertEqual(Path(arguments[2]).resolve(), plugin / "requirements" / "reason.txt")
 
     def test_doctor_names_the_file_that_holds_every_missing_package(self):
         def step(require, *missing):
@@ -340,6 +371,22 @@ class OneFolderTest(ConsoleCase):
             cube_run.start_log(link / "cube" / "server.log")
         self.assertEqual(refused.exception.exit_code, EXIT_CONFIG)
         self.assertRegex(str(refused.exception), "^--out: ")
+
+    def test_a_report_behind_a_link_names_the_option_and_an_input_behind_one_does_not(self):
+        real, link, out = self.tmp / "real", self.link("link"), self.tmp / "out"
+        for name, text in (("crosscheck.toml", CONFIG), ("stock.sql", STOCK_SQL), ("lock.json", "{}")):
+            (real / name).write_text(text, encoding="utf-8", newline="\n")
+        written = sorted(real.rglob("*"))
+        output = "message=--out: report writes nothing through a symbolic link or a junction; give the real path of the folder\n"
+        inputs = "message=report: crosscheck.toml, the lock of --spec-lock or a file of [semantic_preflight] is missing or a link, "
+        for name, config_file, folder, more, message in (
+                ("the folder", real, link, (), output), ("a new folder", real, link / "x", (), output),
+                ("the lock", real, out, ("--spec-lock", link / "lock.json"), inputs), ("the configuration", link, out, (), inputs)):
+            with self.subTest(link=name):
+                code, text = self.sxc("report", "--config", config_file / "crosscheck.toml", "--out", folder, *more)
+                self.assertEqual(code, EXIT_CONFIG, text)
+                self.assertIn(message, text)
+                self.assertEqual((sorted(real.rglob("*")), out.exists()), (written, False))
 
 
 class ProgressTest(VerifyRun):

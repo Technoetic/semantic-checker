@@ -62,10 +62,10 @@ Common options:
 - `--out DIR` is the output directory. Default: `.sxc` next to the configuration, or `./.sxc` in the current
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone
   synthetic stage). `sxc.py` makes a relative path absolute before a stage uses it, so `--out ../x` is the same folder in
-  every stage. The stages that write the log of Cube there (`cube`, `verify`, `expect`) refuse a path that leads through a
-  symbolic link or a junction with exit 2, and the message names `--out`. A stage replaces the files that the table names
-  for it, whoever wrote them, with two exceptions since v0.67.0: `cube/model/*.yml` and `build/fk_review.sql` are
-  replaced or deleted only when an earlier run wrote them (section 5).
+  every stage. The stages that write the log of Cube there (`cube`, `verify`, `expect`) and `report` refuse a path that
+  leads through a symbolic link or a junction with exit 2, and the message names `--out`. A stage replaces the files that
+  the table names for it, whoever wrote them, with two exceptions since v0.67.0: `cube/model/*.yml` and
+  `build/fk_review.sql` are replaced or deleted only when an earlier run wrote them (section 5).
 - `--quiet` prints only the summary line.
 
 A run goes through these steps:
@@ -93,7 +93,9 @@ stderr; `SXC_DEBUG=1` prints the full traceback for local debugging (its message
 The optional diagnostics hold a fixed `reason` instead of the message, because an error text can quote what was typed or
 what a file holds. Beside it stand the names of the place, never a value: `option`, `table` or `variable`, or the entry of
 `crosscheck.toml` as `config_ref`. The `next:` line says what to do there; it repeats an error text only when that text
-stands word for word in the engine's code (`stops.py`).
+stands word for word in the engine's code (`stops.py`). Since 0.68.0 a refusal of the second configuration (`impact
+--config-new`, `report --blast-radius`) names the option, the file without its folder and the key, and leaves out every value of
+the file (`config.load_other`).
 
 Console output: one summary line `[sxc <stage>] <STATUS>  checks: N pass, N fail, N error, N not_run  -> <path of
 result.json>` (every stage names the path, and only when it wrote the file), then, unless `--quiet`, every check that did
@@ -131,7 +133,10 @@ exit 3, so one run lists everything to fix.
   `<python>` and `<plugin>`, which `sxc.py` expands only when it prints, so result files stay path-free (a `--home`
   directory the user typed is repeated as typed) and a printed command runs from any directory. It runs as it stands in
   cmd, PowerShell and Git Bash; only an interpreter whose path needs quotes is started through `cmd /c call`, which works
-  in cmd and PowerShell.
+  in cmd and PowerShell. PowerShell drops these quotes when the path has no blank, and `call` changes `^` and `%NAME%`
+  inside them. Where that would break the path of the interpreter or of the plugin (`&`, `(`, `)`, `;`, `,`, `=`, `^`,
+  `%NAME%`), the command is the one of PowerShell, `& "<path>"`, and the line below it says that cmd takes it without
+  this `&`. A `$` in the path in PowerShell and `%NAME%` in cmd remain for the user to correct.
 - `res.not_proven` lists what the run could not prove (an empty stratum, an equivalent mutant, a shape compared
   only in SQL, a vacuous defined class, a SHACL or closure comparison of two empty sets, a pair test that compared
   no key, a sampled or chunked pair test, a join path additivity does not apply to, a component that is not
