@@ -293,7 +293,7 @@ class CheckModel(unittest.TestCase):
         self.change("model/parts.yml", "    sql_table: sxc_demo.part\n", f"    sql: \"SELECT * FROM sxc_demo.part WHERE {condition}\"\n")
 
     def test_a_model_that_lost_a_whole_class_fails(self):
-        """The model does not know the class any more, so its value has to come from the table."""
+        """The model does not know the class any more, so its value has to come from the gold SQL."""
         for condition, lost in (("part_class <> 'raw'", 1), ("part_class IN ('product')", 3), ("false", 4)):
             with self.subTest(condition=condition):
                 self.setUp()
@@ -302,9 +302,10 @@ class CheckModel(unittest.TestCase):
                 status, detail = checks["gold:01_on_hand_by_part"]
                 self.assertEqual((code, status, detail["cases"], detail["failed"], detail["values_that_the_model_lost"]), (1, "fail", 4, lost, lost), text)
                 self.assertEqual(self.result["next_safe_action"],
-                                 "gold:01_on_hand_by_part: the cube parts leaves out rows of the table sxc_demo.part; compare its sql or "
-                                 "sql_table (parts.yml) with 01_on_hand_by_part.sql")
-                self.assertIn(f"the model has no row for {lost} of the values that sxc_demo.part holds in part_class", text)
+                                 "gold:01_on_hand_by_part: the model leaves rows out; compare the sql or sql_table of the cube parts "
+                                 "(parts.yml), the join parts.stock and the dimension part_overview.part_class with 01_on_hand_by_part.sql")
+                self.assertIn(f"the model has no row for {lost} of the values in sxc_demo.part.part_class, with which "
+                              "01_on_hand_by_part.sql compares :part_class, and the file returns rows for them", text)
                 self.assertNotIn("raw", text + json.dumps(self.result))              # a value of a row
         # A condition that leaves no row out changes nothing, and a second mistake keeps its own advice.
         self.setUp()
@@ -318,8 +319,40 @@ class CheckModel(unittest.TestCase):
         self.assertIn("with 01_on_hand_by_part.sql; then compare the definition of part_overview.part_id, part_overview.on_hand",
                       self.result["next_safe_action"])
 
+    def test_a_model_that_reads_something_else_than_the_gold_sql_fails(self):
+        """What such a model reads lacks the class as well: a copy that was made too early, a class table, one partition."""
+        admin = pgfixture._admin(self.fixture.name)
+        self.addCleanup(admin.close)
+        self.addCleanup(admin.run, "DROP SCHEMA IF EXISTS other CASCADE")
+        admin.run(f"""CREATE SCHEMA other; CREATE TABLE other.early AS SELECT * FROM sxc_demo.part WHERE part_class <> 'raw';
+            CREATE TABLE other.class AS SELECT DISTINCT part_class FROM other.early;
+            CREATE TABLE other.part (LIKE sxc_demo.part) PARTITION BY LIST (part_class);
+            CREATE TABLE other.part_made PARTITION OF other.part DEFAULT; CREATE TABLE other.part_raw PARTITION OF other.part FOR VALUES IN ('raw');
+            INSERT INTO other.part SELECT * FROM sxc_demo.part;
+            GRANT USAGE ON SCHEMA other TO "{self.fixture.check}"; GRANT SELECT ON ALL TABLES IN SCHEMA other TO "{self.fixture.check}" """)
+        joined = "SELECT p.part_id, c.part_class FROM sxc_demo.part AS p JOIN other.class AS c ON c.part_class = p.part_class"
+        for source, table in (("sql_table: other.early", "sxc_demo.part"), ("sql_table: other.part_made", "other.part"),
+                              (f'sql: "{joined}"', "sxc_demo.part"),
+                              ("sql: \"SELECT part_id, nullif(part_class, 'raw') AS part_class FROM sxc_demo.part\"", "sxc_demo.part")):
+            with self.subTest(source=source):
+                self.setUp()
+                self.change("model/parts.yml", "    sql_table: sxc_demo.part\n", f"    {source}\n")
+                self.change("reports/01_on_hand_by_part.sql", "FROM sxc_demo.part AS p", f"FROM {table} AS p")
+                code, checks, text = self.run_stage("--config", str(self.config))
+                status, detail = checks["gold:01_on_hand_by_part"]
+                self.assertEqual((code, status, detail["failed"], detail["values_that_the_model_lost"]), (1, "fail", 1, 1), text)
+                self.assertIn(f"the model has no row for 1 of the values in {table}.part_class, with which", text)
+
+    def test_a_value_that_the_gold_sql_cannot_take_is_told_as_such(self):
+        self.lose("part_class <> 'raw'")
+        self.change("reports/01_on_hand_by_part.sql", "= :part_class", "= :part_class AND 1 / CASE p.part_class WHEN 'raw' THEN 0 ELSE 1 END = 1")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        status, detail = checks["gold:01_on_hand_by_part"]
+        self.assertEqual((code, status, detail["sqlstate"], detail["value_from"]), (1, "error", "22012", "sxc_demo.part.part_class"), text)
+        self.assertTrue(self.result["next_safe_action"].startswith("gold:01_on_hand_by_part: write the values into cases"), text)
+
     def test_values_that_only_the_model_could_give_are_no_pass(self):
-        self.change("model/parts.yml", "        sql: part_class\n", "        sql: \"COALESCE({CUBE}.part_class, '')\"\n")
+        self.change("reports/01_on_hand_by_part.sql", "= :part_class", "LIKE :part_class")
         code, checks, text = self.run_stage("--config", str(self.config))
         self.assertEqual((code, self.result["status"], checks["gold:01_on_hand_by_part"][0], checks["model:cases"]),
                          (1, "not_run", "pass", ("not_run", {"reason": "values_only_from_model", "message":
@@ -334,6 +367,7 @@ class CheckModel(unittest.TestCase):
         self.change("reports/01_on_hand_by_part.sql", "= :part_class", "= :part_class AND p.part_class <> 'raw'")
         code, checks, text = self.run_stage("--config", str(self.config))
         self.assertEqual((code, checks["gold:01_on_hand_by_part"][1]["cases"]), (0, 4), text)
+        self.assertNotIn("values_that_the_model_lost", checks["gold:01_on_hand_by_part"][1])
         self.assertIn("01_on_hand_by_part: in 1 of 4 cases neither side returned a value", text)
         self.change("cube-check.toml", "null_is_zero = true", "max_cases = 2\nnull_is_zero = true")
         code, checks, text = self.run_stage("--config", str(self.config))
@@ -356,6 +390,9 @@ class CheckModel(unittest.TestCase):
         code, checks, text = self.run_stage("--config", str(self.config))
         self.assertEqual((code, checks["gold:01_on_hand_by_part"][0]), (1, "error"), text)
         self.assertIn("raise max_rows", text)
+        self.change("cube-check.toml", "max_rows = 5", "max_rows = 4")                       # as many as there are classes
+        code, _, text = self.run_stage("--config", str(self.config))
+        self.assertIn("the parameter has max_rows values or more; raise max_rows under [model] or write the values into cases", text)
 
     def test_a_model_that_does_not_compile(self):
         self.change("model/views.yml", "join_path: parts.stock", "join_path: parts.stck")

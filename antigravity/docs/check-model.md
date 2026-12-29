@@ -64,7 +64,7 @@ cases    = [{ year = 2026 }]
 | `dsn_env` | name of the environment variable with the connection string | `"SXC_PG_DSN"` |
 | `timezone` | time zone of every Cube query | `"UTC"` |
 | `null_is_zero`, `ignore_zero_rows` | see above; an entry can override both | `false` |
-| `max_cases` | how many values of a parameter without `cases` are asked for one file, and as many again that only the table has | `20` |
+| `max_cases` | how many values of a parameter without `cases` are asked for one file, and as many again that only the gold SQL knows | `20` |
 | `statement_timeout_ms`, `max_rows` | limits of one query; a result that reaches `max_rows` is an error, never a pass | `60000`, `50000` |
 | `env` | names of the environment variables that the model reads; no other variable of your shell is passed on | none |
 
@@ -85,11 +85,16 @@ cases    = [{ year = 2026 }]
 | `skip` | a reason; the file is deliberately not compared |
 
 Without `cases`, a file with exactly one parameter that is the whole value of one `filter` entry is compared for the
-values of this dimension: those that the model has, and those that only the table behind it has. So a model that lost all
-rows of a class fails, although it does not know the class any more. PostgreSQL names the table, also behind a subquery
-and behind a view of the database. It cannot when the dimension is an expression such as `UPPER(...)`, when the cube puts
-rows together with `UNION`, or when the role may not read the table. Then, and when the dimension has `max_rows` values or
-more, `model:cases` ends as `NOT_RUN`: write the values into `cases`.
+values of this dimension: those that the model has, and those that only the gold SQL knows. PostgreSQL says which column
+the gold SQL compares with the parameter, and the stage reads the values of that column. So a model that lost all rows of
+a class fails, although it does not know the class any more, and so does a model that reads another table.
+
+This needs a comparison with `=` in the gold SQL, such as `part_class = :part_class` or
+`to_char(due_date, 'YYYY-MM') = :month`: a column, or an expression over one row of one table. The table can stand in a
+view or a subquery. `model:cases` ends as `NOT_RUN` when the gold SQL uses the parameter in another way as well (`LIKE`,
+`>=`, `lower(:part_class)`), compares it with the result of an aggregate or a window function, contains a `VALUES` list or
+reads a foreign table, and when the role cannot read all rows of the table: write the values into `cases`. A dimension with
+`max_rows` values or more ends as `ERROR`: raise `max_rows` or write the values into `cases`.
 
 A value in `cases` goes to the gold SQL. Cube gets it only through `filter` or `dates`: with `cases = [{ year = 2026 }]`
 alone, Cube counts all years. When a file differs, the output names the parameters that Cube did not get.
@@ -114,7 +119,7 @@ computes with floating-point numbers, set `decimals`. Cube hides a primary key; 
 | `model:join:<from>.<to>` | no row has more partners than `one_to_one`, `one_to_many` or `many_to_one` allows |
 | `gold:<file>` | the gold SQL and Cube return the same rows for every case |
 | `model:values` | every mapped measure had at least one gold value other than NULL and 0 that its `decimals` can tell from 0 |
-| `model:cases` | the table behind the dimension gave values too, for every parameter without `cases` (printed only when it did not) |
+| `model:cases` | the gold SQL showed which values it can be asked for, for every parameter without `cases` (printed only when it did not) |
 | `model:coverage` | at least one gold file was compared |
 | `model:unchanged` | the model files and the gold files were the same before and after |
 
@@ -137,8 +142,9 @@ next: gold:01_on_hand_by_item: compare the definition of stock.on_hand with 01_o
 ```
 
 `looks like` is a hint, not a finding. It appears only when it fits at least 90 % of the differing rows and at least
-three of them; for rows that moved into another period, one row on each side is enough when the totals of sums or counts
-agree. The tool never says which side is wrong, because it cannot know.
+three of them. Two hints need fewer rows: NULL beside 0 is named when every differing row is one, and for rows that moved
+into another period, one row on each side is enough when the totals of sums or counts agree. The tool never says which
+side is wrong, because it cannot know.
 
 `joins in this query` names the joins between the cubes of the members in `map`, `filter`, `dates` and `segments`. A join
 that only the SQL of a cube's member brings, such as the measure filter `{customers.region} = 'EU'`, is not named, and

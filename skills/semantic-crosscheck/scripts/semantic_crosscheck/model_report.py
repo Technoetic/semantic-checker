@@ -15,8 +15,9 @@ NEXT = {
     "model:members": "compare the SQL of these members with the tables of the database",
     "model:values": "choose cases for which the gold SQL returns values and check the decimals of these columns, or set "
                     "allow_empty = true for the file",
-    "model:cases": "write the values into cases, because one that the model lost would go unseen: the dimension is no plain "
-                   "column of a table that this role can read within the limits of [model]",
+    "model:cases": "write the values into cases, because one that the model lost would go unseen: the plan of the gold SQL does "
+                   "not show that it only compares the parameter by = with columns of its tables, or this role cannot read all "
+                   "rows of such a table",
     "model:coverage": f"map a gold file in {DEFAULT_CONFIG} (check-model --init writes a draft)",
     "model:unchanged": "rerun while nobody edits the model or the gold files",
 }
@@ -52,19 +53,26 @@ def _gold_step(name: str, status: str, detail: dict) -> str:
         return NEXT_GOLD[detail["reason"]]
     if status == "error":
         if "row_limit" in (detail.get("gold"), detail.get("cube")):
+            if "parameter_values" in detail:
+                return "the parameter has max_rows values or more; raise max_rows under [model] or write the values into cases"
             return "the result reached max_rows; raise max_rows under [model] or choose smaller cases"
         if detail.get("side") == "gold":
             also = "check where in the mapping, and " if "condition" in detail else ""
+            if "value_from" in detail:
+                return (f"{also}write the values into cases, or run {name}.sql by itself: it fails for a value of "
+                        f"{detail['value_from']} that the model does not have")
             return f"{also}run {name}.sql by itself with the values of this case"
         first = "look first at the members that model:members names, then " if detail.get("broken_members") else ""
         return (f"Cube could not answer; {first}rerun with SXC_CUBE_DEBUG=1 and read check-model/server.log (it can then "
                 "hold row values)")
-    if detail.get("lost_rows"):
-        return _lost_step(name, status, detail)
     if detail.get("joins_without_rows"):
         return f"correct the condition of the join {names(detail['joins_without_rows'])}, which connects no rows at all"
+    if detail.get("lost_rows"):
+        return _lost_step(name, status, detail)
     if detail.get("only_zero_rows"):
         return "set ignore_zero_rows = true for this file when a missing row means 0; otherwise one of the two loses rows"
+    if detail.get("only_null_and_zero"):
+        return "set null_is_zero = true for this file when NULL and 0 mean the same in it; otherwise one of the two is wrong"
     first = detail.get("key_members", [])
     members = [*first, *(member for member in detail.get("members", []) if member not in first)]
     if not members and (detail.get("repeated_keys_in_gold") or detail.get("repeated_keys_in_cube")):
@@ -81,8 +89,9 @@ def _gold_step(name: str, status: str, detail: dict) -> str:
 def _lost_step(name: str, status: str, detail: dict) -> str:
     """The model lost all rows of a value; other cases can differ for a reason of their own."""
     lost = detail["lost_rows"]
-    step = (f"the cube {lost['cube']} leaves out rows of the table {lost['table']}; compare its sql or sql_table ({lost['file']}) "
-            f"with {name}.sql")
+    joins = f", the join {names(detail['joins'])}" if detail.get("joins") else ""
+    step = (f"the model leaves rows out; compare the sql or sql_table of the cube {lost['cube']} ({lost['file']}){joins} and the "
+            f"dimension {lost['member']} with {name}.sql")
     if detail["failed"] == detail["values_that_the_model_lost"]:
         return step
     return f"{step}; then {_gold_step(name, status, {key: value for key, value in detail.items() if key != 'lost_rows'})}"
@@ -206,11 +215,12 @@ def only_from_model(values: dict) -> str:
 def _not_asked(run):
     """Per file without `cases`: the values of its parameter that nobody asked for."""
     for name, v in run.values.items():
-        if name not in run.compared or not v.column:                 # model:cases names it
+        if name not in run.compared or not v.sources:                # model:cases names it
             continue
         left = [f"{len(v.asked)} of {v.known} values of {v.member}"] if len(v.asked) < v.known else []
-        left += [f"{len(v.missing)} of {v.lost} that only {v.column.table} has"] if len(v.missing) < v.lost else []
-        left += [f"{v.member} is also NULL"] if v.null else []
+        left += [f"{len(v.missing)} of {'at least ' if v.more else ''}{v.lost} in {v.places()} that {v.member} does not show"
+                 ] if len(v.missing) < v.lost else []
+        left += [f"NULL in {v.null}"] if v.null else []
         if left:
             yield f"{name} (:{v.parameter}: {', '.join(left)})"
 

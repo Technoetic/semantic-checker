@@ -18,8 +18,9 @@ the generated pipeline, and there is less to read and fewer commands. No new run
   `cube-check.toml` maps. A difference names the measure with file and line, and what it looks like: rows left out,
   rows multiplied by a join, a unit, another period. No `crosscheck.toml`, hierarchy or ontology is needed. The stage
   never writes to the database and never changes the model. `--init` drafts the mapping from names, `--structure-only`
-  needs no mapping. The values of a parameter come from the model and from the table behind it, so that a model that lost
-  a whole class of rows does not pass. [Guide](docs/check-model.md), [example](examples/check-model/), command `/xc-check-model`.
+  needs no mapping. The values of a parameter come from the model and from the column that the gold SQL compares it with,
+  so that a model that lost a whole class of rows, or reads another table, does not pass. [Guide](docs/check-model.md),
+  [example](examples/check-model/), command `/xc-check-model`.
 - **More kinds of measures.** `agg` also takes `avg`, `count_distinct`, `combine` (sums and differences of other
   measures) and `ratio` (with `scale`). New settings: `filter_not`, `filter_range`, `true` and `false` in `filter`,
   `timezone` for the days of a `timestamp with time zone`, and in `[[gold]]` `decimals` and days, weeks, months,

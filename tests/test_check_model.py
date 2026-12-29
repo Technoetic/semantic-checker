@@ -18,7 +18,7 @@ import sxc  # noqa: E402
 from semantic_crosscheck import model_compare as compare  # noqa: E402
 from semantic_crosscheck import model_config as mc  # noqa: E402
 from semantic_crosscheck import model_draft, model_facts, model_report, model_values, stage_check_model  # noqa: E402
-from semantic_crosscheck.cube_client import CubeError  # noqa: E402
+from semantic_crosscheck.cube_client import CubeError, CubeRowLimitError  # noqa: E402
 from semantic_crosscheck.result import Result, StageError  # noqa: E402
 
 
@@ -328,6 +328,30 @@ class Values(unittest.TestCase):
         self.assertIn("null_is_zero", lines[1])
         self.assertEqual(self.tally(MAP + "null_is_zero = true\n", rows)[0].failed, 0)
 
+    def test_null_beside_zero_is_told_from_the_first_row(self):
+        """For a class without orders the gold SQL gives 0 and Cube gives NULL. Neither a cube nor a measure is wrong then."""
+        for rows in (([("a", 0)], [("a", None)]), ([("a", None), ("b", 5)], [("a", "0.0"), ("b", 5)])):
+            total, lines = self.tally(MAP, rows)
+            self.assertIn("NULL on one side and 0 on the other", lines[1])
+            self.assertEqual(self.step(total, joins=["stock.orders"]), "set null_is_zero = true for this file when NULL and 0 mean the "
+                                                                       "same in it; otherwise one of the two is wrong")
+        for rows in (([("a", 0), ("b", 5)], [("a", None), ("b", 6)]), ([("a", 0), ("b", 5)], [("a", None)])):
+            self.assertIn("compare the definition of ", self.step(self.tally(MAP, rows)[0]))
+
+    def test_only_what_the_gold_sql_says_can_be_lost(self):
+        def lost(gold, cube, missing=True, body=MAP):
+            total = compare.Tally(resolved(body))
+            total.add({}, gold, cube, 0, missing)
+            return total.failed, total.lost, total.details().get("values_that_the_model_lost", 0)
+        row, zero = {"item_id": "a", "on_hand": "5"}, {"item_id": "a", "on_hand": "0"}
+        self.assertEqual(lost([row], []), (1, 1, 1))
+        self.assertEqual(lost([row], [], missing=False), (1, 0, 0))
+        self.assertEqual(lost([row], [row]), (0, 0, 0))
+        self.assertEqual(lost([zero], []), (1, 0, 0))                           # a model without this row can be right
+        self.assertEqual(lost([], []), (0, 0, 0))
+        only_rows = "[gold.a]\nmap = { item_id = 'stock.item_id' }\n"
+        self.assertEqual((lost([{"item_id": "a"}], [], body=only_rows), lost([], [], body=only_rows)), ((1, 1, 1), (0, 0, 0)))
+
     def test_rows_of_zeros(self):
         rows = ([("a", 5), ("b", 0), ("c", None)], [("a", 5), ("d", "0")])
         total, lines = self.tally(MAP, rows)
@@ -601,11 +625,21 @@ class NextSteps(unittest.TestCase):
         self.assertIn("look first at the members that model:members names, then rerun with SXC_CUBE_DEBUG=1", asked)
 
     def test_rows_that_the_model_lost_are_told_first(self):
-        lost = {"values_that_the_model_lost": 1, "lost_rows": {"cube": "parts", "file": "p.yml", "table": "s.part"}}
-        first = "the cube parts leaves out rows of the table s.part; compare its sql or sql_table (p.yml) with a.sql"
-        self.assertEqual(self.step("gold:a", "fail", failed=1, key_members=["parts.id"], only_zero_rows=True, **lost), first)
+        """The cube can have the wrong table, a dimension the wrong column, and a join the wrong condition."""
+        lost = {"values_that_the_model_lost": 1, "lost_rows": {"cube": "parts", "file": "p.yml", "member": "sales.class"}}
+        first = "the model leaves rows out; compare the sql or sql_table of the cube parts (p.yml){} and the dimension sales.class with a.sql"
+        self.assertEqual(self.step("gold:a", "fail", failed=1, key_members=["parts.id"], **lost), first.format(""))
+        self.assertEqual(self.step("gold:a", "fail", failed=1, joins=["orders.parts"], **lost), first.format(", the join orders.parts"))
         self.assertEqual(self.step("gold:a", "fail", failed=3, members=["parts.n"], **lost),
-                         f"{first}; then compare the definition of parts.n with a.sql; one of the two is wrong")
+                         f"{first.format('')}; then compare the definition of parts.n with a.sql; one of the two is wrong")
+        self.assertEqual(self.step("gold:a", "fail", failed=1, joins=["orders.parts"], joins_without_rows=["orders.parts"], **lost),
+                         "correct the condition of the join orders.parts, which connects no rows at all")
+
+    def test_a_value_that_the_user_never_wrote_is_no_case_to_look_at(self):
+        """Without `cases` nobody but the program knows the value of case 4."""
+        step = self.step("gold:a", "error", side="gold", case=4, sqlstate="22012", value_from="s.part.class")
+        self.assertEqual(step, "write the values into cases, or run a.sql by itself: it fails for a value of s.part.class that the model "
+                               "does not have")
 
     def test_a_query_of_cube_that_took_too_long_is_told_as_on_the_other_side(self):
         def cube(e, **more):
@@ -616,6 +650,7 @@ class NextSteps(unittest.TestCase):
         self.assertEqual(cube(CubeError("timed out waiting for Cube"), parameter_values="failed"), stopped)
         self.assertIn("Cube could not answer", cube(CubeError("HTTP 400 from Cube"), case=1))
         self.assertIn("raise max_rows", cube(CubeError("result reached the limit"), case=1))
+        self.assertIn("or write the values into cases", cube(CubeRowLimitError("result reached the limit"), parameter_values="failed"))
 
     def test_the_first_line_names_what_cube_did_and_not_its_text(self):
         res = Result("check-model")
@@ -697,13 +732,72 @@ class NotProven(unittest.TestCase):
 
     def test_the_values_of_a_parameter_that_nobody_asked_for(self):
         def lines(**more):
-            values = model_values.Values(**{"parameter": "c", "member": "a.b", "asked": ["secret"], "known": 1, "null": False,
-                                            "column": model_values.Column("t", "b"), **more})
+            values = model_values.Values(**{"parameter": "c", "member": "a.b", "asked": ["secret"], "known": 1, "null": "",
+                                            "sources": [model_values.Source("s.t", "(sxc_row.b)::text")], **more})
             return list(model_report._not_asked(mock.Mock(values={"f": values, "refused": values}, compared={"f": None})))
         self.assertEqual(lines(), [])
         self.assertEqual(lines(known=3), ["f (:c: 1 of 3 values of a.b)"])
-        self.assertEqual(lines(missing=["secret"], lost=2, null=True), ["f (:c: 1 of 2 that only t has, a.b is also NULL)"])
-        self.assertEqual(lines(known=3, column=None), [])                       # model:cases names the file
+        self.assertEqual(lines(missing=["secret"], lost=2, null="a.b"), ["f (:c: 1 of 2 in s.t.b that a.b does not show, NULL in a.b)"])
+        self.assertEqual(lines(missing=["secret"], lost=2, more=True), ["f (:c: 1 of at least 2 in s.t.b that a.b does not show)"])
+        self.assertEqual(lines(known=3, sources=[]), [])                        # model:cases names the file
+
+
+class PlanOfTheGoldSql(unittest.TestCase):
+    """What a statement compares with its parameter, read from the texts that EXPLAIN (VERBOSE, FORMAT JSON) gives."""
+
+    def test_the_other_side_of_an_equals_sign(self):
+        for text, found in (
+                ("(p.class = $1)", {"p.class"}), ("($1 = p.class)", {"p.class"}), ("(p.class = ($1))", {"p.class"}),
+                ("((p.class)::text = ($1)::text)", {"(p.class)::text"}), ("(p.at = ($1)::timestamp without time zone)", {"p.at"}),
+                ('(p.m = ($1)::shop."odd (type")', {"p.m"}), ("((p.n = ($1)::numeric(10,2)) AND p.open)", {"p.n"}),
+                ("((p.class = $1) OR (q.class = $1))", {"p.class", "q.class"}),
+                ("(($1 IS NULL) OR (p.class = $1))", {"p.class"}), ("(($1 IS NOT NULL) AND (p.class = $1))", {"p.class"}),
+                ("sum(s.qty) FILTER (WHERE (p.class = $1))", {"p.class"}), ("CASE WHEN (p.class = $1) THEN 1 ELSE 0 END", {"p.class"}),
+                ("(COALESCE(p.class, ' = $1)('::text) = $1)", {"COALESCE(p.class, ' = $1)('::text)"}),
+                ('(p."it\'s = $1) (" = $1)', {'p."it\'s = $1) ("'}), ("((p.a || p.b) = $1)", {"(p.a || p.b)"})):
+            with self.subTest(text=text):
+                self.assertEqual(model_values.compared(text), found)
+
+    def test_any_other_use_is_not_known(self):
+        for text in ("(p.class ~~ $1)", "(p.class <> $1)", "(p.n >= ($1)::integer)", "(p.class = lower($1))", "lower($1)", "($1 = $1)",
+                     "(p.class = ANY (string_to_array($1, ','::text)))", "(p.class = ANY (ARRAY[$1, 'x'::text]))", "($1 = ANY (p.tags))", "($1 = ALL (p.tags))",
+                     "(p.class = ($1 || 'x'::text))", "(p.class OPERATOR(public.=) $1)", "COALESCE($1, p.class)", "(NOT ($1)::boolean)",
+                     "((p.class = $1) OR (p.name ~~ $1))"):
+            with self.subTest(text=text):
+                self.assertIsNone(model_values.compared(text))
+
+    def scan(self, alias="p", **more):
+        return {"Node Type": "Seq Scan", "Schema": "s", "Relation Name": "part", "Alias": alias, "Filter": f"({alias}.class = $1)", **more}
+
+    def node(self, kind, *plans, **more):
+        return {"Node Type": kind, "Alias": "x", "Plans": [{"Parent Relationship": "Outer", **plan} for plan in plans], **more}
+
+    def test_the_table_of_each_expression(self):
+        found = {(("s", "part"), "sxc_row.class")}
+        self.assertEqual(model_values.plan_sources(self.scan()), found)
+        self.assertEqual(model_values.plan_sources(self.scan('a "b".c', Filter='("a ""b"".c".class = $1)')), found)
+        self.assertEqual(model_values.plan_sources(self.node("Limit", self.scan("part_1"), self.scan("part_2", Output=["part_2.n"]))), found)
+        self.assertEqual(model_values.plan_sources(self.scan("$1", Schema="$1", Filter='("$1".class = $1)')), {(("$1", "part"), "sxc_row.class")})
+        self.assertEqual(model_values.plan_sources(self.scan(Filter="(p.class > 'a'::text)")), set())
+        for text in ("((p.a || q.b) = $1)", "('all'::text = $1)", "(x.class = $1)", "((SubPlan 1) = $1)"):
+            with self.subTest(text=text):
+                self.assertEqual(model_values.plan_sources(self.node("Hash Join", self.scan(), self.scan("q"), **{"Join Filter": text})), set())
+
+    def test_a_parameter_that_leaves_under_another_name(self):
+        """SELECT :class AS class is harmless in the result, but a subquery can compare this column with anything."""
+        found, own = {(("s", "part"), "sxc_row.class")}, self.scan(Output=["p.id", "($1)::text"])
+        for plan in (own, self.node("Sort", own), self.node("Subquery Scan", own, Alias="sxc_gold"), self.scan(**{"Group Key": ["$1"]})):
+            self.assertEqual(model_values.plan_sources(plan), found)
+        for plan in (self.node("Subquery Scan", own), self.node("Limit", {**own, "Parent Relationship": "InitPlan"}),
+                     self.node("Subquery Scan", self.node("Sort", own)), self.scan(Filter="($1)::boolean"),
+                     self.scan(**{"Grouping Sets": [{"Group Keys": [["p.class"], ["$1"]]}]}),
+                     *(self.node("Nested Loop", self.scan(), {"Node Type": kind, "Alias": "v"}) for kind in ("Values Scan", "Foreign Scan"))):
+            with self.subTest(plan=plan):
+                self.assertEqual(model_values.plan_sources(plan), set())
+
+    def test_the_columns_are_named_and_no_constant(self):
+        source = model_values.Source("s.part", """COALESCE(sxc_row.a, sxc_row."B c", 'sxc_row.secret'::text)""")
+        self.assertEqual(source.places(), ["s.part.a", 's.part."B c"'])
 
 
 class MissingRights(unittest.TestCase):

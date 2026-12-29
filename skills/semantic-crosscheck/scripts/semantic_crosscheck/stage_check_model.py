@@ -242,8 +242,9 @@ class Run:
             try:
                 gold = gold_rows(case)
             except errors as e:
-                condition = {"condition": "where"} if entry.where else {}
-                return {"side": "gold", "case": number, **condition, **model_facts.pg_error(e)}
+                more = {"condition": "where"} if entry.where else {}
+                more |= {"value_from": self.values[entry.name].places()} if missing else {}
+                return {"side": "gold", "case": number, **more, **model_facts.pg_error(e)}
             try:
                 cube = model_compare.ask_cube(self.client, query)
                 rows = model_compare.canonical_case(entry, self.members, gold, cube, tz)
@@ -261,25 +262,25 @@ class Run:
         return None
 
     def _cases(self, entry: GoldFile, sql: model_compare.GoldSql) -> list[tuple[dict, bool]]:
-        """The parameter sets of a file, each with whether the model lacks its value. Without `cases` they are the values of
-        its dimension: some that the model has, and some that only the table behind it has."""
+        """The parameter sets of a file, each with whether the model lacks its value. Without `cases` they are values of the
+        dimension in the model, and values that the gold SQL can be asked for and the model does not have."""
         origin = model_compare.model_values_of(entry, sql)
         if not origin:
             return [(case, False) for case in entry.cases or [{}]]
         parameter, member = origin
         rows = model_compare.ask_cube(self.client, {"dimensions": [member], "order": {member: "asc"},
                                                     "timezone": self.cfg.timezone, "limit": self.cfg.max_rows})
-        values = model_values.choose(self.conn, self.cfg, parameter, self.members.by_name[member], [row.get(member) for row in rows])
+        values = model_values.choose(self.conn, self.cfg, sql.statement, parameter, member, [row.get(member) for row in rows])
         self.values[entry.name] = values
         return ([({parameter: value}, False) for value in values.asked] + [({parameter: value}, True) for value in values.missing])
 
     def _add_lost(self, entry: GoldFile, count: int, detail: dict) -> None:
-        """Say that the model lost all rows of some values, which no comparison of members can explain."""
+        """Say that the model lost all rows of some values, which no comparison of the measures can explain."""
         values = self.values[entry.name]
         cube = self.members.cubes[self.members.origin(values.member).split(".")[0]]
-        detail["lost_rows"] = {"cube": cube["name"], "file": cube["file"], "table": values.column.table}
-        detail["differences"].insert(0, f"the model has no row for {count} of the values that {values.column.table} holds in "
-                                        f"{values.column.name}, and {entry.name}.sql returns rows for them")
+        detail["lost_rows"] = {"cube": cube["name"], "file": cube["file"], "member": values.member}
+        detail["differences"].insert(0, f"the model has no row for {count} of the values in {values.places()}, with which "
+                                        f"{entry.name}.sql compares :{values.parameter}, and the file returns rows for them")
 
     def _place(self, member: str) -> str:
         """File and line of the definition behind a mapped member."""
@@ -301,7 +302,7 @@ class Run:
             self.res.add("model:values", "not_run", "", reason="no_values_compared", columns=empty[:50])
         else:
             self.res.add("model:values", "pass")
-        alone = {name: values for name, values in self.values.items() if name in self.compared and not values.column}
+        alone = {name: values for name, values in self.values.items() if name in self.compared and not values.sources}
         if alone:
             self.res.add("model:cases", "not_run", "", reason="values_only_from_model", message=model_report.only_from_model(alone))
 

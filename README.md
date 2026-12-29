@@ -89,7 +89,7 @@ path = "model"
 gold = "reports"
 null_is_zero = true         # a part without stock: the SQL says 0, Cube says NULL
 
-# :part_class is the whole value of a filter: its values come from the model and from the table behind it
+# :part_class is the whole value of a filter: its values come from the model and from the gold SQL
 [gold.01_on_hand_by_part]
 map = { part_id = "part_overview.part_id", on_hand = "part_overview.on_hand" }
 filter = { "part_overview.part_class" = ":part_class" }

@@ -1,33 +1,40 @@
-"""model_values with PostgreSQL alone: which column stands behind the SQL of a dimension, and which of its values the model
-lacks. Skipped without SXC_TEST_ADMIN_DSN."""
+"""model_values with PostgreSQL alone: what a gold statement compares its parameter with, read from the plan, and which of
+these values the model lacks. Skipped without SXC_TEST_ADMIN_DSN."""
 import types
 import unittest
 
 import pgfixture
-from semantic_crosscheck import model_values
+from semantic_crosscheck import model_compare, model_values
 
 SETUP = '''
 CREATE SCHEMA shop; CREATE SCHEMA closed; CREATE TYPE shop.mood AS ENUM ('ok', 'bad'); CREATE DOMAIN shop.code AS text;
 CREATE TABLE shop."Item list" (id int, class text, "The ""class""" text, letters char(4), price numeric(8,2), open boolean, mood shop.mood,
-                               code shop.code, day date, note json);
-INSERT INTO shop."Item list" VALUES (1, 'raw', 'r"\\s', 'A', 1.50, true, 'ok', 'a', '2026-01-01', '{}'),
-                                    (2, 'fine', 'NULL', 'B', 2.00, false, 'bad', 'b', '2026-01-02', '{}');
+                               code shop.code, day date, note json, tags text[]);
+INSERT INTO shop."Item list" VALUES (1, 'raw', 'r"\\s', 'A', 1.50, true, 'ok', 'a', '2026-01-01', '{}', '{x}'),
+                                    (2, 'fine', 'NULL', 'B', 2.00, false, 'bad', 'b', '2026-01-02', '{}', '{y}');
 INSERT INTO shop."Item list" (id) VALUES (3);
+CREATE TABLE shop.class (code text, label text); INSERT INTO shop.class VALUES ('raw', 'Raw'), ('fine', 'Fine'), ('never', 'Never');
 CREATE VIEW shop.fine AS SELECT class AS kind, id FROM shop."Item list" WHERE class <> 'raw';
-CREATE VIEW shop.fine_again AS SELECT kind FROM shop.fine;
-CREATE VIEW shop.both AS SELECT class FROM shop."Item list" UNION ALL SELECT class FROM shop."Item list";
-CREATE VIEW shop.upper_case AS SELECT upper(class) AS class FROM shop."Item list";
-CREATE MATERIALIZED VIEW shop.stored AS SELECT class FROM shop."Item list";
+CREATE VIEW shop.both AS SELECT class AS k FROM shop."Item list" UNION ALL SELECT code FROM shop.class;
+CREATE TABLE shop.orders (day date, state text) PARTITION BY RANGE (day);
+CREATE TABLE shop.orders_25 PARTITION OF shop.orders FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+CREATE TABLE shop.orders_26 PARTITION OF shop.orders FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+INSERT INTO shop.orders VALUES ('2025-05-01', 'old'), ('2026-05-01', 'new');
 CREATE TABLE closed.part (class text, secret text); CREATE VIEW shop.window AS SELECT class FROM closed.part;
+CREATE TABLE closed.orders (state text) PARTITION BY LIST (state); CREATE TABLE closed.orders_new PARTITION OF closed.orders DEFAULT;
 CREATE TABLE shop.half_open (class text, secret text); CREATE VIEW shop.half AS SELECT class, secret FROM shop.half_open;
+CREATE TABLE shop.guarded AS SELECT class FROM shop."Item list"; ALTER TABLE shop.guarded ENABLE ROW LEVEL SECURITY;
+CREATE VIEW shop.unguarded AS SELECT class FROM shop.guarded;
 GRANT USAGE ON SCHEMA shop TO "{check}"; GRANT SELECT ON ALL TABLES IN SCHEMA shop TO "{check}";
 REVOKE SELECT ON shop.half_open FROM "{check}"; GRANT SELECT (class) ON shop.half_open TO "{check}";
+GRANT USAGE ON SCHEMA closed TO "{check}"; GRANT SELECT ON closed.orders_new TO "{check}";
 '''
 ITEMS = 'shop."Item list"'
+CLASS, CODE = (ITEMS, "sxc_row.class"), ("shop.class", "sxc_row.code")
 
 
 @unittest.skipUnless(pgfixture.available(), "needs SXC_TEST_ADMIN_DSN")
-class ValuesOfTheTable(unittest.TestCase):
+class ValuesOfTheGoldSql(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.fixture = pgfixture.PgFixture("sxc_model_values_test").setup()
@@ -41,34 +48,54 @@ class ValuesOfTheTable(unittest.TestCase):
         self.conn = self.fixture.check_conn()
         self.addCleanup(self.conn.close)
 
-    def column(self, sql):
-        found = model_values.column_of(self.conn, sql)
-        return found and (found.table, found.name)
+    def choose(self, sql, given=(), max_cases=20, max_rows=50000, timeout_ms=60000):
+        path = types.SimpleNamespace(name="a.sql", read_bytes=lambda: sql.replace("ITEMS", ITEMS).encode())
+        cfg = types.SimpleNamespace(max_cases=max_cases, max_rows=max_rows, statement_timeout_ms=timeout_ms)
+        return model_values.choose(self.conn, cfg, model_compare.GoldSql(path, None, 1000).statement, "x", "items.x", list(given))
 
-    def test_the_column_behind_a_dimension(self):
-        for sql in (f'SELECT "p".class "p__class" FROM {ITEMS} AS "p" GROUP BY 1 ORDER BY 1 ASC LIMIT 10000',
-                    f"SELECT p.class FROM (SELECT * FROM {ITEMS} WHERE class <> 'raw') AS p GROUP BY 1",
-                    f"SELECT p.class FROM (SELECT a.*, b.id AS other FROM {ITEMS} a LEFT JOIN {ITEMS} b USING (id)) AS p",
-                    f"WITH q AS (SELECT class FROM {ITEMS}) SELECT class FROM q",
-                    f"SELECT class FROM (SELECT class, count(*) FROM {ITEMS} GROUP BY class) AS p",
-                    "SELECT kind FROM shop.fine", "SELECT kind FROM shop.fine_again", "SELECT class FROM shop.stored"):
+    def sources(self, sql):
+        return [(source.table, source.expression) for source in self.choose(sql).sources]
+
+    def test_the_columns_that_a_statement_compares(self):
+        for sql, found in (
+                ("SELECT id FROM ITEMS WHERE class = :x", [CLASS]),
+                ("SELECT id FROM ITEMS AS a WHERE a.id > 0 AND (CAST(:x AS text) IS NULL OR a.class = :x) ORDER BY id LIMIT 5", [CLASS]),
+                ("SELECT CAST(:x AS text) AS class, count(*) FROM ITEMS WHERE class = :x", [CLASS]),
+                ("WITH q AS (SELECT id, class FROM ITEMS), p AS (SELECT CAST(:x AS text) AS c) SELECT q.id FROM q JOIN p ON p.c = q.class", [CLASS]),
+                ("SELECT kind, count(*) FROM shop.fine GROUP BY kind HAVING kind = :x", [CLASS]),
+                ("SELECT count(*) FILTER (WHERE class = :x) AS n FROM ITEMS", [CLASS]),
+                ("SELECT i.id FROM ITEMS i JOIN shop.class c ON c.code = i.class WHERE i.class = :x", [CLASS, CODE]),
+                ("SELECT i.id FROM ITEMS i JOIN shop.class c ON c.code = i.class WHERE c.label = :x", [("shop.class", "sxc_row.label")]),
+                ("SELECT id FROM ITEMS WHERE class = (SELECT code FROM shop.class WHERE label = :x)", [("shop.class", "sxc_row.label")]),
+                ("SELECT k FROM shop.both WHERE k = :x", [CLASS, CODE]),
+                ("SELECT id FROM ITEMS WHERE to_char(day, 'YYYY-MM') = :x",
+                 [(ITEMS, "to_char((sxc_row.day)::timestamp with time zone, 'YYYY-MM'::text)")]),
+                ("SELECT state FROM shop.orders WHERE state = :x", [("shop.orders", "sxc_row.state")]),
+                ("SELECT state FROM shop.orders_26 WHERE state = :x", [("shop.orders", "sxc_row.state")]),
+                ("SELECT state FROM closed.orders_new WHERE state = :x", [("closed.orders_new", "sxc_row.state")]),   # no right on closed.orders
+                ("SELECT class FROM shop.half WHERE class = :x", [("shop.half_open", "sxc_row.class")])):
             with self.subTest(sql=sql):
-                self.assertEqual(self.column(sql), (ITEMS, "class"))
-        self.assertEqual(self.column("SELECT class FROM shop.half"), ("shop.half_open", "class"))
+                self.assertEqual(self.sources(sql), found)
 
     def test_nothing_is_guessed(self):
-        for sql in (f"SELECT upper(class) FROM {ITEMS}", f"SELECT class FROM (SELECT class FROM {ITEMS} UNION SELECT 'x') AS p",
-                    "SELECT class FROM shop.both", "SELECT class FROM shop.upper_case", "SELECT 'x'",
-                    "SELECT secret FROM shop.half"):                                # a table column that the role may not read
+        for condition in ("class LIKE :x", "class > :x", "class = lower(:x)", "class = ANY (string_to_array(:x, ','))", "class <> :x",
+                          "(class = :x OR :x = 'all')", "class IS NOT DISTINCT FROM :x", ":x = ANY (tags)", "class || (SELECT max(label) FROM shop.class) = :x"):
+            with self.subTest(condition=condition):
+                self.assertEqual(self.sources(f"SELECT id FROM ITEMS WHERE {condition}"), [])
+        for sql in ("SELECT id FROM (SELECT id, class, CAST(:x AS text) AS c FROM ITEMS OFFSET 0) AS q WHERE class = c",
+                    "SELECT i.id FROM ITEMS i JOIN (VALUES (:x), ('b')) AS v (c) ON i.class = v.c",
+                    "SELECT class FROM ITEMS GROUP BY class HAVING max(code) = :x",
+                    "SELECT id FROM (SELECT id, rank() OVER (ORDER BY id) AS r FROM ITEMS) AS q WHERE r = :x",
+                    "SELECT t FROM ITEMS CROSS JOIN unnest(tags) AS t WHERE t = :x",
+                    "SELECT class FROM shop.window WHERE class = :x", "SELECT class FROM shop.half WHERE secret = :x",      # no right
+                    "SELECT class FROM shop.unguarded WHERE class = :x",               # the view shows rows that the table hides
+                    "SELECT nowhere FROM ITEMS WHERE class = :x"):
             with self.subTest(sql=sql):
-                self.assertIsNone(self.column(sql))
+                values = self.choose(sql, ["fine"])
+                self.assertEqual((values.sources, values.missing, values.lost, values.known), ([], [], 0, 1))
+        self.assertEqual(self.choose("SELECT id FROM ITEMS WHERE class = :x", ["fine"]).missing, ["raw"])       # the connection is still of use
 
-    def choose(self, column, given, limits=(20, 50000), sql=None):
-        cfg = types.SimpleNamespace(max_cases=limits[0], max_rows=limits[1], statement_timeout_ms=60000)
-        member = {"name": "items.x", "sql": sql or f"SELECT {column} FROM {ITEMS}"}
-        return model_values.choose(self.conn, cfg, "x", member, given)
-
-    def test_the_values_that_only_the_table_has(self):
+    def test_the_values_that_the_model_lacks(self):
         """PostgreSQL compares them, so the form in which Cube writes a value does not matter."""
         for column, given, missing in (
                 ("class", ["fine"], ["raw"]), ("class", ["fine", "raw", None], []), ("class", [], ["fine", "raw"]),
@@ -76,24 +103,31 @@ class ValuesOfTheTable(unittest.TestCase):
                 ("letters", ["A   "], ["B"]), ("price", ["1.5"], ["2.00"]), ("price", [1.5, 2], []), ("open", [True], ["false"]),
                 ("mood", ["ok"], ["bad"]), ("code", ["a"], ["b"]), ("day", ["2026-01-01T00:00:00.000"], ["2026-01-02"])):
             with self.subTest(column=column, given=given):
-                values = self.choose(column, given)
-                self.assertEqual((sorted(values.missing), values.lost), (missing, len(missing)))
-                self.assertEqual((values.known, values.null), (len([v for v in given if v is not None]), None in given))
-                self.assertIsNotNone(values.column)
+                values = self.choose(f"SELECT id FROM ITEMS WHERE {column} = :x", given)
+                self.assertEqual((sorted(values.missing), values.lost, values.more), (missing, len(missing), False))
+                self.assertEqual((values.known, values.places()), (len([v for v in given if v is not None]), f"{ITEMS}.{column}"))
+                self.assertEqual(values.null, "items.x" if None in given else values.places())             # one row has no value
+        self.assertEqual(self.choose("SELECT id FROM ITEMS WHERE id = :x", ["1", "2", "3"]).null, "")
+
+    def test_a_name_for_the_rows_without_a_value(self):
+        """An outer join gives a row of NULLs that stands in no table."""
+        named = self.choose("SELECT id FROM ITEMS WHERE coalesce(class, 'none') = :x", ["fine"])
+        joined = self.choose("SELECT i.id FROM ITEMS i LEFT JOIN shop.class c ON c.code = i.class WHERE coalesce(c.label, 'none') = :x", ["Fine", "Never"])
+        self.assertEqual((sorted(named.missing), sorted(joined.missing)), (["none", "raw"], ["Raw", "none"]))
 
     def test_limits(self):
-        values = self.choose("class", [], limits=(1, 50000))
-        self.assertEqual((len(values.missing), values.lost), (1, 2))
-        # At max_rows the list of the model may be cut off: a value that is not in it is not known to be lost.
-        self.assertEqual((self.choose("class", ["fine"], limits=(20, 1)).column, self.choose("class", ["fine"], limits=(20, 2)).lost), (None, 1))
+        sql = "SELECT i.id FROM ITEMS i JOIN shop.class c ON c.code = i.class WHERE i.class = :x"
+        everything, one = self.choose(sql), self.choose(sql, max_cases=1)
+        self.assertEqual((sorted(everything.missing), everything.lost), (["fine", "never", "raw"], 3))
+        # A class that no item has cannot show a loss, so it comes last.
+        self.assertEqual((everything.missing[2], len(one.missing), one.lost), ("never", 1, 3))
+        cut = self.choose("SELECT id FROM ITEMS WHERE class = :x", max_rows=1)
+        self.assertEqual((cut.lost, cut.more), (0, True))                                              # its first row is the NULL
 
-    def test_what_cannot_be_asked_is_not_known(self):
-        for label, values in (("json has no equality", self.choose("note", ["{}"])), ("another type", self.choose("price", ["abc"])),
-                              ("a schema without a right", self.choose("", ["a"], sql="SELECT class FROM shop.window")),
-                              ("a statement that PostgreSQL refuses", self.choose("nowhere", ["a"]))):
-            with self.subTest(label):
-                self.assertEqual((values.column, values.missing, values.lost, values.known), (None, [], 0, 1))
-        self.assertEqual(self.choose("class", ["fine"]).missing, ["raw"])          # the connection is still of use
+    def test_the_time_limit(self):
+        slow = "SELECT id FROM ITEMS WHERE CASE WHEN pg_sleep(0.4) IS NULL THEN '' ELSE class END = :x"
+        self.assertEqual(self.choose(slow, timeout_ms=200).sources, [])
+        self.assertEqual(sorted(self.choose(slow).missing), ["fine", "raw"])
 
 
 if __name__ == "__main__":

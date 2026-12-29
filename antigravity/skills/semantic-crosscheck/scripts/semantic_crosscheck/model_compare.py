@@ -339,7 +339,7 @@ class Tally:
         self.moved = False                                        # describe(): rows went into another period
 
     def add(self, case: dict, gold: list[dict], cube: list[dict], left_out: int = 0, missing: bool = False) -> None:
-        """missing: the case asks for a value that the table has and the model has not (model_values)."""
+        """missing: the case asks for a value that the gold SQL knows and the model does not (model_values)."""
         entry, text = self.entry, dict.fromkeys(self.entry.key, "string")
         gold_index, repeated_gold = _index(gold, entry.key, text)
         cube_index, repeated_cube = _index(cube, entry.key, text)
@@ -361,11 +361,12 @@ class Tally:
             if key not in gold_index:
                 self.only_cube += self._alone(c)
         self._add_totals(gold, cube)
+        said = any(self._tells(column, row) for row in gold for column in entry.measures) if entry.measures else bool(gold)
         if self._differences() != before:
             self.failed += 1
-            self.lost += missing
+            self.lost += missing and said
             self.first_failed = self.first_failed or (case, gold)
-        elif not (any(self._tells(column, row) for row in gold for column in entry.measures) if entry.measures else gold):
+        elif not said:
             self.empty_cases.append(self.cases)
 
     def _tells(self, column: str, row: dict) -> bool:
@@ -414,6 +415,11 @@ class Tally:
         """Whether the only differences are rows of zeros that one side does not have."""
         return bool(self.zero_only) and self._differences() == self.zero_only
 
+    def only_null_and_zero(self) -> bool:
+        """Whether the only differences are measures that are NULL on one side and 0 on the other."""
+        pairs = [pair for column in self.entry.measures for pair in self.differing[column]]
+        return bool(pairs) and len(pairs) == self._differences() and all(map(_null_and_zero, pairs))
+
     def details(self) -> dict:
         counts = {"cases": self.cases, "failed": self.failed, "rows": self.rows}
         extra = {"rows_only_in_gold": self.only_gold, "rows_only_in_cube": self.only_cube,
@@ -425,6 +431,8 @@ class Tally:
         counts.update({name: count for name, count in extra.items() if count})
         if self.only_zero_rows():
             counts["only_zero_rows"] = True
+        if self.only_null_and_zero():
+            counts["only_null_and_zero"] = True
         differing = {column: len(pairs) for column, pairs in self.differing.items() if pairs}
         if differing:
             counts["differing_rows"] = differing
@@ -445,8 +453,13 @@ def _is_factor(gold: Decimal, cube: Decimal, factor: Decimal, tolerance: Decimal
     return abs(gold) > 20 * tolerance and abs(cube - exact) <= abs(factor) * tolerance + abs(exact) * Decimal("1e-9")
 
 
+def _null_and_zero(pair: tuple) -> bool:
+    return set(pair) == {None, "0"}
+
+
 def looks_like(tally: Tally, column: str, agg: str | None, two_cubes: bool) -> str:
-    """The one known cause that fits at least 90 % of the differing rows and at least 3 of them, or nothing."""
+    """The one known cause that fits at least 90 % of the differing rows and at least 3 of them, or nothing. NULL beside 0
+    needs no third row to be told."""
     pairs = tally.differing[column]
     entry = tally.entry
     needed = max(3, -(-9 * len(pairs) // 10))
@@ -454,10 +467,10 @@ def looks_like(tally: Tally, column: str, agg: str | None, two_cubes: bool) -> s
     def fits(test) -> bool:
         return sum(1 for pair in pairs if test(*pair)) >= needed
 
+    if column in entry.measures and pairs and all(map(_null_and_zero, pairs)):
+        return "NULL on one side and 0 on the other (set null_is_zero = true when both mean the same)"
     if column not in entry.measures or len(pairs) < 3:
         return ""
-    if all({g, c} == {None, "0"} for g, c in pairs):
-        return "NULL on one side and 0 on the other (set null_is_zero = true when both mean the same)"
     numbers = [(g, c) for g, c in ((canon.number(g), canon.number(c)) for g, c in pairs) if g is not None and c is not None]
     pairs = numbers
     shown = max((_shown_decimals(g) for g, _ in pairs), default=0)
