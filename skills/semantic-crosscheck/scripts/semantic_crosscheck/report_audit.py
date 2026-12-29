@@ -343,6 +343,13 @@ def _evidence(results: dict, counted: dict, required: list[str], stale: dict) ->
     return kinds.summarise(included, excluded, _checks(verify), recorded)
 
 
+def _after_doctor(stages: dict) -> str:
+    """The last stage of the pipeline whose result is newer than that of doctor, or ""."""
+    times = {s: _when(stages[s].get("finished_at")) for s in PIPELINE if s in stages}
+    own = times.pop("doctor", None)
+    return next((s for s in reversed(PIPELINE) if own and times.get(s) and times[s] > own), "")
+
+
 def _next_action(results: dict, counted: dict, required: list[str], stale: dict) -> str:
     if not results:
         after_doc = [r for r in required if r != "doctor"]
@@ -363,6 +370,9 @@ def _next_action(results: dict, counted: dict, required: list[str], stale: dict)
             return f"run the stages that have not run yet ({', '.join(missing)}), in this order, then rerun report"
         status = counted.get(stage)
         if status not in (None, "pass"):
+            if stage == "doctor" and _after_doctor(results):
+                return (f"fix doctor first ({status}): its result is older than the result of {_after_doctor(results)}, so rerun "
+                        "`sxc.py doctor` with the same --config and --out, then rerun report")
             hint = results[stage].get("next_safe_action") or f"fix its failing checks and rerun `sxc.py {stage}`"
             return f"fix {stage} first ({status}): {hint}"
     return ("every required stage ran after the stages it depends on and passed; rerun the pipeline after changing "
@@ -681,8 +691,10 @@ def _render_md(summary: dict, generated_at: str, config_name: str) -> str:
     if "origin" in summary:
         lines += ["", origin.markdown(summary["origin"])]
     lines += ["", "## Next safe actions", ""]
+    left_out = {"doctor"} if (summary["stages"].get("doctor", {}).get("counted_as") not in (None, "pass")
+                              and _after_doctor(summary["stages"])) else set()
     actions = [f"{stage}: {s['next_safe_action']}" for stage, s in summary["stages"].items()
-               if s["next_safe_action"]]
+               if s["next_safe_action"] and stage not in left_out]
     actions.append(f"report: {summary['next_safe_action']}")
     lines += [f"- {_md(a)}" for a in actions]
     lines += ["", "## Trusted code", "", TRUSTED_NOTE, ""]

@@ -1594,6 +1594,9 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   stopped leaves the single `stage` error and no fingerprint. Since 0.68.0 `report` tells it as such (`why=stopped`,
   `after` "its own stop") and repeats the stage's own next step in its `next:` line; until 0.67 it named `crosscheck.toml`
   as changed. The verdict is the same.
+- A result of doctor that did not pass counts, whatever its age. When a later stage of the pipeline finished after it
+  (`finished_at`), the next step says since 0.68.0 that doctor has to run again, and `report.md` leaves out what doctor
+  advised then; `report.json` keeps it under `stages`.
 - Engine: the same inputs hold `engine_sha256`. Since 0.68.0 `engine_files.py` reads from the code which files it
   covers. The search starts at `sxc.py` and follows every import of the package, at any depth, also one inside a
   function or through the table of stages, and adds the programs, adapter files and data files that a reached module

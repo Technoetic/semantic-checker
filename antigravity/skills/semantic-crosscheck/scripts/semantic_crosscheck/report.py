@@ -359,6 +359,14 @@ def _evidence(results: dict, counted: dict, required: list[str], stale: dict) ->
     return kinds.summarise(included, excluded, _checks(verify), recorded)
 
 
+def newer_than_doctor(stages: dict) -> str:
+    """The last stage of the pipeline that finished after doctor did, or "". What doctor advised before it may be done."""
+    checked = _when(stages.get("doctor", {}).get("finished_at"))
+    later = [s for s in PIPELINE if s != "doctor" and s in stages and checked
+             and (_when(stages[s].get("finished_at")) or checked) > checked]
+    return later[-1] if later else ""
+
+
 def _next_action(results: dict, counted: dict, required: list[str], stale: dict) -> str:
     """The first thing to do, in pipeline order: fix a stage that stopped, or is current and did not pass, or (re)run the
     stages that are stale or missing."""
@@ -377,6 +385,9 @@ def _next_action(results: dict, counted: dict, required: list[str], stale: dict)
             return _rerun_action(todo, results)
         status = counted.get(stage)
         if status not in (None, "pass"):
+            if stage == "doctor" and (later := newer_than_doctor(results)):
+                return (f"fix doctor first ({status}): its result is older than the result of {later}, so rerun `sxc.py doctor` "
+                        "with the same --config and --out, then rerun report")
             hint = results[stage].get("next_safe_action") or f"fix its failing checks and rerun `sxc.py {stage}`"
             return f"fix {stage} first ({status}): {hint}"
     return ("every required stage ran after the stages it depends on and passed; rerun the pipeline after changing "
@@ -692,7 +703,9 @@ def render_md(summary: dict) -> str:
         lines += ["", origin.markdown(summary["origin"])]
 
     lines += ["", "## Next safe actions", ""]
-    actions = [f"{stage}: {s['next_safe_action']}" for stage, s in summary["stages"].items() if s["next_safe_action"]]
+    old = (summary["stages"].get("doctor", {}).get("counted_as") not in (None, "pass")) and newer_than_doctor(summary["stages"])
+    actions = [f"{stage}: {s['next_safe_action']}" for stage, s in summary["stages"].items()
+               if s["next_safe_action"] and not (stage == "doctor" and old)]          # report: says what to do about it
     actions.append(f"report: {summary['next_safe_action']}")
     lines += [f"- {_md(a)}" for a in actions]
 
