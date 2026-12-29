@@ -153,6 +153,15 @@ def check_members(res, conn, facts: dict, usable, place) -> None:
     """PostgreSQL parses and plans the types of the SQL of every public member; nothing is executed. place(member) gives
     the file and line of a definition."""
     broken, checked, errors = [], 0, expected_errors()
+
+    def refused(sql: str) -> dict:
+        try:
+            name, _, _ = conn.prepare_statement(sql, ())
+            conn.close_prepared_statement(name)
+        except errors as e:
+            return pg_error(e)
+        return {}
+
     for member in facts["members"]:
         if not member["public"] or not usable(member["name"]):
             continue
@@ -160,11 +169,10 @@ def check_members(res, conn, facts: dict, usable, place) -> None:
         if "error" in member:
             broken.append({"member": member["name"], "place": place(member["name"]), "cube": member["error"]})
             continue
-        try:
-            name, _, _ = conn.prepare_statement(member["sql"], ())
-            conn.close_prepared_statement(name)
-        except errors as e:
-            broken.append({"member": member["name"], "place": place(member["name"]), **pg_error(e)})
+        problem = refused(member["sql"])
+        if problem:
+            by_month = {"only_by_month": True} if member.get("plain_sql") and not refused(member["plain_sql"]) else {}
+            broken.append({"member": member["name"], "place": place(member["name"]), **problem, **by_month})
     if broken:
         more = [needs_more(problem.get("cube", "")) for problem in broken]
         res.add("model:members", "error" if all(more) else "fail", "", members=checked, broken=len(broken),

@@ -116,6 +116,10 @@ computes with floating-point numbers, set `decimals`. Cube hides a primary key; 
 A relationship that is wider than the data (`one_to_many` although every row has one partner) passes, and so do rows
 without a partner.
 
+A time dimension that PostgreSQL refuses only by month is marked in the output. Cube writes a cast behind its SQL, so an
+expression that ends in `AT TIME ZONE '...'` needs brackets around it; a column of type `time` holds no day and cannot
+be a time dimension.
+
 A failure names the member, the file and the line, and counts the rows:
 
 ```text

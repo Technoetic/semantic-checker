@@ -117,7 +117,8 @@ async function facts() {
           members.push({ name: member.name, kind, public: false });
           continue;
         }
-        // A time dimension is asked for twice, as it is and as a period, because Cube adds casts to the second.
+        // A time dimension is asked for twice, as it is and as a period, because Cube adds casts to the second. The first
+        // alone tells whether only these casts fail.
         const period = member.type === 'time' ? [{ dimension: member.name, granularity: 'month' }] : [];
         const source = { dimension: () => sqlOf({ dimensions: [member.name], timeDimensions: period }),
           measure: () => measureSql(member.name, times),
@@ -125,7 +126,8 @@ async function facts() {
         const short = member.name.slice(config.name.length + 1);
         const alias = member.aliasMember || ((definition[`${kind}s`] || {})[short] || {}).aliasMember;
         members.push({ name: member.name, kind, public: true, type: member.type || null,
-          agg: member.aggType || null, alias: alias || null, ...(view ? joinsOf(kind, member.name) : {}), ...source });
+          agg: member.aggType || null, alias: alias || null, ...(view ? joinsOf(kind, member.name) : {}), ...source,
+          ...(period.length ? { plain_sql: sqlOf({ dimensions: [member.name] }).sql } : {}) });
       }
     }
   }

@@ -118,6 +118,10 @@ class CheckModel(unittest.TestCase):
             code, checks, text = self.run_stage("--config", str(self.config))
             self.assertEqual((code, checks["model:members"][0], checks["gold:02_firm_open_by_month"][0]), (1, "fail", "error"), text)
             self.assertIn(f"orders.due_date (orders.js:8) [{state}]", text)
+            for words in ("(only when it is asked by month; its SQL alone is accepted)",
+                          "next: model:members: put the SQL of orders.due_date into brackets when it ends in AT TIME ZONE"):
+                self.assertEqual(words in text, state == "22007", text)
+            self.assertEqual("next: model:members: compare the SQL of these members" in text, state == "42703", text)
             self.assertIn("next: gold:02_firm_open_by_month: Cube could not answer; look first at the members that", text)
         for sql in ("`(${CUBE}.due_date::timestamp AT TIME ZONE 'UTC')`", "`due_date`"):
             self.change("model/orders.js", before, sql)

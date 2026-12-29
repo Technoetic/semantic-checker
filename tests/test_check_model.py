@@ -679,6 +679,26 @@ class MissingRights(unittest.TestCase):
         self.assertIn("run a.sql by itself", self.step("gold:a", "error", side="gold", case=1, sqlstate="42703"))
         self.assertIn("correct first what model:members", self.step("model:key:stock", "error", sqlstate="42501"))
 
+    def test_a_time_dimension_that_fails_only_by_month_is_told_so(self):
+        def refuse(sql, _):
+            if "bad" in sql:
+                raise ValueError("secret")
+            return "s", [], None
+        usual = "compare the SQL of these members with the tables of the database"
+        month = member("stock.shift", type_="time", sql="bad", plain_sql="good")
+        both = member("stock.day", type_="time", sql="bad", plain_sql="bad")
+        other = member("stock.item", sql="bad")
+        for members, marked, start, end in (([month], 1, "put the SQL of stock.shift into brackets", "another type than time"),
+                                            ([month, other], 1, "put the SQL of stock.shift into brackets", f"for the others, {usual}"),
+                                            ([both, other], 0, usual, usual)):
+            res = Result("check-model")
+            model_facts.check_members(res, mock.Mock(prepare_statement=refuse), {"members": members}, lambda name: True, lambda name: "a.yml:1")
+            lines = "\n".join(model_report.block(res.checks[0]))
+            self.assertEqual((res.checks[0].status, lines.count("only when it is asked by month")), ("fail", marked))
+            step = model_report.next_step(res.checks[0])
+            self.assertTrue(step.startswith(start) and step.endswith(end), step)
+            self.assertNotIn("secret", lines)
+
     def test_nothing_compared_has_three_causes(self):
         def coverage(body):
             run = object.__new__(stage_check_model.Run)
