@@ -383,7 +383,7 @@ since 0.11.0, `<iri>shape/<id>/pair` for the reason-time property-pair shape of 
 | pairs | `pair:source_binding`, `pair:artifact_digest`, `pair:legacy` | since v0.62.0, opt-in `[pairs] bind = true`: paired artifact `source.json` `source_id` match, artifact byte digest, legacy artifacts disclosed | `fail` on source mismatch or changed artifact bytes; `not_run` (`source_id_absent`, `pairs_not_enabled`) with `not_proven` for legacy artifacts |
 | challenge | `challenge:sources`, `challenge:statement`, `challenge:assumptions`, `challenge:dependencies`, `challenge:manifest`, `challenge:output`, `challenge:summary` | since v0.62.0, openai-bsd untrusted export contract: pinned challenge hash and input fingerprint, config-derived check statement and signature, allowed assumptions, dependency whitelist, manifest diff. A `sql_violation` rule has no SHACL form, so `shape:<id>` of `build` is expected for it and `shacl:<id>` is not | `fail` on hash/config drift, a document with another list of expected checks (`expected_checks_changed`), missing/unknown ids, disallowed assumptions or dependencies, changed manifest; `not_run` (`built_only`, `manifest_missing`, `report_assumptions_unavailable`) |
 | signature | `signature:elaborated`, `signature:mismatch`, `signature:lock` | since v0.62.0, fully elaborated statement signature: gold catalog columns/types/nullability/key against Cube member kind with closed `diff_kind` (`implicit_cast`, `alias`, `default`, `type`, `nullability`, `key`, `column_order`) | `fail` on any diff; `not_run` (`catalog_snapshot_missing`, `cube_model_missing`, `catalog_gold_missing`) with `not_proven`; `error` when the lock cannot be written |
-| report-audit | `meta_audit:T1_names`, `meta_audit:T2_dependencies`, `meta_audit:T3_source`, `meta_audit:T4_numbers` | since v0.62.0, openai-bsd Meta-Audit: independent re-derivation of the report view from trusted stage results across T1 names/flags/kinds, T2 dependency edges/trusted_sql/assumptions/census buckets, T3 source text/links/ranges/completeness, T4 root/used marks/numbers/staleness | `fail` with closed finding enum counts and up to 50 ids (19 families) on any finding; `not_run` (`view_missing`); exit 1 on findings, exit 2 on refused view inputs |
+| report-audit | `meta_audit:T1_names`, `meta_audit:T2_dependencies`, `meta_audit:T3_source`, `meta_audit:T4_numbers` | since v0.62.0, openai-bsd Meta-Audit: independent re-derivation of the report view from trusted stage results across T1 names/flags/kinds, T2 dependency edges/trusted_sql/assumptions/census buckets, T3 source text/links/ranges/completeness, T4 root/used marks/numbers/staleness | `fail` with closed finding enum counts and up to 50 ids (19 families) on any finding; `not_run` (`view_missing`, and since v0.68.0 `other_universe` when `report` ran with another `--universe` than this stage); exit 1 on findings, exit 2 on refused view inputs |
 
 Since v0.15.0, [offline evolution](knowledge-evolution.md) uses one packaged bounded
 fixture and a separate literal oracle. Five checkpoints retain 26 contracts even
@@ -1369,6 +1369,15 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   `why=cube_runtime_changed`); one whose `cube:meta` lacks either value is stale too (`why=cube_runtime_missing`,
   for example a result from a release that did not pin the planner). verify then follows as `stale_dependency`. A
   cube result without `cube:meta` (the stage stopped before Cube answered) is left to its own error.
+- **Universe** (since 0.68.0). An option that `--universe ID` selects gives other values under the same
+  `crosscheck.toml`, so the fingerprint of the file cannot tell its results from others. A result of build, reason,
+  cube or verify counts only for the selection it was made with: its `inputs.universe` (`selection_sha256` and
+  `delta_sha256`) has to equal that of the report run, and without the option both have to lack it. Otherwise the
+  stage is stale (`after=universe`, `why=universe_changed`, `names`: how the stage ran), and the next step names the
+  `--universe` to use. A report with the option has a `not_proven` line that says which selection was judged. doctor
+  reads no setting that an option can change, so its selection is not compared. `report-audit`, `impact` and
+  `report --blast-radius` follow the same rule: `impact` applies the options to both files, and `report-audit`
+  compares nothing (`not_run`, `reason=other_universe`) when `report` ran with another selection than it did.
 - **Optional stages** (`doctor` unless required by `doctor_observation = "require"` or `--require-doctor`, and
   `demo`): when optional, a present result that passed, failed or errored is mirrored (a failing doctor or demo
   fails the report); one that is `not_run` or stale gets only a `not_proven` line, and a missing `doctor` adds
@@ -2102,6 +2111,7 @@ locks and reports byte-identically to v0.60.0 (compat goldens unchanged).
   `claims`, `universes` (see section 6). `contracts.build_lock` adds `astra.decisions`, `astra.claims`,
   `astra.universes` tokens only when those tables are present. Stages that load a configuration accept `--universe ID` to run with the
   universe's effective configuration and record `inputs.universe = {id, derived_from, selection_sha256, delta_sha256}`.
+  Since 0.68.0 `report` counts a result only for the selection it was made with (section 8, "Universe").
 - **FlashProve (2026-12-17)**: `error-report --spec FILE` reports L-inf worst-case error beside a self-drift
   baseline (`error_report:*`); threshold/tolerance passes carry `tolerance_basis`/`tolerance_kind`/
   `tolerance_value`/`close_variant_possible` (`pgvector:tail_recall`, `self_audit:control_balance`,

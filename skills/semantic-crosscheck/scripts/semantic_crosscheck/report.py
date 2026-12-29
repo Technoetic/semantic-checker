@@ -49,6 +49,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import astra_spec
 from . import (config, console, contract_evidence, contracts, cube_run, epistemic_audit, evidence as kinds, metric_evidence,
                origin, provenance, runtime_provenance)
 from .result import EXIT_CONFIG, STATUSES, Result, StageError, inputs_fingerprint, load_result
@@ -85,6 +86,7 @@ STALE_WHY = {
     "newer": "{stage} ran before the latest {dep} run finished",
     "stale_dependency": "{stage} depends on {dep}, which is stale",
     "no_timestamp": "{stage} or {dep} has no readable run time, so {stage} cannot be shown to be current",
+    "universe_changed": "{stage} ran {names}, and this report did not",
     "inputs_changed": "{stage} ran with a different {dep} than the current files",
     "data_revision_missing": "{stage} has no stable evidence for the configured data revision",
     "data_revision_changed": "{stage} checked a different data revision",
@@ -224,6 +226,10 @@ def staleness(results: dict, current_inputs: dict | None = None, current_provena
             changed = [k for k in expected_keys if recorded.get(k) != current_inputs.get(k)]
             if changed:
                 stale[stage] = {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"}
+                continue
+            other = astra_spec.other_universe(recorded, current_inputs) if stage in INPUTS else None
+            if other:
+                stale[stage] = other
                 continue
         if stage == "cube":
             why = cube_runtime_staleness(results[stage], current_cube)
@@ -725,9 +731,11 @@ def run(cfg, args, out: Path) -> Result:
         res.not_proven.append(runtime_provenance.BOUND_NOTE)
     cube_version = cfg.cube.version if cfg is not None else config.CUBE_VERSION
     found = origin.current(cfg, out, results)
-    stale = staleness(results, inputs_fingerprint(cfg), current, current_runtime, cube_run.runtime_facts(cube_version),
+    stale = staleness(results, astra_spec.with_selection(inputs_fingerprint(cfg), cfg), current, current_runtime,
+                      cube_run.runtime_facts(cube_version),
                       require_doctor=need_doctor, origin_stale=origin.staleness(results, found))
     res.not_proven.extend(origin.notes(results, found, stale))
+    res.not_proven.extend(astra_spec.selection_note(cfg))
     if evidence is not None:
         evidence.refresh()
         if evidence.result is not None:
@@ -749,7 +757,8 @@ def run(cfg, args, out: Path) -> Result:
                            else counted_status(statuses[stage], stage in required, stale.get(stage)))
                    for stage, r in results.items()}
         _add_stage_checks(res, results, statuses, required, stale, counted)
-        res.next_safe_action = origin.next_action(stale, _next_action(results, counted, required, stale))
+        then = astra_spec.next_action(stale, results, _next_action(results, counted, required, stale))
+        res.next_safe_action = origin.next_action(stale, then)
         summary = {
             "status": res.status,
             "generated_at": time.strftime(_TIME),

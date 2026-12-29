@@ -410,20 +410,31 @@ def rerun_stages(old_cfg, new_cfg) -> tuple[list[str], list[str]]:
 
     The second list is what report.staleness says of such results, so `impact` cannot call a stage reusable that report
     then refuses. Neither a database nor the output folder is looked at."""
-    from . import contract_evidence, report
+    from . import astra_spec, contract_evidence, report
     now = time.strftime(report._TIME)
-    made_with = inputs_fingerprint(old_cfg)
+    made_with = astra_spec.with_selection(inputs_fingerprint(old_cfg), old_cfg)
     needed = report.required_stages(new_cfg)
     results = {s: {"inputs": made_with, "started_at": now, "finished_at": now} for s in needed if s in report.PIPELINE}
-    stale = set(report.staleness(results, inputs_fingerprint(new_cfg), require_doctor="doctor" in needed))
+    stale = set(report.staleness(results, astra_spec.with_selection(inputs_fingerprint(new_cfg), new_cfg),
+                                 require_doctor="doctor" in needed))
     if contract_evidence.STAGE in needed and not _same_declarations(old_cfg, new_cfg):
         stale.add(contract_evidence.STAGE)
     return needed, [s for s in needed if s in stale]
 
 
+def _one_universe(old_cfg, new_cfg) -> tuple:
+    """Both configurations with the selection of --universe, which sxc.py applied to one of them only. One that does not have
+    this universe stays as it is, so results of the other do not count for it."""
+    from . import config
+    uid = (old_cfg.universe or new_cfg.universe).get("id")
+    return tuple(cfg if cfg.universe or uid not in cfg.universes else config.with_universe(cfg, uid)[0]
+                 for cfg in (old_cfg, new_cfg))
+
+
 def impact_report(old_cfg, new_cfg, stages=None) -> dict:
     """Diff two configurations by closed path address and map the changes to the checks they can concern. `stages` is
     (needed, to run again) when report already knows it from the results in front of it; see rerun_stages."""
+    old_cfg, new_cfg = _one_universe(old_cfg, new_cfg)
     needed, rerun = stages or rerun_stages(old_cfg, new_cfg)
     old = config_entries(old_cfg)
     new = config_entries(new_cfg)
@@ -549,15 +560,22 @@ def _impact_notes(res: Result, old_cfg, new_cfg, report: dict) -> None:
     """The answer in words for the console, and what it does not cover."""
     from . import contract_evidence
     rerun = report["must_rerun_stages"]
+    uid = old_cfg.universe.get("id")
+    also_new = uid is not None and uid in new_cfg.universes
     setattr(res, "_note_lines", ["NOTE  results that still count with the new configuration: "
                                  + (", ".join(report["reusable_stages"]) or "none")])
     if rerun:
         names = [f"`sxc.py {'semantic-preflight --contract FILE --plan FILE' if s == contract_evidence.STAGE else s}`" for s in rerun]
-        res.next_safe_action = "run " + " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) + " with the new configuration"
+        res.next_safe_action = ("run " + " and ".join(filter(None, (", ".join(names[:-1]), names[-1]))) + " with the new configuration"
+                                + (f" and --universe {uid}" if also_new else ""))
     res.not_proven.append("impact: the stages follow from the two configuration files and the files they name alone. Whether the "
                           "data, the database or the plugin changed too, and whether the earlier results passed, only "
                           "`sxc.py report` says")
     res.not_proven.append("impact: the check ids are those that such a change can concern, from a fixed list; no check was run")
+    if uid is not None:
+        res.not_proven.append(f"impact: both configurations were compared with the options of --universe {uid}" if also_new else
+                              f"impact: the new configuration has no universe {uid}, so its entries were compared as the file has "
+                              f"them, and no result of a run with --universe {uid} counts for it")
     if rerun and not report["changed_count"]:
         place = " or in the contract or plan" if contract_evidence.STAGE in rerun else ""
         res.not_proven.append(f"impact: the files differ, but in no entry that is compared here, for example only in a comment{place}. "

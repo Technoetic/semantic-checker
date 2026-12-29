@@ -12,7 +12,7 @@ import datetime
 import re
 import tomllib
 import urllib.parse
-from dataclasses import MISSING, dataclass, field, fields
+from dataclasses import MISSING, dataclass, field, fields, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path, PureWindowsPath
 
@@ -421,6 +421,7 @@ class Config:
     claim_editions: list = field(default_factory=list)  # [[claims.editions]] (astra_spec.ClaimEdition)
     challenge: Challenge | None = None                  # [challenge] pinned independent spec
     pairs: Pairs | None = None                          # [pairs] source_id cross binding
+    universe: dict = field(default_factory=dict)        # what --universe selected (with_universe), {} for the file as it is
 
     def entity(self, name: str, ref: str) -> Entity:
         if name not in self.entities:
@@ -932,6 +933,7 @@ def with_universe(cfg: Config, universe_id: str) -> tuple[Config, dict]:
     if universe_id not in cfg.universes:
         _err("universes", f"unknown universe {universe_id!r}")
     info = astra_spec.universe_info(cfg, universe_id)
+    cfg = replace(cfg, universe=dict(info))
     selection = astra_spec.resolve_decision_selection(cfg.decisions, cfg.universes, universe_id)
     effective = astra_spec.apply_overrides(cfg, astra_spec.resolve_overrides(cfg.decisions, selection))
     return effective, info

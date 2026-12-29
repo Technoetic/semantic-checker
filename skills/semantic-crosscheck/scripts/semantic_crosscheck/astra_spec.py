@@ -1123,6 +1123,58 @@ def universe_info(cfg, uid: str) -> dict:
     return {"id": uid, "derived_from": u.derived_from, "selection_sha256": selection_sha, "delta_sha256": delta_sha}
 
 
+def with_selection(inputs: dict, cfg) -> dict:
+    """The inputs that a stage records when it runs with this configuration: the fingerprint of its files, and what
+    --universe selected, because an option gives other values under the same files."""
+    chosen = getattr(cfg, "universe", None)
+    return {**inputs, "universe": dict(chosen)} if chosen else inputs
+
+
+def ran(inputs) -> str:
+    """How the run was started that recorded these inputs: with which --universe, or without one."""
+    found = inputs.get("universe") if isinstance(inputs, dict) else None
+    if found is None:
+        return "without --universe"
+    uid = found.get("id") if isinstance(found, dict) else None
+    return f"with --universe {uid}" if isinstance(uid, str) and _UNIVERSE_ID.fullmatch(uid) else "with an unknown --universe"
+
+
+def _selected(inputs):
+    found = inputs.get("universe") if isinstance(inputs, dict) else None
+    return (found.get("selection_sha256"), found.get("delta_sha256")) if isinstance(found, dict) else found
+
+
+def other_universe(recorded, current) -> dict | None:
+    """The entry of report.staleness for a result that was made with another selection than the one of `current`. None for the
+    same selection, and when neither side has one."""
+    if _selected(recorded) == _selected(current):
+        return None
+    return {"after": "universe", "why": "universe_changed", "names": [ran(recorded)], "wanted": ran(current)}
+
+
+def next_action(stale: dict, results: dict, then: str) -> str:
+    """The next step of report: `then`, with the --universe that decides which results count. When all results have the same
+    one, it is most likely this report that was started with the wrong one."""
+    others = {stage: info for stage, info in stale.items() if info["why"] == "universe_changed"}
+    if not others:
+        return then
+    wanted = next(iter(others.values()))["wanted"]
+    judged = [stage for stage in ("build", "reason", "cube", "verify") if stage in results]
+    made = {info["names"][0] for info in others.values()}
+    if set(judged) == set(others) and len(made) == 1:
+        theirs, = made
+        return (f"the stages ran {theirs}: rerun report {theirs} too. To judge the configuration {wanted}, run "
+                f"{', '.join(judged)} {wanted} first")
+    return f"{then}. Run {', '.join(others)} {wanted}"
+
+
+def selection_note(cfg) -> list[str]:
+    """The NOT PROVEN line of report for a verdict about one universe."""
+    chosen = getattr(cfg, "universe", None)
+    return [f"this verdict is about --universe {chosen['id']}. crosscheck.toml without the overrides of its options was not "
+            "judged"] if chosen else []
+
+
 def validate_override_path(ref: str, cfg, path: str, value) -> None:
     """Closed override paths only; unsupported paths are configuration errors."""
     parts = path.split(".")
