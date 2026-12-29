@@ -12,7 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "skills" / "semantic-crosscheck" / "scripts"))
 import leak_scan  # noqa: E402
+from semantic_crosscheck import purrdf_shacl, sql_structure  # noqa: E402
 
 CONFIG = ROOT / ".github" / "dependabot.yml"
 COPY = "/antigravity"
@@ -102,6 +104,18 @@ class DependabotCommitTest(unittest.TestCase):
                          [("Signed-off-by: dependabot[bot] <support@github.com>", ["email"])])
 
 
+class ProgramVersionTest(unittest.TestCase):
+    def test_a_version_that_the_program_names_is_the_pinned_one(self):
+        """The program refuses every pglast but PGLAST_VERSION, so an update of the pin alone breaks `sql-structure`. The
+        tests that run pglast or purrdf need the package installed; this one shows the difference without it."""
+        pins = {}
+        for name in ("sql-structure.txt", "reason.txt"):
+            text = (ROOT / "requirements" / name).read_text(encoding="utf-8")
+            pins.update(re.findall(r"(?m)^([a-z0-9-]+)==([0-9][\w.]*)", text))
+        self.assertEqual(sql_structure.PGLAST_VERSION, "v" + pins["pglast"])
+        self.assertEqual(purrdf_shacl.PINNED_VERSION, pins["purrdf"])
+
+
 class ContributorGuideTest(unittest.TestCase):
     def test_the_commands_for_a_one_sided_pull_request_are_written_down(self):
         text = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
@@ -113,16 +127,29 @@ class ContributorGuideTest(unittest.TestCase):
 
     def test_every_edit_that_the_tests_ask_for_is_written_down(self):
         """After an update of a package these places have to follow, or a test fails: test_packaging (the row of a direct
-        package), test_npm_advisories (the number of entries, the overrides), test_v0540 (the counts of two engines) and
-        test_v0560 (Cube). Without them in the guide such a pull request stays red and nobody knows why."""
+        package), test_npm_advisories (the number of entries, the overrides), test_v0540 (the counts of two engines),
+        test_v0560 (Cube), ProgramVersionTest (the constants of the program) and test_lock_requirements (the indirect
+        packages). Without them in the guide such a pull request stays red and nobody knows why."""
         text = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        python = text.split("\n- Python: ", 1)[1].split("\n- npm: ", 1)[0]
         cases = text.split("These cases need a hand edit", 1)[1].split("\n\nThe Dependabot part was tested", 1)[0]
-        cases = " ".join(cases.split())
-        for edit in ("a direct package, Python or npm: change its row in `THIRD_PARTY.md`", '"Known npm advisories"',
-                     "`overrides` in the `package.json`", "`shacl` or `purrdf`: count again", "A pull request for Cube"):
-            with self.subTest(edit=edit):
-                self.assertIn(edit, cases)
-        self.assertIn("\n### Known npm advisories\n", (ROOT / "THIRD_PARTY.md").read_text(encoding="utf-8"))
+        for part, edits in (
+            (python, ("`pglast`: change `PGLAST_VERSION` in `sql_structure.py`", "`PINNED_VERSION` in `purrdf_shacl.py`",
+                      '"Pulled in by" of `THIRD_PARTY.md` too, and for `core.lock.txt` the names in')),
+            (cases, ("a direct package, Python or npm: change its row in `THIRD_PARTY.md`", '"Known npm advisories"',
+                     "`overrides` in the `package.json`", "`pglast`: change `PGLAST_VERSION`", "`shacl` or `purrdf`: count again",
+                     "an indirect Python package is new or gone", "A pull request for Cube",
+                     "the root folder only: the build command alone",
+                     "the copy under `antigravity/` only: make the same change in the root folder first",
+                     "so correct that file first when it is the one with the old version",
+                     "that only the lock files name, add `--upgrade`")),
+        ):
+            for edit in edits:
+                with self.subTest(edit=edit):
+                    self.assertIn(edit, " ".join(part.split()))
+        page = (ROOT / "THIRD_PARTY.md").read_text(encoding="utf-8")
+        self.assertIn("\n### Known npm advisories\n", page)
+        self.assertIn("\n| Package | Pulled in by | Licence |\n", page)
 
 
 if __name__ == "__main__":

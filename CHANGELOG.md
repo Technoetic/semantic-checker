@@ -51,8 +51,9 @@ stage and no new runtime dependency; PostgreSQL 17 and Cube 1.8.47 are unchanged
   change of `crosscheck.toml`, because `report` takes these results as current.
 - **`doctor` follows more ways from the check role to a write:** `SET ROLE`, `ADMIN OPTION`, partitions, inheritance,
   the tables under a configured view, `MAINTAIN` on a materialized view, `SECURITY DEFINER` functions, ownership of the
-  database, `CREATEROLE`, and the tables that only gold SQL reads (`privileges:no_write_gold:<gold>`). One line says
-  what it does not follow, for example other views over a source table and foreign keys with `CASCADE` or `SET NULL`.
+  database, `CREATEROLE`, and the tables that only gold SQL or the `sql_violation` of a shape reads
+  (`privileges:no_write_gold:<gold>`, `privileges:no_write_shape:<shape>`). One line says what it does not follow, for
+  example other views over a source table and foreign keys with `CASCADE` or `SET NULL`.
 - **Reasoner.** A folder name with a space, a percent sign, brackets or letters outside ASCII no longer keeps HermiT
   from reading the ontology: `reason` counts only a run in which HermiT shows that it read the file
   (`ontology_not_read`), and SQL counts the same contradictions beside it (`sql_disagrees`). Letters outside ASCII in

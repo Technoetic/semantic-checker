@@ -23,6 +23,7 @@ CORE = "# comment\npg==1.0\n"
 CORE_LOCK = (f"# written by a tool\npg==1.0 \\\n    --hash=sha256:{DIGESTS[0]} \\\n    --hash=sha256:{DIGESTS[1]}\n    # via -r core.txt\n"
              f"six==1.17 ; python_full_version < '3.12' \\\n    --hash=sha256:{DIGESTS[0]}\n    # via pg\n")
 AGREE = "lock files: direct packages, versions, form and `# via` lines agree (pip compares the hashes with the files)\n"
+RUN = f"Run `{tool.UPDATE}`. For a package that only the lock files name, add `--upgrade`.\n"
 
 
 def entry(name: str, *via: str, version: str = "1.0") -> str:
@@ -108,7 +109,7 @@ class CheckTest(unittest.TestCase):
                 self.write(core=CORE, core_lock=CORE_LOCK + blocks)
                 code, out, err = self.run_main("check")
                 self.assertEqual((code, err), (1, ""))
-                self.assertEqual(out, expected + f"lock files: {expected.count(chr(10))} difference(s). Run `{tool.UPDATE}`.\n")
+                self.assertEqual(out, f"{expected}lock files: {expected.count(chr(10))} difference(s). {RUN}")
 
     def test_packages_that_somebody_needs_are_no_finding(self):
         """Several parents, a parent with extras or a marker, another spelling of its name, and a chain in any order."""
@@ -129,7 +130,7 @@ class CheckTest(unittest.TestCase):
                 self.write(core=CORE, core_lock=CORE_LOCK, **more, more_lock=changed)
                 self.assertEqual(self.run_main("check")[:2], (
                     1, "requirements/: pg 1.0 has other hashes in core.lock.txt than in more.lock.txt.\n"
-                       f"lock files: 1 difference(s). Run `{tool.UPDATE}`.\n"))
+                       f"lock files: 1 difference(s). {RUN}"))
         self.write(core=CORE, core_lock=CORE_LOCK, **more, more_lock=CORE_LOCK + entry("tz", "pg"))
         self.assertEqual(self.run_main("check"), (0, AGREE, ""))
         self.write(core=CORE, core_lock=CORE_LOCK, **more, more_lock=CORE_LOCK.replace("six==1.17", "six==1.18").replace("a" * 64, "d" * 64))
@@ -139,7 +140,7 @@ class CheckTest(unittest.TestCase):
         self.write(core=CORE, core_lock=entry("six", "pg", version="1.17"))
         self.assertEqual(self.run_main("check")[:2], (
             1, "requirements/core.lock.txt: pg 1.0 from requirements/core.txt is missing.\n"
-               f"lock files: 1 difference(s). Run `{tool.UPDATE}`.\n"))
+               f"lock files: 1 difference(s). {RUN}"))
 
     def test_a_file_that_cannot_be_read_is_a_message_without_its_folder(self):
         self.write(core=CORE, core_lock=CORE_LOCK, more="# comment\n-r other.txt\n", more_lock=CORE_LOCK)
@@ -173,6 +174,8 @@ class CheckTest(unittest.TestCase):
         code, out, _err = self.run_main("check")
         self.assertEqual(code, 1)
         self.assertIn("six differs between the lock files: 1.16 ; python_full_version < '3.12' in more.lock.txt, 1.17", out)
+        # `update` keeps the locked version of an indirect package such as six, so `update` alone would change nothing.
+        self.assertTrue(out.endswith(RUN), out[-200:])
         self.assertIn("requirements/alone.txt: there is no lock file alone.lock.txt.", out)
         self.assertIn("requirements/left.lock.txt: there is no requirement file for it.", out)
 

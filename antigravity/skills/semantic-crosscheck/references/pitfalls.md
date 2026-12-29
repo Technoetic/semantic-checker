@@ -138,11 +138,12 @@ gold SQL and `crosscheck.toml` avoid them too.
 - **Dates arrive as text, and only the ISO style is read right.** With `DateStyle` set to `German` for the database or
   the role, March 9 arrives as `09.03.2026`, which pg8000 and Cube read as September 3. Since 0.68.0 `cube` stops with
   exit 3 when a gold query or a check of `verify` compares a date and the session shows dates in another style than ISO
-  (`German`, `SQL`, `Postgres`); before, a min or max over such a column failed on correct data. The message names both
-  ways out: `ALTER ROLE ... SET DateStyle`, or `options=-c%20DateStyle%3DISO%2CDMY` among the parameters of the DSN
-  (`SXC_PG_DSN`, and the one of `cube.dsn_env` if you use it). Name the order of day and month as well: an option without
-  it takes the order of the server's configuration file. PostgreSQL is installed with an ISO style; `SHOW DateStyle`
-  tells. In gold SQL write dates as `'2026-09-03'`, which every order reads alike.
+  (`German`, `SQL`, `Postgres`); before, correct data could fail, for example a min or max over such a column, or a gold
+  query with such a column as its key (`matched_rows=0`). The message names both ways out: `ALTER ROLE ... SET
+  DateStyle`, or `options=-c%20DateStyle%3DISO%2CDMY` among the parameters of the DSN (`SXC_PG_DSN`, and the one of
+  `cube.dsn_env` if you use it). Name the order of day and month as well: an option without it takes the order of the
+  server's configuration file. PostgreSQL is installed with an ISO style; `SHOW DateStyle` tells. In gold SQL write
+  dates as `'2026-09-03'`, which every order reads alike.
 
 ## PostgreSQL 17
 

@@ -74,8 +74,13 @@ class CommittedListTest(unittest.TestCase):
     def test_the_overrides_are_in_the_lock_file(self):
         package = json.loads((ADAPTERS / "cube" / "package.json").read_text(encoding="utf-8"))
         cube = package["dependencies"]["@cubejs-backend/server-core"]
-        self.assertEqual(package["overrides"], {"@cubejs-infra/post-installer": {"@cubejs-backend/shared": cube},
-                                                "get-uri": {"basic-ftp": self.installed("cube", "basic-ftp")[0]}})
+        overrides = package["overrides"]
+        self.assertEqual(overrides["@cubejs-infra/post-installer"], {"@cubejs-backend/shared": cube})
+        self.assertEqual(set(overrides["get-uri"]), {"basic-ftp"})
+        for parent, versions in overrides.items():          # also one that a later update adds: CONTRIBUTING.md, "npm"
+            for name, version in (versions if isinstance(versions, dict) else {parent: versions}).items():
+                with self.subTest(below=parent, package=name):
+                    self.assertIn(version, self.installed("cube", name))
         self.assertEqual(self.installed("cube", "@cubejs-backend/shared"), [cube])
 
     def test_the_reasons_still_describe_the_code(self):

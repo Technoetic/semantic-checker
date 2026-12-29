@@ -220,7 +220,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     for line in lines:
         print(line)
-    print(f"lock files: {len(lines)} difference(s). Run `{UPDATE}`." if lines
+    print(f"lock files: {len(lines)} difference(s). Run `{UPDATE}`. For a package that only the lock files name, add "
+          "`--upgrade`." if lines
           else "lock files: direct packages, versions, form and `# via` lines agree (pip compares the hashes with the files)")
     return 1 if lines else 0
 

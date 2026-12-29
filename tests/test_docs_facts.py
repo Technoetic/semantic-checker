@@ -698,6 +698,16 @@ class TimeFormTest(unittest.TestCase):
         self.assertIn("Times are compared in UTC, to the millisecond", read(SKILL_DIR / "references" / "pitfalls.md"))
         self.assertIn("'YYYY-MM-DDTHH:MM:SS.mmm' in UTC", canon.__doc__)
 
+    def test_the_entry_about_the_date_style_names_both_failures_and_an_option_that_is_read(self):
+        """With DateStyle German a min or max over a date fails, and so does a gold query whose key is a date."""
+        entry = read(SKILL_DIR / "references" / "pitfalls.md").split("only the ISO style is read right", 1)[1].split("\n- ", 1)[0]
+        for part in ("a min or max over such a column", "a gold query with such a column as its key"):
+            with self.subTest(part=part):
+                self.assertIn(part, " ".join(entry.split()))
+        options = [db.parse_dsn(f"postgresql://check@localhost/demo?options={value}", "SXC_PG_DSN")["options"]
+                   for value in re.findall(r"-c%20DateStyle[\w%]*", entry)]
+        self.assertEqual(options, ["-c DateStyle=ISO,DMY"])
+
 
 if __name__ == "__main__":
     unittest.main()
