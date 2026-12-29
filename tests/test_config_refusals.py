@@ -324,6 +324,18 @@ class RefusalTest(unittest.TestCase):
         left = [line for line, function in refusals().items() if function in WHOLE and line not in reached]
         self.assertEqual(len(left), 2, f"refusals of config.py without a case here: lines {left}")
 
+    def test_an_unknown_agg_comes_before_the_keys_that_it_lacks(self):
+        """agg decides which keys an entry needs, so with agg = "median" alone the list of missing keys said nothing."""
+        known = "agg must be one of sum, count, min, max, avg, count_distinct, combine, ratio"
+        for entry, text in (({"agg": "median"}, known), ({"agg": "", "column": "qty"}, known),
+                            ({"agg": "median", "colour": 1}, "unknown configuration key colour (allowed: entity, column, agg, by, "),
+                            ({"column": "qty"}, "missing required key(s): entity, agg, by"),
+                            ({"agg": "sum"}, "missing required key(s): entity, column, by"),
+                            ({"agg": "ratio"}, "missing required key(s): numerator, denominator")):
+            with self.subTest(entry=entry):
+                said = self.refused({"measures.on_hand": entry})
+                self.assertTrue(said.startswith(f"crosscheck.toml [measures.on_hand]: {text}"), said)
+
     def test_a_name_is_refused_with_its_entry(self):
         """Every name that goes into SQL: the message used to give the name alone."""
         bad = "Part No"

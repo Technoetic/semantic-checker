@@ -700,9 +700,10 @@ def _measure(cfg: Config, name: str, table: dict) -> Measure:
     keys = tuple(f.name for f in fields(Measure) if f.name != "name" and not f.metadata.get("derived"))
     agg = table.get("agg") if isinstance(table, dict) else ""
     composed = isinstance(agg, str) and agg in COMPOSED
-    _known_keys(table, keys, ref, COMPOSED[agg] if composed else ("entity", "column", "agg", "by"))
-    if not composed and agg not in AGGS:
+    _known_keys(table, keys, ref)
+    if "agg" in table and not composed and agg not in AGGS:      # before the missing keys: agg decides which ones are required
         _err(ref, f"agg must be one of {', '.join((*AGGS, *COMPOSED))}")
+    _known_keys(table, keys, ref, COMPOSED[agg] if composed else ("entity", "column", "agg", "by"))
     own = {key: kind for kind in COMPOSED for key in COMPOSED[kind]} | {"scale": "ratio"}
     for key in table:
         if own.get(key, agg) != agg:
