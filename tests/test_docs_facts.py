@@ -77,7 +77,9 @@ class StageListsTest(unittest.TestCase):
         self.assertLessEqual(refuse_config(), refuse)
         line = line_with(CLI, "설정을 읽지 않는 16개 단계와", "이 옵션을 거부합니다")
         design = read(ROOT / "docs" / "design.md").split("in\n  every stage that does not apply it (the sixteen above,", 1)[1]
-        places = {"cli.md": line.split("16개 단계와", 1)[1].split("는 이 옵션을", 1)[0], "design.md": design.split(")", 1)[0]}
+        page = read(ROOT / "docs" / "stages" / "universes.md").split("Every stage that reads `crosscheck.toml`, except", 1)[1]
+        places = {"cli.md": line.split("16개 단계와", 1)[1].split("는 이 옵션을", 1)[0], "design.md": design.split(")", 1)[0],
+                  "universes.md": page.split(", accepts", 1)[0]}
         for name, listed in places.items():
             with self.subTest(document=name):
                 self.assertEqual(set(NAMES.findall(listed)), refuse - refuse_config())

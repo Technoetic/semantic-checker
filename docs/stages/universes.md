@@ -1,9 +1,10 @@
 # Alternative selections of the decisions (`universes`)
 
 A universe is one complete selection of the options in `[decisions.<id>]`: `[universes.<id>]` takes over the selection of
-`derived_from` and changes some of it (the ASTRA form). Stages that load a configuration accept `--universe ID`, apply the
-`overrides` of the selected options and record the selection in `inputs.universe`. `universes` checks the derivations and
-finds results that belong to an older selection. It is offline and does not count for `report`.
+`derived_from` and changes some of it (the ASTRA form). Every stage that reads `crosscheck.toml`, except `check-model`,
+`measure-oracle`, `okf` and `semantic-preflight`, accepts `--universe ID`, applies the `overrides` of the selected options
+and records the selection in `inputs.universe` of its result. `universes` checks the derivations and finds results that
+belong to an older selection. It is offline and does not count for `report`.
 
 ## Running it
 
@@ -20,8 +21,9 @@ python skills/semantic-crosscheck/scripts/sxc.py universes --config crosscheck.t
 - `universes:derivation` is `not_run` (`no_universes`) without a `[universes]` table. An unknown parent, a cycle or a
   decision without a selection is a configuration error (exit code 2).
 - `universes:stale` lists the universes whose results are current, stale (`universe_base_changed`: the selection changed
-  after the run) or missing. It does not fail for a stale universe: read `stale_universes` and the NOT PROVEN lines, and
-  run those universes again. Without the folder it is `not_run` (`out_root_missing`).
+  after the run, or a result in the folder was made without this `--universe`) or missing. It does not fail for a stale
+  universe: read `stale_universes` and the NOT PROVEN lines, and run those universes again. Without the folder it is
+  `not_run` (`out_root_missing`).
 
 The keys and the closed list of `overrides` paths are described in
 [references/config.md](../../skills/semantic-crosscheck/references/config.md) under `[universes.<id>]`.
