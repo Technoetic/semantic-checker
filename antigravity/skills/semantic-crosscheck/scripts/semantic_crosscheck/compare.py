@@ -14,7 +14,7 @@ member_kinds of the model; canon.canon(v, kind)): text is compared exactly, numb
 timestamps in one UTC form, booleans as booleans. A caller without a model compares untyped (canon.canon(v)). Two
 equivalences can be declared: zero_if_null (a Cube NULL counts as 0 in the listed columns, because the gold SQL
 coalesces them) and decimals (two numbers of a column that differ by at most half a unit of that decimal are the same,
-because the gold SQL rounds them). Both sides empty is a pass flagged `empty`.
+because the gold SQL rounds them; canon.half_unit). Both sides empty is a pass flagged `empty`.
 
 A column whose member names a granularity, or is the ts of a measure with a timezone, is read as Cube shows it: the
 start of the period, or the clock of that zone, whether the gold SQL returns a date, a timestamp or a moment (read_times).

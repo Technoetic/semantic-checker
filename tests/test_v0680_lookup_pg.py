@@ -248,6 +248,31 @@ GROUP BY w.work_center_no
         self.assertIn("factor:bare", verify["next_safe_action"])
 
 
+@unittest.skipUnless(READY, "needs SXC_TEST_ADMIN_DSN, node on PATH and an installed Cube adapter (SXC_CUBE_HOME)")
+class HalfTest(ShopTest):
+    """20, 20 and 23 minutes are 1.05 hours, exactly half a unit of the first decimal. The model divides each row and adds up to
+    1.04999999999999999999, so that the right gold SQL, which divides the sum, failed."""
+    fixture = "sxc_t_lookup_half"
+    MEASURE = world._ENTRY + 'column = "run_time"\nagg = "sum"\ndivisor = "unit.minutes"\nfilter = { kind = ["HALF"] }\n'
+    SQL = """SELECT e.work_center_no, round(sum({0}){1}, 1) AS hours FROM shop.capacity_entry e JOIN shop.time_factor f ON f.unit_code = e.cap_unit_code
+WHERE e.kind = 'HALF' GROUP BY e.work_center_no, f.minutes
+"""
+
+    def test_both_ways_to_divide_agree_and_one_unit_more_does_not(self):
+        self.fx.as_owner("INSERT INTO shop.capacity_entry SELECT 3000 + n, w, 'HALF', 'HOUR', m FROM (VALUES (1, 'W1', 20), (2, 'W1', 20), (3, 'W1', 23), "
+                         "(4, 'W2', 60)) AS half (n, w, m)")
+        sql = {"sum_first": self.SQL.format("e.run_time::numeric", " / f.minutes"), "row_first": self.SQL.format("e.run_time::numeric / f.minutes", "")}
+        sql["one_more"] = sql["sum_first"].replace(", 1) AS", ", 1) + 0.1 AS")
+        shown = {"key": ["work_center_no"], "cube_query": {"dimensions": ["m_half.key"], "measures": ["m_half.value"]},
+                 "map": {"work_center_no": "m_half.key", "hours": "m_half.value"}, "decimals": {"hours": 1}}
+        self.write({"half": self.MEASURE}, {name: {"sql": name, **shown} for name in sql}, rest=CUBE, files=sql)
+        self.stage("build")
+        self.stage("cube")
+        verify = self.stage("verify", "--only", "v1", code=1)
+        self.assertEqual({i: (status, d["mismatched_columns"]) for i, (status, d) in self.details(verify, "v1:").items()},
+                         {"v1:sum_first": ("pass", {}), "v1:row_first": ("pass", {}), "v1:one_more": ("fail", {"hours": 2})})
+
+
 _NEW, _TIME = world.MEASURES["new_orders"], world.MEASURES["run_time"]
 WRONG = {   # wrong entry: (its text, the gold query, the column with the right values, what the next step has to name with the measure)
     "ship_to": (_NEW.replace("customer.", "receiver."), "orders", "new_orders", "entities.order.lookup.receiver (entities.customer by ship_to_id)"),

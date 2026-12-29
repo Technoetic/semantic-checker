@@ -181,8 +181,10 @@ def number(value) -> Decimal | None:
 
 
 def half_unit(decimals: int) -> Decimal:
-    """The largest difference that `decimals` allows: half a unit of the last decimal."""
-    return Decimal(5).scaleb(-decimals - 1)
+    """The largest difference that `decimals` allows: half a unit of the last decimal and a millionth of that unit. The model divides
+    every row, so 20, 20 and 23 minutes are 1.04999999999999999999 hours, which must agree with the 1.1 that the gold SQL
+    makes of 1.05."""
+    return Decimal(500001).scaleb(-decimals - 6)
 
 
 def within(a, b, decimals: int | None) -> bool:

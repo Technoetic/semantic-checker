@@ -330,7 +330,7 @@ and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 | Module | Contract |
 |---|---|
 | `ident` | `check`, `quote`, `qualified('schema.table')`, `split`, `CUBE_SPECIAL` (backslash and braces, which no text in a generated Cube model may have; `config` refuses filter values with them) |
-| `canon` | `canon(v, kind=None)`: strict canonical form; `kind` is one of `KINDS = ('string', 'number', 'time', 'boolean')`, `None` compares untyped; `same(a, b, kind=None, decimals=None)`; `within(a, b, decimals)` (two canonical values, equal or two numbers at most `half_unit(decimals)` apart); `key(v)`: text exactly, other values untyped (RDF IRIs and key sets) |
+| `canon` | `canon(v, kind=None)`: strict canonical form; `kind` is one of `KINDS = ('string', 'number', 'time', 'boolean')`, `None` compares untyped; `same(a, b, kind=None, decimals=None)`; `within(a, b, decimals)` (two canonical values, equal or two numbers at most `half_unit(decimals)`, half a unit and a millionth of one, apart); `key(v)`: text exactly, other values untyped (RDF IRIs and key sets) |
 | `config` | `load(path) -> Config` (dataclasses; see the module); `cfg.hierarchy(name='')`, `cfg.entity(name, ref)`, `cfg.cube_dsn_env()`; of a `Measure`: `dated`, `parts` (the `Part(role, factor, measure)` of a `combine` or `ratio`), `sources` (the measures over a table behind it) |
 | `db` | `connect(env_name, require_pg17=True)` (doctor passes `False`), `parse_dsn`, `redact`, `rows(conn, sql, **params) -> list[dict]`, `scalar`, `read_only(conn, ms, isolation=None)` (`None` or `"repeatable read"`), `write_tx(conn, ms)`, `server_version_num` |
 | `procutil` | `which(name)`: absolute path of a program on `PATH`, never the current directory |
@@ -838,10 +838,12 @@ compared in the form of its Cube member type in `cube/model.json`:
 
 **Rounded columns** (since 0.68.0). `decimals` names the gold columns that the gold SQL rounds. Two numbers of such a
 column are the same when they differ by at most half a unit of that decimal, the limit included: with 2 decimals 12.345
-agrees with 12.34 and with 12.35. The column is required for a member of an `avg` or `ratio` measure, because PostgreSQL
-gives a quotient of two numerics as many decimals as its inputs suggest, so two right ways to write it end in other
-digits. A column with `decimals` counts a gold value for `value_rows` only when it differs from 0 by more than that half
-unit, and each such column of a gold query that ran gives one not_proven line, `gold:<g> <column>: compared to 2
+agrees with 12.34 and with 12.35. A millionth of the unit is added to the limit, because the model divides every row and
+a rounded quotient loses its last digits: 20, 20 and 23 minutes add up to 1.04999999999999999999 hours, the gold SQL makes
+1.1 of 1.05, and both are right. A difference of 0.501 units still fails. `decimals` is required for a column that shows an
+`avg` or `ratio` measure or one with a `divisor`, because PostgreSQL gives a quotient of two numerics as many decimals as its inputs suggest, so two right ways to write it end in other
+digits. A column with `decimals` counts a gold value for `value_rows` only when it differs from 0 by more than that
+limit, and each such column of a gold query that ran gives one not_proven line, `gold:<g> <column>: compared to 2
 decimals`. Every other column stays exact.
 
 **Periods and clocks** (since 0.68.0). A time dimension with a `granularity` is mapped as `<cube>.<member>.<granularity>`.
