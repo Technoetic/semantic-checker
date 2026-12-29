@@ -167,6 +167,31 @@ class LookupSection(unittest.TestCase):
                          [node_keys.PREFIX, node_keys.LOOKUP, node_keys.FACTOR])
 
 
+class OtherPages(unittest.TestCase):
+    """What the pages of the checks say about a lookup, a factor and a divisor. Each pattern matches the passage of one page."""
+
+    def assert_passages(self, passages: dict, words: list):
+        for page, pattern in passages.items():
+            with self.subTest(page=page):
+                found = re.search(pattern, " ".join((pgfixture.ROOT / page).read_text(encoding="utf-8").split()))
+                self.assertIsNotNone(found, "the passage is there")
+                self.assertEqual([word for word in words if f"`{word}" not in found[0]], [])
+
+    def test_a_lookup_that_goes_on_from_an_only_row_table(self):
+        """build gives lookup_not_unique for a repeated key and for an only_row table that does not hold exactly one row."""
+        self.assert_passages({"commands/xc-build.md": r"`not_run` \(`lookup_not_unique`\):[^.]*\.",
+                              "docs/design.md": r"`not_run` \(`lookup_not_unique`:[^)]*\)",
+                              "docs/reference/check-ids.md": r"[^.]*not_run\(`lookup_not_unique`\)"}, ["only_row"])
+
+    def test_every_list_of_the_settings_with_operators_is_complete(self):
+        self.assert_passages({"commands/xc-verify.md": r"- Since v0\.68\.0 the kinds .*? \[operators of their own\]",
+                              "docs/design.md": r"\| Element \| Facet \|.*?\| `hierarchies\.",
+                              "docs/reference/check-ids.md": r"\| `gold_evidence:<element>` \|.*? \| \|"},
+                             ["filter_not", "filter_range", "factor", "divisor"])
+        self.assert_passages({"commands/xc-verify.md": r"- Since v0\.68\.0 the kinds .*? \[operators of their own\]",
+                              "docs/reference/check-ids.md": r"\| `gold_evidence:<element>` \|.*? \| \|"}, ["timezone"])
+
+
 class Links(unittest.TestCase):
     def test_links_into_config_md(self):
         known = {anchor(heading) for heading in re.findall(r"^#+ (.+)$", CONFIG_MD, re.MULTILINE)} | set(re.findall(r'<a id="([^"]+)"', CONFIG_MD))
