@@ -6,7 +6,7 @@ All notable changes to this project are recorded here. The format follows
 with 0, a minor version can add checks, refuse input that it accepted before and change printed texts, so a run that
 passed can fail after an update; the entry says so.
 
-## [0.68.0] - 2026-12-30
+## [0.68.0] - 2026-12-29
 
 A team that already has a Cube model can have it checked now, more kinds of measures and larger hierarchies fit into
 the generated pipeline, and there is less to read and fewer commands. No new runtime dependency; PostgreSQL 17 (13 for
