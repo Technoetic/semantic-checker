@@ -1,0 +1,62 @@
+{
+  "title": "Clean demo: 17 of 99 checks compare with gold SQL",
+  "row_name": "Item",
+  "note": "Source: EVIDENCE lines of the clean demo (compared in CI)",
+  "panels": [
+    {
+      "title": "What the 99 checks compare with (blue: independent)",
+      "highlight": [
+        "authored (gold SQL)",
+        "recomputed (in Python)"
+      ],
+      "items": [
+        {
+          "label": "structural (setup, form)",
+          "value": 43,
+          "text": "43"
+        },
+        {
+          "label": "generated (layer to layer)",
+          "value": 26,
+          "text": "26"
+        },
+        {
+          "label": "authored (gold SQL)",
+          "value": 17,
+          "text": "17"
+        },
+        {
+          "label": "mutation (V4)",
+          "value": 12,
+          "text": "12"
+        },
+        {
+          "label": "recomputed (in Python)",
+          "value": 1,
+          "text": "1"
+        }
+      ]
+    },
+    {
+      "title": "Who noticed the 14 broken models of V4 (blue: gold SQL)",
+      "highlight": "gold SQL",
+      "items": [
+        {
+          "label": "gold SQL",
+          "value": 9,
+          "text": "9"
+        },
+        {
+          "label": "generated layers only",
+          "value": 3,
+          "text": "3"
+        },
+        {
+          "label": "nothing changed",
+          "value": 2,
+          "text": "2"
+        }
+      ]
+    }
+  ]
+}

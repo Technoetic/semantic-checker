@@ -196,7 +196,7 @@ class FrontPageTest(unittest.TestCase):
                 self.assertTrue(all((ROOT / file).is_file() for file in files))
 
     # Links to pages that are written in English: the text cannot be the heading of the page.
-    ENGLISH = {"예제": "examples/check-model/README.md", "check-model": "docs/check-model.md",
+    ENGLISH = {"English": "README.en.md", "예제": "examples/check-model/README.md", "check-model": "docs/check-model.md",
                "설정 레퍼런스": "skills/semantic-crosscheck/references/config.md",
                "자주 틀리는 곳": "skills/semantic-crosscheck/references/pitfalls.md",
                "선택 진단": "docs/reference/cli.md#optional-diagnostic-contracts",

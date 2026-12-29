@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="510" viewBox="0 0 640 510" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
+<!-- md-viz bar light -->
+<title>Clean demo: 17 of 99 checks compare with gold SQL</title>
+<desc>Clean demo: 17 of 99 checks compare with gold SQL. What the 99 checks compare with (blue: independent), structural (setup, form): 43; What the 99 checks compare with (blue: independent), generated (layer to layer): 26; What the 99 checks compare with (blue: independent), authored (gold SQL): 17; What the 99 checks compare with (blue: independent), mutation (V4): 12; What the 99 checks compare with (blue: independent), recomputed (in Python): 1; Who noticed the 14 broken models of V4 (blue: gold SQL), gold SQL: 9; Who noticed the 14 broken models of V4 (blue: gold SQL), generated layers only: 3; Who noticed the 14 broken models of V4 (blue: gold SQL), nothing changed: 2</desc>
+<rect x="0.75" y="0.75" width="638.5" height="508.5" rx="12" fill="#ffffff"/>
+<text x="20" y="39.52" font-size="24" fill="#1f2328" font-weight="600">Clean demo: 17 of 99 checks compare with gold</text>
+<text x="20" y="69.52" font-size="24" fill="#1f2328" font-weight="600">SQL</text>
+<text x="20" y="109.6" font-size="20" fill="#1f2328" font-weight="600">What the 99 checks compare with (blue: independent)</text>
+<text x="259.82" y="141" font-size="20" fill="#1f2328" text-anchor="end">structural (setup, form)</text>
+<path data-from="273.82" data-to="585.87" d="M273.82 124H581.87Q585.87 124 585.87 128V140Q585.87 144 581.87 144H273.82Z" fill="#8c959f"/>
+<text x="593.87" y="141" font-size="20" fill="#1f2328" font-weight="600">43</text>
+<text x="259.82" y="178" font-size="20" fill="#1f2328" text-anchor="end">generated (layer to layer)</text>
+<path data-from="273.82" data-to="462.5" d="M273.82 161H458.5Q462.5 161 462.5 165V177Q462.5 181 458.5 181H273.82Z" fill="#8c959f"/>
+<text x="470.5" y="178" font-size="20" fill="#1f2328" font-weight="600">26</text>
+<text x="259.82" y="215" font-size="20" fill="#1f2328" text-anchor="end">authored (gold SQL)</text>
+<path data-from="273.82" data-to="397.19" d="M273.82 198H393.19Q397.19 198 397.19 202V214Q397.19 218 393.19 218H273.82Z" fill="#0969da"/>
+<text x="405.19" y="215" font-size="20" fill="#1f2328" font-weight="600">17</text>
+<text x="259.82" y="252" font-size="20" fill="#1f2328" text-anchor="end">mutation (V4)</text>
+<path data-from="273.82" data-to="360.91" d="M273.82 235H356.91Q360.91 235 360.91 239V251Q360.91 255 356.91 255H273.82Z" fill="#8c959f"/>
+<text x="368.91" y="252" font-size="20" fill="#1f2328" font-weight="600">12</text>
+<text x="259.82" y="289" font-size="20" fill="#1f2328" text-anchor="end">recomputed (in Python)</text>
+<path data-from="273.82" data-to="281.08" d="M273.82 272H277.45Q281.08 272 281.08 275.63V288.37Q281.08 292 277.45 292H273.82Z" fill="#0969da"/>
+<text x="289.08" y="289" font-size="20" fill="#1f2328" font-weight="600">1</text>
+<line x1="273.82" y1="120" x2="273.82" y2="300" stroke="#8c959f" stroke-width="1.5"/>
+<line x1="20" y1="311" x2="620" y2="311" stroke="#d1d9e0" stroke-width="1"/>
+<text x="20" y="344.6" font-size="20" fill="#1f2328" font-weight="600">Who noticed the 14 broken models of V4 (blue: gold SQL)</text>
+<text x="259.82" y="376" font-size="20" fill="#1f2328" text-anchor="end">gold SQL</text>
+<path data-from="273.82" data-to="585.87" d="M273.82 359H581.87Q585.87 359 585.87 363V375Q585.87 379 581.87 379H273.82Z" fill="#0969da"/>
+<text x="593.87" y="376" font-size="20" fill="#1f2328" font-weight="600">9</text>
+<text x="259.82" y="413" font-size="20" fill="#1f2328" text-anchor="end">generated layers only</text>
+<path data-from="273.82" data-to="377.84" d="M273.82 396H373.84Q377.84 396 377.84 400V412Q377.84 416 373.84 416H273.82Z" fill="#8c959f"/>
+<text x="385.84" y="413" font-size="20" fill="#1f2328" font-weight="600">3</text>
+<text x="259.82" y="450" font-size="20" fill="#1f2328" text-anchor="end">nothing changed</text>
+<path data-from="273.82" data-to="343.17" d="M273.82 433H339.17Q343.17 433 343.17 437V449Q343.17 453 339.17 453H273.82Z" fill="#8c959f"/>
+<text x="351.17" y="450" font-size="20" fill="#1f2328" font-weight="600">2</text>
+<line x1="273.82" y1="355" x2="273.82" y2="461" stroke="#8c959f" stroke-width="1.5"/>
+<text x="20" y="489.64" font-size="18" fill="#59636e">Source: EVIDENCE lines of the clean demo (compared in CI)</text>
+</svg>

@@ -1,8 +1,10 @@
 # semantic-crosscheck
 
+한국어 | [English](README.en.md)
+
 같은 지표를 정의한 SQL 보고서와 Cube 모델이 실제 데이터에서 같은 답을 내는지 검사합니다.
 
-[![Release](https://img.shields.io/badge/Release-v0.67.0-0D9488?style=flat)](docs/releases/v0.67.0.md)
+[![Release](https://img.shields.io/badge/Release-v0.68.0-0D9488?style=flat)](docs/releases/v0.68.0.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-crosscheck/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-crosscheck/actions/workflows/tests.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-8B5CF6?style=flat)](LICENSE)
 
@@ -289,10 +291,11 @@ MIT · [LICENSE](LICENSE). 실행에 필요한 패키지는 저장소에 들어 
 <a id="recent-changes"></a>
 ## 최근 변경
 
-[v0.67.0](docs/releases/v0.67.0.md)은 외부 검토에서 찾은 거짓 통과를 막았습니다.
+[v0.68.0](docs/releases/v0.68.0.md)은 이미 쓰는 Cube 모델을 검사하는 `check-model`을 더했습니다.
 
-- 통과는 검사한 데이터에 묶입니다. 그 뒤에 원본이나 생성물이 바뀌면 `report`가 이유를 알리고 통과로 세지 않습니다.
-- 빈 테이블이나 값이 없는 지표처럼 아무것도 비교하지 않은 실행은 통과가 아닙니다.
-- v0.66.0 이하에서 올리면 첫 `build`가 한 번 멈추고 지울 옛 객체를 알려 줍니다. `cube-install`도 다시 실행합니다.
+- `check-model`은 모델 폴더와 SQL 폴더만 있으면 됩니다. 값이 다르면 그 지표가 적힌 파일과 줄을 알려 줍니다.
+- 평균, 비율, 서로 다른 값의 개수를 만들고 날짜별·월별로 비교합니다. 검사할 수 있는 계층도 커졌습니다.
+- 명령이 36개에서 14개로 줄었습니다. 없어진 명령은 `/xc-dev` 뒤에 단계 이름을 붙여 실행합니다.
+- 이전 버전의 결과는 낡은 것으로 나옵니다. `build`부터 한 번 다시 실행합니다.
 
 이전 변경은 [CHANGELOG.md](CHANGELOG.md)에 있습니다.

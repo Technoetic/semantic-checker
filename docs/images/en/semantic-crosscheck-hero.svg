@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 440" font-size="18" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+<!-- md-viz svg light -->
+  <title>Demo data with planted mistakes, and what the checks say about them</title>
+  <desc>2 missing parts and 1 cycle fail the SQL checks, and SHACL finds the same missing parts. 2 negative stock rows give a warning. 1 raw material with a child is a contradiction for the OWL reasoner. 3 spellings of a location count as one place in Cube and in gold SQL. The report ends with FAIL, exit code 1.</desc>
+  <rect width="640" height="440" rx="12" fill="#ffffff"/>
+  <g fill="#59636e">
+    <text x="18" y="28">Planted in the demo data</text>
+    <text x="342" y="28">What the checks say</text>
+  </g>
+  <rect x="16" y="44" width="268" height="76" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+  <rect x="16" y="132" width="268" height="76" rx="8" fill="#d6f6ee" stroke="#00b894" stroke-width="1.5"/>
+  <rect x="16" y="220" width="268" height="76" rx="8" fill="#f1ebff" stroke="#6a4ce2" stroke-width="1.5"/>
+  <rect x="16" y="308" width="268" height="76" rx="8" fill="#fff1e5" stroke="#f47230" stroke-width="1.5"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">
+    <text x="30" y="74">bom_line: P-ORPHAN</text>
+    <text x="30" y="162">stock: qty &lt; 0</text>
+    <text x="30" y="250">raw -&gt; component</text>
+    <text x="30" y="338">stock: ' main'</text>
+  </g>
+  <g fill="#59636e">
+    <text x="30" y="102">2 missing parts, 1 cycle</text>
+    <text x="30" y="190">2 negative stock rows</text>
+    <text x="30" y="278">1 raw part with a child</text>
+    <text x="30" y="366">3 spellings of a location</text>
+  </g>
+  <g fill="none" stroke-width="2.5">
+    <path d="M286 82H330" stroke="#0969da"/>
+    <path d="M286 170H330" stroke="#00b894"/>
+    <path d="M286 258H330" stroke="#6a4ce2"/>
+    <path d="M286 346H330" stroke="#f47230"/>
+  </g>
+  <polygon points="328,76 340,82 328,88" fill="#0969da"/>
+  <polygon points="328,164 340,170 328,176" fill="#00b894"/>
+  <polygon points="328,252 340,258 328,264" fill="#6a4ce2"/>
+  <polygon points="328,340 340,346 328,352" fill="#f47230"/>
+  <g fill="#f6f8fa" stroke="#d1d9e0">
+    <rect x="342" y="44" width="282" height="76" rx="8"/>
+    <rect x="342" y="132" width="282" height="76" rx="8"/>
+    <rect x="342" y="220" width="282" height="76" rx="8"/>
+    <rect x="342" y="308" width="282" height="76" rx="8"/>
+  </g>
+  <rect x="342" y="44" width="6" height="76" rx="3" fill="#0969da"/>
+  <rect x="342" y="132" width="6" height="76" rx="3" fill="#00b894"/>
+  <rect x="342" y="220" width="6" height="76" rx="3" fill="#6a4ce2"/>
+  <rect x="342" y="308" width="6" height="76" rx="3" fill="#f47230"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600">
+    <text x="358" y="74" fill="#cf222e">SQL checks: FAIL</text>
+    <text x="358" y="162" fill="#9a6700">SQL, SHACL: PASS</text>
+    <text x="358" y="250" fill="#cf222e">OWL reasoner: FAIL</text>
+    <text x="358" y="338" fill="#1a7f37">Cube, gold SQL: PASS</text>
+  </g>
+  <g fill="#59636e">
+    <text x="358" y="102">SHACL finds the parts too</text>
+    <text x="358" y="190">with a warning for 2 rows</text>
+    <text x="358" y="278">a contradiction, so no V5</text>
+    <text x="358" y="366">both count them as one place</text>
+  </g>
+  <rect x="16" y="396" width="608" height="34" rx="6" fill="#f6f8fa" stroke="#d1d9e0"/>
+  <text x="30" y="419" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#cf222e">report: FAIL (exit 1)</text>
+  <text x="610" y="419" text-anchor="end" fill="#59636e">the verdict over all layers</text>
+</svg>

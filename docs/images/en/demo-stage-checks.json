@@ -1,0 +1,44 @@
+{
+  "title": "Clean demo: 48 of 105 checks belong to verify",
+  "subtitle": "Checks that passed. In brackets: NOT PROVEN lines (23 in all)",
+  "note": "Source: console output of the clean demo (compared in CI)",
+  "highlight": "verify",
+  "row_name": "Stage",
+  "items": [
+    {
+      "label": "demo",
+      "value": 5,
+      "text": "5"
+    },
+    {
+      "label": "doctor",
+      "value": 21,
+      "text": "21 (1 not proven)"
+    },
+    {
+      "label": "build",
+      "value": 8,
+      "text": "8 (2 not proven)"
+    },
+    {
+      "label": "reason",
+      "value": 10,
+      "text": "10 (6 not proven)"
+    },
+    {
+      "label": "cube",
+      "value": 7,
+      "text": "7 (3 not proven)"
+    },
+    {
+      "label": "verify",
+      "value": 48,
+      "text": "48 (10 not proven)"
+    },
+    {
+      "label": "report",
+      "value": 6,
+      "text": "6 (1 not proven)"
+    }
+  ]
+}

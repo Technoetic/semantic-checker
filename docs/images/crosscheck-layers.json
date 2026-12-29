@@ -1,0 +1,84 @@
+{
+  "title": "설정 하나로 네 계층을 만들고 gold SQL과 교차 검증",
+  "show_title": false,
+  "note": "점선 상자는 외부 입력 · 원본 DB는 읽기 전용",
+  "layers": [
+    {
+      "boxes": [
+        {
+          "label": "원본 DB",
+          "note": "읽기 전용",
+          "outside": true,
+          "to": [
+            "PG 17+"
+          ]
+        },
+        {
+          "label": "crosscheck.toml",
+          "note": "모델·규칙·질의",
+          "code": true,
+          "highlight": true,
+          "span": 2,
+          "to": [
+            "PG 17+",
+            "SHACL",
+            "OWL",
+            "Cube"
+          ]
+        },
+        {
+          "label": "gold SQL",
+          "note": "독립 기준",
+          "outside": true,
+          "to": [
+            "Cube"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "생성·대조하는 네 계층",
+      "highlight": true,
+      "boxes": [
+        {
+          "label": "PG 17+",
+          "note": "폐포·위반뷰",
+          "to": [
+            "report"
+          ]
+        },
+        {
+          "label": "SHACL",
+          "note": "위반 키",
+          "to": [
+            "report"
+          ]
+        },
+        {
+          "label": "OWL",
+          "note": "HermiT·V5",
+          "to": [
+            "report"
+          ]
+        },
+        {
+          "label": "Cube",
+          "note": "V1–V4 대조",
+          "to": [
+            "report"
+          ]
+        }
+      ]
+    },
+    {
+      "boxes": [
+        {
+          "label": "report",
+          "note": "최종 판정 · 근거 종류 · not_proven · 다음 행동",
+          "code": true,
+          "highlight": true
+        }
+      ]
+    }
+  ]
+}

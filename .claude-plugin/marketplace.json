@@ -8,8 +8,8 @@
   "plugins": [
     {
       "name": "semantic-crosscheck",
-      "description": "Generate a closure, data rules, an OWL ontology and a Cube model from one config, then check that the layers agree with each other and with gold SQL on your data. A pass means the checks found no disagreement.",
-      "version": "0.67.0",
+      "description": "Checks that your SQL reports and your Cube model give the same answer for the same metric, on your real data. A pass means that the comparison found no difference.",
+      "version": "0.68.0",
       "source": "./",
       "author": {
         "name": "전문준"

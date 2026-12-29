@@ -6,6 +6,119 @@ All notable changes to this project are recorded here. The format follows
 with 0, a minor version can add checks, refuse input that it accepted before and change printed texts, so a run that
 passed can fail after an update; the entry says so.
 
+## [0.68.0] - 2026-12-30
+
+A team that already has a Cube model can have it checked now, more kinds of measures and larger hierarchies fit into
+the generated pipeline, and there is less to read and fewer commands. No new runtime dependency; PostgreSQL 17 (13 for
+`check-model`) and Cube 1.8.47 are unchanged. Results of v0.67.0 are stale once: see "Before you update" in the
+[release notes](docs/releases/v0.68.0.md).
+
+- **`check-model`: a Cube model that you wrote yourself.** It compiles a copy of the model, holds every public member
+  against PostgreSQL, counts the rows behind primary keys and joins, and compares gold SQL with the members that
+  `cube-check.toml` maps. A difference names the measure with file and line, and what it looks like: rows left out,
+  rows multiplied by a join, a unit, another period. No `crosscheck.toml`, hierarchy or ontology is needed. The stage
+  never writes to the database and never changes the model. `--init` drafts the mapping from names, `--structure-only`
+  needs no mapping. [Guide](docs/check-model.md), [example](examples/check-model/), command `/xc-check-model`.
+- **More kinds of measures.** `agg` also takes `avg`, `count_distinct`, `combine` (sums and differences of other
+  measures) and `ratio` (with `scale`). New settings: `filter_not`, `filter_range`, `true` and `false` in `filter`,
+  `timezone` for the days of a `timestamp with time zone`, and in `[[gold]]` `decimals` and days, weeks, months,
+  quarters and years. V3 takes totals from SQL written from the configuration, and V4 has twelve new operators, one for
+  each new setting that a person can get wrong.
+- **Columns of other tables.** An entity names the rows whose key its own rows hold, as in
+  `lookup = { customer = "customer_id" }`, and every measure over it can then use `customer.customer_type` as a filter, as
+  the column that groups or as the value. `factor` and `divisor` multiply and divide each row by a column, which can stand
+  in another table as well: minutes become hours with the table of units. `build` counts what can go wrong there: a
+  repeated key, a key that finds nothing (`WARN`), a row without a factor or with a divisor of 0. `verify` compares the
+  joined rows with one subquery per row, so that a join that counts a row twice does not go unnoticed.
+- **Views for the rest, with an example each.** Other expressions, a price that was valid on a day, the last 30 days, sales
+  so far and growth against the month before need a view; medians, percentiles and the product of two totals are not
+  possible ([configuration reference](skills/semantic-crosscheck/references/config.md#what-still-needs-a-view)).
+- **Measures and gold SQL are enough.** `build` was `not_run` without a rule or a hierarchy ("add some"), and `report` could
+  not pass. It checks the rows and the keys of the tables now, and a `NOT PROVEN` line says that it made nothing in the
+  database.
+- **`cube` counts rows that an exact filter misses only by spelling.** `cube:filter_spelling:<measure>:<column>` prints
+  a `WARN` line with the number of rows whose value differs in capital letters or outer blanks. Two `NOT PROVEN` lines
+  say when a sum depends on the order of its rows and when days are days in UTC.
+- **Larger hierarchies.** The independent re-calculation of a closure stopped at 50,000 lines, 10,000 nodes and 100,000
+  pairs. The defaults are now 1,000,000, 200,000 and 2,000,000, and `[verify]` sets them (`closure_max_lines`,
+  `closure_max_nodes`, `closure_max_pairs`, `closure_max_operations`). `doctor` and `build` print a `WARN` line when a
+  hierarchy is above a limit, with the setting and a value that is enough. HermiT gets 600 seconds instead of 60
+  (`verify.hermit_timeout_s`).
+- **More than 2,000 items, and a measure without a row for some of them.** Above 2,000 items `v3:pair:<a>+<b>` stayed
+  `not_run` as soon as one measure had no row for an item, so `verify` could not pass without a view that adds an empty
+  line for every item. `verify` now reads in PostgreSQL, before and after Cube's queries, whether the measure has a row
+  for each item that an answer left out. An item without one counts as compared, and `no_row_keys` says how many there
+  were. `verify.existence_witness` is `true` by default for this. Contract locks stay valid, except where
+  `crosscheck.toml` already said `existence_witness = true`: write such a lock again.
+- **More tables fit.** `quantity` of a hierarchy is optional: a category tree or an org chart needs none. Keys of type
+  `char(n)` and of a domain are compared. [`examples/bom-views`](examples/bom-views/) shows a bill of materials with
+  validity dates, alternative lines and items per plant, read through three views.
+- **14 commands instead of 36.** `/xc-dev` runs the other stages and links their pages below `docs/`; `sxc.py <stage>`
+  works as before. Command descriptions have at most 120 characters, and the skill has 14 kB instead of 38 kB, so that
+  the plugin takes less of a session. `sxc.py --help` groups the stages: pipeline, useful on their own, for developers.
+- **Cube takes less memory.** Cube 1.8.47 starts one thread per model file, up to one less than the number of logical
+  processors, and every thread loads the compiler again. `cube` and `verify` start it with one thread. On a computer with
+  32 logical processors a model of 14 files took 270 MB instead of 1,460 MB, and start and first answer 7 to 8 seconds
+  instead of 12 to 19.
+- **Results stay valid over releases.** A stored result was stale after every release. The engine fingerprint now covers
+  the files that a stage can use, not the version number.
+- **Stops and next steps that name the right place.**
+  - `cube` stops with exit 2 at a hierarchy, measure or entity whose name is too long in the SQL that Cube writes, and
+    says how many characters have to go. PostgreSQL ends a name after 63 characters, and `verify` failed with HTTP 400
+    or 500 and named a gold query that was right.
+  - `cube` stops with exit 3 when a date is compared and the session shows dates in another style than ISO, with the
+    statement or the DSN option that changes it. A correct `min` or `max` over dates failed before.
+  - A value of the wrong type in `crosscheck.toml` (`filter` as a list, `table` as a number) is refused with its table, its
+    key and the type that the key needs. The message was the text of a Python error, without a place.
+  - When one gold query alone lacks rows that Cube has, the next step begins with its gold SQL, where an inner `JOIN` is
+    the usual reason, and not with the node entity. When a single measure looks up the key of an entity and finds
+    nothing, the step names this key beside `by`.
+  - `build` stops with exit 2 at a filter value that the type of its column does not take, such as `">= 5"` for an
+    integer column. `verify` had an HTTP 400 for every query of the measure.
+  - A name with capital letters or blanks, or an expression, in the place of a column or table is refused with its entry in
+    `crosscheck.toml` and the view that helps. The message named neither.
+  - `doctor` and `build` say already which column keeps `verify` from calculating a closure again, also a quantity in
+    floating point, and the view to write.
+  - `verify` says for each gold query how many values of a stratum it compared when there were more, as in
+    `v2:q01_explosion: compared 8 of 377 values in top`, and names the setting that compares more (`verify.sweep_k`).
+  - A stage that loses its connection to the database says so with the variable of its DSN and the next step, and ends with
+    exit 3. It printed the name of an exception and ended with exit 1.
+  - `impact --config-new` and `report --blast-radius` name the file and the key that hold a mistake; they named
+    `crosscheck.toml`. `report` says that a stage stopped and repeats its next step, where it said that `crosscheck.toml`
+    had changed; after Ctrl+C or an unexpected error it names the stage to run again. It names `--out` when that folder
+    is reached through a link.
+  - When `doctor` failed before the other stages ran, `report` asks for a new run of `doctor`. It repeated the advice of the
+    old one, also after that had been followed.
+  - Printed commands can be pasted also when the path of Python or of the plugin holds `&`, `;` or parentheses. Where cmd
+    and PowerShell need two forms, the line below the command says so.
+- **A hierarchy without one complete line.** When the edge table has rows but none of them has both a parent and a child,
+  `build` is `not_run` (exit 1) and names the two columns. `allow_empty = true` in `[hierarchies.<name>]` accepts it.
+  `build` passed with a `NOT PROVEN` line before.
+- **Optional stages.**
+  - `ontop` runs on Windows; every entity ended with an error there. It says why Ontop stopped and compares numbers and
+    times by value.
+  - `ossie` follows the schema of Apache Ossie 0.1.1 and checks its own export (`ossie:schema`). A measure with a filter
+    was written as a metric without its filter; it is described in `custom_extensions` only now.
+  - `counterexample` refuses a query that names a real table or has a parameter (exit 2). It read the real rows and
+    reported on them as if it had made them.
+  - `constant-sensitivity` no longer fails because a gold query states a constant of its own, which is what an
+    independent query does. Without any constant in gold SQL it is `not_run`.
+  - `challenge verify` can pass for a configuration with an `sql_violation` rule. A stored `[challenge]` document with
+    another list of checks fails as `expected_checks_changed`.
+  - `impact` and `report --blast-radius` name the same stages to run again as `report` itself.
+  - `sql-structure` reads output names, named parameters and their casts, and lists what the expectation leaves out.
+  - `census` prints the files behind a name collision and no longer counts a second `crosscheck.toml`.
+  - Every optional stage prints what a pass does not show. One table says for each of them which mistake it can find:
+    17 find something in your own data, model or SQL, 24 only check their own input
+    ([table](docs/reference/cli.md#optional-stages)).
+- **Documents.** The README fits on a few screens, with the first command on the first one; its long sections are pages of
+  their own, and there is an English version (`README.en.md`). Old links into the README still lead to the text. New are
+  how this tool differs from [tests of data](docs/concepts.md#data-tests) and what stays on the computer
+  [after uninstalling](docs/install.md#uninstall).
+- **Removed.** 54 functions of the Python package that no stage, tool or documented sample used
+  ([list](docs/references.md)).
+- [Release notes and verification](docs/releases/v0.68.0.md)
+
 ## [0.67.0] - 2026-12-29
 
 An outside review of v0.66.0 planted mistakes in configurations, data and databases and looked for runs that still
@@ -1689,5 +1802,6 @@ First release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md)
 [0.65.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.65.0
 [0.64.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.64.0
 
+[0.68.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.68.0
 [0.67.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.67.0
 [0.66.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.66.0

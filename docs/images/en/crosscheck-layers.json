@@ -1,0 +1,84 @@
+{
+  "title": "One configuration gives four layers, which are compared with each other and with gold SQL",
+  "show_title": false,
+  "note": "Dashed boxes come from outside",
+  "layers": [
+    {
+      "boxes": [
+        {
+          "label": "Source DB",
+          "note": "only read",
+          "outside": true,
+          "to": [
+            "PG 17+"
+          ]
+        },
+        {
+          "label": "crosscheck.toml",
+          "note": "model, rules, queries",
+          "code": true,
+          "highlight": true,
+          "span": 2,
+          "to": [
+            "PG 17+",
+            "SHACL",
+            "OWL",
+            "Cube"
+          ]
+        },
+        {
+          "label": "gold SQL",
+          "note": "by a person",
+          "outside": true,
+          "to": [
+            "Cube"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Four layers, generated and compared",
+      "highlight": true,
+      "boxes": [
+        {
+          "label": "PG 17+",
+          "note": "closure",
+          "to": [
+            "report"
+          ]
+        },
+        {
+          "label": "SHACL",
+          "note": "data rules",
+          "to": [
+            "report"
+          ]
+        },
+        {
+          "label": "OWL",
+          "note": "HermiT, V5",
+          "to": [
+            "report"
+          ]
+        },
+        {
+          "label": "Cube",
+          "note": "V1 to V4",
+          "to": [
+            "report"
+          ]
+        }
+      ]
+    },
+    {
+      "boxes": [
+        {
+          "label": "report",
+          "note": "verdict · kinds of evidence · not_proven · next step",
+          "code": true,
+          "highlight": true
+        }
+      ]
+    }
+  ]
+}

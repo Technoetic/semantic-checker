@@ -157,10 +157,10 @@ such a pull request has to be seen at the next security update.
   pins a tag does not have to follow several versions a day. A fix for a vulnerability or for a false pass may be
   published at once; its release note says which of the two it is.
 - A release is one pull request: the version in `semantic_crosscheck/__init__.py`, in the plugin manifests and in the
-  pages with commands and links for it (`README.md`, `SECURITY.md`, `docs/install.md`, `docs/evidence.md`,
-  `docs/antigravity.md`, `docs/paired-release.md`), the entry in `CHANGELOG.md`, `docs/releases/v<version>.md`, and the
-  copy for Antigravity (`python tools/build_antigravity_package.py build`). Merge it when its branch is up to date and
-  `Tests` passed.
+  pages with commands and links for it (`README.md`, `README.en.md`, `SECURITY.md`, `docs/install.md`,
+  `docs/evidence.md`, `docs/antigravity.md`, `docs/paired-release.md`), the entry in `CHANGELOG.md`,
+  `docs/releases/v<version>.md`, and the copy for Antigravity (`python tools/build_antigravity_package.py build`). Merge
+  it when its branch is up to date and `Tests` passed.
 - When `Tests` passed on `main` too, start the workflow `prepare-release.yml` with the tag, the commit of `main`, the
   number of the pull request and the two run numbers: it checks them and creates the tag, whose own `Tests` run it
   starts. When that run passed, start `publish-release.yml` with the same values and the number of that run: it
