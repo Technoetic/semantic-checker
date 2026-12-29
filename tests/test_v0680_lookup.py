@@ -10,9 +10,10 @@ import unittest
 from pathlib import Path
 
 import lookupworld as world
-from semantic_crosscheck import (challenge_contract, config, console, constant_sensitivity, contracts, cube_gen, evidence, expect, mutate, next_step,
-                                 node_keys, origin, shape_q, stage_cube, stage_verify)
-from semantic_crosscheck.result import EXIT_CONFIG, Check, StageError
+from semantic_crosscheck import (challenge_contract, config, console, constant_sensitivity, contracts, cube_gen, evidence, expect,
+                                 mutate, next_step, node_keys, origin, shape_q, stage_cube, stage_verify)
+from bakeryworld import columns_of
+from semantic_crosscheck.result import EXIT_CONFIG, Check, Result, StageError
 from test_measure_kinds_stages import StageTest
 
 FOLDER = tempfile.mkdtemp(prefix="sxc_t_lookup_")
@@ -452,6 +453,86 @@ class BuildChecks(unittest.TestCase):
 
 
 class NextStep(unittest.TestCase):
+    ROWS = 40                                            # of every gold query below, each with a value in every column
+
+    def after(self, measures, gold: dict, differing: dict, **more) -> str:
+        """The next step after the V1 checks of authored gold queries. gold: id -> columns, differing: id -> {column: rows that differ}."""
+        cfg = load({name: world.MEASURES[name] for name in measures}, {name: columns_of(world.GOLD[name], columns) for name, columns in gold.items()}, **more)
+        found = Result("verify")
+        for i, g in enumerate(cfg.gold):
+            columns = differing.get(g.id, {})
+            found.add(f"v1:{g.id}", "fail" if columns else "pass", f"gold[{i}] {g.id}", gold_rows=self.ROWS, mismatched_columns=dict(sorted(columns.items())))
+        found.evidence = {"gold": [{"id": g.id, "kind": "authored", "nonempty_comparisons": 1, "comparisons": 1,
+                                    "value_rows": dict.fromkeys(g.map.values(), self.ROWS)} for g in cfg.gold]}
+        return next_step.after_differences(cfg, found, {})
+
+    def test_lookups_that_explain_the_same_differences_are_named_together(self):
+        """run_time and avg_run_time read a factor and a divisor of the same table by two lookups. Whichever of them is wrong, both values
+        differ, so naming the first of them would send a reader to the right entry."""
+        names = ("run_time", "avg_run_time")
+        gold = {"capacity": names, "capacity_section": names}
+        said = self.after(names, gold, {name: dict.fromkeys(names, 30) for name in gold})
+        lookups = {name: f"entities.capacity_entry.lookup.{name}" for name in ("center", "unit", "setup", "target")}
+        self.assertTrue(said.startswith(f"{lookups['center']}: columns avg_run_time and run_time differ in capacity and capacity_section; either "
+                                        f"{lookups['center']}, {lookups['unit']}, {lookups['setup']}, {lookups['target']} or the gold SQL is wrong. Compare "
+                                        "its entity (entities.work_center), by (work_center_no), "), said)
+        for lookup, found in (("unit", "entities.time_factor by cap_unit_code"), ("setup", "the only row of entities.manufacturing_setup"),
+                              ("target", "entities.time_factor by setup.show_capacity_in")):
+            self.assertIn(f"{lookups[lookup]} ({found})", said)
+
+    def test_a_measure_that_differs_elsewhere_confirms_no_lookup(self):
+        """The orders are found by the wrong one of two key columns. By chance the late orders of the two sections agree, and only the other gold
+        query shows that this measure is wrong as well. Before, the right table of the customers was named and the lookup was not."""
+        names = ("new_orders", "customer_types", "late_orders")
+        gold = {"orders": names, "orders_section": names}
+        differing = {"orders": {"new_orders": 30, "customer_types": 25, "late_orders": 9}, "orders_section": {"new_orders": 35, "customer_types": 31}}
+        said = self.after(names, gold, differing)
+        self.assertTrue(said.startswith("entities.order.lookup.customer: columns customer_types, late_orders and new_orders differ in orders and "
+                                        "orders_section; either entities.order.lookup.customer or the gold SQL is wrong. Compare its entity "
+                                        "(entities.customer) and by (bill_to_id), then "), said)
+        # the neighbours: only one gold query differs and another one confirms the measures, so the gold SQL of the first is the likely place
+        self.assertTrue(self.after(names, gold, {"orders": differing["orders"]}).startswith("gold[0] orders: "))
+        # and a measure that agrees in every gold query confirms the lookup: new_orders alone is wrong
+        said = self.after(names, gold, {name: {"new_orders": 30} for name in gold})
+        self.assertTrue(said.startswith("measures.new_orders: "), said)
+        self.assertNotIn("lookup.", said)
+
+    def test_a_largest_value_confirms_no_lookup(self):
+        """The newest customer of forty shops can be the same whichever customer the orders are given to."""
+        names = ("new_orders", "customer_types", "newest_customer")
+        gold = {"orders": names, "orders_section": names}
+        said = self.after(names, gold, {name: {"new_orders": 30, "customer_types": 25} for name in gold})
+        self.assertTrue(said.startswith("entities.order.lookup.customer: columns customer_types and new_orders differ in orders and orders_section; "), said)
+
+    def test_a_table_is_named_with_the_lookups_that_find_it(self):
+        """A factor and a divisor come from one table by a lookup each. The table explains more than either of them, and the sentence
+        names the lookups with it, because a wrong key column finds wrong rows of a right table."""
+        names = ("run_minutes", "setup_hours", "cost")                      # cost agrees, and so the table of the entries is the right one
+        gold = {"capacity": names, "capacity_section": names}
+        said = self.after(names, gold, {name: {"run_minutes": 30, "setup_hours": 30} for name in gold})
+        self.assertTrue(said.startswith("entities.time_factor: columns run_minutes and setup_hours differ in capacity and capacity_section; either "
+                                        "entities.time_factor, entities.capacity_entry.lookup.unit, entities.capacity_entry.lookup.target or the gold "
+                                        "SQL is wrong. Compare its table (shop.time_factor), key (unit_code), entities.capacity_entry.lookup.unit "
+                                        "(entities.time_factor by cap_unit_code) and entities.capacity_entry.lookup.target (entities.time_factor by "
+                                        "setup.show_capacity_in), then measures.run_minutes and measures.setup_hours, "), said)
+        # the neighbour: a table that no lookup finds is named as before
+        names = ("shop_pieces",)
+        said = self.after(names, {"shop_lines": ("pieces",)}, {"shop_lines": {"pieces": 30}})
+        self.assertNotIn("entities.shop.lookup", said)
+
+    def test_a_lookup_that_explains_more_is_named_alone(self):
+        """The neighbours: setup_hours has no factor, so the two lookups of the divisor explain more than that of the factor. And the
+        lookup of the country explains less than the one of the customer from which it goes on."""
+        names = ("run_time", "setup_hours")
+        said = self.after(names, {"capacity": names, "capacity_section": names}, {name: dict.fromkeys(names, 30) for name in ("capacity", "capacity_section")})
+        self.assertIn("either entities.capacity_entry.lookup.setup, entities.capacity_entry.lookup.target or the gold SQL is wrong", said)
+        self.assertNotIn("lookup.unit", said)
+        names = ("new_orders", "avg_vat")
+        said = self.after(names, {"orders": names}, {"orders": dict.fromkeys(names, 30)})
+        self.assertTrue(said.startswith("entities.order.lookup.customer: columns avg_vat and new_orders differ in orders; either entities.order.lookup.customer or the "
+                                        "gold SQL is wrong. Compare its entity (entities.customer) and by (bill_to_id), then "), said)
+        self.assertNotIn("lookup.country", said)
+
     def test_a_floating_point_factor_is_named_with_its_table(self):
         cfg = load({"m": RUN + 'factor = "unit.minutes"\n', "d": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n', "own": RUN})
         notes = next_step.float_notes(cfg, model_of(cfg, time_factor={"minutes": "double precision"}))

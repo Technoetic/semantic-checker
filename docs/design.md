@@ -866,9 +866,14 @@ well, so the step names them after the entry. What the run already knows narrows
   node table is confirmed only by a query that uses it. The nodes at one end of a closure confirm nothing about the node
   table seen from the other end, which holds other nodes; both ends together confirm the table when most of its rows
   differ.
+- A lookup, and the table that it finds, is confirmed by another measure that reads it and is a sum, a count or an average.
+  A smallest, a largest or a distinct value often stays the same when a wrong key column finds other rows. When two gold
+  queries differ in measures that read the lookup, none of these measures confirms it in a third one.
 - The entry that explains the most differences of the run comes first, and every entry is named once. When the same
   member differs in two gold queries, its entry is named although a third query confirms it: one wrong entry is likelier
-  than two wrong gold queries.
+  than two wrong gold queries. Lookups that explain the same differences are named together, because a factor and a
+  divisor often come from two of them. A table is named with the lookups that find it: a wrong key column finds wrong rows
+  of a right table.
 - The first differing comparison of up to five gold queries is repeated with one thing changed in memory: columns moved
   into or out of `zero_if_null`, the members of two differing columns exchanged in `map`, one column reading another
   member (the value of another measure, another depth or count of the closure), ancestor and descendant exchanged. When
