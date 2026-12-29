@@ -89,6 +89,11 @@ the generated pipeline, and there is less to read and fewer commands. No new run
     is reached through a link.
   - When `doctor` failed before the other stages ran, `report` asks for a new run of `doctor`. It repeated the advice of the
     old one, also after that had been followed.
+  - When no gold query notices a changed hierarchy in V4, the next step names every value of the hierarchy that no gold
+    query compares, such as `contains_closure.min_depth`, all at once. It said only that a gold query, a mapped column or a
+    stratum was missing.
+  - A refused connection and a gold query that PostgreSQL refuses say in words what the common SQLSTATE codes mean, for
+    example `3D000: the database does not exist`. They showed the code alone.
   - Printed commands can be pasted also when the path of Python or of the plugin holds `&`, `;` or parentheses. Where cmd
     and PowerShell need two forms, the line below the command says so.
 - **A count by day of values that are no numbers.** A right `count` with a `date_column` over a text, `uuid`, `boolean`,
@@ -107,8 +112,16 @@ the generated pipeline, and there is less to read and fewer commands. No new run
   - `constant-sensitivity` no longer fails because a gold query states a constant of its own, which is what an
     independent query does. Without any constant in gold SQL it is `not_run`.
   - `challenge verify` can pass for a configuration with an `sql_violation` rule. A stored `[challenge]` document with
-    another list of checks fails as `expected_checks_changed`.
-  - `impact` and `report --blast-radius` name the same stages to run again as `report` itself.
+    another list of checks fails as `expected_checks_changed`. After `verify --only` or `build --hierarchy` it fails and
+    names the parts that were left out; it passed after `verify --only v1`.
+  - `challenge build` and `challenge verify` stop with exit 2 when the file of `--catalog` does not exist. They went on
+    without it. A mistake in the file of `[challenge] spec` is reported for that file and not for `crosscheck.toml`, with
+    the reminder to write its new SHA-256.
+  - `impact` and `report --blast-radius` name the same stages to run again as `report` itself, and the gold queries that
+    read a changed measure, entity or hierarchy. They named only the `[[gold]]` entries that had changed themselves.
+  - `measure-oracle` says to run `cube` first when its result is missing, failed or belongs to an older configuration.
+  - `report-audit` accepts an untouched report written with `--permitted-assumptions` also when `reason` is `not_run` or a
+    required stage has no result.
   - `sql-structure` reads output names, named parameters and their casts, and lists what the expectation leaves out.
   - `census` prints the files behind a name collision and no longer counts a second `crosscheck.toml`.
   - Every optional stage prints what a pass does not show. One table says for each of them which mistake it can find:
