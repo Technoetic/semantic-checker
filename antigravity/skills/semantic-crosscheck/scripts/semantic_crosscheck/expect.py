@@ -207,11 +207,11 @@ def run_case(conn, client, cfg, gold, case, types: dict | None = None) -> tuple[
     try:
         g_rows = compare.gold_rows(conn, cfg, gold, case.params)
     except errors as e:
-        return "error", {**base, "side": "gold", **compare.error_detail(e)}
+        return "error", {**base, "side": "gold", **compare.error_detail(e, gold)}
     try:
         c_rows = compare.cube_rows(client, gold, case.params)
     except errors as e:
-        return "error", {**base, "side": "cube", "gold_rows": len(g_rows), **compare.error_detail(e)}
+        return "error", {**base, "side": "cube", "gold_rows": len(g_rows), **compare.error_detail(e, gold)}
     return judge(gold, dataclasses.replace(case, rows=compare.read_times(cfg, gold, case.rows)), g_rows, c_rows, types)
 
 

@@ -29,7 +29,7 @@ import json
 import re
 from decimal import Decimal
 
-from . import canon, db, naming, periods
+from . import canon, console, db, naming, periods
 from .cube_client import CubeError, CubeResponseError
 
 _PLACEHOLDER = re.compile(r"^:([a-z_][a-z0-9_]*)$")
@@ -44,11 +44,14 @@ class UnboundParameter(ValueError):
 
 class _Declared(dict):
     """The binding of a gold query for the driver's own reading of its SQL, which asks for every parameter by name. A text
-    behind a colon that is no plain name (`:'x'`) can be a value, so it is left to the general error of the driver."""
+    behind a colon that is no plain name (`:'x'`) can be a value, so it is left to the general error of the driver. A number
+    (`[1:2]`, a slice, which the driver reads as `:2`) is no name that an entry could declare: the server refuses the text."""
 
     def __missing__(self, name):
-        if re.fullmatch(r"\w+", str(name)):
+        if re.fullmatch(r"[^\W\d]\w*", str(name)):
             raise UnboundParameter(name)
+        if re.fullmatch(r"\d\w*", str(name)):
+            return None
         raise KeyError(name)
 
 
@@ -392,12 +395,16 @@ def expected_errors() -> tuple:
     return errors + (PgError,)
 
 
-def error_detail(e: BaseException) -> dict:
+def error_detail(e: BaseException, gold=None) -> dict:
     """Exception type plus SQLSTATE, HTTP status or Cube category, and the parameter or the columns by which the gold SQL
-    or cube_query and the entry differ; never the message, which can quote row values."""
+    or cube_query and the entry differ; never the message, which can quote row values. With the gold entry it also holds the
+    indexes of the param_sets without that parameter when others have it."""
     d: dict = {"error": type(e).__name__}
     if isinstance(e, UnboundParameter):
         d["parameter"] = e.args[0]
+        without = [j for j, names in enumerate(gold.param_sets) if e.args[0] not in names] if gold is not None else []
+        if without and len(without) < len(gold.param_sets):      # declared, but not in every entry
+            d["param_sets_without"] = without
     if isinstance(e, GoldMetadataError) and e.missing:
         d["gold_columns_missing"] = e.missing
     arg = e.args[0] if e.args else None
@@ -426,6 +433,11 @@ def names_action(detail: dict, ref: str) -> str:
     """What to correct when the entry `ref` and its gold SQL or cube_query use different names (error_detail), or ""."""
     if detail.get("error") == UnboundParameter.__name__ and detail.get("parameter"):
         place = "cube_query" if detail.get("side") == "cube" else "gold SQL"
+        if without := detail.get("param_sets_without"):
+            return (f"{ref}: its {place} uses the parameter :{detail['parameter']}, which "
+                    f"{console.listed([f'param_sets[{j}]' for j in without])} "
+                    f"{'does' if len(without) == 1 else 'do'} not have, although other entries of param_sets do. Write the same "
+                    "names in every entry of param_sets")
         return (f"{ref}: its {place} uses the parameter :{detail['parameter']}, which the entry does not declare. Correct the "
                 f"name in the {place}, or declare it under params or param_sets")
     if detail.get("error") == GoldMetadataError.__name__ and detail.get("gold_columns_missing"):
@@ -457,9 +469,9 @@ def run_binding(conn, client, cfg, gold, params: dict, cache: dict | None = None
             if cache is not None:
                 cache[key] = g
     except errors as e:
-        return {"pass": False, "side": "gold", **error_detail(e)}
+        return {"pass": False, "side": "gold", **error_detail(e, gold)}
     try:
         c = cube_rows(client, gold, params)
     except errors as e:
-        return {"pass": False, "side": "cube", "gold_rows": len(g), **error_detail(e)}
+        return {"pass": False, "side": "cube", "gold_rows": len(g), **error_detail(e, gold)}
     return compare_rows(gold, g, c, types)

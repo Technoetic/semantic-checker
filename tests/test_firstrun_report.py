@@ -118,7 +118,8 @@ class ReportVerdict(unittest.TestCase):
                 js, md = self.with_doctor(1, status)
                 self.assertEqual(js["next_safe_action"],
                                  f"fix doctor first ({status}): its result is older than the result of verify, so rerun `sxc.py "
-                                 "doctor` with the same --config and --out, then rerun report")
+                                 "doctor` with the same --config, --out and --require, then rerun report",
+                                 "without --require a component that failed becomes a NOT PROVEN line, and doctor passes")
                 self.assertNotIn("run `sxc.py demo` first", md)
                 self.assertEqual(js["stages"]["doctor"]["next_safe_action"], self.DOCTOR_SAID, "the record keeps what doctor said")
 
