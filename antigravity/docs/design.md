@@ -878,8 +878,8 @@ well, so the step names them after the entry. What the run already knows narrows
 - A measure over a `real` or `double precision` column comes first when no such change explains its difference: both
   sides can be right and differ in the last digits. The step names the column and its type and asks for a view that casts
   it to `numeric`, as the table of the entity and in the gold SQL. `v3:total` and `v3:additive` do the same, and so does
-  the `qty` of a closure when `v3:closure_oracle:<h>` is `not_run` with `unsupported_quantity`. There is no tolerance, and
-  no status depends on it.
+  the `qty` of a closure when `v3:closure_oracle:<h>` is `not_run` with `unsupported_quantity`, also when a NaN or an
+  infinity there ends `v3:additive` in an error (`ValueError`). There is no tolerance, and no status depends on it.
 - The key of a node entity (`entities.<node>.key`) comes before everything else when nothing that Cube looks up by it is
   found (`no_value_joined` of the additive tests, `no_key_joined` or no answered key of the pair tests) or, in two gold
   queries or more, every value of the columns looked up by it differs. Two of them have to show it, two measures or a

@@ -1347,8 +1347,18 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
         return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
                 f"parameters of {ref}, then rerun verify")
     why = d.get("sqlstate") or d.get("error") or reason or "error"
+    unread = _unread_quantity(c, res) if why == "ValueError" and cfg is not None and res is not None else None
+    if unread is not None:
+        return _oracle_action(unread, "", cfg)
     return (f"{c.id} could not run ({why}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
+
+
+def _unread_quantity(c: Check, res: Result) -> Check | None:
+    """The closure_oracle check that found no exact quantity in the hierarchy whose qty the additive test c adds up. A NaN or
+    an infinity ends the sum of c in a ValueError, which says less."""
+    return next((o for o in res.checks if o.detail.get("reason") == "unsupported_quantity"
+                 and c.id.startswith(f"v3:additive:{naming.cube_closure(o.id.removeprefix('v3:closure_oracle:'))}.qty:")), None)
 
 
 def _oracle_action(c: Check, obstacle: str, cfg) -> str:
