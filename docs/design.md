@@ -339,7 +339,7 @@ and none is configured (pg8000 itself raises an AttributeError for SCRAM).
 | `write_access` | what doctor's `no_write` checks follow: `role_attributes(conn, version)`, `to_tables(conn, version, {key: OIDs}) -> {key: Access}`, `gold_tables(conn, cfg) -> (OIDs per gold query, SQLSTATE per query that cannot be prepared)`, `shape_tables(conn, cfg)` (the same per `sql_violation`), `writes(body)`, `findings(attributes, access)`, `hint(place, found)` |
 | `closure` | `build(conn, cfg, h) -> (checks, sql_log)` inside the caller's transaction, which holds the output schema's build lock; the temporary tables are always written as `pg_temp.<name>` |
 | `closure_oracle` | `run(conn, cfg, h, *, limits=None) -> (status, detail)`: the independent re-calculation of section 7; `Limits`, `limits_of(cfg)`, `KEYS` (limit to key of `[verify]`), `key_types(conn, table, h)`, `common_type(ends)`, `expected_quantities(edges)` |
-| `closure_limits` | whether verify can re-calculate a closure, said before verify runs: `ahead(conn, cfg, hierarchies, built) -> (WARN texts, step)` for doctor (`built=False`) and build, `next_step(conn, cfg, h, detail)` for verify, `count(conn, cfg, h, built)`, `enough(key, counted)` |
+| `closure_limits` | whether verify can re-calculate a closure, said before verify runs: `ahead(conn, cfg, hierarchies, built) -> (WARN texts, step)` for doctor (`built=False`) and build, `next_steps(conn, cfg, {check id: (h, detail)})` for verify, `count(conn, cfg, h, built)`, `enough(key, counted)` |
 | `cube_gen` | `generate(cfg, conn) -> (model, notes)`, `members(model)`, `to_yaml`, `write_model(model, dir)`, `other_files(dir, recorded)`, `load_model(out)`, `where_sql(measure)`, `measure_cube(cfg, m, cols)`, `composed_cube(cfg, m, types)` (`combine` and `ratio`), `node_relationship(m)`, `columns(conn, table)` |
 | `measure_checks` | `run(cfg, res)`: what `cube` adds about the column types and the source rows behind the measures (`cube:filter_spelling:*`, and the not_proven lines `FLOAT_NOTE`, `UTC_NOTE`, `SPELLING_NOTE`), `spelling_sql(cfg, m, types)` |
 | `periods` | one reading of periods and clocks for `verify`, `expect` and `check-model`: `GRANULARITIES`, `split(member) -> (cube.member, granularity)`, `members(map)`, `zone(name)`, `local(value, tz)`, `server_clock(conn, values, tz)`, `period_start(value, granularity, tz, clock=None)` |
@@ -775,7 +775,8 @@ stored/expected pairs and 30,000,000 counted operations by default, and at most 
 process below 2 GB and the re-calculation below three minutes; [config.md](../skills/semantic-crosscheck/references/config.md)
 has the measured numbers. The numeric-size bounds stay in `closure_oracle.Limits`.
 No matching prefix can pass when a limit is exceeded: the check is `not_run` (`budget_exceeded`), and the next step names
-every key to raise with a value that is enough, also when another check failed. `closure_limits` says it before that:
+every key to raise with a value that is enough, also when another check failed. The keys hold for every hierarchy, so two
+hierarchies above the same limit ask for the same value, the larger one. `closure_limits` says it before that:
 `doctor` counts lines and nodes, `build` knows pairs and operations as well, and both print one `WARN` line per hierarchy
 that `verify` will not be able to re-calculate, without changing a status; their next step repeats what to do, because the
 `WARN` line is not part of `result.json`. The number of operations follows from counts

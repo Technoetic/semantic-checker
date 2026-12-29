@@ -237,9 +237,9 @@ class ClosureOraclePgTest(unittest.TestCase):
                         self.assertEqual([c[1] for c in checks], ["pass", "pass"])
                         res = self.verify_cfg(cfg, tmp)
                         check = next(c for c in res.checks if c.id == "v3:closure_oracle:oracle")
-                        obstacle = closure_limits.next_step(self.conn, cfg, cfg.hierarchies["oracle"], check.detail)
+                        obstacles = closure_limits.next_steps(self.conn, cfg, {check.id: (cfg.hierarchies["oracle"], check.detail)})
                         said.append((check.status, check.detail.get("reason"), stage_verify._next_action(res, cfg),
-                                     stage_verify._next_action(res, cfg, obstacles={check.id: obstacle})))
+                                     stage_verify._next_action(res, cfg, obstacles=obstacles)))
                     passed = ("pass", None, *["run `sxc.py report` to summarise every stage"] * 2)
                     self.assertEqual(said[1], passed)
                     if reason is None:

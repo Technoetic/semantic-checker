@@ -9,7 +9,7 @@ Everything here is advice. It reads counts, column names and type names, no chec
 changes no status.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from . import closure_oracle, compare, config, db, ident, naming
 
@@ -30,9 +30,11 @@ DECLARED_SQL = """WITH RECURSIVE ends(name, declared, type, modifier) AS (
 
 @dataclass(frozen=True)
 class Obstacle:
-    """Why verify cannot re-calculate a closure ("because ...") and what to do about it (an instruction)."""
+    """Why verify cannot re-calculate a closure ("because ...") and what to do about it (an instruction), which can be to set
+    these values of [verify]."""
     why: str
     step: str
+    values: dict = field(default_factory=dict)
 
     def warning(self, h) -> str:
         return f"hierarchies.{h.name}: verify will end as NOT_RUN, because {self.why}. {self.step[0].upper()}{self.step[1:]}."
@@ -84,7 +86,21 @@ def too_large(cfg, h, counted: dict) -> Obstacle | None:
     beyond = [f"verify.{key} can be at most {highest(key)}" for key, n in above.items() if n > highest(key)]
     if beyond:
         return Obstacle(why, f"point [entities.{h.edge}] to a view with fewer lines, for example of one plant ({_and(beyond)})")
-    return Obstacle(why, f"set {_and([f'verify.{key} = {enough(key, n)}' for key, n in above.items()])} in crosscheck.toml")
+    return _set(why, {key: enough(key, n) for key, n in above.items()})
+
+
+def _set(why: str, values: dict) -> Obstacle:
+    return Obstacle(why, f"set {_and([f'verify.{key} = {value}' for key, value in values.items()])} in crosscheck.toml", values)
+
+
+def agreed(obstacles: dict) -> dict:
+    """The same {name: obstacle} with one value for a key that several of them set. A key of [verify] holds for every
+    hierarchy, so the largest value is the one that is enough."""
+    largest: dict = {}
+    for obstacle in obstacles.values():
+        for key, value in obstacle.values.items():
+            largest[key] = max(value, largest.get(key, 0))
+    return {name: _set(o.why, {key: largest[key] for key in o.values}) if o.values else o for name, o in obstacles.items()}
 
 
 # ---- keys --------------------------------------------------------------------------------------------
@@ -143,21 +159,23 @@ def ahead(conn, cfg, hierarchies, built: bool) -> tuple[list[str], str]:
     """(one WARN text per hierarchy that verify will not be able to re-calculate, what to do about all of them or ""). The
     texts are for the console; the second stands in the next step, which result.json keeps. A hierarchy whose lines could
     not be counted gets a text as well, because nothing is known about it then."""
-    texts, steps = [], []
+    said, obstacles = {}, {}
     for h in hierarchies:
         try:
             with db.read_only(conn, cfg.source.statement_timeout_ms):
                 obstacle = _obstacle(conn, cfg, h, built)
         except compare.expected_errors() as e:
             code = compare.error_detail(e).get("sqlstate", "none")
-            texts.append(f"hierarchies.{h.name}: its lines could not be counted (SQLSTATE {code}), so it is open whether verify "
-                         "can re-calculate this closure"
-                         + (". Raise source.statement_timeout_ms in crosscheck.toml." if code == "57014" else "."))
+            said[h.name] = (f"hierarchies.{h.name}: its lines could not be counted (SQLSTATE {code}), so it is open whether verify "
+                            "can re-calculate this closure"
+                            + (". Raise source.statement_timeout_ms in crosscheck.toml." if code == "57014" else "."))
             continue
         if obstacle:
-            texts.append(obstacle.warning(h))
-            steps.append(f"for hierarchies.{h.name} {obstacle.step}")
-    return texts, "; ".join(steps)
+            obstacles[h.name] = obstacle
+    obstacles = agreed(obstacles)
+    texts = [obstacles[h.name].warning(h) if h.name in obstacles else said[h.name] for h in hierarchies
+             if h.name in obstacles or h.name in said]
+    return texts, "; ".join(f"for hierarchies.{name} {obstacle.step}" for name, obstacle in obstacles.items())
 
 
 def _obstacle(conn, cfg, h, built: bool) -> Obstacle | None:
@@ -168,13 +186,18 @@ def _obstacle(conn, cfg, h, built: bool) -> Obstacle | None:
     return other_keys(conn, cfg, h, ends) or too_large(cfg, h, count(conn, cfg, h, built)) or inexact(conn, cfg, h)
 
 
-def next_step(conn, cfg, h, detail: dict) -> str:
-    """The step after closure_oracle.run answered not_run with this detail, or "" when nothing more is known than that."""
-    if detail.get("reason") != "unsupported_key_type_or_collation" and detail.get("limit") not in closure_oracle.KEYS:
-        return ""
-    try:
-        with db.read_only(conn, cfg.source.statement_timeout_ms):
-            obstacle = _obstacle(conn, cfg, h, built=True)
-    except compare.expected_errors():
-        return ""
-    return f"because {obstacle.why}: {obstacle.step}" if obstacle else ""
+def next_steps(conn, cfg, refused: dict) -> dict[str, str]:
+    """{check id: what to do} for {check id: (hierarchy, detail)} of the closures for which closure_oracle.run answered not_run;
+    "" where nothing more is known than the detail says."""
+    obstacles = {}
+    for cid, (h, detail) in refused.items():
+        if detail.get("reason") != "unsupported_key_type_or_collation" and detail.get("limit") not in closure_oracle.KEYS:
+            continue
+        try:
+            with db.read_only(conn, cfg.source.statement_timeout_ms):
+                obstacle = _obstacle(conn, cfg, h, built=True)
+        except compare.expected_errors():
+            continue
+        if obstacle:
+            obstacles[cid] = obstacle
+    return dict.fromkeys(refused, "") | {cid: f"because {o.why}: {o.step}" for cid, o in agreed(obstacles).items()}
