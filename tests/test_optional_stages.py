@@ -37,7 +37,7 @@ class DemoCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
+        self.tmp = Path(tmp.name).resolve()          # macOS reaches its temporary folder through a link, which okf refuses
         no_server = mock.patch.dict(os.environ)
         no_server.start()
         self.addCleanup(no_server.stop)
