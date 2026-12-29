@@ -271,6 +271,15 @@ class DocumentsTest(unittest.TestCase):
                       "values, do the same with it and with `by` of its measures, and read the views in the gold SQL too.",
                       row.split("| `child` |")[0])
 
+    def test_the_page_about_blanks_names_what_fails_beside_them(self):
+        """Both end in FAIL over right data; tests/test_closure_keys_pg.py has the cases."""
+        page = self.text("skills/semantic-crosscheck/references/pitfalls.md")
+        passage = page.split("**`char(n)` keys compare without their trailing blanks.**", 1)[1].split(" - **")[0]
+        for said in ("Give the node key the type of `parent` and `child` too, for `char(n)` with the same `n`", "`shacl_only`",
+                     "Let the gold SQL return a `char(n)` key as it is", "`v1` fails"):
+            with self.subTest(said=said):
+                self.assertIn(said, passage)
+
     def test_the_design_and_the_command_page_state_the_defaults(self):
         design = self.text("docs/design.md")
         stated = design[design.index("This check is bounded, not sampled."):design.index("No matching prefix can pass")]

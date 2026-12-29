@@ -10,8 +10,8 @@ import copy
 import unittest
 
 import pgfixture
-from semantic_crosscheck import closure, closure_limits, closure_oracle, compare, config, db, shapes
-from semantic_crosscheck.config import Entity, Hierarchy, Shape
+from semantic_crosscheck import closure, closure_limits, closure_oracle, compare, config, db, shacl_check, shapes
+from semantic_crosscheck.config import Entity, Gold, Hierarchy, Shape
 
 LINES = [("A", "B", 2), ("B ", "C", 3), ("B", "C", 1)]      # 'B ' and 'B' are one key only where blanks do not count
 ONE_KEY = {("A", "B"): 2, ("B", "C"): 4, ("A", "C"): 8}
@@ -197,6 +197,27 @@ class KeyTypesPgTest(unittest.TestCase):
         cfg.entities["part"].table = "sxc_demo.item_text"
         self.assertEqual(self.lines_without_node(cfg), 0)
         self.assertEqual(closure_oracle.run(self.conn, cfg, h)[0], "pass")
+
+    def test_reason_reads_the_blanks_that_postgresql_does_not_compare(self):
+        """The key 'A' is found for the line 'A  ' in SQL and not in RDF, unless both columns have one type and length."""
+        cases = {("character(3)", "character(3)"): 0, ("sxc_demo.item_code", "character(4)"): 0, ("character varying(3)", "text"): 0,
+                 ("character(3)", "character(5)"): 3, ("character(3)", "character varying(3)"): 3, ("text", "character(3)"): 3}
+        for (line, node), apart in cases.items():
+            with self.subTest(line=line, node=node):
+                cfg, _h = self.hierarchy(line, line, [("A", "B", 2), ("B", "C", 1), ("A", "C", 1)])
+                self.nodes(cfg, node, "A", "B", "C")
+                self.assertEqual(self.lines_without_node(cfg), 0)
+                found = shacl_check.run(self.conn, cfg, shapes.shapes_ttl(cfg)[0])["parent_known"]["shacl_keys"]
+                self.assertEqual(len(found), apart)
+
+    def test_a_cast_to_text_in_gold_sql_drops_the_blanks_that_cube_returns(self):
+        self.hierarchy("character(3)", "character(3)", [("A", "B", 2), ("B", "C", 1), ("CCC", "DDD", 1)])
+        gold = Gold("lines", "", ["parent", "child"])
+        plain, cast = ([{"parent": p, "child": c} for p, c in self.conn.run(f"SELECT parent{to}, child{to} FROM sxc_demo.line")]
+                       for to in ("", "::text"))
+        self.assertTrue(compare.compare_rows(gold, plain, plain)["pass"])
+        got = compare.compare_rows(gold, cast, plain)
+        self.assertEqual((got["matched_rows"], got["missing_in_cube"], got["extra_in_cube"]), (1, 2, 2))
 
     def test_a_quantity_in_floating_point_is_named_before_verify(self):
         cases = {"real": "real", "double precision": "double precision", "sxc_demo.weight": "sxc_demo.weight over double precision"}
