@@ -27,7 +27,8 @@ stage and no new runtime dependency; PostgreSQL 17 and Cube 1.8.47 are unchanged
   because their rule is gone.
 - **`cube` replaces only the model files that it wrote.** Another or an edited `.yml` or `.yaml` file in
   `cube/model/` of the output folder stops it with exit 2 before it changes a model file. A `build/fk_review.sql`
-  that somebody has worked on stays.
+  that somebody has worked on stays. A file from v0.66.0 or before has no digest, so `build` misses some changes
+  in it, for example a proposal that was taken out: copy such a file before the first build.
 - **More mistakes are found before anything is compared.** `build` checks that the key column of a node table holds one
   row per node (`node_key:<entity>`), that the columns of the measures exist, and that PostgreSQL has the aggregate
   and the join of every measure for the types of its columns: a sum over text or an integer `by` with a text key ends
@@ -48,7 +49,8 @@ stage and no new runtime dependency; PostgreSQL 17 and Cube 1.8.47 are unchanged
   `cube` stopped with "not found or not readable" although `doctor` and `build` had passed. `report` requires
   `reason` only when there is an `[ontology]` or a shape with a SHACL form; a configuration whose only shapes are
   `sql_violation` rules could not pass. `report-audit` has no finding for a `doctor` or `demo` result from before a
-  change of `crosscheck.toml`, because `report` takes these results as current.
+  change of `crosscheck.toml`, because `report` takes these results as current, nor for an older `reason` result
+  that `report` does not require.
 - **`doctor` follows more ways from the check role to a write:** `SET ROLE`, `ADMIN OPTION`, partitions, inheritance,
   the tables under a configured view, `MAINTAIN` on a materialized view, `SECURITY DEFINER` functions, ownership of the
   database, `CREATEROLE`, and the tables that only gold SQL or the `sql_violation` of a shape reads

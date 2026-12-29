@@ -244,7 +244,7 @@ not only the new shape's, is `not_run` (`resource_limit`).
 | `max_inclusive` | number | none | `path` must be at most this. SHACL form: `sh:maxInclusive`. |
 | `sql_violation` | string | `""` | Trusted SQL predicate over the alias `t` that is true for violating rows, for example `"t.qty_open > t.qty_total"`. It has no SHACL form, so `build` checks it and `reason` lists the shape as not proven; `report` does not ask for `reason` when every shape is of this kind and there is no `[ontology]` (since v0.67.0). Since 0.11.0, with `verify.shacl_pairs = true` a predicate of exactly `t.<a> <op> t.<b>` is also compared (`shacl:pair:<id>`), and `report` then asks for `reason`. Reports label it as trusted SQL. |
 | `severity` | string | `"violation"` | `"violation"` fails `shape:<id>` when rows violate it; `"warning"` passes and prints a `WARN` line with the count in build, reason and report (exit code unchanged). |
-| `fk_ddl` | string | `"none"` | `"review_only"` writes a `NOT VALID` foreign-key statement for a `class` shape to `build/fk_review.sql`, for a person to review. It is never executed, and a file that somebody has worked on is not replaced. |
+| `fk_ddl` | string | `"none"` | `"review_only"` writes a `NOT VALID` foreign-key statement for a `class` shape to `build/fk_review.sql`, for a person to review. It is never executed, and a file that somebody has worked on is not replaced. A file from v0.66.0 or before has no digest, so `build` misses some changes in it: copy such a file before the first build. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
 
 Bounds accept integers, floats or numeric strings and are compared as exact decimals. NULL values never
