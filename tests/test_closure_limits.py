@@ -226,6 +226,20 @@ class DocumentsTest(unittest.TestCase):
                 with self.assertRaises(StageError):
                     demo_with(f"{key} = {highest + 1}")
 
+    def test_every_page_about_the_warning_names_its_causes(self):
+        """doctor and build look at the size, the types of the keys and the type of the quantity."""
+        for path, start, causes in (
+                ("commands/xc-doctor.md", "Since v0.68.0 doctor also counts", ("lines and nodes", "types of its key and quantity")),
+                ("commands/xc-build.md", "- A `WARN` line that starts with `hierarchies.<h>", ("operations", "key columns", "a quantity in")),
+                ("docs/design.md", "Only endpoint types whose equality", ("key", "a quantity in `real` or `double precision`")),
+                ("docs/reference/results.md", "`doctor`와 `build`도 0.68.0부터", ("크기", "키 자료형", "부동소수점 수량")),
+                ("docs/reference/check-ids.md", "| verify | `v3:closure_oracle:<h>`", ("budget_exceeded", "unsupported_key_type", "unsupported_quantity")),
+                ("skills/semantic-crosscheck/references/config.md", "Quantity column of the edge entity.", ("(`doctor` and `build` warn about them)",))):
+            passage = self.text(path).split(start, 1)[1][:1200]
+            for cause in causes:
+                with self.subTest(path=path, cause=cause):
+                    self.assertIn(cause, passage)
+
     def test_the_design_and_the_command_page_state_the_defaults(self):
         design = self.text("docs/design.md")
         stated = design[design.index("This check is bounded, not sampled."):design.index("No matching prefix can pass")]
