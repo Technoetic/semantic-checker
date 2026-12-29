@@ -1,8 +1,9 @@
 """Can verify re-calculate the closure of a hierarchy? The answer before verify runs, and what to change when it cannot.
 
 closure_oracle.py judges a closure only where it can do so exactly: it refuses a hierarchy above its limits (closure_max_* of
-[verify]) and keys that Python does not compare as PostgreSQL does. That shows in the last stage, after build, reason and
-cube, so doctor and build say it before, and the next step of verify names every key to raise with a value that is enough.
+[verify]), keys that Python does not compare as PostgreSQL does and quantities in floating point. That shows in the last
+stage, after build, reason and cube, so doctor and build say it before, and the next step of verify names every key to raise
+with a value that is enough.
 
 Everything here is advice. It reads counts, column names and type names, no check rests on it, and a statement that fails
 changes no status.
@@ -126,6 +127,17 @@ def other_keys(conn, cfg, h, ends) -> Obstacle | None:
     return Obstacle(f"{why}, which Python cannot compare as PostgreSQL does", f"{view} to text{spelling}{joined}")
 
 
+# ---- quantity ----------------------------------------------------------------------------------------
+def inexact(conn, cfg, h) -> Obstacle | None:
+    """A quantity in floating point. NaN and infinities in a numeric column are found by verify only, because they are values."""
+    table = cfg.entities[h.edge].table
+    kind = _declared(conn, table, h.quantity).get(h.quantity, "") if h.quantity else ""
+    if kind.split(" over ")[-1] not in ("real", "double precision"):
+        return None
+    return Obstacle(f"{h.quantity} of {table} has the type {kind}, whose sums have no exact value",
+                    f"point [entities.{h.edge}] to a view that casts {h.quantity} to numeric, and read the view in the gold SQL too")
+
+
 # ---- what the stages say --------------------------------------------------------------------------------
 def ahead(conn, cfg, hierarchies, built: bool) -> tuple[list[str], str]:
     """(one WARN text per hierarchy that verify will not be able to re-calculate, what to do about all of them or ""). The
@@ -149,10 +161,11 @@ def ahead(conn, cfg, hierarchies, built: bool) -> tuple[list[str], str]:
 
 
 def _obstacle(conn, cfg, h, built: bool) -> Obstacle | None:
+    """The first of them, in the order in which closure_oracle.run meets them: a limit ends it before it reads a quantity."""
     ends = closure_oracle.key_types(conn, cfg.entities[h.edge].table, h)
     if None in ends:
         return None
-    return other_keys(conn, cfg, h, ends) or too_large(cfg, h, count(conn, cfg, h, built))
+    return other_keys(conn, cfg, h, ends) or too_large(cfg, h, count(conn, cfg, h, built)) or inexact(conn, cfg, h)
 
 
 def next_step(conn, cfg, h, detail: dict) -> str:
