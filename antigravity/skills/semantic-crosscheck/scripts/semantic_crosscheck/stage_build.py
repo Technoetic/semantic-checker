@@ -505,8 +505,8 @@ def error_hint(cfg, c) -> str:
     if code == "42501" and c.id.startswith("shape:") and "sql" in c.detail.get("kind", "").split("+"):
         return (f"the check role may not read a table that the sql_violation of [{c.config_ref}] names, or may not use its "
                 "schema or a function in it, or it does not own the view that an earlier build made. Doctor looks for "
-                "SELECT only at the tables of the entities: grant the check role USAGE on the schema and SELECT on every "
-                "such table")
+                "SELECT only at the tables of the entities: grant the check role USAGE on the schema, SELECT on every such "
+                "table and EXECUTE on the function; when another role owns the view, let that role drop it")
     if code == "42501":
         needs = ("TEMPORARY on the database for the closure's temporary tables, " if c.id.startswith("closure:") else "")
         return (f"the check role lacks a privilege the build needs ({needs}SELECT on the source tables or CREATE on the "

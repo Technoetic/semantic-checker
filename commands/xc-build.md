@@ -142,8 +142,9 @@ views: they are rewritten on every run.
 - `shape:<id>` is `error`: the view could not be built or counted (a broken `sql_violation`
   predicate, a timeout, a table in the predicate that the check role may not read). The detail has the
   SQLSTATE; the view is dropped and the other views are still built. Fix the predicate in `crosscheck.toml`,
-  raise `source.statement_timeout_ms`, or, for 42501, grant the check role `USAGE` on the schema and `SELECT`
-  on the table: `doctor` looks for `SELECT` only at the tables of the entities.
+  raise `source.statement_timeout_ms`, or, for 42501, grant the check role `USAGE` on the schema, `SELECT`
+  on the table and `EXECUTE` on a function that the predicate calls: `doctor` looks for `SELECT` only at the tables of the
+  entities. When another role owns the view `v_shape_<id>` of an earlier build, let that role drop it.
 - `closure:<h>` fails with `reason = cycle`: the detail has `cycle_nodes` and `cycle_examples`; the
   example paths are in `<h>_cycles` for review. Fix the edges at their source, or set
   `on_cycle = "report"` when cycles are legitimate (edges inside each cycle are then left out of the
