@@ -371,6 +371,18 @@ class Mutants(unittest.TestCase):
                                 ("measure_agg_to_max", "c"): [(2, 0)], ("measure_agg_to_max", "plain"): [(0, 0)]})
         self.assertEqual(json.dumps(model), before)
 
+    def test_a_day_without_a_value_counts_only_without_a_factor_or_divisor(self):
+        rows, only = ENTRY + 'column = "run_time"\n', 'filter = { "unit.unit_code" = ["MIN"] }\ndate_column = "posted_on"\n'
+        cfg = load({"divided": rows + 'agg = "sum"\ndivisor = "unit.minutes"\n' + only, "times": rows + 'agg = "avg"\nfactor = "unit.minutes"\n' + only,
+                    "mean": rows + 'agg = "avg"\n' + only, "sum": rows + 'agg = "sum"\n' + only,
+                    "both": 'agg = "combine"\nterms = { divided = 1, sum = 1 }\n', "twice": 'agg = "combine"\nterms = { sum = 2 }\n'})
+        counted = {}
+        for mutant in mutate.operators(cfg, model_of(cfg)):
+            if mutant.operator in ("measure_filter_drop", "measure_part_filter_drop"):
+                counted.setdefault(mutant.target.partition(".")[0], set()).add("OR a.g IS NULL OR b.g IS NULL" in mutant.witness_sql)
+        # "sum" has the witness that counts rows and pairs of a key and a day.
+        self.assertEqual(counted, {"divided": {False}, "times": {False}, "mean": {True}, "sum": {False}, "both": {False}, "twice": {True}})
+
     def test_a_combine_with_one_term_keeps_it(self):
         self.assertEqual(self.targets("measure_term_drop"), {f"{name}.{part}" for name, parts in (
             ("all_hours", ("run_time", "setup_hours")), ("all_hours_by_day", ("run_by_day", "setup_by_day"))) for part in parts})

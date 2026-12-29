@@ -1307,6 +1307,8 @@ of an `avg` and a `count_distinct` use the same witness with `measure_filter_dro
 whose facets there are `m_<m>.value[filter]` and `m_<m>.value[filter_normalized]`; `measure_agg_to_max` also applies to
 `combine`. A filter can be there to leave out the rows whose `divisor` is 0. Its mutant reads them, so it divides by
 `NULLIF(<divisor>, 0)`: such a row has no value in it, and a filter that keeps only such rows out is equivalent on this data.
+For a dated measure with a `factor` or a `divisor` a day on which no row has a value is therefore no difference; for every other dated
+measure a day that only one side has counts.
 The served model keeps the plain division, which ends the query. No operator reads another column or another lookup, because which one could be meant is not known: a not_proven line names the
 `avg` and `count_distinct` measures, for which only a gold query shows a wrong column.
 

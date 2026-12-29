@@ -4,7 +4,8 @@
                 generated SQL: the two sides of the expectations agree with each other)
   RightTest     30 measures with lookups: what build counts, every gold query, every total, group and pair of V3; and the whole
                 pipeline with every mutant of a filter, a factor or a divisor over a lookup and a report that passes
-  DivisorTest   a unit with the factor 0 that a filter leaves out: verify and its mutants pass; without that filter the query stops
+  DivisorTest   a unit with the factor 0 that a filter leaves out: verify and its mutants pass, also for a measure with a date and a gold
+                query by month; without that filter the query stops
   MistakeTest   ten wrong entries, each side by side with the right ones, and gold SQL with the wrong key: the next step names
                 the measure and the lookup behind it, and never a right entry alone
   ChangeTest    rows that change. After a PASS a factor, a customer or the setup row is another one: the report is not_run. What
@@ -232,6 +233,30 @@ GROUP BY w.work_center_no
                 "measure_normalization_drop:any_case", "measure_filter_not_drop:not_lump.unit.unit_code", "measure_range_drop:in_range.unit.minutes",
                 "measure_range_edge:in_range.unit.minutes.min_exclusive", "measure_part_filter_drop:hour_share.denominator")})
         self.assertEqual(self.stage("report")["status"], "pass")
+
+    def test_a_day_that_only_the_divisor_0_has(self):
+        """A dated measure and a gold query by month. The entry with the divisor 0 is the only one of its day, and entries without a unit
+        have days of their own as well. A filter that keeps out nothing but such rows changes no value, so nobody has to show single
+        days; a filter that keeps out entries in days too is noticed as before."""
+        dated, shown = 'date_column = "posted_on"\n', "round(sum(e.run_time::numeric / nullif(f.minutes, 0)), 4)"
+        measures = {"above_0": self.DIVIDED + 'filter_range = { "unit.minutes" = { min_exclusive = 0 } }\n' + dated,
+                    "below_day": self.DIVIDED + 'filter_range = { "unit.minutes" = { min_exclusive = 0, max_exclusive = 1440 } }\n' + dated}
+        sql = {"above_0": world._MONTH.format(shown, " AND f.minutes > 0"), "below_day": world._MONTH.format(shown, " AND f.minutes > 0 AND f.minutes < 1440")}
+        self.write(measures, {name: world._monthly(name, name, "work_center_no", decimals={"shown": 4}) for name in sql}, rest=CUBE, files=sql,
+                   verify='mutation_operators = ["measure_range_drop", "measure_range_edge"]\n')
+        self.addCleanup(self.fx.as_owner, "DELETE FROM shop.capacity_entry WHERE entry_no = 3000", "DELETE FROM shop.time_factor WHERE unit_code = 'FLAT'")
+        self.fx.as_owner("INSERT INTO shop.time_factor VALUES ('FLAT', 0, 0)",
+                         "INSERT INTO shop.capacity_entry VALUES (3000, 'W1', 'RUN', 'FLAT', 30, NULL, '2026-03-05')")
+        self.assertNotIn(date(2026, 3, 5), {e[6] for e in world.ENTRY if e[1] == "W1"})
+        self.stage("build")
+        self.stage("cube")
+        verify = self.stage("verify")
+        self.assertEqual({i: (status, d["detection"]) for i, (status, d) in self.details(verify, "v4:").items()},
+                         {f"v4:{change}": ("pass", "authored") for change in ("measure_range_drop:below_day.unit.minutes",
+                                                                              "measure_range_edge:below_day.unit.minutes.max_exclusive")})
+        self.assertEqual({line for line in verify["not_proven"] if line.endswith(" equivalent on this data")}, {
+            f"v4:{change} equivalent on this data" for change in ("measure_range_drop:above_0.unit.minutes", "measure_range_edge:above_0.unit.minutes.min_exclusive",
+                                                                  "measure_range_edge:below_day.unit.minutes.min_exclusive")})
 
     def test_a_divisor_0_among_the_rows_of_the_measure_still_stops(self):
         """The neighbour: without a filter build names the rows, and V3 and every mutant stop instead of leaving them out in silence."""

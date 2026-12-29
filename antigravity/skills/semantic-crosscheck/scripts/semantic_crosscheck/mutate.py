@@ -44,7 +44,8 @@ key when the rows are dated, and in total, and counts the values that differ.
   dated_days_in_utc              the days of a measure with a timezone are days in UTC
 
 A row that only the mutant of a filter reads can have the divisor 0. It has no value there, in the witness and in Cube: a filter that keeps
-nothing but such rows out is equivalent on this data (without it Cube refuses the query, so nobody overlooks that it is missing).
+nothing but such rows out is equivalent on this data (without it Cube refuses the query, so nobody overlooks that it is missing), also when
+such a row is the only one of its day.
 
 No operator exchanges a column for another one: which one could be meant is not known here (column_note).
 
@@ -421,7 +422,9 @@ def _differing(m, model: dict, changed: dict) -> str:
         differs = "COALESCE(a.v, 0) <> COALESCE(b.v, 0)"
     elif kind in ("sum", "avg", "number"):
         differs += " AND (abs(a.v - b.v) <= 1e-9 * greatest(abs(a.v), abs(b.v))) IS NOT TRUE"
-    if m.dated:                                          # no other cube shows a key or day that these rows lack
+    # No other cube shows a key or day that these rows lack. With a factor or a divisor a key or day without any value does not count:
+    # the filter can be there to keep out the rows that have none, and a gold query by month shows no such day.
+    if m.dated and not any(t.factor or t.divisor for t in m.sources):
         differs = f"({differs}) OR a.g IS NULL OR b.g IS NULL"
     return f"WITH a AS ({sides[0]}), b AS ({sides[1]}) SELECT count(*) FROM a FULL JOIN b ON a.g = b.g WHERE {differs}"
 
