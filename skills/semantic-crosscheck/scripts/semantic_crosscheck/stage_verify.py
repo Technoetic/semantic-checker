@@ -1389,7 +1389,7 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
                                for t in measure.sources for found in t.joined)
         return (f"{c.id} could not run ({why}), because a lookup found more than one row: rerun build and correct what "
                 f"{_cut(list(checks))} name{'s' if len(checks) == 1 else ''}, then rerun build, cube and verify")
-    return (f"{c.id} could not run ({why}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
+    return (f"{c.id} could not run ({db.in_words(why)}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
 
 
