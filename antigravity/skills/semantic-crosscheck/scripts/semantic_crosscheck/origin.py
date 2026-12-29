@@ -204,12 +204,17 @@ def _renamed(toks: list, i: int) -> bool:
 
 
 class _Text:
-    """One SQL text of the configuration: a gold query or a sql_violation predicate."""
+    """One SQL text of the configuration: a gold query or a sql_violation predicate. A predicate has no parameters: the `:2`
+    and the `:n` of `t.codes[1:2]` and `t.codes[1:n]` are ends of an array slice."""
 
-    def __init__(self, label: str, sql: str, statement: str):
+    def __init__(self, label: str, sql: str, statement: str, predicate: bool = False):
         toks = tokens(sql)
-        self.label, self.statement = label, db.without_comments(statement)
+        self.label, self.predicate = label, predicate
+        self.statement = statement if predicate else db.without_comments(statement)
         self.words = {text for kind, text in toks if kind in ("word", "quoted")}
+        if predicate:                                  # `:n` is a name then, except behind another colon: `::n` is a cast
+            self.words |= {text[1:].translate(_FOLD) for i, (kind, text) in enumerate(toks)
+                           if kind == "param" and text[0] == ":" and toks[i - 1:i] != [("symbol", ":")]}
         self.pairs = {(toks[i][1], toks[i + 2][1]) for i in range(len(toks) - 2) if toks[i + 1] == ("symbol", ".")
                       and toks[i][0] in ("word", "quoted") and toks[i + 2][0] in ("word", "quoted")}
         self.star = names_no_column(toks)
@@ -217,13 +222,15 @@ class _Text:
         self.rows = set()                              # how many values the ROW(...) of the plan hold
 
     def explain(self, conn) -> None:
-        """Relations in the plan of the statement. A text of several statements is refused by prepare(), as verify
-        refuses it; one that PostgreSQL cannot explain is left to the names in it."""
+        """Relations in the plan of the statement. A text of several statements is refused when it is prepared, as verify
+        refuses it; one that PostgreSQL cannot explain is left to the names in it. A predicate is sent as it stands, as
+        build sends it: conn.prepare() would look for parameters in it."""
         from pg8000.native import to_statement
 
         def ask():
-            conn.prepare(self.statement).close()
-            return conn.run("EXPLAIN (GENERIC_PLAN, VERBOSE, FORMAT JSON) " + to_statement(self.statement)[0])
+            sql = self.statement if self.predicate else to_statement(self.statement)[0]
+            conn.close_prepared_statement(conn.prepare_statement(sql, ())[0])
+            return conn.run("EXPLAIN (GENERIC_PLAN, VERBOSE, FORMAT JSON) " + sql)
         answer = _attempt(conn, ask)
         if answer is None:
             return
@@ -266,7 +273,7 @@ def _texts(cfg, gold: bool) -> list[_Text]:
         if shape.sql_violation:
             target = ident.qualified(cfg.entities[shape.target].table)
             out.append(_Text(f"shapes.{shape.id}", shape.sql_violation,
-                             f"SELECT 1 FROM {target} AS t WHERE (\n{shape.sql_violation}\n)"))
+                             f"SELECT 1 FROM {target} AS t WHERE (\n{shape.sql_violation}\n)", predicate=True))
     for g in cfg.gold if gold else ():
         sql = g.sql_path(cfg).read_text(encoding="utf-8-sig")
         out.append(_Text(f"gold.{g.id}", sql, sql))

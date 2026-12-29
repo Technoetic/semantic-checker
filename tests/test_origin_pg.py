@@ -5,6 +5,7 @@ return a prepared result (cube writes the real model files): origin.py works aro
 that is what is tested here. Every change is made in the database or in a copy of the finished run and taken back."""
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -373,6 +374,25 @@ class PassBelongsToItsData(OriginCase):
                 finally:
                     self.owner("UPDATE sxc_demo.part SET unit = left(unit, -1)")
                 self.assertEqual({key for key in before if before[key] != after[key]}, {("entities.part",)} if seen else set())
+
+    def test_an_array_slice_in_a_predicate(self):
+        """The `:2` of a slice is no parameter: PostgreSQL gets the predicate as build sends it. The gold queries beside it have
+        parameters."""
+        for predicate, seen in (("(ARRAY[t.qty_open, t.qty_open])[1:2] IS NULL", False), ("(ARRAY[t.qty_open])[1:qty_total::int] IS NULL", True)):
+            with self.subTest(predicate):
+                cfg = config.load(self.config)
+                cfg.shapes = [dataclasses.replace(s, sql_violation=predicate) if s.sql_violation else s for s in cfg.shapes]
+
+                def read() -> dict:
+                    state = origin._observe(cfg, source=True, generated=False, gold=True)
+                    self.assertEqual((state["reason"], state["unexplained"]), ("", 0))
+                    return state["relations"]["entities.sales_order"]
+                before = read()
+                self.owner("UPDATE sxc_demo.sales_order SET qty_total = qty_total + 1")
+                try:
+                    self.assertEqual(read() != before, seen)         # the demo names qty_total nowhere else
+                finally:
+                    self.owner("UPDATE sxc_demo.sales_order SET qty_total = qty_total - 1")
 
     def test_session_settings_of_the_check_role_change_nothing(self):
         """They decide how PostgreSQL writes a date, a time or a number as text, which is what a digest is made of."""
