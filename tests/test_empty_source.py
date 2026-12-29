@@ -1,10 +1,11 @@
-"""build: a source relation without a row is not a pass (source:rows, entities.<name>.allow_empty).
+"""build: a source relation without a row, or a hierarchy without an edge, is not a pass (source:rows, allow_empty).
 
 Why: with an empty stock table every stage of the demo passed with exit 0. No shape can be violated by a table without
 rows, the closure of no edge is empty, and the gold comparisons of the measures over it compare NULL with 0. A script
 that reads only the exit code saw nothing. build now asks every entity's relation for one row (EXISTS, never a count)
 and is not_run when one has none, naming the entity. entities.<name>.allow_empty = true accepts an empty relation and
-leaves a not_proven line; it never changes anything for a relation that has rows.
+leaves a not_proven line; it never changes anything for a relation that has rows. An edge table whose rows all lack one
+end gives an empty hierarchy as well: the same check is not_run then, unless hierarchies.<name>.allow_empty is true.
 
 The unit tests run the check and the next action with a stand-in connection; the integration tests (skipped unless
 SXC_TEST_ADMIN_DSN names a superuser connection) empty a table of a throw-away demo database.
@@ -32,13 +33,17 @@ COLUMNS = {"sxc_demo.part": ["part_id", "part_class"], "sxc_demo.bom_line": ["pa
            "sxc_demo.stock": ["part_id", "location_id", "qty"]}
 NEXT = ("[{entity}] has no rows: load rows into {table}, or set allow_empty = true in [{entity}] if the table is meant "
         "to be empty; then rerun build")
+FLAT = ("no row of {table} has both parent_id and child_id: correct parent and child in [hierarchies.has_component] or the rows, "
+        "or set allow_empty = true there if no item is meant to have a parent; then rerun build")
 
 
 class Relations:
-    """pg8000 stand-in: the catalog answer of every relation in `tables`, and EXISTS answered from `empty`."""
+    """pg8000 stand-in: the catalog answer of every relation in `tables`, and EXISTS answered from `empty`; no row of the
+    relations in `flat` has both ends of an edge."""
 
-    def __init__(self, tables=COLUMNS, empty=(), unreadable=(), error=None):
+    def __init__(self, tables=COLUMNS, empty=(), unreadable=(), error=None, flat=()):
         self.tables, self.empty, self.unreadable, self.error = tables, set(empty), set(unreadable), error
+        self.flat = set(flat)
         self.statements: list[str] = []
         self.columns = None
 
@@ -53,7 +58,7 @@ class Relations:
             if self.error and self.error[0] == table:
                 raise Exception({"C": self.error[1], "M": "a message that must not be shown"})
             self.columns = [{"name": "exists"}]
-            return [[table not in self.empty]]
+            return [[table not in self.empty and not (table in self.flat and "IS NOT NULL" in sql)]]
         return []
 
 
@@ -61,6 +66,12 @@ def demo(*allow_empty: str) -> config.Config:
     cfg = config.load(pgfixture.DEMO_CONFIG)
     for name in allow_empty:
         cfg.entities[name].allow_empty = True
+    return cfg
+
+
+def flat_demo() -> config.Config:
+    cfg = demo()
+    cfg.hierarchies["has_component"].allow_empty = True
     return cfg
 
 
@@ -77,7 +88,9 @@ class SourceRowsTest(unittest.TestCase):
         check, res = rows_check(conn, demo())
         self.assertEqual((check.id, check.status, check.detail, res.not_proven), ("source:rows", "pass", {"entities": 4}, []))
         self.assertEqual(conn.statements[2:-1], [f"SELECT EXISTS (SELECT 1 FROM {ident.qualified(e.table)})"
-                                                 for e in demo().entities.values()], "one EXISTS per entity, never a count")
+                                                 for e in demo().entities.values()]
+                         + ['SELECT EXISTS (SELECT 1 FROM "sxc_demo"."bom_line" WHERE "parent_id" IS NOT NULL AND "child_id" IS '
+                            'NOT NULL)'], "one EXISTS per entity and per hierarchy, never a count")
         self.assertEqual((conn.statements[0], conn.statements[-1]), ("BEGIN TRANSACTION READ ONLY", "ROLLBACK"))
 
     def test_an_empty_relation_is_not_run_and_named(self):
@@ -101,6 +114,27 @@ class SourceRowsTest(unittest.TestCase):
     def test_allow_empty_says_nothing_while_the_relation_has_rows(self):
         check, res = rows_check(Relations(), demo("stock"))
         self.assertEqual((check.status, check.detail, res.not_proven), ("pass", {"entities": 4}, []))
+
+    def test_a_hierarchy_without_an_edge_is_not_run_and_named(self):
+        check, res = rows_check(Relations(flat=["sxc_demo.bom_line"]), demo())
+        self.assertEqual((check.status, check.config_ref, check.detail), ("not_run", "hierarchies.has_component", {
+            "reason": "empty_source", "empty": "hierarchies.has_component", "entities": 4}))
+        self.assertEqual(stage_build.next_action(demo(), res), FLAT.format(table="sxc_demo.bom_line"))
+        _check, res = rows_check(Relations(empty=["sxc_demo.stock"], flat=["sxc_demo.bom_line"]), demo())
+        self.assertEqual(stage_build.next_action(demo(), res),
+                         NEXT.format(entity="entities.stock", table="sxc_demo.stock").replace("then rerun build", "")
+                         + FLAT.format(table="sxc_demo.bom_line"))
+
+    def test_a_hierarchy_is_named_only_when_its_own_edge_table_has_rows_and_is_not_accepted(self):
+        for name, conn, cfg, status, more in (
+                ("no row", Relations(empty=["sxc_demo.bom_line"]), demo(), "not_run",
+                 {"reason": "empty_source", "empty": "entities.bom_line"}),
+                ("no row, accepted", Relations(empty=["sxc_demo.bom_line"]), demo("bom_line"), "pass",
+                 {"accepted_empty": "entities.bom_line"}),
+                ("no edge, accepted", Relations(flat=["sxc_demo.bom_line"]), flat_demo(), "pass", {})):
+            with self.subTest(name):
+                check, _res = rows_check(conn, cfg)
+                self.assertEqual((check.status, check.detail), (status, {"entities": 4, **more}))
 
     def test_only_the_accepted_relation_is_accepted(self):
         check, res = rows_check(Relations(empty=["sxc_demo.stock", "sxc_demo.sales_order"]), demo("stock"))
@@ -235,12 +269,12 @@ class ReportTest(unittest.TestCase):
 
 
 class AllowEmptySettingTest(unittest.TestCase):
-    TABLE = 'table = "sxc_demo.stock"\n'
+    TABLE, EDGE = 'table = "sxc_demo.stock"\n', 'edge = "bom_line"\n'
 
-    def load(self, line: str) -> config.Config:
+    def load(self, line: str, after: str = TABLE) -> config.Config:
         text = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8")
-        self.assertEqual(text.count(self.TABLE), 1)
-        return config.loads(text.replace(self.TABLE, self.TABLE + line + "\n").encode("utf-8"), pgfixture.DEMO_CONFIG)
+        self.assertEqual(text.count(after), 1)
+        return config.loads(text.replace(after, after + line + "\n").encode("utf-8"), pgfixture.DEMO_CONFIG)
 
     def test_default_and_both_values(self):
         self.assertEqual({e.allow_empty for e in config.load(pgfixture.DEMO_CONFIG).entities.values()}, {False})
@@ -248,15 +282,18 @@ class AllowEmptySettingTest(unittest.TestCase):
             cfg = self.load(text)
             self.assertIs(cfg.entities["stock"].allow_empty, value)
             self.assertIs(cfg.entities["part"].allow_empty, False)
+            self.assertIs(cfg.hierarchy().allow_empty, False)
+            self.assertIs(self.load(text, self.EDGE).hierarchy().allow_empty, value)
 
     def test_anything_but_a_boolean_is_refused_with_its_place(self):
         for value in ('"true"', "1", "0", "[]", '"SECRET-ENTRY"'):
-            with self.subTest(value=value), self.assertRaises(StageError) as caught:
-                self.load(f"allow_empty = {value}")
-            self.assertEqual(caught.exception.exit_code, EXIT_CONFIG)
-            self.assertIn("[entities.stock.allow_empty]", str(caught.exception))
-            self.assertIn("true or false", str(caught.exception))
-            self.assertNotIn("SECRET-ENTRY", str(caught.exception))
+            for after, place in ((self.TABLE, "entities.stock"), (self.EDGE, "hierarchies.has_component")):
+                with self.subTest(value=value, place=place), self.assertRaises(StageError) as caught:
+                    self.load(f"allow_empty = {value}", after)
+                self.assertEqual(caught.exception.exit_code, EXIT_CONFIG)
+                self.assertIn(f"[{place}.allow_empty]", str(caught.exception))
+                self.assertIn("true or false", str(caught.exception))
+                self.assertNotIn("SECRET-ENTRY", str(caught.exception))
 
 
 @unittest.skipUnless(pgfixture.available(), "SXC_TEST_ADMIN_DSN is not set")
@@ -293,9 +330,10 @@ class EmptyTablePgTest(unittest.TestCase):
     def setUp(self):
         os.environ["SXC_PG_DSN"] = pgfixture.dsn_for(self.fx.check, self.fx.name)
 
-    def build(self, table_line: str = 'table = "sxc_demo.stock"\n', edges: str = 'table = "sxc_demo.bom_line"\n'):
+    def build(self, table_line: str = 'table = "sxc_demo.stock"\n', edges: str = 'table = "sxc_demo.bom_line"\n',
+              hierarchy: str = ""):
         text = pgfixture.DEMO_CONFIG.read_text(encoding="utf-8").replace('table = "sxc_demo.stock"\n', table_line)
-        text = text.replace('table = "sxc_demo.bom_line"\n', edges)
+        text = text.replace('table = "sxc_demo.bom_line"\n', edges).replace('edge = "bom_line"\n', 'edge = "bom_line"\n' + hierarchy)
         path = self.tmp / "crosscheck.toml"
         path.write_text(text, encoding="utf-8", newline="\n")
         out = Path(tempfile.mkdtemp(dir=self.tmp))
@@ -327,13 +365,16 @@ class EmptyTablePgTest(unittest.TestCase):
                                             + "allow_empty = true\n")
         self.assertEqual((code, checks["source:rows"]["status"]), (EXIT_PASS, "pass"))
 
-    def test_rows_without_a_complete_edge_leave_a_line(self):
+    def test_rows_without_a_complete_edge_are_not_run_unless_the_hierarchy_accepts_them(self):
         for view in ("no_parent", "no_child"):
-            with self.subTest(view):
-                closure, source, lines = self.hierarchy(f'table = "sxc_demo.{view}"\n')
-                self.assertEqual((closure["status"], closure["detail"]["edges"], source), ("pass", 0, "pass"))
-                self.assertEqual(lines, [f"  NOT PROVEN  hierarchies.has_component: no row of sxc_demo.{view} has both "
-                                         "parent_id and child_id, so the hierarchy is empty and nothing about it is checked"])
+            for accepted, code, source in (("", EXIT_FAIL, "not_run"), ("allow_empty = true\n", EXIT_PASS, "pass")):
+                with self.subTest(view, accepted=accepted):
+                    closure, rows, lines = self.hierarchy(f'table = "sxc_demo.{view}"\n', accepted)
+                    self.assertEqual((closure["status"], closure["detail"]["edges"], rows), ("pass", 0, source))
+                    self.assertEqual(lines, [f"  NOT PROVEN  hierarchies.has_component: no row of sxc_demo.{view} has both "
+                                             "parent_id and child_id, so the hierarchy is empty and nothing about it is checked"])
+                    self.assertEqual(self.code, code, self.console)
+                    self.assertEqual("next: " + FLAT.format(table=f"sxc_demo.{view}") in self.console, not accepted, self.console)
 
     def test_one_complete_edge_or_no_row_at_all_leaves_no_such_line(self):
         for view, extra, edges, source in (("one_line", "", 1, "pass"), ("no_line", "", 0, "not_run"),
@@ -344,11 +385,11 @@ class EmptyTablePgTest(unittest.TestCase):
                 self.assertEqual(lines, ["  NOT PROVEN  source:rows: entities.bom_line, entities.stock have no rows, which "
                                          "allow_empty = true accepts; nothing about their data is proven"] if extra else [])
 
-    def hierarchy(self, edges: str) -> tuple:
+    def hierarchy(self, edges: str, hierarchy: str = "") -> tuple:
         """The closure check, the status of source:rows and the NOT PROVEN lines about the edge table or the hierarchy."""
-        _code, console, checks = self.build('table = "sxc_demo.stock"\nallow_empty = true\n', edges)
+        self.code, self.console, checks = self.build('table = "sxc_demo.stock"\nallow_empty = true\n', edges, hierarchy)
         return checks["closure:has_component"], checks["source:rows"]["status"], [
-            line for line in console.splitlines()
+            line for line in self.console.splitlines()
             if "NOT PROVEN" in line and ("hierarchies.has_component" in line or "entities.bom_line" in line)]
 
 
@@ -370,13 +411,15 @@ class DigestTest(unittest.TestCase):
         before, same = contracts.build_lock(demo()), contracts.build_lock(demo())
         self.assertEqual(before["lock_sha256"], same["lock_sha256"])
         self.assertNotEqual(before["lock_sha256"], contracts.build_lock(demo("stock"))["lock_sha256"])
+        self.assertNotEqual(before["lock_sha256"], contracts.build_lock(flat_demo())["lock_sha256"])
 
     def test_impact_names_the_check(self):
         from semantic_crosscheck import spanner_cg
-        old, new = demo(), copy.deepcopy(demo("stock"))
-        changed = spanner_cg.impact_report(old, new)
-        text = json.dumps(changed)
-        self.assertIn("source:rows", text)
+        for path, new in (("entities.stock", demo("stock")), ("hierarchies.has_component.allow_empty", flat_demo())):
+            with self.subTest(path):
+                text = json.dumps(spanner_cg.impact_report(demo(), copy.deepcopy(new)))
+                self.assertIn("source:rows", text)
+                self.assertIn(path, text)
 
 
 if __name__ == "__main__":

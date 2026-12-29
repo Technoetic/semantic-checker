@@ -214,11 +214,12 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 | `edge` | string | required | Entity holding one row per parent/child line. Several lines between the same pair form one edge whose quantity is their sum. A line with an empty (NULL) end is no edge; build counts it (`null_endpoint_lines`). |
 | `node` | string | required | Entity whose single-column key identifies the nodes. |
 | `parent` | string | required | Parent column of the edge entity. |
-| `child` | string | required | Child column of the edge entity. The same column as `parent` is refused (exit 2). A row without a parent or a child is no edge. When no row has both, `build` passes and says in a NOT PROVEN line that nothing about the empty hierarchy is checked (since v0.67.0). |
+| `child` | string | required | Child column of the edge entity. The same column as `parent` is refused (exit 2). A row without a parent or a child is no edge. When no row has both, the hierarchy is empty: see `allow_empty`. |
 | `quantity` | string | `""` | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. Optional since 0.68.0: without this key every line counts as 1, so `qty` is the number of ways from the ancestor to the descendant, repeated lines included. A constant such as `"1"` is exit 2: leave the key out. |
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"` declared under `[decisions]`; selecting an excluded option is exit 2 naming ids only. |
+| `allow_empty` | boolean | `False` | Since 0.68.0. By default `build` is `not_run` (`source:rows`, reason `empty_source`, exit 1) while the edge table has rows but none with both a parent and a child, because every check of an empty hierarchy passes without comparing anything. `true` accepts such a list without levels; a not_proven line says that nothing about the hierarchy is checked. It changes nothing once a row has both. A gold query over `strata` of an empty hierarchy has no value to compare, so its `v1:<gold>` in `verify` stays `not_run`. An edge table without any row is accepted at its entity. Any other type is exit 2. |
 
 ### A tree in one table
 
@@ -277,9 +278,11 @@ FROM below b JOIN shop.category c ON c.id = b.id
 GROUP BY b.id, c.name
 ```
 
-A row without a parent is a root and no line: `build` counts these rows as `null_endpoint_lines`. In a tree there is one way
-from a category to each one below it, so `qty` is 1 everywhere, and `verify` calls the two V4 changes that need several
-ways equivalent on this data (not proven). A row whose parent does not exist is a violation of `parent_exists`.
+A row without a parent is a root and no line: `build` counts these rows as `null_endpoint_lines`. While every row is a root,
+there is nothing to compare: `build` is `not_run` (see `allow_empty`), and so is `verify`, because `strata` finds no value.
+In a tree there is one way from a category to each one below it, so `qty` is 1 everywhere, and `verify` calls the two V4
+changes that need several ways equivalent on this data (not proven). A row whose parent does not exist is a violation of
+`parent_exists`.
 
 ## `[[shapes]]`
 

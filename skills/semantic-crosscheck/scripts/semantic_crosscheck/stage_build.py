@@ -11,7 +11,8 @@ Order of work:
      message lists the statement that removes each of them. Every transaction below asks again under its lock.
   4. Two questions to the source rows, in read-only transactions. The relation of every entity must hold a row
      (source:rows): an empty one is not_run (reason empty_source), because no shape, closure or gold comparison over it
-     compares anything; entities.<name>.allow_empty = true accepts it with a not_proven line. One key of a node table
+     compares anything; entities.<name>.allow_empty = true accepts it with a not_proven line. The same holds for a
+     hierarchy when no row of its edge table has both ends (hierarchies.<name>.allow_empty). One key of a node table
      must belong to one row (node_key:<entity>, see node_keys.py). The rest is built either way. A build with no shape,
      hierarchy or rule view asks neither, so it stays not_run.
   5. The output schema must exist and accept new objects from the check role. It is created when missing and
@@ -156,7 +157,8 @@ def note_dependencies(cfg, res: Result, views: int, sources: int) -> None:
 def source_rows(conn, cfg, res: Result) -> None:
     """source:rows: whether the relation of every entity holds a row (EXISTS stops at the first one, so nothing is
     counted). A relation without a row is not_run unless its entity has allow_empty = true, which leaves a not_proven
-    line instead. A database error (a timeout in a view) is an `error` check, as for the shapes."""
+    line instead. The same for a hierarchy when no row of its edge table has both ends: build_closure writes the line.
+    A database error (a timeout in a view) is an `error` check, as for the shapes."""
     entities = list(cfg.entities.values())
     empty, accepted, ref = [], [], ""
     try:
@@ -165,6 +167,13 @@ def source_rows(conn, cfg, res: Result) -> None:
                 ref = f"entities.{e.name}"
                 if not db.scalar(conn, f"SELECT EXISTS (SELECT 1 FROM {ident.qualified(e.table)})"):
                     (accepted if e.allow_empty else empty).append(ref)
+            for h in cfg.hierarchies.values():
+                ref, table = f"hierarchies.{h.name}", ident.qualified(cfg.entities[h.edge].table)
+                if h.allow_empty or f"entities.{h.edge}" in empty + accepted:
+                    continue
+                if not db.scalar(conn, f"SELECT EXISTS (SELECT 1 FROM {table} WHERE {ident.quote(h.parent)} IS NOT NULL "
+                                       f"AND {ident.quote(h.child)} IS NOT NULL)"):
+                    empty.append(ref)
     except Exception as problem:
         code = shapes.sqlstate(problem)
         if not code:
@@ -182,17 +191,24 @@ def source_rows(conn, cfg, res: Result) -> None:
 
 
 def _empty_action(cfg, res: Result) -> str:
-    """What to do about the relations source:rows found empty, or ""."""
+    """What to do about the relations and hierarchies source:rows found empty, or ""."""
     c = next((c for c in res.checks if c.id == SOURCE_ROWS and c.detail.get("reason") == EMPTY_SOURCE), None)
     if c is None:
         return ""
-    refs = c.detail["empty"].split(", ")
+    named = [ref.split(".", 1) for ref in c.detail["empty"].split(", ")]
+    refs = [f"entities.{name}" for kind, name in named if kind == "entities"]
     tables = evidence._cut([cfg.entities[ref.split(".", 1)[1]].table for ref in refs])
+    clauses = []
     if len(refs) == 1:
-        return (f"[{refs[0]}] has no rows: load rows into {tables}, or set allow_empty = true in [{refs[0]}] if the table "
-                "is meant to be empty")
-    return (f"{evidence._cut([f'[{ref}]' for ref in refs])} have no rows: load rows into {tables}, or set allow_empty = "
-            "true in the entries whose table is meant to be empty")
+        clauses.append(f"[{refs[0]}] has no rows: load rows into {tables}, or set allow_empty = true in [{refs[0]}] if the "
+                       "table is meant to be empty")
+    elif refs:
+        clauses.append(f"{evidence._cut([f'[{ref}]' for ref in refs])} have no rows: load rows into {tables}, or set "
+                       "allow_empty = true in the entries whose table is meant to be empty")
+    for h in (cfg.hierarchies[name] for kind, name in named if kind == "hierarchies"):
+        clauses.append(f"no row of {cfg.entities[h.edge].table} has both {h.parent} and {h.child}: correct parent and child in "
+                       f"[hierarchies.{h.name}] or the rows, or set allow_empty = true there if no item is meant to have a parent")
+    return "; ".join(clauses)
 
 
 def _role_sql(name: str) -> str:

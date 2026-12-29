@@ -250,6 +250,7 @@ def _collect_hierarchy_declarations(cfg: Any, out: dict[str, str]) -> None:
             "quantity": h.quantity,
             "max_depth": h.max_depth,
             "on_cycle": h.on_cycle,
+            **({"allow_empty": True} if h.allow_empty else {}),      # only when set, as for an entity
         })
 
 

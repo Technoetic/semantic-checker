@@ -43,14 +43,15 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" build --config 
   the mark, which stay. Other configurations with the same output schema lose their objects too. The run exits
   1 with one check, `build:clean` `not_run` (`cleaned`), so the report cannot pass before the next build. It
   cannot be combined with `--hierarchy`.
-- Everything derived from the configuration alone is generated first, so a bad entry fails with exit
-  code 2 before the database is touched. Then every table and column the shapes, hierarchies and entities name
-  must exist (exit 2) and be readable by the check role (exit 3); what counts is `SELECT` on the whole table, not on
-  single columns, as in `doctor`. Since v0.67.0 this includes every column that a
-  `[measures.<name>]` entry names (`column`, `by`, `date_column`, `filter`, `filter_normalized`); the message names
-  the setting, for example `[measures.on_hand.by]`. PostgreSQL must also have the aggregate of every measure for the
-  type of its column, and a comparison of `by` with the key of the node that Cube joins it to (exit 2): build asks
-  with `EXPLAIN`, which plans a query and runs nothing. Every entity's table must hold a row (`source:rows`).
+- Everything derived from the configuration alone is generated first, so a bad entry fails with exit code 2
+  before the database is touched. Then every table and column the shapes, hierarchies and entities name must
+  exist (exit 2) and be readable by the check role (exit 3); what counts is `SELECT` on the whole table, not
+  on single columns, as in `doctor`. Since v0.67.0 this includes every column that a `[measures.<name>]`
+  entry names (`column`, `by`, `date_column`, `filter`, `filter_normalized`); the message names the setting,
+  for example `[measures.on_hand.by]`. PostgreSQL must also have the aggregate of every measure for the type
+  of its column, and a comparison of `by` with the key of the node that Cube joins it to (exit 2): build
+  asks with `EXPLAIN`, which plans a query and runs nothing. Every entity's table must hold a row, and every
+  hierarchy a row with both a parent and a child (`source:rows`).
 - The stage connects with the check role and writes only to `source.output_schema` and to temporary
   tables: one `v_shape_<id>` view per shape, one `<h>_closure` table per hierarchy (applied with
   `MERGE`) and `<h>_cycles` with example cycle paths when cycles exist. It reads the source tables inside
@@ -100,7 +101,8 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" build --config 
 Exit code 0 with:
 
 - `source:rows`: the table or view of every entity holds at least one row (the detail counts the entities). An empty
-  one whose entry has `allow_empty = true` passes with a NOT PROVEN line.
+  one whose entry has `allow_empty = true` passes with a NOT PROVEN line. Since v0.68.0 a row of every edge table has both a
+  parent and a child, unless the hierarchy has `allow_empty = true`.
 - `shape:<id>`: no violations. A shape with `severity = "warning"` passes even when rows violate it; then a `WARN`
   line gives the count and the view, and `report` repeats it. Tell the user about every `WARN` line.
 - `closure:<h>`: the hierarchy is acyclic (or `on_cycle = "report"`) and fits within `max_depth`. The
@@ -123,11 +125,13 @@ Exit code 0 with:
 Fix `crosscheck.toml` or the source data, never `build.sql`, `shapes.ttl` or the generated tables and
 views: they are rewritten on every run.
 
-- `source:rows` is `not_run` with `reason = empty_source`: `empty` names the entities whose table holds no row for the
-  check role. No rule can be broken by a table without rows and every total over it is empty, so the later passes would
-  prove nothing about it. Load the data (or look for a row-level security policy that hides the rows from the check
-  role), then rerun build. When the table is meant to be empty, set `allow_empty = true` in its `[entities.<name>]`
-  entry; the state then stays listed as not proven. Ask the user which of the two it is.
+- `source:rows` is `not_run` with `reason = empty_source`: `empty` names the entities whose table holds no
+  row for the check role, and the hierarchies without an edge (see the NOT PROVEN line `no row of ... has
+  both` below). No rule can be broken by a table without rows and every total over it is empty, so the later
+  passes would prove nothing about it. Load the data (or look for a row-level security policy that hides the
+  rows from the check role), then rerun build. When the table is meant to be empty, set `allow_empty = true`
+  in its `[entities.<name>]` entry; the state then stays listed as not proven. Ask the user which of the two
+  it is.
 - `shape:<id>` fails: the data breaks the rule; the detail has the violation count and the view that
   lists the violating keys (`v_shape_<id>` in the output schema). Results hold counts only. Decide with
   the user whether the data or the rule is wrong, and look at the violating rows in the database, not in
@@ -164,8 +168,9 @@ views: they are rewritten on every run.
   a parent or a child, which are no part of the closure at all. Fill in the quantities at their source, or say in
   the report that the user accepts the gap.
 - A NOT PROVEN line `hierarchies.<h>: no row of ... has both ... and ...`: the edge table has rows, but none of them is
-  an edge, so the closure is empty and every check of it passes without comparing anything. Check the `parent` and
-  `child` settings, or ask the user whether a hierarchy without a level is meant.
+  an edge, so the closure is empty and every check of it passes without comparing anything. Since v0.68.0 `source:rows` is
+  `not_run` then. Check the `parent` and `child` settings, or ask the user whether a hierarchy without a level is meant; if
+  so, set `allow_empty = true` in `[hierarchies.<h>]`.
 - `rule_view:<id>` is `error`: the view could not be created (the detail has the SQLSTATE); it is dropped
   and the other rule views are still built. Fix the rule in the rule file, then rerun build. `rule_view:<id>`
   is `not_run` (`column_type`, `collation`): the rule reads a column of an unsupported type or a
