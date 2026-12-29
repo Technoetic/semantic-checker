@@ -51,6 +51,7 @@ SETTINGS = ("TimeZone = 'UTC'", "DateStyle = 'ISO, YMD'", "IntervalStyle = 'post
 NOT_WRITTEN_BY_BUILD = ("result.json", "source.json")   # beside build's files: the result itself and [pairs] binding
 FOR_REVIEW = "build/fk_review.sql"       # no stage reads this file, and a person edits it before applying it
 OTHER_FILES = "cube/model/(files with other names)"
+OTHER_YAML = "cube/model/(.yml or .yaml files with other names)"
 FROM_DATABASE = ("database_changed", "database_unreachable", "generated_tables_changed", "data_changed", "data_unverified")
 NOT_RECORDED = "no stage result records its database or its source data, so nothing was compared with the database"
 REASONS = {
@@ -577,19 +578,21 @@ def build_files(out: Path) -> dict[str, str]:
 
 def model_files(out: Path) -> dict[str, str]:
     """cube/model.json and everything below cube/model, which is what Cube is served. Files whose names the generator
-    would not write are taken together under one label."""
+    would not write are taken together under two labels."""
     folder = Path(out) / "cube"
-    found, others = {}, []
+    found, others = {}, {}
     for path in sorted([folder / "model.json", *(folder / "model").rglob("*")]):
         if path.is_file():
             parts = path.relative_to(folder).parts
             if all(_PLAIN_NAME.fullmatch(p) for p in parts):
                 found["/".join(("cube", *parts))] = _sha256(path)
             else:
-                others.append([list(parts), _sha256(path)])
-    if others:
-        found[OTHER_FILES] = _digest(others)
-    return found
+                others.setdefault(OTHER_YAML if _is_yaml(path.name) else OTHER_FILES, []).append([list(parts), _sha256(path)])
+    return {**found, **{label: _digest(files) for label, files in others.items()}}
+
+
+def _is_yaml(name: str) -> bool:
+    return name == OTHER_YAML or name.lower().endswith((".yml", ".yaml"))
 
 
 # ---- around a stage -----------------------------------------------------------------------------------
@@ -768,7 +771,9 @@ def _objects(stage: str, mine: dict, recorded: dict, results: dict, last: str, n
     names = set(files) if stage == "build" or not files else {f for f in {*files, *present} if f.startswith("cube/")}
     changed = sorted(f for f in names if files.get(f) != present.get(f))
     if changed:
-        return {"after": "generated files", "why": "generated_files_changed", "names": changed}
+        in_the_way = [f for f in changed if stage == "cube" and f in present and _is_yaml(f)]   # cube stops at these
+        return {"after": "generated files", "why": "generated_files_changed", "names": changed,
+                **({"move_out": in_the_way} if in_the_way else {})}
     if stage == "cube":
         return None
     if mine.get("generated_reason") or now.get("generated_reason"):
@@ -842,6 +847,9 @@ def next_action(stale: dict, then: str) -> str:
         if info["why"] == "data_changed" and reason == "while_running":
             return (f"{names} changed while the checks ran: use a quiet copy of the database, or set source.data_fingerprint = "
                     f'"disclose" where the data never rests. Then {then}')
+        if info.get("move_out"):
+            return (f"move {listed(info['move_out'])} out of cube/model/, because cube stops at a .yml or .yaml file there that it "
+                    f"did not write or that was changed since. Then {then}")
     return then
 
 
