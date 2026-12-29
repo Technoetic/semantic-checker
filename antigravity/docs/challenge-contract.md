@@ -4,9 +4,9 @@
 `sha256`). The challenge declares `allowed_assumptions`, `[[dependencies]]` (closed names,
 optional version/sha256) and `[[statement.gold]]` (`id`, `key`, `columns`, optional `member_map`).
 
-It checks the results of a run, not your data or your SQL: it notices a check that was left out (`--only`, `--gold`, a
-removed stage), results of another configuration, an assumption you did not allow, and a tool version you did not list. It
-does not look at whether the checks passed; `sxc.py report` does that.
+It checks the results of a run, not your data or your SQL: it notices a check that was left out (`--only`, `--gold`,
+`build --hierarchy`, a removed stage), results of another configuration, an assumption you did not allow, and a tool version
+you did not list. It does not look at whether the checks passed; `sxc.py report` does that.
 
 ## Running it
 
@@ -47,6 +47,9 @@ Run it in this order:
 | `[[shapes]]` with a SHACL form | also `shacl:<id>` in `reason` |
 | `[[shapes]]` with `sql_violation` | no `shacl:<id>`: such a rule has no SHACL form and is checked in SQL only |
 | `sql_violation` of the form `t.a > t.b` with `[verify] shacl_pairs = true` | also `shacl:pair:<id>` in `reason` |
+
+Since v0.68.0 a part that an option left out is missing too, although its stage writes a `not_run` check for it:
+`scope:v2` after `verify --only v1`, `scope:owl` after `reason --only shacl`, `closure:<name>` after `build --hierarchy`.
 
 `challenge verify` derives this list from the configuration again. When `challenge.json` holds another list, for example
 after an update of the plugin, `challenge:sources` fails with `expected_checks_changed`; read the change and run

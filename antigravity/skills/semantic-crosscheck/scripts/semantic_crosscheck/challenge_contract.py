@@ -34,6 +34,7 @@ from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 CHALLENGE_FORMAT = "sxc-challenge/v1"
 CHALLENGE_LIMIT = 1024 * 1024
+LEFT_OUT = ("excluded_by_only", "excluded_by_option")   # of --only and of build --hierarchy; --gold leaves out a v1:<id>
 DEPENDENCY_NAMES = ("postgres", "cube", "node", "java", "hermit", "pyshacl", "owlrl", "jena", "elk", "oxigraph",
                     "shacl", "purrdf", "pg8000", "pglast", "z3")
 _PIN_FILES = ("requirements/core.txt", "requirements/reason.txt", "requirements/witness.txt",
@@ -342,6 +343,8 @@ def statement_check(cfg, spec: dict, stored: dict | None, out: Path, snapshot: d
             cid = check.get("id")
             if not isinstance(cid, str):
                 continue
+            if (check.get("detail") or {}).get("reason") in LEFT_OUT:
+                missing.append(f"{stage}/{cid}")
             in_required = cid in set(required.get(stage, []))
             if not in_required and not cid.startswith(prefixes):
                 unknown.append(f"{stage}/{cid}")
@@ -422,8 +425,8 @@ def _next_action(problems: list, statement: dict, assumptions: dict, dependencie
         return ("the challenge document does not belong to the present configuration or gold SQL, or holds another list of "
                 f"expected checks: read the change, run `sxc.py challenge build`, {again}")
     if statement["missing_ids"]:
-        return (f"these checks are not in the stage results: {console.listed(statement['missing_ids'])}. Run their stages "
-                f"without --only and --gold, {again}")
+        return (f"these checks were left out or are not in the stage results: {console.listed(statement['missing_ids'])}. Run "
+                f"their stages without --only, --gold and --hierarchy, {again}")
     if statement["unknown_ids"]:
         return f"these checks do not belong to this configuration: {console.listed(statement['unknown_ids'])}"
     if statement["gold_signature_mismatch_ids"]:
@@ -592,8 +595,10 @@ def report_challenge_check(path: Path) -> dict:
 
 
 def verify_statement_check(cfg, spec: dict, verify_doc: dict) -> dict:
-    """Verify-stage challenge:statement check: gold v1/scope ids and declared statement.gold vs config."""
+    """Verify-stage challenge:statement check: gold v1 ids and declared statement.gold vs config. What --only left out is
+    not_run in the same result already."""
     expected = expected_statement(cfg)
+    verify_doc = {**verify_doc, "checks": [c for c in verify_doc["checks"] if not c["id"].startswith("scope:")]}
     st = statement_check(cfg, spec, {"expected": {"required": {"verify": expected["required"].get("verify", [])},
                                                  "allowed_prefixes": expected["allowed_prefixes"]}},
                          Path("."), snapshot=None, results_override={"verify": verify_doc})
