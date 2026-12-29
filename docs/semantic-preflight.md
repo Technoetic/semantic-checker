@@ -84,9 +84,9 @@ Every context field is a nonempty public identifier with the same grammar as
 | `grain` | Must equal the configured measure's `by` column. A `combine` or `ratio` has that of its parts; when they differ, the contract is `not_run` (`unsupported_measure_kind`) |
 | `population` | Authored population identifier; filters are not derived from its text |
 | `aggregation` | Must equal the configured measure's `agg` |
-| `denominator` | Authored denominator identifier; ratio or denominator SQL is not proved. For a `ratio` measure `not_applicable` fails (`denominator_mismatch`) |
+| `denominator` | Authored denominator identifier; ratio or denominator SQL is not proved. For a `ratio` measure `not_applicable` and the name of another measure than its `denominator` fail (`denominator_mismatch`); any other identifier is taken as it is |
 | `time_basis` | Authored time identifier; no association with configured date/SQL semantics is inferred |
-| `timezone` | Authored timezone identifier; no timezone conversion or runtime check. For a measure with a `timezone` `not_applicable` fails (`timezone_mismatch`) |
+| `timezone` | Authored timezone identifier; no timezone conversion or runtime check. For a measure with a `timezone` `not_applicable`, `utc` and the identifier of a region (`asia_seoul` for `Asia/Seoul`) fail when their clock is not that of the measure (`timezone_mismatch`); any other identifier is taken as it is |
 
 Label and alias lookup applies Unicode NFC normalization, surrounding-whitespace
 trimming and casefolding. Different metrics may share a normalized term; that
