@@ -142,25 +142,32 @@ class MeasureTypeTest(DatabaseCase):
         place = '[entities.place]\ntable = "sxc_demo.typed"\nkey = ["small"]\n\n'
         self.assertIn("crosscheck.toml [entities.place.key]: 1 value(s) of small are in more than one row of sxc_demo.typed, and "
                       "PostgreSQL cannot compare small (smallint) with item (text), the by of measures.typed_0. Name the column that "
-                      "holds one value for each row of sxc_demo.typed",
+                      "identifies one row, or make table a view with one row per small",
                       self.asked(self.measures(("sum", "share", "item", 'node = "place"'), more=place)))
         code, console, result = self.build(cfg=self.config_file(self.measures(("sum", "share", "no", 'node = "place"'), more=place)))
         self.assertEqual((code, protect.check_of(result, "node_key:place")["detail"]["duplicate_keys"]), (EXIT_FAIL, 1), console)
 
     def test_the_build_stops_before_it_makes_anything(self):
         part = '[entities.part]\ntable = "sxc_demo.part"\nkey = ["part_id"]\n'
-        for change, wanted in (
+        titled = part.replace("entities.part", "entities.titled") + "\n"
+        for change, wanted, *other in (
                 (self.measures(("sum", "note", "item")), "[measures.typed_0.column]: PostgreSQL has no sum for note, whose type"),
                 ((part, part.replace("sxc_demo.part", "sxc_demo.part_numbered").replace("part_id", "row_no")),
                  "[entities.part.key]: PostgreSQL cannot compare row_no (integer) with by of any measure joined to this entity, "
-                 "such as part_id (text) in measures.firm_open. ")):
+                 "such as part_id (text) in measures.firm_open. "),
+                (self.measures(("sum", "share", "no")),
+                 "[measures.typed_0.node]: node is not set, so entities.part is used, and ", "measures.typed_0.by"),
+                (self.measures(("sum", "share", "no", 'node = "titled"'), more=titled),
+                 "[measures.typed_0.by]: PostgreSQL cannot compare no (integer) with part_id (text), the key of entities.titled. ",
+                 "entities.titled.key")):
             with self.subTest(wanted):
                 self.setUp()
                 code, console, result = self.build(cfg=self.config_file(change))
                 self.assertEqual(code, EXIT_CONFIG, console)
                 self.assertEqual(([c["id"] for c in result["checks"]], self.relations()), (["stage"], []))
                 self.assertIn("crosscheck.toml " + wanted, result["checks"][0]["detail"]["message"])
-                self.assertIn(f"correct [{wanted[1:].split(']')[0]}] in crosscheck.toml, then rerun build", console)
+                places = " or ".join(f"[{entry}]" for entry in (wanted[1:].split("]")[0], *other))
+                self.assertIn(f"next: correct {places} in crosscheck.toml, then rerun build", console)
 
     def test_a_view_over_a_function_that_is_gone_is_not_a_mistake_of_the_measure(self):
         """The function in the view is planned with the query, so its error has the SQLSTATE of a missing aggregate."""

@@ -459,9 +459,9 @@ class NextStepTest(VerifyRun):
     def test_a_key_repeated_by_cube_alone_names_the_cube_query(self):
         """A forgotten or reversed filter was reported as a wrong key or a wrong gold SQL, and both were right."""
         said = ("gold[0] q01_explosion: Cube returned a key more than once and the gold SQL did not, so those rows were not "
-                "compared. Compare the {}, then the dimensions of its cube_query with the WHERE and GROUP BY of the gold SQL first "
-                "and correct the wrong side; if they agree, list every column that makes a row unique in key (now part_id), then "
-                "rerun build, cube and verify")
+                "compared. Compare the {}, then the dimensions of its cube_query and the members that map gives to key with the WHERE "
+                "and GROUP BY of the gold SQL first and correct the wrong side; if they agree, list every column that makes a row "
+                "unique in key (now part_id), then rerun build, cube and verify")
         self.bindings["q01_explosion"].append(("mid", {"root": D}))   # its ancestors lie at two depths
         query = self.gold_of("q01_explosion").cube_query
         query["filters"] = [{**query["filters"][0], "member": f"{CLOSURE}.descendant"}]
@@ -480,15 +480,18 @@ class NextStepTest(VerifyRun):
         self.gold_rows = lambda gid, params: [{**r, "min_depth": 1} if gid == g.id else r for r in rows(gid, params)]
         text = self.step(edges=shortcut)
         self.assertTrue(text.startswith("gold[3] q04_depth_histogram: Cube returned a key more than once and the gold SQL did"), text)
-        self.assertIn("then the dimensions of its cube_query with the WHERE and GROUP BY", text)
+        self.assertIn("then the dimensions of its cube_query and the members that map gives to key with the WHERE", text)
 
     def test_a_key_repeated_by_the_gold_sql(self):
-        """By the gold SQL alone: it is the side to change. On both sides: key is too short, or the gold SQL as before."""
+        """By the gold SQL alone: its joins and its grouping come first, but its rows can also be meant, with one of its columns
+        forgotten in the entry; then a grouping without that column would pass and hide it. On both sides: key is too short, or
+        the gold SQL as before."""
         rows, q03 = self.gold_rows, self.gold_of("q03_stock")
         self.gold_rows = lambda gid, params: rows(gid, params) * (2 if gid == "q03_stock" else 1)
         self.assertEqual(self.step(), "gold[2] q03_stock: the gold SQL returned a key more than once and Cube did not, so those "
                                       "rows were not compared. Let the gold SQL return one row per key (part_id): look at its "
-                                      "joins, its WHERE and its GROUP BY first, then rerun build, cube and verify")
+                                      "joins, its WHERE and its GROUP BY first; when these rows are meant, add the column that "
+                                      "tells them apart to dimensions, map and key instead, then rerun build, cube and verify")
         self.gold_rows = lambda gid, params: rows(gid, params) * (2 if gid in ("q02_where_used", "q03_stock") else 1)
         self.assertTrue(self.step().endswith("; also look at gold[2] q03_stock (a key came more than once in q03_stock)"))
         self.gold_rows, q03.key = rows, ["part_class"]
@@ -571,6 +574,33 @@ class NextStepTest(VerifyRun):
         self._run_binding = lambda conn, client, cfg, g, params, cache=None, types=None: (
             {"pass": False, "side": "cube", "error": "CubeError", "http_status": status} if g.id in gold_ids
             else run(conn, client, cfg, g, params, cache, types))
+
+    def test_a_node_of_another_entity_is_not_called_missing(self):
+        """`by` was wrong and node was set to the entity it fits: the step said "Add node", which was there already."""
+        self.refusing("q03_stock")
+        start = "Cube rejected the query of v1:q03_stock (HTTP 400): "
+        end = " or take its member out of gold[2] q03_stock, then rerun build, cube and verify"
+        measure = self.cfg.measures["on_hand"]
+        measure.node, measure.by, measure.node_defaulted = "stock", "location_id", False
+        self.assertEqual(self.step(status="error"), start + "node of measures.on_hand is stock, so it is not joined to entities.part. "
+                                                            "Correct node and by (location_id) of measures.on_hand" + end)
+        for node, defaulted in (("", False), ("stock", True)):     # left out, with several hierarchies or with one
+            with self.subTest(node=node):
+                measure.node, measure.node_defaulted = node, defaulted
+                self.assertEqual(self.step(status="error"), start + "measures.on_hand has no node that joins it to entities.part. Add "
+                                                                    "node to measures.on_hand" + end)
+
+    def test_a_measure_made_of_others_names_the_part_whose_node_is_another_entity(self):
+        for m in (self.cfg.measures["firm_open"], self.cfg.measures["on_hand"]):
+            m.node, m.node_defaulted = "stock", False
+        self.made("combine", terms={"on_hand": 1, "firm_open": -1})
+        q03 = self.gold_of("q03_stock")
+        q03.cube_query["measures"], q03.map["on_hand"] = ["m_made.value"], "m_made.value"
+        self.refusing("q03_stock")
+        self.assertEqual(self.step(status="error"),
+                         "Cube rejected the query of v1:q03_stock (HTTP 400): node of measures.on_hand is stock, so measures.made is "
+                         "not joined to entities.part. Correct node and by (part_id) of measures.on_hand or take the member of "
+                         "measures.made out of gold[2] q03_stock, then rerun build, cube and verify")
 
     def test_a_measure_with_a_date_column_is_joined_to_nothing(self):
         """The step was 'Add node', which changes nothing for such a measure, so it came again after it was followed."""

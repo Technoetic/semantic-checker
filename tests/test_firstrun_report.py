@@ -242,6 +242,62 @@ class ReportVerdict(unittest.TestCase):
         write_result(self.tmp, "build", checks=(("shape:dates", "fail"),), start=0, finish=1, inputs=inputs)
         self.assertEqual(report_and_audit(), ("fail", 1, 1), "rows that violate the rule still fail")
 
+    def test_a_result_of_reason_from_before_a_new_rule(self):
+        """build names cube when report does not ask for reason, so the result of reason stays as old as it is. It does not
+        count, whatever it says, and report-audit has no finding. It has one when the verdict needs reason, and when
+        somebody writes into report.json that the old result counts."""
+        path = self.tmp / "crosscheck.toml"
+
+        def judged(tables: str, reason: str) -> tuple:
+            """Overall status and findings of report-audit: reason ran before `tables` came into crosscheck.toml."""
+            path.write_text(self.ITEMS + self.DATES, encoding="utf-8", newline="\n")
+            write_result(self.tmp, "reason", checks=(("shacl:x", reason),), start=2, finish=3,
+                         inputs=inputs_fingerprint(config.load(path)))
+            path.write_text(self.ITEMS + self.DATES + tables, encoding="utf-8", newline="\n")
+            cfg = config.load(path)
+            for minute, stage in ((0, "build"), (4, "cube"), (6, "verify")):
+                write_result(self.tmp, stage, start=minute, finish=minute + 1, inputs=inputs_fingerprint(cfg))
+            return self.run_report(cfg).status, self.findings(path)
+
+        second = self.DATES.replace('"dates"', '"late"').replace("t.made_on", "t.made_on - 1")
+        for reason in ("pass", "fail", "not_run"):
+            with self.subTest(reason=reason):
+                self.assertEqual(judged(second, reason), ("pass", []))
+        self.assertEqual(judged(second + self.BOUND, "pass"), ("not_run", ["source_text:reason.config"]))
+        self.assertEqual(judged(second, "pass"), ("pass", []))
+        view = json.loads((self.tmp / "report.json").read_text(encoding="utf-8"))
+        view["stages"]["reason"]["counted_as"] = "pass"
+        (self.tmp / "report.json").write_text(json.dumps(view), encoding="utf-8")
+        self.assertEqual(self.findings(path), ["flag_mismatch:reason.counted_as"])
+
+    def test_a_rule_that_is_newer_than_the_result_of_reason_is_named(self):
+        """The old result of reason names the rules of then, so report.md had no line for a rule that came later."""
+        def line(rule: str) -> str:
+            return f"shacl:{rule}: no SHACL form (sql_violation); checked only in SQL (shape:{rule} in build)"
+
+        path = self.tmp / "crosscheck.toml"
+        late = self.DATES.replace('"dates"', '"late"').replace("t.made_on", "t.made_on - 1")
+        for name, tables, named in (("one more rule", self.DATES + late, ("dates", "late")), ("renamed", late, ("late",)),
+                                    ("the same rules", self.DATES, ("dates",))):
+            with self.subTest(name):
+                path.write_text(self.ITEMS + tables, encoding="utf-8", newline="\n")
+                cfg = config.load(path)
+                pipeline(self.tmp, ("build", "cube", "verify"), inputs=inputs_fingerprint(cfg))
+                write_result(self.tmp, "reason", checks=(), start=2, finish=3, not_proven=[line("dates")],
+                             inputs=dict(inputs_fingerprint(cfg), config_sha256="0" * 64))
+                res = self.run_report(cfg)
+                text = (self.tmp / "report.md").read_text(encoding="utf-8")
+                self.assertEqual((res.status, self.findings(path)), ("pass", []))
+                for rule in named:
+                    self.assertEqual((rule, text.count(line(rule)), res.not_proven.count(line(rule))), (rule, 1, 1))
+
+    def findings(self, path: Path) -> list[str]:
+        """What report-audit finds in the report of this configuration."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            sxc.main(["report-audit", "--config", str(path), "--out", str(self.tmp)])
+        audit = json.loads((self.tmp / "report_audit" / "result.json").read_text(encoding="utf-8"))
+        return [found for check in audit["checks"] for found in check["detail"]["finding_ids"]]
+
     def test_a_required_reason_names_these_rules_itself(self):
         """Then the line stands in the result of reason, and in report.md under `reason:`, and report does not repeat it."""
         line = "shacl:dates: no SHACL form (sql_violation); checked only in SQL (shape:dates in build)"

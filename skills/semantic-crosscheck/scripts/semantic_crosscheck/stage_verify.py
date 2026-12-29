@@ -1288,6 +1288,11 @@ def _unjoined(ref: str, m, setting: str, other: str) -> str:
     if setting == "closure_join" and m.agg in config.NOT_ADDITIVE:
         return (f"{measure} has agg = \"{m.agg}\", whose values of several keys do not add up, so it is never joined to {other}. "
                 f"Take its member out of {ref}, or ask there for sum and count measures")
+    source = m.sources[0]
+    if setting == "node" and source.node and not source.node_defaulted:
+        it, member = ("it", "its member") if source is m else (measure, f"the member of {measure}")
+        return (f"node of {part} is {source.node}, so {it} is not joined to {other}. Correct node and by ({source.by}) of {part} or "
+                f"take {member} out of {ref}")
     return (f"{measure} has no {setting} that joins it to {other}. Add {setting} to {part if setting == 'node' else measure} or "
             f"take its member out of {ref}")
 

@@ -882,9 +882,10 @@ well, so the step names them after the entry. What the run already knows narrows
   queries or more, every value of the columns looked up by it differs. Two of them have to show it, two measures or a
   measure and a hierarchy, and one of them that finds a row or agrees speaks for the key.
 - Rows whose key came more than once are not compared, and the step names the side that repeats it. When Cube alone does
-  (`duplicate_keys_cube`), that is the `cube_query` of the gold query, its `filters` before its `dimensions`: the other
-  differences of that query follow from them. When the gold SQL alone does, it is the gold SQL. When both do, `key` is
-  likely too short.
+  (`duplicate_keys_cube`), that is the `cube_query` of the gold query, its `filters` before its `dimensions`, and then the
+  members that `map` gives to `key`: the other differences of that query follow from them. When the gold SQL alone does,
+  it is the gold SQL, its joins, `WHERE` and `GROUP BY` first; the step also says what to do when those rows are meant,
+  because a column that `dimensions`, `map` and `key` leave out looks the same. When both do, `key` is likely too short.
 
 When the comparisons of the run confirm every entry a query uses, the step names the gold query itself. A comparison
 cannot tell which side is wrong, so the sentence keeps the gold SQL as the other candidate.

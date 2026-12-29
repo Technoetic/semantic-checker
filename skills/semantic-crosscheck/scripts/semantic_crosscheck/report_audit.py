@@ -279,6 +279,8 @@ def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_
                 continue
             stale[stage] = {"after": dep, "why": why}
             break
+    if "cube" in stale and "move_out" in origin_stale.get("cube", {}):   # cube stops at these files, whatever else changed
+        stale["cube"]["move_out"] = origin_stale["cube"]["move_out"]
     return stale
 
 
@@ -539,8 +541,9 @@ def _derive(cfg, out: Path, view: dict) -> dict:
     not_proven.extend(origin.notes(results, found, stale, say_not_contacted=repeated))
     if getattr(cfg, "data_rules", None) is not None:
         not_proven.append(DATA_RULES_NOTE)
-    if "reason" not in results and "reason" not in required:
-        not_proven.extend(shapes.only_in_sql_notes(cfg))
+    if "reason" not in required:
+        named = stages["reason"]["not_proven"] if "reason" in stages else []
+        not_proven.extend(n for n in shapes.only_in_sql_notes(cfg) if n not in named)
     for stage in _order(required):
         if stage not in results:
             if stage == "doctor":
@@ -904,8 +907,8 @@ def audit(cfg, out: Path) -> Result:
                 add(t3, "link_target", f"{stage}/{cid}")
     fp = derived["fingerprint"]
     for stage, r in results.items():
-        if stage not in INPUTS and stage not in dsum["required"]:
-            continue   # report takes an older doctor or demo result as current, so it is no finding here either
+        if stage not in dsum["required"]:   # report does not count an older result of reason that it does not require, and
+            continue                        # takes an older doctor or demo result as current: no finding here either
         rec = r.get("inputs") if isinstance(r.get("inputs"), dict) else {}
         if rec.get("config_sha256") and rec["config_sha256"] != fp.get("config_sha256"):
             add(t3, "source_text", f"{stage}.config")
