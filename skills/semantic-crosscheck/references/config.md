@@ -28,7 +28,10 @@ names. The file is read as UTF-8, with or without a byte order mark.
   be plain lower-case SQL identifiers: `^[a-z_][a-z0-9_]{0,62}$`. They are quoted when used in SQL;
   mixed-case or quoted names in the database are not supported. PostgreSQL ends a name after 63 characters, and longer
   names are made from some ids, so a hierarchy name has at most 52 characters (`<h>_descendant`), a shape id 55
-  (`v_shape_<id>`), a measure name 61 (`m_<measure>`), and entity names and gold ids 63.
+  (`v_shape_<id>`), a measure name 61 (`m_<measure>`), and entity names and gold ids 63. Cube makes longer ones still: it
+  reads `<cube>.<member>` back as `<cube>__<member>`, and joins a measure to a closure as `m_<measure>_key_<h>_closure`.
+  Stage `cube` refuses a name that is too long for a gold query or for a check of `verify`, and says how many characters
+  have to go. Hierarchies, measures, entities and columns with names of up to 20 characters always fit.
 - **Tables** are schema-qualified: `"schema.table"`.
 - **Cube members** are written `cube.member`, for example `"m_on_hand.value"`. Cube names come from
   the configuration: `<entity>`, `<h>_closure`, `<h>_ancestor`, `<h>_descendant` and `m_<measure>`.
