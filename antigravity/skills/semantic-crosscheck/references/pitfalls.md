@@ -133,6 +133,12 @@ gold SQL and `crosscheck.toml` avoid them too.
 - **min and max keep their column's kind.** A min or max over a text column is compared as text
   (`'007'` is not `'7'`) and over a date or timestamp column as time; sums and counts as numbers. This
   holds for the gold queries and, since v0.67.0, for the totals of V3.
+- **Dates arrive as text, and a `DateStyle` that is not ISO changes it.** When the database or the role sets
+  `DateStyle` to `German`, `SQL` or `Postgres`, a min or max over a `date` or `timestamp` column can fail on correct
+  data, and the next step names the measure. PostgreSQL is installed with an ISO style; `SHOW DateStyle` tells. Add
+  `?options=-c%20DateStyle%3DISO` to the DSN (`SXC_PG_DSN`): it holds for the stages and for Cube. Day and month then
+  have the order of the server's configuration file, so write dates in gold SQL as `'2026-09-03'`, or name the order
+  in the option too (`-c%20DateStyle%3DISO%2CDMY`).
 
 ## PostgreSQL 17
 
