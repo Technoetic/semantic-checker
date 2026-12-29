@@ -328,6 +328,32 @@ class MeasureTypeTest(unittest.TestCase):
                 text = self.stop({'n."row_no" = t.': "42883"}, row_no="bigint")
                 self.assertTrue(text.startswith("crosscheck.toml [entities.part.key]: PostgreSQL cannot compare row_no (bigint) "), text)
 
+    def test_config_md_says_which_entry_the_message_names(self):
+        """The row of `by` said "node when this entry leaves it out", also with closure_join, and that a key is named as soon as
+        nothing fits it, also with one measure. Each part of the sentence stands beside the message it describes."""
+        path = pgfixture.DEMO_CONFIG.parents[1] / "skills/semantic-crosscheck/references/config.md"
+        row = next(line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("| `by` |"))
+        rule = row.partition(" The message names ")[2].removesuffix(" |")
+        place = '[entities.place]\ntable = "sxc_demo.place"\nkey = ["place_code"]\n\n'
+        other = self.ON_HAND.replace("part_id", "place_no")
+        key, node, both = [part.strip() for part in rule.split(";")]
+        self.assertIn("(without a hierarchy, two measures with different columns have to show it)", key)
+        self.assertEqual(node, "`node` and `by` when this entry leaves `node` out and has no `closure_join`")
+        self.assertEqual(both, "and otherwise `by` and the key.")
+        for case, change, column, counted, place_of, also in (
+                ("repeated values", (self.ON_HAND, place + other + 'node = "place"\n'), "place_no", (0, 1), "entities.place.key", ""),
+                ("one measure", (self.ON_HAND, place + other + 'node = "place"\n'), "place_no", (0, 0), "measures.on_hand.by",
+                 "entities.place.key"),
+                ("node left out", (self.ON_HAND, other), "place_no", (0, 0), "measures.on_hand.node", "measures.on_hand.by"),
+                ("and closure_join", (self.FIRM, self.FIRM.replace("part_id", "place_no")), "place_no", (0, 0),
+                 "measures.firm_open.by", "entities.part.key")):
+            with self.subTest(case):
+                self.change(change)
+                text = self.stop({f'= t."{column}"': "42883"}, counted)
+                self.assertTrue(text.startswith(f"crosscheck.toml [{place_of}]: "), text)
+                self.assertIn(also, text)
+                self.assertEqual("node" in text, case == "node left out", text)
+
     def test_only_a_missing_function_or_operator_counts(self):
         """A timeout, a lacking privilege or a missing file is reported by the checks that read the rows."""
         for code in ("57014", "42501", "58P01", "42P22", "XX000"):
