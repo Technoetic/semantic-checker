@@ -7,7 +7,8 @@ build_pass/ and build_fail/ and checks.txt changed in v0.67.0, when build began 
 to write its temporary tables as pg_temp.<name>, to look for objects it did not make before it changes anything, to ask
 the relation of every entity for a row (source:rows), to count the keys of the node table (node_key:part) and to say at
 the end how many source tables its views hold in place. The two statements.sql hold as well how build asks for the
-aggregates and joins of the measures (EXPLAIN) and, after violations of child_exists, whether one row finds its part.
+aggregates and joins of the measures (EXPLAIN), after violations of child_exists whether one row finds its part, and
+since v0.68.0 whether one row of the edge table has both ends (source:rows).
 They changed again in v0.68.0, when build began to look whether verify can re-calculate each closure
 (closure_limits.py). The three fk_review.sql have two more lines in the head since v0.67.0: the digest by which build
 knows its own file:

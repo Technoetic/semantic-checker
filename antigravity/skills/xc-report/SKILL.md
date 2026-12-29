@@ -106,7 +106,7 @@ stages it depends on and passed.
 2. List each failed or errored check with its `config_ref` (the `crosscheck.toml` entry to fix) and the
    `next` action from the stage result. List each `WARN` line too (also under `## Warnings` in `report.md`): rows
    violate a rule with `severity = "warning"`, which passes and changes neither the verdict nor the exit code.
-3. List every missing or stale stage, and every not proven item as written (empty strata, equivalent
+3. List every missing or stale stage, and every not proven item as written (empty or sampled strata, equivalent
    mutants, shapes compared only in SQL, sampled pair tests, components that are not installed). Do not
    call those parts verified.
 4. Name the gold SQL files and `sql_violation` predicates as trusted SQL: they are the reference the

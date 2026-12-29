@@ -81,7 +81,7 @@ Before the first run:
    it out of that folder, and never delete it without asking the user. A `build/fk_review.sql` that a person has worked on
    is kept. Fix the configuration entry named in `config_ref` (for data rules, the rule in the rule file), the gold SQL or
    the source data. Never change gold SQL or a rule only to make a check pass: ask the user which side is right.
-2. **A pass means only what the checks prove.** Show the NOT PROVEN lines with every verdict: empty strata, equivalent
+2. **A pass means only what the checks prove.** Show the NOT PROVEN lines with every verdict: empty or sampled strata, equivalent
    mutants, shapes compared only in SQL, defined classes without members, comparisons of empty sets (`empty: true`),
    sampled or chunked pair tests, components that are not installed. A `not_run` check is not a pass, and neither is a
    stage that never ran. Do not describe an unproven part as verified.

@@ -713,6 +713,7 @@ class _Verify:
             for s in sweep.strata_names(g):
                 self._blocked(f"v2:{g.id}:{s}", plan)
             return
+        sizes, partly = getattr(plan["bindings"], "sizes", {}), []
         for stratum, plist in _by_stratum(plan["bindings"]).items():
             cid = f"v2:{g.id}:{stratum}"
             if not plist:
@@ -729,9 +730,14 @@ class _Verify:
                     self.baseline[f"{cid}[{j}]"] = compare.status(r)
                 agg.add(j, r)
                 next_step.remember(self.differing, g.id, params, r)
-            self.res.add(cid, agg.status(), ref, **agg.detail())
+            self.res.add(cid, agg.status(), ref, **agg.detail(),
+                         **({"stratum_size": sizes[stratum]} if stratum in sizes else {}))
             ran = agg.bindings - agg.errored
             self._count(g, "v2", ran, ran - agg.empty, agg.value_rows, agg.filled_rows)
+            if sizes.get(stratum, 0) > len(plist):
+                partly.append(f"{ran} of {sizes[stratum]}{'' if partly else ' values'} in {stratum}")
+        if partly:
+            self.res.not_proven.append(f"v2:{g.id}: compared {', '.join(partly)}; a larger verify.sweep_k compares more")
 
     def v3(self, conn, client, t: dict, gate: tuple | None):
         cid = f"v3:{t['id']}"

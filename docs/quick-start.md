@@ -60,7 +60,7 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 `verify`가 가장 오래 걸립니다. 모델을 하나 망가뜨릴 때마다 Cube를 새로 시작하기 때문입니다. 걸리는 시간은 환경에 따라 다릅니다. 약 43초로 잰 적이 있고, 다른 작업이 많은 PC에서는 4분 30초가 걸렸습니다.
 
 <a id="expected-output"></a>
-## 정상 데모의 기대 출력과 NOT PROVEN 20줄
+## 정상 데모의 기대 출력과 NOT PROVEN 22줄
 
 실제 출력에서 `next:` 줄만 뺐습니다. 검사 수와 `NOT PROVEN`·`EVIDENCE` 줄은 통합 테스트가 실제 실행과 대조합니다.
 
@@ -83,6 +83,8 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
   NOT PROVEN  runtime evidence is unbound: actual PostgreSQL, Node, Java, HermiT and selected Cube installation were not bound; local engine/package metadata alone does not establish the executing runtime
   NOT PROVEN  data revision is unbound: no owner-maintained revision was checked; separate database sessions and cached gold answers are not proven to observe one data version
 [sxc verify] PASS  checks: 48 pass, 0 fail, 0 error, 0 not_run  -> .../demo/.sxc/verify/result.json
+  NOT PROVEN  v2:q01_explosion: compared 8 of 377 values in top, 8 of 666 in mid, 8 of 1043 in deep, 8 of 466 in leaf_parent, 8 of 957 in empty; a larger verify.sweep_k compares more
+  NOT PROVEN  v2:q02_where_used: compared 10 of 736 values in shared, 10 of 666 in mid, 10 of 597 in leaf, 10 of 377 in top; a larger verify.sweep_k compares more
   NOT PROVEN  v4:measure_normalization_drop:on_hand equivalent on this data
   NOT PROVEN  v4:measure_normalization_drop:consigned equivalent on this data
   NOT PROVEN  v4:measure_agg_to_max:firm_open: killed by v3:total:m_firm_open.value, a check between generated layers; no replayed gold item detected this change to measures.firm_open (gold queries that compare m_firm_open.value: q02_where_used); a gold query that returns one row per key of measures.firm_open cannot see this change, because the measure cube holds one pre-aggregated row per key; add a gold query that aggregates measures.firm_open over more than one key
@@ -101,11 +103,11 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
   EVIDENCE  rules without independent evidence: 5 (shapes[0] child_exists, shapes[1] qty_positive, shapes[2] stock_nonnegative, shapes[3] open_le_total, ontology.no_children[0]); every check of a rule reads the same entry, so a rule that is too weak or missing passes
 ```
 
-`NOT PROVEN` 20줄은 정상 데모에서도 나옵니다. 통과한 검사가 확인하지 못한 것을 알려 주며, 판정을 바꾸지 않습니다.
+`NOT PROVEN` 22줄은 정상 데모에서도 나옵니다. 통과한 검사가 확인하지 못한 것을 알려 주며, 판정을 바꾸지 않습니다.
 
 - 기본 데모에는 데이터 버전을 알려 주는 조회가 없습니다. 그래서 build·reason·cube·verify·report 각각에 데이터 버전 미확인 안내가 나옵니다(5줄).
 - 실제 실행 환경을 결과에 묶는 `runtime_evidence` 설정은 기본값이 꺼짐입니다. 그래서 build·reason·cube·verify 각각에 실행 환경 미확인 안내가 나옵니다(4줄).
-- 나머지 11줄은 doctor의 1줄, reason의 4줄, verify의 6줄입니다.
+- 나머지 13줄은 doctor의 1줄, reason의 4줄, verify의 8줄입니다.
 
 | 나머지 줄 | 뜻 |
 |---|---|
@@ -114,6 +116,7 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 | reason의 `shacl:open_le_total` | 이 규칙은 SQL로만 검사합니다. |
 | reason의 `shacl:child_exists` 등 세 규칙 | 정상 데이터라서 pySHACL도 SQL 뷰도 위반을 찾지 않은 채 통과합니다(`empty: true`). 두 엔진이 같은 위반 행을 찾는다는 것까지는 보여 주지 않습니다. |
 | reason의 `v5:defined:ProductUsedAsPart` | 부품으로 쓰인 제품이라는 분류가 양쪽 모두 비어 있습니다. |
+| verify의 `v2:*` 두 줄(`q01_explosion`, `q02_where_used`) | gold 질의의 값을 계층의 층(`top`·`mid` 등)마다 몇 개씩 골라 비교합니다. 층에 있는 값 가운데 몇 개를 비교했는지 적습니다. `verify.sweep_k`(기본 40)를 늘리면 더 많이 비교합니다. |
 | verify의 `v4:measure_normalization_drop:on_hand`, `v4:measure_normalization_drop:consigned` | 위치 코드에 공백이나 대소문자 변형이 없는 데이터입니다. 그래서 정규화를 뺀 두 변이가 원래 결과와 같습니다. |
 | verify의 `v4:measure_agg_to_max:firm_open`, `v4:measure_agg_to_max:on_hand`, `v4:measure_agg_to_max:consigned` | 집계를 `max`로 바꾼 세 변이는 생성 계층끼리의 검사 `v3:total:*`만 검출했습니다. 지표 cube는 키마다 미리 집계한 한 행을 둡니다. 키마다 한 행을 돌려주는 gold 질의로는 이 변화를 볼 수 없습니다. |
 | verify의 `measures.firm_open` | 부품 cube와 `firm_open` 지표의 조인(`part+m_firm_open`)을 비교하는 gold 질의가 없습니다. 사람이 쓴 근거가 없다는 뜻입니다. |

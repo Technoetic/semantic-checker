@@ -280,6 +280,7 @@ class Hierarchy:
     max_depth: int = 32
     on_cycle: str = "error"   # error | report
     decision: str = ""        # optional ASTRA decision selection "<decision>.<option>"
+    allow_empty: bool = False      # true: build accepts an edge table in which no row has both ends (source:rows)
 
 
 @dataclass
@@ -1163,6 +1164,8 @@ def _config(raw: dict, p: Path) -> Config:
         node = cfg.entity(hh.node, ref)
         if len(node.key) != 1:
             _err(ref, "the node entity needs a single-column key")
+        if type(hh.allow_empty) is not bool:
+            _err(f"{ref}.allow_empty", "must be true or false")
         for c in (hh.parent, hh.child):
             _name(ref, c)
         if hh.parent == hh.child:

@@ -17,7 +17,7 @@
 | doctor | `reason:*`, `cube:*` | 필요한 구성 요소 준비; 선택 요소 누락은 not_proven으로 보고 |
 | doctor | `maturity:*` | 0.64.0부터 `--maturity` 옵션: 단계 성숙도 레지스트리(stable/beta/experimental) 단계 목록 보고 |
 | demo | `demo:rows:<table>`, `demo:copy_on_error` | 적재 건수가 생성 기준과 일치, 잘못된 행만 COPY에서 제외 |
-| build | `source:rows` | 0.67.0부터: 모든 엔터티의 테이블(또는 뷰)에 행이 하나 이상 있음(`EXISTS`로 물으며 건수는 세지 않음). 비어 있으면 `not_run`(`empty_source`)이고 엔터티 이름을 보여 줌. `[entities.<name>]`에 `allow_empty = true`를 적으면 통과하고 NOT PROVEN 줄이 남음 |
+| build | `source:rows` | 0.67.0부터: 모든 엔터티의 테이블(또는 뷰)에 행이 하나 이상 있음(`EXISTS`로 물으며 건수는 세지 않음). 비어 있으면 `not_run`(`empty_source`)이고 엔터티 이름을 보여 줌. `[entities.<name>]`에 `allow_empty = true`를 적으면 통과하고 NOT PROVEN 줄이 남음. 0.68.0부터 계층의 테이블에 행은 있는데 부모와 자식이 모두 있는 행이 하나도 없어도 `not_run`이고 계층 이름을 보여 줌. 단계가 없는 목록이 맞으면 `[hierarchies.<name>]`에 `allow_empty = true`를 적음 |
 | build | `shape:<id>` | 위반 없음; warning 규칙은 건수를 보고하고 통과. `class` 규칙에서 그 엔터티의 테이블에 행이 있는데도 짝을 찾은 행이 하나도 없으면 상세에 `no_key_found`가 남고, 다음 할 일이 `entities.<class>.key`도 말함 |
 | build | `closure:<h>`, `closure_apply:<h>` | 순환 정책·최대 깊이 충족, 적용한 폐포가 재계산과 일치 |
 | build | `node_key:<entity>` | 0.67.0부터: 계층이나 지표의 `node`로 쓰이는 엔터티마다, 키가 비어 있는 행(`null_keys`)과 두 행 이상이 함께 쓰는 키(`duplicate_keys`)가 없음. Cube는 이 키 하나에 행 하나라는 전제로 폐포와 지표를 조인하므로, 키가 겹치면 합계에 같은 행이 두 번 들어감 |
@@ -55,7 +55,7 @@
 | reason | `v5:witness:<name>` | 선택한 합성 예제에서 HermiT·SQL이 독립 기대 결과와 일치; 실제 데이터의 공허성은 별도 유지 |
 | cube | `cube:model`, `cube:meta`, `cube:gold_members:<gold>` | 모델 생성, 공개 멤버 목록 정확(Cube 버전·SQL 플래너 기록), gold 질의 멤버 존재·공개 |
 | cube | `cube:filter_spelling:<measure>:<column>` | 0.68.0부터, 해당하는 행이 있을 때만 나오며 상태는 늘 pass(콘솔에는 WARN 줄): `filter`·`filter_not`의 값과 대소문자나 앞뒤 공백만 다른 행의 수(`violations`). 어느 지표에도 그런 행이 없으면 검사 대신 `not_proven` 한 줄이 남음 |
-| verify | `v1:<gold>`, `v2:<gold>:<stratum>` | Cube 타입에 맞춘 기준 SQL·Cube 행 일치. 0.68.0부터 gold 질의의 `decimals`에 적은 열만 그 자릿수의 반 단위까지 같게 봄. 양쪽 모두 0행인 비교도 통과하며 `evidence`의 0행 목록에 남음. 0.23.0부터 `verify.gold_observation = "require"`에서는 모든 비교가 0행인 gold 질의의 통과한 `v1:<gold>`가 `not_run`(`no_rows_compared`) |
+| verify | `v1:<gold>`, `v2:<gold>:<stratum>` | Cube 타입에 맞춘 기준 SQL·Cube 행 일치. 0.68.0부터 gold 질의의 `decimals`에 적은 열만 그 자릿수의 반 단위까지 같게 봄. 양쪽 모두 0행인 비교도 통과하며 `evidence`의 0행 목록에 남음. 0.68.0부터 계층의 층에 비교한 값보다 많은 값이 있으면 NOT PROVEN 줄이 몇 개 가운데 몇 개를 비교했는지 알리고, `detail`의 `stratum_size`가 층의 크기임. 0.23.0부터 `verify.gold_observation = "require"`에서는 모든 비교가 0행인 gold 질의의 통과한 `v1:<gold>`가 `not_run`(`no_rows_compared`) |
 | verify | `v3:total:<member>`, `v3:additive:<member>:<member>`, `v3:pair:<member>+<member>` | 합계·그룹 합(NULL 그룹과 독립 SQL 비교 포함)·지표 조합 일치. 0.68.0부터 `avg`·`ratio`의 합계는 상대 차이 10⁻⁹까지 같게 보고, 그룹 합은 `avg`·`ratio`의 분자와 분모, `combine`의 값으로 확인함. 0.67.0부터 설정이 요구하는 합계·지표 조합 검사가 결과에서 빠지면 그 ID가 `error`(`expected_check_missing`)로 추가됨(`v1:<gold>`, `v2:<gold>:<stratum>`, `v3:closure_oracle:<h>`, `scope:*`도 같음) |
 | verify | `v3:closure_oracle:<h>` | 원본 연결의 독립 계산과 저장 폐포의 정확한 수량·논리 경로 수·최단/최장 깊이 일치. 0.68.0부터 계산 한도는 `[verify]`의 `closure_max_*` 키로 정하며, 넘으면 `not_run`(`budget_exceeded`)이고 다음 단계 줄이 올릴 키와 충분한 값을 말함. 두 끝의 키 자료형이 다르거나 파이썬이 PostgreSQL과 같게 비교할 수 없는 자료형이면 `not_run`(`unsupported_key_type_or_collation`)이며, `char(n)`과 도메인은 0.68.0부터 계산함. 두 경우 모두 `doctor`와 `build`가 `WARN` 줄로 먼저 알림 |
 | verify | `gold_lineage:deployed_relations` | `verify.gold_lineage.check_deployed = true`일 때 PG17 카탈로그의 직접 원천 관계를 선언과 대조한다. 서로 다르면 `fail`, 불일치가 발견되지 않았지만 확인할 수 없는 객체가 남으면 `not_run`이다. [설정과 판정 범위](../gold-lineage.md) |

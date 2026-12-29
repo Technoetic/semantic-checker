@@ -218,11 +218,12 @@ the cycles table `<name>_cycles`, the Cube cubes `<name>_closure`, `<name>_ances
 | `edge` | string | required | Entity holding one row per parent/child line. Several lines between the same pair form one edge whose quantity is their sum. A line with an empty (NULL) end is no edge; build counts it (`null_endpoint_lines`). |
 | `node` | string | required | Entity whose single-column key identifies the nodes. |
 | `parent` | string | required | Parent column of the edge entity. `verify` recomputes the closure from the edges without the generated SQL (`v3:closure_oracle:<h>`) and can do that only when `parent` and `child` have the same type, one of `smallint`, `integer`, `bigint`, `numeric`, `text`, `varchar`, `char(n)`, `uuid`, `boolean`, `date`, `timestamp` and `timestamptz`, with a deterministic collation. Two lengths of `varchar` or `char` are one type, and a domain counts as the type under it (`char(n)` and domains since 0.68.0). With two types, such as `bigint` and `integer`, or another type, such as `citext` or an enum, `doctor` and `build` warn and `verify` stays `not_run` (`unsupported_key_type_or_collation`): cast both in a view and use it as the table of `edge`. When the values change with it, as with `lower(...)`, do the same with the key of `node` and `by` of its measures and read the views in the gold SQL too. |
-| `child` | string | required | Child column of the edge entity, of the same type as `parent`. The same column as `parent` is refused (exit 2). A row without a parent or a child is no edge. When no row has both, `build` passes and says in a NOT PROVEN line that nothing about the empty hierarchy is checked (since v0.67.0). |
+| `child` | string | required | Child column of the edge entity, of the same type as `parent`. The same column as `parent` is refused (exit 2). A row without a parent or a child is no edge. When no row has both, the hierarchy is empty: see `allow_empty`. |
 | `quantity` | string | `""` | Quantity column of the edge entity. The closure's `qty` is the sum over all paths of the product of the edge quantities. A line without a quantity is left out of the sums; build counts such lines and names them as not proven. Use a `numeric` or integer column: over `real` or `double precision`, or with NaN or an infinity in a `numeric` column, `verify` cannot recompute the sums exactly and stays `not_run` (`unsupported_quantity`), and the last digits of `qty` can differ from the gold SQL. Cast the column to `numeric` in a view, use that view as the table of `edge` and read it in the gold SQL too. Optional since 0.68.0: without this key every line counts as 1, so `qty` is the number of ways from the ancestor to the descendant, repeated lines included. A constant such as `"1"` is exit 2: leave the key out. |
 | `max_depth` | integer | `32` | Longest path the closure may contain, 1 to 64. A longer path fails `closure:<h>` instead of being truncated. |
 | `on_cycle` | string | `"error"` | `"error"`: a cycle fails `closure:<h>` and leaves the closure table untouched. `"report"`: edges inside each cycle are dropped, the rest is closed, and the cycles are reported. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"` declared under `[decisions]`; selecting an excluded option is exit 2 naming ids only. |
+| `allow_empty` | boolean | `False` | Since 0.68.0. By default `build` is `not_run` (`source:rows`, reason `empty_source`, exit 1) while the edge table has rows but none with both a parent and a child, because every check of an empty hierarchy passes without comparing anything. `true` accepts such a list without levels; a not_proven line says that nothing about the hierarchy is checked. It changes nothing once a row has both. A gold query over `strata` of an empty hierarchy has no value to compare, so its `v1:<gold>` in `verify` stays `not_run`. An edge table without any row is accepted at its entity. Any other type is exit 2. |
 
 ### A tree in one table
 
@@ -281,9 +282,11 @@ FROM below b JOIN shop.category c ON c.id = b.id
 GROUP BY b.id, c.name
 ```
 
-A row without a parent is a root and no line: `build` counts these rows as `null_endpoint_lines`. In a tree there is one way
-from a category to each one below it, so `qty` is 1 everywhere, and `verify` calls the two V4 changes that need several
-ways equivalent on this data (not proven). A row whose parent does not exist is a violation of `parent_exists`.
+A row without a parent is a root and no line: `build` counts these rows as `null_endpoint_lines`. While every row is a root,
+there is nothing to compare: `build` is `not_run` (see `allow_empty`), and so is `verify`, because `strata` finds no value.
+In a tree there is one way from a category to each one below it, so `qty` is 1 everywhere, and `verify` calls the two V4
+changes that need several ways equivalent on this data (not proven). A row whose parent does not exist is a violation of
+`parent_exists`.
 
 ## `[[shapes]]`
 
@@ -597,7 +600,7 @@ Defined classes compared with their SQL definition (`v5:defined:<name>`).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `gold_lineage` | table | none | Set `ddl` to a config-relative SQL file of reviewed views and `base_tables` to verified schema-qualified physical tables. Optional `check_deployed = true` also compares direct relation dependencies with the PG17 catalog during verify. Unresolved paths lose authored credit. See [Gold view lineage](../../../docs/gold-lineage.md). |
-| `sweep_k` | integer | `40` | Parameter values per gold query in V2, spread over its strata (k = ceil(sweep_k / strata) per stratum). At least 1. |
+| `sweep_k` | integer | `40` | Parameter values per gold query in V2, spread over its strata (k = ceil(sweep_k / strata) per stratum). At least 1. Since 0.68.0 a not proven line says how many values of a larger stratum were compared. |
 | `seed` | integer | `7` | Seed of the deterministic sampling order `md5(id \|\| seed), id` (strata and the 2,000-key sample of large V3 pair tests). Any integer. |
 | `mutation_operators` | string or list | `"default"` | `"default"` or a list of V4 operator names: `closure_depth_shift`, `closure_path_count_one`, `closure_qty_single_path`, `measure_filter_drop`, `measure_normalization_drop`, `measure_agg_to_max`, `dated_shift_one_day`, `closure_join_swap`, `closure_end_swap`. An unknown name is exit 2 as soon as the verify stage starts, before any check runs. A shorter list is allowed, and verify and report name the operators it leaves out in one not_proven line (since 0.67.0 in disclose mode too). An empty list is exit 2 since 0.67.0, because a run without V4 would pass; to leave V4 out of one run use `verify --only v1,v2,v3`, which never passes. A measure with a kind or setting of 0.68.0 has operators of its own, in the table below. |
 | `mutant_bindings` | integer | `3` | Bindings per stratum replayed against each mutant. At least 1. |
