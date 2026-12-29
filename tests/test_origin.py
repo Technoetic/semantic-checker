@@ -362,6 +362,19 @@ class NextStepAndSummary(unittest.TestCase):
         # verify was served another file than cube left and than there is now
         self.assertEqual(step({}, verify={**record("verify"), "files": {"cube/model.json": B, mine: A}}), "rerun it")
 
+    def test_it_is_moved_out_first_also_when_crosscheck_toml_changed(self):
+        """report then names the configuration as what changed, but cube stops at the file all the same."""
+        inputs = dict.fromkeys(("config_sha256", "gold_sha256", "engine_sha256", "revision_query_sha256"), A)
+        files, mine = now()["files"], "cube/model/part.yml"
+        for name, changed, moved in (("edited", {mine: A}, True), ("removed", {mine: ""}, False), ("nothing", {}, False)):
+            judged = origin.staleness(results(), now(files={f: digest for f, digest in {**files, **changed}.items() if digest}))
+            for stale in (report.staleness(results(), inputs, origin_stale=judged),
+                          report_audit._staleness(results(), inputs, None, None, {}, list(STAGES), judged)):
+                with self.subTest(name):
+                    self.assertEqual({stage: info["why"] for stage, info in stale.items()}, dict.fromkeys(stale, "inputs_changed"))
+                    self.assertIn("cube", stale)
+                    self.assertEqual(origin.next_action(stale, "rerun it").startswith(f"move {mine} out of cube/model/"), moved)
+
     def test_long_lists_are_cut(self):
         self.assertEqual(origin.listed(["a", "b"]), "a, b")
         self.assertEqual(origin.listed([f"n{i}" for i in range(8)]), "n0, n1, n2, n3, n4 and 3 more")

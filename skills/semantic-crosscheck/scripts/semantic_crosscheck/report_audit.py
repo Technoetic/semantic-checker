@@ -277,6 +277,8 @@ def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_
                 continue
             stale[stage] = {"after": dep, "why": why}
             break
+    if "cube" in stale and "move_out" in origin_stale.get("cube", {}):   # cube stops at these files, whatever else changed
+        stale["cube"]["move_out"] = origin_stale["cube"]["move_out"]
     return stale
 
 
