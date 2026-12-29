@@ -44,9 +44,10 @@ stage and no new runtime dependency; PostgreSQL 17 and Cube 1.8.47 are unchanged
   entity comes first when nothing that Cube looks up by it is found. For a measure over a `real` or `double precision`
   column it names the column and its type, because the last digits can differ on correct data; there is no tolerance.
   A stage that stops names the option, the table of `crosscheck.toml`, the file or the variable, and the wrong key
-  before the list of the keys that are allowed; only a name with a capital letter, or with another character that needs
-  quotation marks in SQL, is still refused without its entry. When the check role may not read a table that only an
-  `sql_violation` names, `build` says which rights to grant instead of sending you to `doctor`, which passes.
+  before the list of the keys that are allowed. A name with a capital letter or another character that needs quotation
+  marks in SQL, and a value of the wrong type, are still refused without their entry. When the check role may not read
+  a table that only an `sql_violation` names, `build` says which rights to grant instead of sending you to `doctor`,
+  which passes.
 - **Correct data that failed before.** `v3:total` compares the total of a `min` or `max` over a date or timestamp
   column as a time; it failed whenever the time was not midnight. A materialized view can be the table of an entity;
   `cube` stopped with "not found or not readable" although `doctor` and `build` had passed. `report` requires
