@@ -10,8 +10,8 @@ import copy
 import unittest
 
 import pgfixture
-from semantic_crosscheck import closure, closure_limits, closure_oracle, config, db
-from semantic_crosscheck.config import Entity, Hierarchy
+from semantic_crosscheck import closure, closure_limits, closure_oracle, compare, config, db, shacl_check, shapes
+from semantic_crosscheck.config import Entity, Gold, Hierarchy, Shape
 
 LINES = [("A", "B", 2), ("B ", "C", 3), ("B", "C", 1)]      # 'B ' and 'B' are one key only where blanks do not count
 ONE_KEY = {("A", "B"): 2, ("B", "C"): 4, ("A", "C"): 8}
@@ -55,6 +55,20 @@ class KeyTypesPgTest(unittest.TestCase):
             checks, _statements = closure.build(self.conn, cfg, h)
         self.assertEqual([c[1] for c in checks], ["pass"] * len(checks))
         return cfg, h
+
+    def nodes(self, cfg, kind: str, *keys: str) -> None:
+        """The node entity gets a key of this type."""
+        self.admin.run("DROP TABLE IF EXISTS sxc_demo.item CASCADE")
+        self.admin.run(f"CREATE TABLE sxc_demo.item (nr {kind})")
+        for key in keys:
+            self.admin.run("INSERT INTO sxc_demo.item VALUES (:k)", k=key)
+        self.admin.run(f'GRANT SELECT ON sxc_demo.item TO "{self.fx.check}"')
+        cfg.entities["part"] = Entity("part", "sxc_demo.item", ["nr"])
+
+    def lines_without_node(self, cfg) -> int:
+        """Lines whose parent is no key of the node entity for PostgreSQL."""
+        cfg.shapes = [Shape("parent_known", "line", "parent", "part")]
+        return len(self.conn.run(shapes.violation_sql(cfg, cfg.shapes[0])))
 
     def closure(self) -> dict:
         rows = self.conn.run("SELECT CAST(ancestor AS text), CAST(descendant AS text), qty FROM sxc_out.tree_closure")
@@ -148,10 +162,8 @@ class KeyTypesPgTest(unittest.TestCase):
             cases["sxc_demo.citext"] = one_spelling
         for kind, spelling in cases.items():
             with self.subTest(kind=kind):
-                self.admin.run("DROP TABLE IF EXISTS sxc_demo.item")
-                self.admin.run(f"CREATE TABLE sxc_demo.item (nr {kind})")
                 cfg, h = self.hierarchy("text", "character varying(9)")
-                cfg.entities["part"] = Entity("part", "sxc_demo.item", ["nr"])
+                self.nodes(cfg, kind)
                 reason = (" with a collation that takes different texts for equal" if "any_case" in kind
                           else ", which Python cannot compare as PostgreSQL does")
                 self.assertEqual(self.refused(cfg, h),
@@ -168,6 +180,44 @@ class KeyTypesPgTest(unittest.TestCase):
         status, detail = closure_oracle.run(self.conn, cfg, h)
         self.assertEqual((status, detail["matched_pairs"]), ("pass", len(TWO_KEYS)), detail)
         self.assertEqual(closure_limits.ahead(self.conn, cfg, [h], built=True), ([], ""))
+
+    def test_the_key_of_the_nodes_follows_a_cast_that_keeps_every_value(self):
+        """An enum reads the same as text, and PostgreSQL still has no comparison for the two types."""
+        self.hierarchy("sxc_demo.kind", "sxc_demo.kind")
+        self.admin.run("CREATE VIEW sxc_demo.line_text AS SELECT CAST(parent AS text) AS parent, CAST(child AS text) AS child, qty "
+                       "FROM sxc_demo.line")
+        self.admin.run(f'GRANT SELECT ON sxc_demo.line_text TO "{self.fx.check}"')
+        cfg, h = self.built("sxc_demo.line_text")
+        self.nodes(cfg, "sxc_demo.kind", "A", "B", "B ", "C")
+        with self.assertRaises(compare.expected_errors()) as e:
+            self.lines_without_node(cfg)
+        self.assertEqual(shapes.sqlstate(e.exception), "42883")
+        self.admin.run("CREATE VIEW sxc_demo.item_text AS SELECT CAST(nr AS text) AS nr FROM sxc_demo.item")
+        self.admin.run(f'GRANT SELECT ON sxc_demo.item_text TO "{self.fx.check}"')
+        cfg.entities["part"].table = "sxc_demo.item_text"
+        self.assertEqual(self.lines_without_node(cfg), 0)
+        self.assertEqual(closure_oracle.run(self.conn, cfg, h)[0], "pass")
+
+    def test_reason_reads_the_blanks_that_postgresql_does_not_compare(self):
+        """The key 'A' is found for the line 'A  ' in SQL and not in RDF, unless both columns have one type and length."""
+        cases = {("character(3)", "character(3)"): 0, ("sxc_demo.item_code", "character(4)"): 0, ("character varying(3)", "text"): 0,
+                 ("character(3)", "character(5)"): 3, ("character(3)", "character varying(3)"): 3, ("text", "character(3)"): 3}
+        for (line, node), apart in cases.items():
+            with self.subTest(line=line, node=node):
+                cfg, _h = self.hierarchy(line, line, [("A", "B", 2), ("B", "C", 1), ("A", "C", 1)])
+                self.nodes(cfg, node, "A", "B", "C")
+                self.assertEqual(self.lines_without_node(cfg), 0)
+                found = shacl_check.run(self.conn, cfg, shapes.shapes_ttl(cfg)[0])["parent_known"]["shacl_keys"]
+                self.assertEqual(len(found), apart)
+
+    def test_a_cast_to_text_in_gold_sql_drops_the_blanks_that_cube_returns(self):
+        self.hierarchy("character(3)", "character(3)", [("A", "B", 2), ("B", "C", 1), ("CCC", "DDD", 1)])
+        gold = Gold("lines", "", ["parent", "child"])
+        plain, cast = ([{"parent": p, "child": c} for p, c in self.conn.run(f"SELECT parent{to}, child{to} FROM sxc_demo.line")]
+                       for to in ("", "::text"))
+        self.assertTrue(compare.compare_rows(gold, plain, plain)["pass"])
+        got = compare.compare_rows(gold, cast, plain)
+        self.assertEqual((got["matched_rows"], got["missing_in_cube"], got["extra_in_cube"]), (1, 2, 2))
 
     def test_a_quantity_in_floating_point_is_named_before_verify(self):
         cases = {"real": "real", "double precision": "double precision", "sxc_demo.weight": "sxc_demo.weight over double precision"}

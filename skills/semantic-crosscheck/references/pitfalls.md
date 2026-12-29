@@ -181,7 +181,11 @@ gold SQL and `crosscheck.toml` avoid them too.
   `text` is refused (`unsupported_key_type_or_collation`), and so are `citext` and floating-point keys. The way out is a
   view that casts both columns to the type of the node key. When the node key has a refused type itself, it needs such a
   view as well: cast all three to `text`, for `citext` in one spelling (`lower(nr::text)`), and read the views in the gold
-  SQL too. `doctor` and `build` name the columns and their types in a `WARN` line.
+  SQL too. `doctor` and `build` name the columns and their types in a `WARN` line. Give the node key the type of `parent`
+  and `child` too, for `char(n)` with the same `n`: PostgreSQL finds the `varchar(8)` key `'A'` for a `char(8)` line, but
+  `reason` compares the values as a program reads them, and the line is a `shacl_only` violation of a shape with `class`.
+  Let the gold SQL return a `char(n)` key as it is: Cube returns it with the blanks, `nr::text` has none, and `v1` fails
+  with a missing and an extra row for each such key.
 - **Prefer PostgreSQL 17 built-in `C.UTF-8` collation for deterministic text order.** OS `libc` and
   external ICU collations can drift across operating-system upgrades and break index or sort order, and
   nondeterministic ICU collations are refused by `data-rules`. For new dedicated databases or view casts,

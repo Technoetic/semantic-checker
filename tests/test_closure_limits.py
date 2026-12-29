@@ -264,6 +264,22 @@ class DocumentsTest(unittest.TestCase):
                 with self.subTest(path=path, cause=cause):
                     self.assertIn(cause, passage)
 
+    def test_the_way_out_of_a_refused_key_type_includes_the_key_of_the_nodes(self):
+        """An enum cast to text keeps every value and still fits no enum, so it is not only for changed values."""
+        row = self.text("skills/semantic-crosscheck/references/config.md").split("Parent column of the edge entity.", 1)[1]
+        self.assertIn("cast both in a view and use it as the table of `edge`. Unless the key of `node` already has that type and those "
+                      "values, do the same with it and with `by` of its measures, and read the views in the gold SQL too.",
+                      row.split("| `child` |")[0])
+
+    def test_the_page_about_blanks_names_what_fails_beside_them(self):
+        """Both end in FAIL over right data; tests/test_closure_keys_pg.py has the cases."""
+        page = self.text("skills/semantic-crosscheck/references/pitfalls.md")
+        passage = page.split("**`char(n)` keys compare without their trailing blanks.**", 1)[1].split(" - **")[0]
+        for said in ("Give the node key the type of `parent` and `child` too, for `char(n)` with the same `n`", "`shacl_only`",
+                     "Let the gold SQL return a `char(n)` key as it is", "`v1` fails"):
+            with self.subTest(said=said):
+                self.assertIn(said, passage)
+
     def test_the_design_and_the_command_page_state_the_defaults(self):
         design = self.text("docs/design.md")
         stated = design[design.index("This check is bounded, not sampled."):design.index("No matching prefix can pass")]
