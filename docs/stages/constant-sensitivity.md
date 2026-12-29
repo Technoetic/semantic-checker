@@ -18,8 +18,8 @@ python skills/semantic-crosscheck/scripts/sxc.py constant-sensitivity --config c
 
 ## Reading the result
 
-- `alter:in_gold:<target>` passes and names the gold queries in `gold_ids`: they compare the same column with the same value,
-  or write the same date. No column names a factor or a scale: there it is a query that reads the measure and writes the
+- `alter:in_gold:<target>` passes and names the gold queries in `gold_ids`: they compare a column of the same name with the
+  same value, or write the same date. The table of the column is not compared. No column names a factor or a scale: there it is a query that reads the measure and writes the
   same number anywhere.
 - `constant_sensitivity:plan` passes when at least one constant was found in gold SQL. It is `not_run` when there was nothing
   to look at: `no_constant_in_gold` (no gold query writes such a constant) or `no_mutable_constants` (the configuration holds

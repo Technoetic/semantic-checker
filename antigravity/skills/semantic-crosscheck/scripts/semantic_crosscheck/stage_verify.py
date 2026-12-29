@@ -107,7 +107,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import (closure_limits, closure_oracle, compare, config, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, marks, mutate, mutation_coverage, naming,
-               next_step, periods, shape_q, shapes, sweep)
+               next_step, pair_binding, periods, shape_q, shapes, sweep)
 from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage
 from .parameter_pairs import PairAudit
 
@@ -235,6 +235,7 @@ def run(cfg, args, out: Path) -> Result:
         if hashlib.sha256(challenge_raw).hexdigest() != cfg.challenge.sha256:
             raise StageError("verify --challenge: challenge file sha256 does not match [challenge] sha256", EXIT_CONFIG)
     mutate.selected(cfg)
+    pair_binding.require_pairs(cfg, out, "verify")
     require_stage(out, "cube")
     model = _model(out)
     v = _Verify(cfg, out, model, only, golds, lineage_snapshot=getattr(args, "_lineage_snapshot", None),

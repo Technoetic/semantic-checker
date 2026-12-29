@@ -30,7 +30,8 @@ Since 0.68.0 `must_rerun` follows the rule by which `report` calls a result stal
 | What differs | Stages to run again |
 |---|---|
 | the configuration file, also when only a comment changed | all that the new configuration requires |
-| only the text of a gold SQL file | `verify` |
+| only the text of a gold SQL file, or of the file in `[verify.gold_lineage] ddl` | `verify` |
+| only the text of the file in `[source] data_revision_sql_file` | `build`, `reason`, `cube` and `verify` |
 | only the contract or the plan of `[semantic_preflight]` | `semantic-preflight` |
 
 The check ids come from a fixed list and are those that such a change can concern; no check was run. The stages follow from
