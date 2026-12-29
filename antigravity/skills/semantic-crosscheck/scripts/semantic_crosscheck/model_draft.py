@@ -83,7 +83,9 @@ def _entry(name: str, path: Path, conn, matcher: _Matcher) -> tuple[list[str], b
     mapped = matcher.match(columns, certain)
     comments = [f"# column {_quoted(column)}: {matcher.why_not(column)}" for column in columns if column not in mapped]
     if not mapped:
-        return [head, 'skip = "no member found, please map by hand"', *comments], False
+        several = any(matcher.candidates(column) for column in columns)
+        reason = "several members have the same name; choose one for each column" if several else "no member found, please map by hand"
+        return [head, f"skip = {_quoted(reason)}", *comments], False
     dimensions = {parameter: member for parameter, member in matcher.match(sql.own_parameters, certain).items()
                   if matcher.members.by_name[member]["kind"] == "dimension"
                   and matcher.members.by_name[member]["type"] != "time"}

@@ -609,6 +609,17 @@ class Draft(unittest.TestCase):
                 with self.assertRaisesRegex(StageError, "cube.time_dimension"):
                     resolved(body)
 
+    def test_several_members_of_one_name_are_not_told_as_none(self):
+        none, several = "no member found, please map by hand", "several members have the same name; choose one for each column"
+        for columns, reason in ((["secret", "x"], none), (["on_hand"], several), (["item_id", "on_hand"], several), (["on_hand", "x"], several)):
+            with self.subTest(columns=columns):
+                lines, ready = self.entry("SELECT 1", *columns)
+                self.assertEqual((ready, load("\n".join(lines)).files["a"].skip), (False, reason))
+        self.assertIn('# column "on_hand": several members have this name: stock.on_hand, overview.on_hand', lines)
+        # A certain match decides for its cube, and the file gets its entry as before.
+        self.assertEqual(self.entry("SELECT 1", "item_id", "count"),
+                         (["[gold.a]", 'map = { item_id = "orders.item_id", count = "orders.count" }'], True))
+
     def test_what_has_a_source_stays_as_it_was(self):
         self.assertEqual(self.entry("SELECT 1", "count", "secret"),
                          (["[gold.a]", 'map = { count = "orders.count" }', '# column "secret": no member with this name'], True))
