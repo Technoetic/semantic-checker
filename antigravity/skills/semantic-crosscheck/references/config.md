@@ -599,14 +599,14 @@ has one row for each row of the measured table; the entity then names the view a
 |---|---|
 | any other expression over the columns of a row, such as `pieces * unit_price - amount` | the expression as a column |
 | a grain of several columns, such as shop and product | the columns joined into one text, in the view of the rows and in a view of the node table |
-| a filter that compares two columns, or that selects the rows in which a column is NULL | the condition as a boolean column |
+| a filter that compares two columns, or a sum of the rows in which a column is NULL | the condition as a boolean column |
 | a row of another table that no key finds, such as the price that was valid on the day | the column, joined in the view |
 
 Write the gold SQL over the tables, not over the view: a view that repeats rows or loses them then fails. With
 `security_invoker` the view reads with the rights of the role that asks, not with those of its owner; without it
 `doctor` prints a NOT PROVEN line.
 
-Rows in which a column is NULL can also be counted without a view: a `combine` of all rows minus the same measure with
+Rows in which a column is NULL can be counted without a view: a `combine` of all rows minus the same measure with
 `filter_not` and a value that never occurs, because `filter_not` leaves out the rows with a NULL.
 
 ```sql
@@ -704,7 +704,11 @@ GROUP BY 1, 2
 
 Growth between two fixed periods needs no view: it is a `ratio` or `combine` of two measures with a `filter_range` each.
 
-Not available: medians and percentiles, and the product of two totals.
+A measure with a `date_column` has no row for a day without source rows, not a 0. When the 0 is meant, add rows for the
+missing days in a view.
+
+Not available: medians and percentiles, the product of two totals, a ratio of two distinct counts, a condition on the
+total of a group, and an empty value where a total is 0.
 
 ## `[ontology]`
 
@@ -755,7 +759,7 @@ Defined classes compared with their SQL definition (`v5:defined:<name>`).
 | `gold_lineage` | table | none | Set `ddl` to a config-relative SQL file of reviewed views and `base_tables` to verified schema-qualified physical tables. Optional `check_deployed = true` also compares direct relation dependencies with the PG17 catalog during verify. Unresolved paths lose authored credit. See [Gold view lineage](../../../docs/gold-lineage.md). |
 | `sweep_k` | integer | `40` | Parameter values per gold query in V2, spread over its strata (k = ceil(sweep_k / strata) per stratum). At least 1. Since 0.68.0 a not proven line says how many values of a larger stratum were compared. |
 | `seed` | integer | `7` | Seed of the deterministic sampling order `md5(id \|\| seed), id` (strata and the 2,000-key sample of large V3 pair tests). Any integer. |
-| `mutation_operators` | string or list | `"default"` | `"default"` or a list of V4 operator names: `closure_depth_shift`, `closure_path_count_one`, `closure_qty_single_path`, `measure_filter_drop`, `measure_normalization_drop`, `measure_agg_to_max`, `dated_shift_one_day`, `closure_join_swap`, `closure_end_swap`. An unknown name is exit 2 as soon as the verify stage starts, before any check runs. A shorter list is allowed, and verify and report name the operators it leaves out in one not_proven line (since 0.67.0 in disclose mode too). An empty list is exit 2 since 0.67.0, because a run without V4 would pass; to leave V4 out of one run use `verify --only v1,v2,v3`, which never passes. A measure with a kind or setting of 0.68.0 has operators of its own, in the table below. |
+| `mutation_operators` | string or list | `"default"` | `"default"` or a list of V4 operator names: `closure_depth_shift`, `closure_path_count_one`, `closure_qty_single_path`, `measure_filter_drop`, `measure_normalization_drop`, `measure_agg_to_max`, `dated_shift_one_day`, `closure_join_swap`, `closure_end_swap`. An unknown name, or an operator for a kind or setting that no measure has, is exit 2 as soon as the verify stage starts, before any check runs. A shorter list is allowed, and verify and report name the operators it leaves out in one not_proven line (since 0.67.0 in disclose mode too). An empty list is exit 2 since 0.67.0, because a run without V4 would pass; to leave V4 out of one run use `verify --only v1,v2,v3`, which never passes. A measure with a kind or setting of 0.68.0 has operators of its own, in the table below. |
 | `mutant_bindings` | integer | `3` | Bindings per stratum replayed against each mutant. At least 1. |
 | `mutant_observation` | string | `"first"` | Since 0.24.0. `"first"` retains early stopping. Opt-in `"all"` observes every selected baseline-passing suite item within `mutant_max_items`, while keeping the first non-pass authoritative result. Writes diagnostic-only `verify/mutation-matrix.json`; errors and not-run cells are not detections. Increased execution cost; no report authority. Any other value is exit 2. |
 | `mutant_max_items` | integer | `10000` | Logical replay items per mutant, counting each pair chunk and NULL group separately. At least 1; one error retry is within the same item. Without an earlier non-pass, exhaustion is `not_run` (`suite_budget`). In optional `all` observation an earlier non-pass remains authoritative when the later budget exhausts; the receipt is partial. Unexecuted items remain in `verify/mutation-coverage.json`. |
