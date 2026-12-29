@@ -23,6 +23,13 @@ NEXT_GOLD = {
     "no_join_path": "no join of the model connects these cubes; map members that one query can use together",
     "no_parameter_values": "the model returned no value for the parameter; add cases",
 }
+NEXT_OUTSIDE = {
+    "needs_more_than_the_model_folder": "this stage copies only the .yml, .yaml, .js and .jinja files of the model folder, and the "
+                                        "model needs a package or a file beside them; it cannot be checked here, and that is no "
+                                        "mistake of the model",
+    "needs_compile_context": "the model reads COMPILE_CONTEXT, which only the server of its own Cube project gives "
+                             "(contextToAppId); this part cannot be checked here, and that is no mistake of the model",
+}
 VERDICT = {
     "pass": "Every check passed. Read what is not proven before you rely on it.",
     "fail": "The model contradicts the gold SQL or the data, or the mapping asks the two for different things.",
@@ -71,9 +78,6 @@ def _parameters(detail: dict) -> str:
 
 
 def _compile_step(detail: dict) -> str:
-    if "reason" in detail:
-        return ("this stage copies only the .yml, .yaml, .js and .jinja files of the model folder, and the model needs a "
-                "package or a file beside them; it cannot be checked here, and that is no mistake of the model")
     if "module is not defined" in detail["cube"]:
         return "--model must name the folder that holds only the cubes, not the project folder with cube.js"
     return NEXT["model:compile"]
@@ -81,6 +85,8 @@ def _compile_step(detail: dict) -> str:
 
 def next_step(check) -> str:
     """What to do about a check that did not pass."""
+    if check.detail.get("reason") in NEXT_OUTSIDE:
+        return NEXT_OUTSIDE[check.detail["reason"]]
     if check.id == "model:compile":
         return _compile_step(check.detail)
     if check.detail.get("sqlstate") == "57014" or (check.id.startswith("gold:") and check.detail.get("cube") == "timeout"):

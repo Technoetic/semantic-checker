@@ -528,6 +528,48 @@ class NextSteps(unittest.TestCase):
         self.assertEqual(compiled[:2], ["FAIL model:compile", "  a.yml Errors: x"])
 
 
+class CompileContext(unittest.TestCase):
+    """Cube's refusal of COMPILE_CONTEXT is an error of this check and no contradiction; everything else stays a failure."""
+    CONTEXT = "COMPILE_CONTEXT can't be used unless contextToAppId is defined. Please see https://docs.cube.dev/x."
+
+    def members(self, *errors):
+        res = Result("check-model")
+        members = [member(f"stock.m{i}", error=error) if error else member(f"stock.m{i}") for i, error in enumerate(errors)]
+        conn = mock.Mock()
+        conn.prepare_statement.return_value = ("s", [], None)
+        model_facts.check_members(res, conn, {"members": members}, lambda name: True, lambda name: "a.yml:1")
+        return res.checks[0]
+
+    def test_members(self):
+        check = self.members(self.CONTEXT, None, self.CONTEXT)
+        self.assertEqual((check.status, check.detail["reason"], check.detail["broken"]), ("error", "needs_compile_context", 2))
+        self.assertIn("no mistake of the model", model_report.next_step(check))
+        self.assertIn("a package or a file beside them", model_report.next_step(self.members("ENOENT: no such file or directory")))
+        for errors in ((self.CONTEXT, "stock.x cannot be resolved"), ("stock.x cannot be resolved",)):
+            check = self.members(*errors)
+            self.assertEqual((check.status, check.detail.get("reason")), ("fail", None))
+            self.assertIn("compare the SQL of these members", model_report.next_step(check))
+
+    def test_keys_and_joins(self):
+        for error, status, words in ((self.CONTEXT, "error", "no mistake of the model"), ("x cannot be resolved", "fail", "correct first")):
+            with self.subTest(status=status):
+                res = Result("check-model")
+                facts = {"cubes": [{**cube("stock"), "rows": {"error": error}}],
+                         "joins": [{"from": "stock", "to": "orders", "relationship": "one_to_many", "error": error}]}
+                model_facts.check_keys(res, None, 1, facts)
+                model_facts.check_joins(res, None, 1, facts, lambda name: True)
+                self.assertEqual([(check.id, check.status) for check in res.checks],
+                                 [("model:key:stock", status), ("model:join:stock.orders", status)])
+                for check in res.checks:
+                    self.assertIn(words, model_report.next_step(check))
+                    self.assertIn(f"  {error}", model_report.block(check))
+
+    def test_a_compile_error(self):
+        self.assertEqual(model_facts.needs_more(f"a.js Errors:\n{self.CONTEXT}"), {"reason": "needs_compile_context"})
+        self.assertEqual(model_facts.needs_more("Cannot find module 'left-pad'"), {"reason": "needs_more_than_the_model_folder"})
+        self.assertEqual(model_facts.needs_more("a.js Errors:\nCOMPILE_CONTEXTS is not defined"), {})
+
+
 class NotProven(unittest.TestCase):
     def test_every_version_that_was_not_tried_is_named(self):
         def lines(server):

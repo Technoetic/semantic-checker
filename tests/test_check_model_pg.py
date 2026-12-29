@@ -308,6 +308,22 @@ cube(`orders`, {""")
         self.assertIn("used by the gold SQL only, in no filter and no dates entry of the mapping: :year\n", text)
         self.assertTrue(self.result["next_safe_action"].startswith("gold:02_firm_open_by_month: Cube was asked without :year; "), text)
 
+    def test_a_model_that_reads_compile_context_is_not_called_wrong(self):
+        self.change("model/parts.yml", "sql_table: sxc_demo.stock", "sql: \"SELECT * FROM sxc_demo.stock WHERE location_id <> "
+                    "'{COMPILE_CONTEXT.securityContext.site}'\"")
+        code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
+        self.assertEqual((code, self.result["status"]), (1, "error"), text)
+        self.assertEqual({name for name, (status, _) in checks.items() if status != "pass"},
+                         {"model:members", "model:key:stock", "model:join:parts.stock"}, text)
+        self.assertIn("no mistake of the model", self.result["next_safe_action"])
+        self.assertNotIn("compare the SQL of these members", text)
+        # A real mistake in another cube stays one.
+        self.change("model/orders.js", "    ordered_parts:", "    gone: { sql: `no_such_column`, type: `sum` },\n    ordered_parts:")
+        code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
+        self.assertEqual((code, checks["model:members"][0]), (1, "fail"), text)
+        self.assertIn("orders.gone (orders.js:17) [42703]", text)
+        self.assertIn("model:members: compare the SQL of these members", text)
+
     def test_the_draft_loads_and_is_no_pass(self):
         draft = self.root / "draft.toml"
         arguments = ["--model", str(self.root / "model"), "--gold", str(self.root / "reports"), "--config", str(draft)]
