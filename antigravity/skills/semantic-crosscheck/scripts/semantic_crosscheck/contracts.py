@@ -199,7 +199,9 @@ def _collect_source_and_verify_policies(cfg: Any, out: dict[str, str]) -> None:
         "owl_max_individuals": ver.owl_max_individuals,
         "pair_key_budget": ver.pair_key_budget,
         "shacl_pairs": bool(ver.shacl_pairs),
-        "existence_witness": bool(ver.existence_witness),
+        # False stands for the default, as in every lock from the time when the default was false (before v0.68.0),
+        # so that a lock whose configuration does not name the setting stays valid.
+        "existence_witness": False if ver.existence_witness else "off",
         "accepted_gaps": _scalar_token(ver.accepted_gaps),
         "gold_observation": ver.gold_observation,
         "doctor_observation": ver.doctor_observation,

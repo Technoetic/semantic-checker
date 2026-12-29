@@ -71,26 +71,29 @@ class GeneratorTest(unittest.TestCase):
 class UnansweredKeysTest(unittest.TestCase):
     """The next step of verify when a pair test of many items got no answer for some of them."""
 
-    def step(self, **detail) -> str:
+    def step(self, witness: bool, **detail) -> str:
         check = Check("v3:pair:m_a.value+m_b.value", "not_run", {"reason": "keys_not_answered", **detail}, "measures.a, measures.b")
-        return stage_verify._not_run_action(check)
+        cfg = config.load(pgfixture.DEMO_CONFIG)
+        cfg.verify.existence_witness = witness
+        return stage_verify._not_run_action(check, cfg=cfg)
 
-    def test_items_without_a_row_are_named_as_the_likely_cause(self):
+    def test_a_setting_that_leaves_items_without_a_row_open_is_named(self):
         for asked in ({"compared_keys": 15_600, "mode": "chunked"}, {"sampled_keys": 2_000}):
             n = next(iter(asked.values()))
             with self.subTest(asked=asked):
-                step = self.step(keys=n, answered_keys=1_200, **asked)
+                step = self.step(False, keys=n, answered_keys=1_200, **asked)
                 self.assertIn(f"Cube answered 1200 of the {n} keys", step)
-                self.assertIn("(measures.a, measures.b) to a view that adds an empty line for every item", step)
-                title = re.search(r'references/config\.md shows under "([^"]+)"', step)[1]
-                guide = pgfixture.ROOT / "skills" / "semantic-crosscheck" / "references" / "config.md"
-                self.assertIn(f"\n### {title}\n", guide.read_text(encoding="utf-8"))
+                self.assertIn("(measures.a, measures.b): take existence_witness = false out of [verify]", step)
+                self.assertNotIn("v3w:", step)
 
-    def test_keys_that_the_common_answer_lost_are_another_case(self):
-        step = self.step(keys=1_990, answered_keys=1_990, sampled_keys=2_000)
-        self.assertIn("Cube answered 1990 of the 2000 keys", step)
-        self.assertIn("rerun verify while the source data is not changing", step)
-        self.assertNotIn("view", step)
+    def test_otherwise_the_check_that_counts_the_reasons_is_named(self):
+        for witness, keys in ((True, 2_000), (True, 1_990), (False, 1_990)):
+            with self.subTest(witness=witness, keys=keys):
+                step = self.step(witness, keys=keys, answered_keys=1_990, sampled_keys=2_000)
+                self.assertIn("Cube answered 1990 of the 2000 keys", step)
+                self.assertIn("rerun verify while the source data is not changing", step)
+                self.assertNotIn("existence_witness = false", step)
+                self.assertEqual("(v3w:pair_witness:m_a.value+m_b.value counts the reasons)" in step, witness)
 
 
 @unittest.skipUnless(pgfixture.available(), "set SXC_TEST_ADMIN_DSN to run integration tests")

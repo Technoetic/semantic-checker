@@ -294,6 +294,7 @@ class CubeVerifyTest(unittest.TestCase):
     def test_pair_tests_above_the_cap_compare_a_sample(self):
         cfg = copy.deepcopy(self.cfg)
         cfg.verify.pair_key_budget = 40           # the budget at the cap, like the default, so nothing is chunked
+        cfg.verify.existence_witness = False      # without it a key that an alone answer leaves out stays open
         with mock.patch.object(shape_q, "PAIR_KEY_CAP", 40):
             res = self.verify(cfg, self.out("sampled"), ["v3"])
         pairs = [c for c in res.checks if c.id.startswith("v3:pair:")]
@@ -332,6 +333,7 @@ class CubeVerifyTest(unittest.TestCase):
         test_pair_chunks covers that it fails."""
         cfg = copy.deepcopy(self.cfg)
         cfg.verify.pair_key_budget = 10_000       # above every key count of the demo
+        cfg.verify.existence_witness = False      # without it a key that an alone answer leaves out stays open
         with mock.patch.object(shape_q, "PAIR_KEY_CAP", 500), \
                 mock.patch.object(shape_q, "_null_keys", wraps=shape_q._null_keys) as null_keys:
             res = self.verify(cfg, self.out("chunked"), ["v3"])
@@ -386,7 +388,7 @@ class CubeVerifyTest(unittest.TestCase):
                     self.assertIn("d95_keys", c.detail, c.id)
 
     def test_a_real_null_key_is_answered_in_the_null_key_group(self):
-        """The NULL group is compared separately even when sparse non-NULL facts leave the parent check unjudged."""
+        """The NULL group is compared apart from the keys of the table, also when a measure has no row for some of these."""
         owner_run(self.fx, "CREATE TABLE sxc_demo.sound_null_part AS SELECT part_id FROM sxc_demo.part",
                   "INSERT INTO sxc_demo.sound_null_part VALUES (NULL)")
         try:
@@ -415,9 +417,10 @@ class CubeVerifyTest(unittest.TestCase):
         a, b = "m_sound_firm.value", "m_sound_hand.value"
         c = next(c for c in res.checks if c.id == f"v3:pair:{a}+{b}")
         d = c.detail
-        self.assertEqual((c.status, d.get("mode"), d.get("reason")), ("not_run", "chunked", "keys_not_answered"), d)
+        self.assertEqual((c.status, d.get("mode"), d.get("reason")), ("pass", "chunked", None), d)
         self.assertGreater(d["total_keys"], 500)
-        self.assertLess(d["answered_keys"], d["total_keys"], "sparse standalone fact rows are not invented")
+        self.assertEqual(d["answered_keys"], d["total_keys"])
+        self.assertTrue(0 < d["no_row_keys"] < d["total_keys"], "the test is about parts without such a row")
         self.assertEqual((d["compared_keys"], d["keys"]),
                          (d["total_keys"], d["total_keys"] + 1), "the NULL key counts once, apart")
         self.assertEqual(d["null_key_group"], {"keys": 1, "mismatched": {}, "duplicate_keys": 0,

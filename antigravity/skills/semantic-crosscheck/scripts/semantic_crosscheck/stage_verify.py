@@ -760,10 +760,10 @@ class _Verify:
             self.res.not_proven.append(f"{cid}: {shape_q.chunk_note(detail)}")
         outcome = witness.result(st) if witness is not None else None
         if outcome is not None:
-            # a separate check: the pair test's own status, detail and V4 baseline stay as they are
+            # a check of its own, which says why a key stayed unanswered; the pair test counts the keys without a row
             wid = shape_q.witness_id(t)
             self.res.add(wid, outcome[0], t.get("config_ref", ""), **outcome[1])
-            if outcome[1].get("reason") != "pair_error":
+            if outcome[1].get("incomplete_keys"):
                 self.res.not_proven.append(f"{wid}: {shape_q.witness_note()}")
 
     def empty_pair_line(self):
@@ -1407,7 +1407,7 @@ def _not_run_action(c: Check, obstacle: str = "", cfg=None) -> str:
     if why == "pair_error":
         return f"{c.id} did not run because its pair test could not run: fix that error first, then rerun verify"
     if why == "keys_not_answered":
-        return _unanswered_action(c)
+        return _unanswered_action(c, cfg)
     if c.id == "gold_lineage:deployed_relations":
         return (f"{c.id} did not pass (catalog observation incomplete or unavailable): verify PostgreSQL 17, valid "
                 "declared DDL, and USAGE/SELECT privileges on declared verify.gold_lineage relations, then rerun verify")
@@ -1415,16 +1415,18 @@ def _not_run_action(c: Check, obstacle: str = "", cfg=None) -> str:
             "then cube), then rerun verify")
 
 
-def _unanswered_action(c: Check) -> str:
+def _unanswered_action(c: Check, cfg=None) -> str:
     """A pair test of more keys than one query compares, with an answer that left out keys it was asked for."""
     d = c.detail
     asked = d.get("compared_keys", d.get("sampled_keys"))
     text = f"{c.id} was not judged (keys_not_answered): Cube answered {d.get('answered_keys')} of the {asked} keys it was asked for"
-    if d.get("keys") == asked:         # the two measures together had every key, so one of them alone has no row for the rest
-        return (f"{text}, and most likely the other items have no row in one of the measures. Point the entity of that measure "
-                f"({c.config_ref}) to a view that adds an empty line for every item, as references/config.md shows under "
-                '"Items without a row in a measure", then rerun build, cube and verify')
-    return (f"{text}, so the others were never compared; rerun verify while the source data is not changing, and if keys stay "
+    witness = cfg is None or cfg.verify.existence_witness
+    if not witness and d.get("keys") == asked:         # the two measures together had every key, so one of them alone has no row
+        return (f"{text}, and most likely the other items have no row in one of the measures ({c.config_ref}): take "
+                "existence_witness = false out of [verify], so that verify reads in PostgreSQL whether they have one, then rerun "
+                "verify")
+    reasons = f" ({c.id.replace('v3:pair:', 'v3w:pair_witness:', 1)} counts the reasons)" if witness else ""
+    return (f"{text}, so the others were never compared{reasons}; rerun verify while the source data is not changing, and if keys stay "
             f"missing, check that Cube's equals filter on the key member of {c.config_ref} matches the key's type")
 
 

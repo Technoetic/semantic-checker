@@ -594,8 +594,8 @@ pipeline.
 | verify | `v2:<gold>:<stratum>` | every binding of the stratum matches exactly; an empty stratum passes (`empty_stratum`) and is listed in `not_proven`; since 0.68.0 the detail of a stratum of the hierarchy holds its size (`stratum_size`), and one `not_proven` line per gold query names the strata that have more values than were compared | `fail`; `error` (binding errors counted by type under `errors` and by SQLSTATE under `sqlstates`, without `side`, HTTP status or `cube`; a gold query that could not be planned gives the plan problem as in `v1:<gold>`: `members_not_in_model`, or `bindings_failed` with its error type and any SQLSTATE); `not_run` (`closure_not_passed`) |
 | verify | `v3:total:<member>` | the Cube total equals SQL computed from the configuration (or the closure table); the total of a measure is compared in the form of its kind, so a `min` or `max` over a time column as a time | `fail`; `error` (since 0.67.0 also `expected_check_missing`: the configuration asks for this check and the run left it out; section 7 names the checks it covers); `not_run` (`closure_not_passed`) |
 | verify | `v3:additive:<member>:<member>` | the groups of the measure by the ontology class column of a cube joined through many_to_one / one_to_one steps only, the NULL group included, add up to its total, and the NULL group equals independent SQL over the measure source (`null_group_equal`: an anti-join, or the matched rows without a class when Cube roots the query at the dimension's cube) | as `v3:total:<member>`; a join path with a one_to_many or unknown step gets no check, only a `not_proven` line (not applicable) |
-| verify | `v3:pair:<member>+<member>` | the two measures queried together equal the same measures queried alone, per key; since 0.25.0 a pass that compared no key has `empty = true` and is listed in `not_proven` | as `v3:total:<member>`; since 0.9.0 also `not_run` (`keys_not_answered`): a chunked test whose Cube answers left out keys it asked for |
-| verify | `v3w:pair_witness:<member>+<member>` | since 0.11.0, opt-in (`verify.existence_witness`), for a sampled or chunked `v3:pair:<member>+<member>` test: every asked key the together answer holds but an alone answer leaves out has no row satisfying the measure's `cube_gen.where_sql` in two PostgreSQL reads that bracket Cube's queries, and its together value is NULL (`absent_no_facts`); passes with nothing absent when every key was answered | `fail` (`absent_with_facts`: a row in both reads, for the closure `qty` a closure row; `witness_value_mismatch`: no row but a non-empty together value); `not_run` (`witness_incomplete`: a key missing from the together answer, a failed cast or statement, a change between the two reads; `pair_error`: the witnessed pair test is an `error` after its key read). The pair test's own status, detail and V4 role are unchanged, also when the witness fails; an unfiltered pair test (or one whose key read failed) gets no witness, not even when it errors |
+| verify | `v3:pair:<member>+<member>` | the two measures queried together equal the same measures queried alone, per key; since 0.25.0 a pass that compared no key has `empty = true` and is listed in `not_proven` | as `v3:total:<member>`; since 0.9.0 also `not_run` (`keys_not_answered`): a chunked or (since 0.10.0) sampled test whose Cube answers left out keys it asked for; a key that a measure has no row for is no such key since 0.68.0 (`no_row_keys`, found by `v3w:pair_witness`) |
+| verify | `v3w:pair_witness:<member>+<member>` | since 0.11.0, by default since 0.68.0 (`verify.existence_witness`), for a sampled or chunked `v3:pair:<member>+<member>` test: every asked key the together answer holds but an alone answer leaves out has no row satisfying the measure's `cube_gen.where_sql` in two PostgreSQL reads that bracket Cube's queries, and its together value is empty, which is NULL or, for a distinct count, 0 (`absent_no_facts`); passes with nothing absent when every key was answered | `fail` (`absent_with_facts`: a row in both reads, for the closure `qty` a closure row; `witness_value_mismatch`: no row but a non-empty together value); `not_run` (`witness_incomplete`: a key missing from the together answer, a failed cast or statement, a change between the two reads; `pair_error`: the witnessed pair test is an `error` after its key read). Since 0.68.0 the pair test counts a key whose every absence is `absent_no_facts` as answered, and any other label leaves it `not_run`; an unfiltered pair test (or one whose key read failed) gets no witness, not even when it errors |
 | verify | `v3:closure_oracle:<h>` | raw edges independently recomputed in Python match every stored closure pair's exact quantity, logical path count and minimum/maximum depth in one read-only REPEATABLE READ snapshot | `fail` on differences, error-mode cycles or an exceeded configured depth; `error` on query failure or an internal oracle defect (`scc_removal_left_cycle`); `not_run` for a failed build gate (`closure_not_passed`), parent and child columns of two types or of a type or collation that Python does not compare as PostgreSQL does (`unsupported_key_type_or_collation`), a key that is NaN or infinite (`unsupported_key`), a quantity that is `real`, `double precision`, NaN or infinite (`unsupported_quantity`) or exceeded resource bounds (`budget_exceeded`; since 0.68.0 the size limits are `verify.closure_max_lines`, `closure_max_nodes`, `closure_max_pairs` and `closure_max_operations`, and `doctor` and `build` warn about a hierarchy above them). In `on_cycle = report` mode the oracle removes the edges inside strongly connected components itself and records `cycle_handling`, `dropped_cycle_edges` and `cycle_nodes` (informational, never compared with build's statistics); a pass that removed edges is listed in `not_proven` |
 | pairs | `pair:<member>+<member>` | shape_q internal V3 pair-test item id (suite item id, not a top-level result check; grouped here so the prefix is catalogued) | internal item id only; never emitted as a result check |
 | verify | `v4:<operator>:<target>` | the mutant was killed: a replayed suite item failed against it (`killed_by`). The item can be a gold item or a V3 item; `detection` says which kind (`authored` only when a gold item a person wrote failed). With `verify.gold_observation = "require"` only an `authored` kill passes, or a kill `verify.accepted_gaps` lists | `fail` (it survived; in require mode also a kill whose `detection` is `generated_only` or `unattributed`, with that `reason` and `killed_by` kept); `error` (`suite_error`, `startup`, `cube`, `write`, `model_mismatch`, `witness`); `not_run` (`closure_not_passed`, `suite_incomplete`: a survivor of a suite with items left out, and in require mode also such a kill). Equivalent and not applicable mutants get no check, only a `not_proven` line |
@@ -974,14 +974,14 @@ are `not_run` (`keys_not_answered`). `answered_keys` counts requested keys prese
 dimension's canonical type. Incomplete samples carry no D95 bound and their not-proven note reports requested
 versus fully answered keys without claiming a detection probability. A complete sample retains the existing bound.
 
-The completeness contract is intentionally conservative: standalone measure cubes may legitimately omit node
-keys with no matching fact rows. Above the sampling cap, such sparse data can therefore become `not_run` even
-without a Cube defect. The harness cannot distinguish legitimate absence from a missing answer without independent
-existence evidence. It does not restore a pass by substituting NULL; the unfiltered path at or below the cap is unchanged.
-The opt-in existence witness below supplies that evidence as a separate check; the pair test's own status stays.
+The completeness contract is conservative: a standalone measure cube rightly omits node keys with no matching fact
+rows, and an answer that lost rows looks the same. Up to 0.67.0 such sparse data was `not_run` above the sampling
+cap even without a Cube defect, so `verify` could not pass on more than 2,000 items when a measure had no row for
+some of them. Since 0.68.0 the existence witness below supplies the evidence, and a key that it explains counts as
+answered. Without that evidence no key counts; the unfiltered path at or below the cap is unchanged.
 
-**Existence witness** (since 0.11.0; limitation M5). With `verify.existence_witness = true` (default
-`false`, which changes no output) the baseline V3 run gives every sampled or chunked pair test a separate check
+**Existence witness** (since 0.11.0; limitation M5). With `verify.existence_witness = true` (the default
+since 0.68.0) the baseline run gives every sampled or chunked pair test a check of its own,
 `v3w:pair_witness:<member>+<member>` (`shape_q.PairWitness`). An alone query reads the measure cube by its own key
 column (`SELECT by, agg(column) FROM table t WHERE where_sql GROUP BY by`, no join), so its answer has a row for a
 key exactly when a source row with that key satisfies `cube_gen.where_sql(m)`. The witness asks PostgreSQL that
@@ -1020,14 +1020,25 @@ same filters, not that the data is complete or the filters right (common mode); 
 not witnessed; that the NULL key group is outside it; and that the two reads bracket the per-query Cube snapshots
 without sharing them, so a change undone between the reads is not seen. Whatever the witness's own work raises
 (`compare.expected_errors()`) stays in the witness as `witness_error`, except a lost connection, which stops `verify`
-since 0.68.0: the pair test's
-status, reason, counts, D95 bound and V4 baseline are those of the option-off run, a failure to end the key-read
+since 0.68.0. A failure to end the key-read
 transaction after a failed witness savepoint is the witness's, and the chunked `elapsed_ms` leaves the witness reads
-out. The witness does not restore D95 (a later decision). The unfiltered path at or below the cap gets no witness,
+out. The unfiltered path at or below the cap gets no witness,
 not even when it errors (it already compares an absence as NULL), and neither does a pair test whose key read
-failed. V4 replays run no witness and keep treating `not_run` as an error, not a kill; reusing the first read in V4
-replays is left for later. In chunked mode the witness adds about ceil(N / 2,000) statements per measure to the key
+failed. In chunked mode the witness adds about ceil(N / 2,000) statements per measure to the key
 read and one per measure and chunk with absent keys afterwards.
+
+Since 0.68.0 the pair test takes the answer of the witness: an asked key counts as answered when every absence of it
+is `absent_no_facts`, which needs no row in either read and an empty value (NULL, or 0 for a distinct count) in the
+together answer. `no_row_keys` in the pair test's detail and its `not_proven` line count these keys, and a sample in
+which every key is answered or explained keeps its D95 bound. A key with any other label stays unanswered: the pair
+test is `not_run` (`keys_not_answered`) and the witness check says why. The two pieces of evidence are independent:
+the reads of the source table say that the alone query had nothing to show for the key, and the together query, which
+reaches the measure through its join, showed no value for it either. The first uses the `where_sql` of the model, so
+a filter that is wrong in `crosscheck.toml` stays invisible here, as in every comparison of generated layers. V4
+replays read nothing: they take the keys that the baseline explained (`test["no_rows"]`) and hold their together
+value against the empty one, so a mutant that gives such a key a value fails the pair test, and one that leaves out
+another key leaves it `not_run`, which counts as an error and not as a kill. Without the witness every key that an
+alone answer leaves out keeps the pair test `not_run`, as up to 0.67.0.
 
 **Chunked pair tests** (since 0.9.0). `verify.pair_key_budget` (default 2000, at least the cap) is the
 largest key count the baseline V3 run compares in full; the default keeps the sample above the cap. A pair test with
@@ -1041,7 +1052,8 @@ queries of at most 2,000 keys include and an `equals` filter leaves out, is then
 (together on the grouped member, alone on each alone dimension). Mismatched keys, duplicate keys and alone-only keys
 add up over the chunks and the NULL key group; the test passes only when every chunk and the NULL key group pass and
 the together and (since 0.10.0) every alone answer held every key the chunks asked for (`answered_keys`,
-equal to `compared_keys`). A key missing there is never fully compared by value, so without a mismatch or a
+equal to `compared_keys`; since 0.68.0 a key that the existence witness explains is one of them). Any other key
+missing there is never fully compared by value, so without a mismatch or a
 duplicate key the test is then `not_run` (`keys_not_answered`), never a pass. A query that cannot run in any chunk
 makes it an `error` whose detail says `mode`, `chunks` and `chunks_compared` (the chunks that finished; all of them
 when the NULL key group failed). The detail of a finished comparison gains `mode = "chunked"`, `chunks`,

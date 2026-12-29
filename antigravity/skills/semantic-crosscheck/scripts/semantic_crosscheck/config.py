@@ -447,7 +447,7 @@ class Verify:
     closure_max_pairs: int = CLOSURE_LIMITS["closure_max_pairs"]            # rows of the closure table
     closure_max_operations: int = CLOSURE_LIMITS["closure_max_operations"]  # steps of the re-calculation
     shacl_pairs: bool = False      # opt-in: compare sql_violation t.<a> <op> t.<b> with SHACL property pairs
-    existence_witness: bool = False       # opt-in v3w:pair_witness checks of sampled and chunked pair tests
+    existence_witness: bool = True        # sampled and chunked pair tests read whether a key left out has a row
     accepted_gaps: list = field(default_factory=list)   # elements, facets or V4 check ids with known gaps (evidence)
     gold_observation: str = "disclose"    # "require" (opt-in): missing authored evidence changes check statuses
     doctor_observation: str = "disclose"  # "require" (opt-in): report requires a current passing doctor result
