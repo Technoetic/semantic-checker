@@ -38,7 +38,18 @@ VALUE_KINDS = ("string", "time", "boolean")        # Cube measure types that are
 
 
 class UnboundParameter(ValueError):
-    """A ':<name>' placeholder in cube_query has no value in the binding (configuration error)."""
+    """A ':<name>' of cube_query or of the gold SQL has no value in the binding (configuration error). The name is the
+    only argument."""
+
+
+class _Declared(dict):
+    """The binding of a gold query for the driver's own reading of its SQL, which asks for every parameter by name. A text
+    behind a colon that is no plain name (`:'x'`) can be a value, so it is left to the general error of the driver."""
+
+    def __missing__(self, name):
+        if re.fullmatch(r"\w+", str(name)):
+            raise UnboundParameter(name)
+        raise KeyError(name)
 
 
 class MissingMember(CubeResponseError):
@@ -122,7 +133,12 @@ def read_times(cfg, gold, rows: list[dict], conn=None) -> list[dict]:
 
 
 class GoldMetadataError(ValueError):
-    """The SQL result cannot be represented faithfully using the configured mapping."""
+    """The SQL result cannot be represented faithfully using the configured mapping. `missing` are the columns of
+    gold.map that it lacks."""
+
+    def __init__(self, message: str, missing=()):
+        super().__init__(message)
+        self.missing = sorted(missing)
 
 
 class GoldRowLimitError(ValueError):
@@ -136,7 +152,9 @@ def gold_rows(conn, cfg, gold, params: dict, *, max_rows: int | None = None) -> 
     reserved = sorted(RESERVED_PARAMS & set(params))
     if reserved:
         raise ValueError(f"gold {gold.id}: parameter names {reserved} are reserved by pg8000; rename them")
+    from pg8000.native import to_statement
     sql = db.without_comments(gold.sql_path(cfg).read_text(encoding="utf-8-sig"))
+    to_statement(sql)[1](_Declared(params))      # an undeclared parameter stops here, with its name
     with db.read_only(conn, cfg.source.statement_timeout_ms):
         ps = conn.prepare(sql)
         try:
@@ -151,7 +169,7 @@ def gold_rows(conn, cfg, gold, params: dict, *, max_rows: int | None = None) -> 
             if len(set(cols)) != len(cols):
                 raise GoldMetadataError("duplicate gold result column label")
             if not set(gold.map).issubset(cols):
-                raise GoldMetadataError("gold result lacks mapped columns")
+                raise GoldMetadataError("gold result lacks mapped columns", set(gold.map) - set(cols))
             if not isinstance(data, (list, tuple)) or any(
                     not isinstance(row, (list, tuple)) or len(row) != len(cols) for row in data):
                 raise GoldMetadataError("invalid gold result row width")
@@ -275,6 +293,7 @@ def compare_rows(
     filled_rows counts, per gold column, the rows of either side that hold a value, matched or not, for verify's
     gold_values check: a Cube value that is not NULL (before zero_if_null makes it 0; a 0 that Cube returns is a value)
     or a gold value with has_value (a gold 0 alone may be a coalesced NULL). It stays out of check details as well.
+    cube_values counts the Cube values among them, for next_step.unanswered, and stays out too.
 
     Optional v0.60.0 guards (leaving default wire keys unchanged when omitted):
     - ``gold_truncated`` / ``cube_truncated``: a truncated result never passes (``pass = False``, ``truncated = True``).
@@ -288,8 +307,8 @@ def compare_rows(
     zero = [c for c in gold.zero_if_null if c in gold.map]
     decimals = getattr(gold, "decimals", {})
     declared = 0
-    filled = {c: sum(1 for r in c_rows if r.get(c) is not None)
-              + sum(1 for r in g_rows if _shows(r.get(c), types.get(c), decimals.get(c))) for c in cols}
+    answered = {c: sum(1 for r in c_rows if r.get(c) is not None) for c in cols}
+    filled = {c: answered[c] + sum(1 for r in g_rows if _shows(r.get(c), types.get(c), decimals.get(c))) for c in cols}
     cube = []
     for r in c_rows:
         r = dict(r)
@@ -336,6 +355,7 @@ def compare_rows(
         "declared_null_as_zero": declared,
         "value_rows": values,
         "filled_rows": filled,
+        "cube_values": answered,
     }
     if g_dup or c_dup:
         both = len(g_dup & c_dup)
@@ -373,8 +393,13 @@ def expected_errors() -> tuple:
 
 
 def error_detail(e: BaseException) -> dict:
-    """Exception type plus SQLSTATE, HTTP status or Cube category; never the message, which can quote row values."""
+    """Exception type plus SQLSTATE, HTTP status or Cube category, and the parameter or the columns by which the gold SQL
+    or cube_query and the entry differ; never the message, which can quote row values."""
     d: dict = {"error": type(e).__name__}
+    if isinstance(e, UnboundParameter):
+        d["parameter"] = e.args[0]
+    if getattr(e, "missing", None):
+        d["gold_columns_missing"] = e.missing
     arg = e.args[0] if e.args else None
     if isinstance(arg, dict) and arg.get("C"):
         d["sqlstate"] = str(arg["C"])
@@ -395,6 +420,20 @@ def error_detail(e: BaseException) -> dict:
         else:
             d["cube"] = "query_error"
     return d
+
+
+def names_action(detail: dict, ref: str) -> str:
+    """What to correct when the entry `ref` and its gold SQL or cube_query use different names (error_detail), or ""."""
+    if detail.get("error") == UnboundParameter.__name__ and detail.get("parameter"):
+        place = "cube_query" if detail.get("side") == "cube" else "gold SQL"
+        return (f"{ref}: its {place} uses the parameter :{detail['parameter']}, which the entry does not declare. Correct the "
+                f"name in the {place}, or declare it under params or param_sets")
+    if detail.get("error") == GoldMetadataError.__name__ and detail.get("gold_columns_missing"):
+        names = detail["gold_columns_missing"]
+        columns = f"column {names[0]}" if len(names) == 1 else f"columns {', '.join(names)}"
+        return (f"{ref}: its gold SQL returns no {columns}, which map names. Give the column that name in the SELECT "
+                f"(... AS {names[0]}), or correct map")
+    return ""
 
 
 def status(r: dict) -> str:

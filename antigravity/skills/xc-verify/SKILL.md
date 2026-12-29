@@ -234,10 +234,10 @@ stages on a quiet copy of the database before you change the configuration or th
 - A NOT PROVEN line starts with `verify.mutation_operators leaves out`: the configuration selects fewer operators
   than it has, so this result does not say whether the suite would notice changes of the other kinds. Show the line with
   the verdict; the complete list belongs in the configuration that decides about a model.
-- `error` on V1 to V3: the detail names the error type, SQLSTATE or HTTP status (a V2 stratum check counts
-  the errors of its bindings by type under `errors` and by SQLSTATE under `sqlstates`, so for them its
-  `next:` line names no Cube or SQLSTATE cause); for V1 and V3, and for a V2 check whose gold query could
-  not be planned, the `next:` line names the cause (`members_not_in_model`: fix `cube_query` and `map`; HTTP 400
+- `error` on V1 to V3: the detail names the error type, SQLSTATE or HTTP status (a V2 check counts those of
+  its bindings under `errors` and `sqlstates`, so `next:` names no Cube or SQLSTATE cause); for V1 and V3,
+  and for a V2 check whose gold query could not be planned, `next:` names the cause (a parameter or `map`
+  column that only one side has, for V2 too; `members_not_in_model`: fix `cube_query` and `map`; HTTP 400
   for a gold query: the measure first when Cube refused a V3 check of it as well, which reads no gold entry; a
   Cube timeout: raise `cube.query_timeout_s` or narrow the query; the row limit: narrow the query with
   filters or parameters; SQLSTATE `57014`: raise `source.statement_timeout_ms`; `cube=invalid_response`:

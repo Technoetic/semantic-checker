@@ -518,6 +518,8 @@ def next_action(res: Result) -> str:
                 f"hierarchy entry {first.config_ref}, then rerun expect")
     if first.id == "expect:cube":
         return "Cube did not serve the fixture's model as configured (see expect/cube): fix it, then rerun expect"
+    if named := compare.names_action(first.detail, first.config_ref or "its entry"):
+        return f"{named}, then rerun expect"
     why = first.detail.get("sqlstate") or first.detail.get("error") or first.detail.get("reason") or st
     return (f"{first.id} could not run ({why}; the detail has the error type, SQLSTATE or HTTP status): fix the gold "
             f"SQL, {first.config_ref or 'its entry'} or the fixture database, then rerun expect")

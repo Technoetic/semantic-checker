@@ -158,7 +158,7 @@ stages on a quiet copy of the database before you change the configuration or th
   `entities.<node>.key` when nothing that Cube looks up by this key is found or agrees: compare the key with the columns
   that the line lists before you touch a measure or the gold SQL.
   Either side can be the wrong one. Common causes: a measure `filter` or
-  `filter_normalized` that differs from the gold SQL (named first when Cube gave no value at all), a wrong `closure_join` end, a `map` entry
+  `filter_normalized` that differs from the gold SQL, a wrong `closure_join` end, a `map` entry
   pointing at the wrong member, NULL versus 0 without `zero_if_null`, or a text value whose spelling
   differs.
 - `v3:total:<member>` fails: Cube's total differs from SQL computed from the configuration (filters,
@@ -229,10 +229,9 @@ stages on a quiet copy of the database before you change the configuration or th
   than it has, so this result does not say whether the suite would notice changes of the other kinds. Show the line with
   the verdict; the complete list belongs in the configuration that decides about a model.
 - `error` on V1 to V3: the detail names the error type, SQLSTATE or HTTP status (a V2 check counts those of
-  its bindings under `errors` and `sqlstates`, so `next:` names no Cube or SQLSTATE cause for them); for V1
-  and V3, and for a V2 check whose gold query could
-  not be planned, `next:` names the cause (since v0.68.0, for V2 too, a parameter or `map` column that the gold SQL and
-  the entry do not share; `members_not_in_model`: fix `cube_query` and `map`; HTTP 400
+  its bindings under `errors` and `sqlstates`, so `next:` names no Cube or SQLSTATE cause); for V1 and V3,
+  and for a V2 check whose gold query could not be planned, `next:` names the cause (a parameter or `map`
+  column that only one side has, for V2 too; `members_not_in_model`: fix `cube_query` and `map`; HTTP 400
   for a gold query: the measure first when Cube refused a V3 check of it as well, which reads no gold entry; a
   Cube timeout: raise `cube.query_timeout_s` or narrow the query; the row limit: narrow the query with
   filters or parameters; SQLSTATE `57014`: raise `source.statement_timeout_ms`; `cube=invalid_response`:
