@@ -500,8 +500,15 @@ class DoctorConnectTest(DsnCase):
         _code, _console, result = self.stage("doctor", dsn)
         check = next(c for c in result["checks"] if c["id"] == "connect")
         self.assertEqual((check["detail"]["reason"], check["detail"]["sqlstate"]), ("rejected", "28P01"))
-        self.assertIn("the server refused the connection (SQLSTATE 28P01)", result["next_safe_action"])
+        self.assertIn("the server refused the connection (SQLSTATE 28P01: the role or its password was refused)", result["next_safe_action"])
         self.assertIn("DatabaseError, SQLSTATE 28P01", self.stage("build", dsn)[1])
+
+    def test_a_refusal_says_what_a_common_code_means(self):
+        for code, said in (("3D000", "3D000: the database does not exist"), ("53300", "53300"),
+                           ("28000", "28000: the role does not exist or may not connect this way")):
+            with self.subTest(code):
+                self.assertIn(f"the server refused the connection (SQLSTATE {said}): correct the role, ",
+                              doctor.connect_hint("SXC_PG_DSN", "rejected", {"sqlstate": code}, None))
 
 
 class FilterValueTest(unittest.TestCase):

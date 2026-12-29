@@ -924,7 +924,7 @@ def connect_hint(env: str, reason: str, detail: dict, error) -> str:
         return (f"the server asks for a password, and there is none in {env} or in PGPASSWORD: set PGPASSWORD (or put the "
                 "password into the DSN, percent-encoded), then rerun doctor")
     if reason == "rejected":
-        return (f"the server refused the connection (SQLSTATE {detail['sqlstate']}): correct the role, password, database or "
+        return (f"the server refused the connection (SQLSTATE {db.in_words(detail['sqlstate'])}): correct the role, password, database or "
                 f"options in {env}, or the server's pg_hba.conf, then rerun doctor")
     return (f"start PostgreSQL or fix {env} (scheme postgresql://, host, port, database and role; "
             "password in PGPASSWORD), then rerun doctor")
