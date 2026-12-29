@@ -23,4 +23,4 @@ quality gate demotes an `accepted` attempt to `findings`, and `engine_failure` i
 never read as a verdict on the input.
 
 A ledger entry proves a run was recorded with its gate verdict, not that the oracle answer was correct.
-`doctor --maturity` reports the maturity registry of the stages (`stable` / `beta` / `experimental`).
+`doctor --maturity` writes the maturity of all stages (`stable` / `beta` / `experimental`) into `doctor/result.json`.

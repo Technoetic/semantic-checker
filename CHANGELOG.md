@@ -22,8 +22,8 @@ the generated pipeline, and there is less to read and fewer commands. No new run
 - **More kinds of measures.** `agg` also takes `avg`, `count_distinct`, `combine` (sums and differences of other
   measures) and `ratio` (with `scale`). New settings: `filter_not`, `filter_range`, `true` and `false` in `filter`,
   `timezone` for the days of a `timestamp with time zone`, and in `[[gold]]` `decimals` and days, weeks, months,
-  quarters and years. V3 takes totals from SQL written from the configuration, and V4 has twelve new operators, one for
-  each new setting that a person can get wrong.
+  quarters and years. V3 takes totals from SQL written from the configuration, and V4 has fourteen new operators for
+  the new settings that a person can get wrong.
 - **Columns of other tables.** An entity names the rows whose key its own rows hold, as in
   `lookup = { customer = "customer_id" }`, and every measure over it can then use `customer.customer_type` as a filter, as
   the column that groups or as the value. `factor` and `divisor` multiply and divide each row by a column, which can stand
@@ -41,9 +41,9 @@ the generated pipeline, and there is less to read and fewer commands. No new run
   say when a sum depends on the order of its rows and when days are days in UTC.
 - **Larger hierarchies.** The independent re-calculation of a closure stopped at 50,000 lines, 10,000 nodes and 100,000
   pairs. The defaults are now 1,000,000, 200,000 and 2,000,000, and `[verify]` sets them (`closure_max_lines`,
-  `closure_max_nodes`, `closure_max_pairs`, `closure_max_operations`). `doctor` and `build` print a `WARN` line when a
-  hierarchy is above a limit, with the setting and a value that is enough. HermiT gets 600 seconds instead of 60
-  (`verify.hermit_timeout_s`).
+  `closure_max_nodes`, `closure_max_pairs`, `closure_max_operations`). `doctor` (lines and nodes) and `build` (all four)
+  print a `WARN` line when a hierarchy is above a limit, with the setting and a value that is enough. HermiT gets 600
+  seconds instead of 60 (`verify.hermit_timeout_s`).
 - **More than 2,000 items, and a measure without a row for some of them.** Above 2,000 items `v3:pair:<a>+<b>` stayed
   `not_run` as soon as one measure had no row for an item, so `verify` could not pass without a view that adds an empty
   line for every item. `verify` now reads in PostgreSQL, before and after Cube's queries, whether the measure has a row
@@ -54,7 +54,7 @@ the generated pipeline, and there is less to read and fewer commands. No new run
   `char(n)` and of a domain are compared. [`examples/bom-views`](examples/bom-views/) shows a bill of materials with
   validity dates, alternative lines and items per plant, read through three views.
 - **14 commands instead of 36.** `/xc-dev` runs the other stages and links their pages below `docs/`; `sxc.py <stage>`
-  works as before. Command descriptions have at most 120 characters, and the skill has 14 kB instead of 38 kB, so that
+  works as before. Command descriptions have at most 120 characters, and the skill has 16 kB instead of 39 kB, so that
   the plugin takes less of a session. `sxc.py --help` groups the stages: pipeline, useful on their own, for developers.
 - **Cube takes less memory.** Cube 1.8.47 starts one thread per model file, up to one less than the number of logical
   processors, and every thread loads the compiler again. `cube` and `verify` start it with one thread. On a computer with
@@ -115,11 +115,13 @@ the generated pipeline, and there is less to read and fewer commands. No new run
     17 find something in your own data, model or SQL, 24 only check their own input
     ([table](docs/reference/cli.md#optional-stages)).
 - **Documents.** The README fits on a few screens, with the first command on the first one; its long sections are pages of
-  their own, and there is an English version (`README.en.md`). Old links into the README still lead to the text. New are
-  how this tool differs from [tests of data](docs/concepts.md#data-tests) and what stays on the computer
+  their own, and there is an English version (`README.en.md`). Old links to its marks, such as `#install` and `#stages`,
+  still lead to the text; a link to a heading that moved opens the top of the page. New are how this tool
+  differs from [tests of data](docs/concepts.md#data-tests) and what stays on the computer
   [after uninstalling](docs/install.md#uninstall).
-- **Removed.** 54 functions of the Python package that no stage, tool or documented sample used
-  ([list](docs/references.md)).
+- **Removed.** 26 public functions and classes of the Python package that no stage and no tool uses any more
+  ([list](docs/references.md#removed-in-v0-68-0)). `docs/disagreement-triage.md` described seven of them for use in your own
+  code.
 - [Release notes and verification](docs/releases/v0.68.0.md)
 
 ## [0.67.0] - 2026-12-29

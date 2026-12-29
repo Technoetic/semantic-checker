@@ -1665,8 +1665,10 @@ origin and the variable named by `source.dsn_env` is set ("What a result belongs
   function or through the table of stages, and adds the programs, adapter files and data files that a reached module
   names in quotes. An import whose target cannot be read makes every file count. Left out are the version number in
   `__init__.py` and `optional_stages.py`, the command line of all other stages: `sxc.py` loads it only when the command
-  line does not start with a stage of the pipeline. A stage outside the pipeline that reads the configuration records
-  the hash of its own files. `tests/test_engine_files.py` changes files on both sides, and
+  line does not start with a stage of the pipeline. Outside the pipeline, six of the stages that read a configuration
+  record the hash of their own files: `expect`, `data-rules`, `measure-oracle`, `grain`, `check-model` and `okf`. The
+  results of the others do not show which version of the code made them. `tests/test_engine_files.py` changes files on
+  both sides, and
   `tests/test_engine_files_pg.py` compares the derived files with those that real runs of the pipeline load. The
   table for users is in [config.md](../skills/semantic-crosscheck/references/config.md#what-the-engine-fingerprint-covers).
 

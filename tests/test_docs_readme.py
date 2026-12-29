@@ -24,6 +24,8 @@ import unicodedata
 import unittest
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import pgfixture
 import test_docs_quickstart as quickstart
@@ -110,6 +112,13 @@ class AnchorTest(unittest.TestCase):
                 if fragment:
                     self.assertIn(fragment, ANCHOR.findall(read(ROOT / page)))
 
+    def test_the_changelog_promises_these_anchors_only(self):
+        """The anchors that GitHub made from the old headings are gone with the headings: `#설치`, `#결과-읽기` and others."""
+        entry = " ".join(read(CHANGELOG).split("\n## [0.68.0]", 1)[1].split("\n## [", 1)[0].split())
+        said = re.search(r"Old links to its marks, such as (.+?), still lead to the text; a link to a heading that moved opens", entry)
+        self.assertLessEqual(set(re.findall(r"`#([a-z-]+)`", said.group(1))), set(self.OLD))
+        self.assertNotIn("설치", anchors_of(README))
+
     def test_anchors_sit_above_their_headings(self):
         for path in (README, *PAGES):
             lines = read(path).split("\n")
@@ -149,6 +158,17 @@ class AnchorTest(unittest.TestCase):
                 if local:
                     with self.subTest(document=path.name, readme_anchor=fragment):
                         self.assertIn(fragment, ANCHOR.findall(read(README)))
+
+    def test_links_reach_their_heading_in_the_package_too(self):
+        """The Antigravity package has the same pages below its own README.md, which has other headings."""
+        package = ROOT / "antigravity"
+        for path in [*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md"), *package.glob("**/*.md")]:
+            prose = re.sub(r"(?ms)^```.*?^```$", "", read(path))
+            for name, fragment in re.findall(r"\]\(([^)\s:#]*)#([^)\s]+)\)", prose):
+                target = (path.parent / name).resolve() if name else path
+                if target.suffix == ".md":
+                    with self.subTest(document=path.relative_to(ROOT).as_posix(), link=f"{name}#{fragment}"):
+                        self.assertIn(fragment, anchors_of(target))
 
     def test_the_table_of_topics_links_no_page_twice(self):
         links = re.findall(r"\]\(([\w-]+\.md)\)", section_behind(read(ROOT / "docs" / "concepts.md"), "more-documents")[1])
@@ -330,6 +350,38 @@ class FrontPageTest(unittest.TestCase):
         changed = next(line for line in read(RESULTS).split("\n") if line.startswith("| `data_changed` |"))
         stage = re.search(r"`(\w+)`부터 모든 단계를 다시 실행", changed).group(1)
         self.assertIn(f"이때는 `{stage}`부터 다시 실행합니다", section_behind(text, "limitations-and-not-proven")[1])
+
+
+class FirstCommandTest(unittest.TestCase):
+    """What both front pages say about the first command. Until v0.68.0 they said that doctor fails until everything is
+    ready; without --require it passes while Java and Cube are missing, and lines below the PASS name them."""
+
+    SAID = {README: ("`FAIL`이면 Python, 데이터베이스 연결, PostgreSQL 가운데 준비되지 않은 것이 있습니다",
+                     "Java와 Cube는 없어도 `PASS`이고, `NOT PROVEN … is not ready` 줄", "`--require core,reason,cube`를 붙이면 이것도 `FAIL`"),
+            ROOT / "README.en.md": ("`FAIL` means that Python, the connection or PostgreSQL is not ready",
+                                    "can be missing beside a `PASS`: a line `NOT PROVEN … is not ready`",
+                                    "With `--require core,reason,cube` they lead to `FAIL` too")}
+
+    def doctor(self, connected: bool, require=None):
+        def database(_cfg, res, _hints, _have_pg8000):
+            res.add("connect", "pass" if connected else "fail", "")
+
+        absent = (False, {}, "install it")
+        probes = {f"probe_{name}": mock.Mock(return_value=absent) for name in ("module", "java", "node", "adapter", "native")}
+        with mock.patch.multiple(doctor, _database=database, _have_pg8000=lambda: True, **probes):
+            return doctor.run(None, SimpleNamespace(require=require), ROOT)
+
+    def test_the_pages_say_what_makes_it_fail(self):
+        self.assertEqual(self.doctor(connected=False).status, "fail")
+        ready = self.doctor(connected=True)
+        self.assertEqual(ready.status, "pass")
+        for part in ("reason:java", "cube:adapter"):
+            self.assertTrue(any(line.startswith(f"{part} is not ready: ") for line in ready.not_proven), part)
+        self.assertEqual(self.doctor(connected=True, require=["core", "reason", "cube"]).status, "fail")
+        for path, sentences in self.SAID.items():
+            for sentence in sentences:
+                with self.subTest(document=path.name, sentence=sentence):
+                    self.assertIn(sentence, read(path))
 
 
 class QuickStartProseTest(unittest.TestCase):

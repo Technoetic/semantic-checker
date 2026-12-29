@@ -7,7 +7,8 @@ be read from the code makes every file count, and so does an import of another f
 
 A single import is left out: sxc.py loads optional_stages.py only for a command line that does not start with a stage of
 the pipeline. So a change in an optional stage, its options or its texts leaves the stored results of the pipeline valid,
-unless a module of the pipeline imports the changed one. An optional stage records the files of its own.
+unless a module of the pipeline imports the changed one. Some optional stages record the files of
+their own; config.md names them ("What the engine fingerprint covers").
 """
 
 import ast

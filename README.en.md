@@ -24,7 +24,7 @@ Cube is a semantic layer: metrics, joins and filters are defined in one place, s
 **It fits**
 
 - when you want to know whether the numbers of a Cube model that you already use agree with your report SQL
-- when your data has parents and children, such as a bill of materials, and you want to write metrics and data rules into one configuration file and compare the answers of several engines
+- when you want to write metrics and data rules into one configuration file and compare the answers of several engines, also for data with parents and children, such as a bill of materials
 - when people, coding agents or CI need the result as check names, counts and exit codes
 
 **It does not fit**
@@ -44,7 +44,7 @@ Type these two lines into Claude Code, one after the other, then restart Claude 
 /plugin install semantic-crosscheck@semantic-crosscheck
 ```
 
-Then type `/semantic-crosscheck:xc-doctor`. It checks what is still missing and runs without a configuration file. It says `FAIL` until everything is ready, and its last line, `next:`, tells you what to do.
+Then type `/semantic-crosscheck:xc-doctor`. It checks what is still missing and runs without a configuration file. `FAIL` means that Python, the connection or PostgreSQL is not ready, and the last line, `next:`, tells you what to do. Java and Cube, which only some stages need, can be missing beside a `PASS`: a line `NOT PROVEN … is not ready` then says how to install them. With `--require core,reason,cube` they lead to `FAIL` too.
 
 **Codex**
 
@@ -129,7 +129,7 @@ The other settings of the file and the list of checks stand in [check-model](doc
 
 ### You start from scratch
 
-You write one configuration file, `crosscheck.toml`, with tables, parent-child relations, metrics and data rules. Gold SQL is written separately. The tool makes a Cube model and the other sides of the comparison from the configuration and compares them with each other. The generated Cube model exists to be compared: it has few joins and descriptions and does not replace the model that you use for reports.
+You write one configuration file, `crosscheck.toml`, with tables, metrics, data rules and, if your data has them, parent-child relations. Gold SQL is written separately. The tool makes a Cube model and the other sides of the comparison from the configuration and compares them with each other. The generated Cube model exists to be compared: it has few joins and descriptions and does not replace the model that you use for reports.
 
 Try it with the made-up bill of materials in the repository.
 
@@ -211,7 +211,7 @@ When you start from scratch, one configuration file gives four layers.
 
 1. **A pass does not prove that your business rule is right.** It means that the comparison found no difference. What could not be checked stands in the `NOT PROVEN` lines; read them too.
 2. **A pass belongs to the data at that time.** When source rows change afterwards, `report` no longer counts the pass. Then run the stages again from `build`.
-3. **There are limits of size.** The check that calculates the closure again takes up to 1,000,000 relations, 200,000 items and 2,000,000 pairs. The configuration can change these limits, and `doctor` and `build` say in advance when a hierarchy is above one. Cube answers at most 50,000 rows per query. Above a limit the result is `not_run` or an error, not a pass. Three complete runs with a made-up bill of materials of 105,000 lines took 5 to 8 minutes.
+3. **There are limits of size.** The check that calculates the closure again takes up to 1,000,000 relations, 200,000 items and 2,000,000 pairs. The configuration can change these limits, and `doctor` (relations and items) and `build` (all of them) say in advance when a hierarchy is above one. Cube answers at most 50,000 rows per query. Above a limit the result is `not_run` or an error, not a pass. Three complete runs with a made-up bill of materials of 105,000 lines took 5 to 8 minutes.
 4. **The kinds of metrics are fixed.** `crosscheck.toml` makes sums, counts, smallest and largest values, averages and distinct counts, and sums, differences and ratios of these, also by day or month. It can multiply or divide two columns and use a column of another table that is found by its key. Any other calculation, a moving period such as the last 30 days, and a comparison with the month before go into a view. Medians and percentiles are not possible. `check-model` asks the measures of your model as they are.
 5. **Check a database that nobody uses at that moment.** The checks read the data in several steps. When the data changes in between, a right model can look wrong.
 

@@ -1,11 +1,5 @@
 # crosscheck.toml reference
 
-Since v0.15.0: the optional [OKF metadata profile](../../../docs/okf.md)
-uses explicit local configuration and selected Gold contracts without new
-configuration keys. Export/preview never changes configuration, executes SQL,
-or contributes operational report authority. Business-source paths/labels are
-represented only by binding hashes in exported metadata.
-
 `crosscheck.toml` is the single source of truth for every stage. The generated SQL, SHACL shapes, Cube
 model and OWL ontology are derived from it; when a check fails, fix this file (or the gold SQL, or the
 data), never the generated output. The demo configuration `demo/crosscheck.toml` uses every section.
@@ -124,8 +118,9 @@ not signed: a received result folder is no evidence, so run the stages yourself.
 
 ### What the engine fingerprint covers
 
-Every result records `engine_sha256`. `report` does not count a stage whose value is not the one of the installed
-plugin (`why=inputs_changed`, `after` "verification engine"): rerun it. Until 0.67 the value covered all code, so
+Every result that the pipeline makes with a configuration records `engine_sha256`. `report` does not count a stage
+whose value is not the one of the installed plugin (`why=inputs_changed`, `after` "verification engine"): rerun it. Until
+0.67 the value covered all code, so
 every update made every stored result stale. Since 0.68.0 it covers what can change the outcome of the pipeline
 (`doctor`, `demo`, `build`, `reason`, `cube`, `verify`, `report`, `cube-install`):
 
@@ -137,8 +132,15 @@ every update made every stored result stale. Since 0.68.0 it covers what can cha
 
 So an update that changes nothing on the left leaves stored results valid, and one changed character there makes them
 stale, a comment too. The plugin reads the files from its own code; an import whose target cannot be read there makes
-every file count. A stage outside the pipeline that reads the configuration records a value of its own, over its module
-and what that imports. The first `report` after an update to 0.68.0 finds the results of `build`, `reason`, `cube` and
+every file count.
+
+Outside the pipeline, six of the stages that read a configuration record a value of their own, over their module and
+what that imports: `expect`, `data-rules` and `measure-oracle` in the same place, `grain` below
+`inputs.configuration`, `check-model` below `inputs.check_model` and `okf` below `inputs.okf_profile`. A stored result
+of the others does not show which version of the checking code made it; the commitment of `guardrail` holds the value
+of the pipeline.
+
+The first `report` after an update to 0.68.0 finds the results of `build`, `reason`, `cube` and
 `verify` of an earlier version stale. It compares the value of `doctor` only when a doctor result is required
 (`--require-doctor` or `doctor_observation = "require"`) and that of `demo` never, so run `doctor` again after an update.
 
@@ -766,7 +768,7 @@ Defined classes compared with their SQL definition (`v5:defined:<name>`).
 | `shacl_max_rows` | integer | `200000` | Upper bound on the rows exported to RDF for the SHACL comparison; at least 1. Above it each planned shape is `not_run` (`resource_limit`), with an explanation in `not_proven`; reason and report cannot pass. |
 | `owl_max_individuals` | integer | `50000` | Upper bound on the individuals (node keys and edge endpoints) given to HermiT; at least 1. Above it OWL consistency and V5 checks are `not_run` (`resource_limit`), with an explanation in `not_proven`; reason and report cannot pass. |
 | `hermit_timeout_s` | integer | `600` | Since 0.68.0. Seconds that `reason` waits for HermiT, 1 to 6000 (it was 60, and no setting, before). When they are over, `owl:consistency` is an `error` (`TimeoutExpired`) and `reason` cannot pass. |
-| `closure_max_lines` | integer | `1000000` | Since 0.68.0. The most lines that an edge table may have for `verify` to calculate its closure again (`v3:closure_oracle:<h>`); a line with an empty end counts too. 1 to 10000000. Above this limit or one of the next three the check is `not_run` (`budget_exceeded`) and `verify` cannot pass. `doctor` and `build` say so before, in a `WARN` line with a value that is enough. See [How large a hierarchy may be](#how-large-a-hierarchy-may-be). |
+| `closure_max_lines` | integer | `1000000` | Since 0.68.0. The most lines that an edge table may have for `verify` to calculate its closure again (`v3:closure_oracle:<h>`); a line with an empty end counts too. 1 to 10000000. Above this limit or one of the next three the check is `not_run` (`budget_exceeded`) and `verify` cannot pass. A `WARN` line says so before, with a value that is enough: `doctor` for lines and nodes, `build` for all four. See [How large a hierarchy may be](#how-large-a-hierarchy-may-be). |
 | `closure_max_nodes` | integer | `200000` | Since 0.68.0. The most different keys in these lines, 1 to 2000000. |
 | `closure_max_pairs` | integer | `2000000` | Since 0.68.0. The most pairs of the closure, 1 to 20000000. |
 | `closure_max_operations` | integer | `30000000` | Since 0.68.0. The most operations of the calculation, 1 to 300000000: one per line, two per edge, one per descendant that an edge hands up to its parent and one per pair. |
@@ -996,6 +998,12 @@ described in [docs/data-rules.md](../../../docs/data-rules.md); a synthetic exam
 | `require_examples` | boolean | `True` | A rule without `[[rule.example]]` leaves `rule_example:<id>` `not_run` (`no_example`), so data-rules cannot pass; with `false` such a rule gets only a not-proven line |
 | `max_export_rows` | integer | `200000` | 1..2000000: rows the Python evaluation may export, all entities together |
 | `max_rule_rows` | integer | `200000` | 1..2000000: output rows one compiled rule may return |
+
+## OKF metadata (since v0.15.0, no key of its own)
+
+The stage `okf` exports the gold entries that `--select` names as metadata, or previews such a bundle
+([docs/okf.md](../../../docs/okf.md)). It needs no key in this file, never changes it, runs no SQL, and its results do not
+count for `report`. Paths and labels of business sources stand in the exported metadata only as hashes.
 
 ## ASTRA tables (since v0.61.0, opt-in)
 

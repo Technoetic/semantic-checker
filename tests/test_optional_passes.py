@@ -251,9 +251,31 @@ def mistakes(case: OptionalCase):
     yield "sssom", ("--mappings", case.file("lexical.sssom.tsv", SSSOM.format(how="LexicalMatching"))), "sssom:justification"
 
 
+def with_engine_value() -> set:
+    """The stages that config.md names as recording the hash of their own code. design.md names the same."""
+    page = (pgfixture.ROOT / "skills/semantic-crosscheck/references/config.md").read_text(encoding="utf-8")
+    design = (pgfixture.ROOT / "docs/design.md").read_text(encoding="utf-8")
+    start = "Outside the pipeline, six of the stages that read a configuration"
+    named, again = (set(re.findall(r"`([a-z][a-z-]*)`", text.split(start, 1)[1].split("of the others", 1)[0]))
+                    for text in (page, design))
+    if named != again or len(named) != 6:
+        raise AssertionError(f"config.md names {sorted(named)} and design.md {sorted(again)}")
+    return named
+
+
+def has_engine_value(value) -> bool:
+    """Whether the inputs of a result hold engine_sha256, at any depth."""
+    return isinstance(value, dict) and ("engine_sha256" in value or any(map(has_engine_value, value.values())))
+
+
 class OptionalPassTest(OptionalCase):
+    def inputs(self, stage: str) -> dict:
+        folder = stage if stage == "check-model" else stage.replace("-", "_")
+        return json.loads((self.out / folder / "result.json").read_text(encoding="utf-8"))["inputs"]
+
     def test_every_run_says_what_it_does_not_show(self):
-        ran = set()
+        """And its result records the version of the checking code exactly when config.md says so."""
+        ran, named = set(), with_engine_value()
         for stage, argv, expected in passing(self):
             ran.add(stage)
             if stage in PACKAGES and not importlib.util.find_spec(PACKAGES[stage]):
@@ -262,7 +284,31 @@ class OptionalPassTest(OptionalCase):
                 code, text = self.start(stage, *argv)
                 self.assertEqual(code, expected, text)
                 self.assertRegex(text, r"(?m)^\s*NOT PROVEN  \S")
+                if any(str(argument) == "--config" for argument in argv):
+                    self.assertEqual(has_engine_value(self.inputs(stage)), stage in named)
         self.assertEqual(sorted(ran), sorted(set(OPTIONAL) - set(NEEDS)), "a stage is neither started here nor listed in NEEDS")
+
+    def test_the_other_stages_with_a_configuration_record_the_code_as_the_page_says(self):
+        """These need a server or another program: their own work is left out here, and what is recorded around it stays."""
+        spec = {"grain": EXAMPLES / "grain/contract.json", "measure-oracle": EXAMPLES / "measure-oracle/sum.json"}
+        named, others = with_engine_value(), sorted(sxc.NEEDS_CONFIG & set(NEEDS))
+        self.assertLessEqual(named, {*others, "okf", "check-model"})
+        for stage in others:
+            def run(_cfg, args, _out, name=stage.replace("-", "_")):
+                res = Result(name, inputs={"grain_config_sha256": getattr(args, "_diagnostic_configuration_sha", "")})
+                res.add("done", "pass")
+                return res
+
+            given = EXAMPLES / stage / "crosscheck.toml"
+            argv = ["--config", given if given.is_file() else self.cfg_path]
+            argv += ["--spec", spec[stage]] if stage in spec else ["--other-config", self.cfg_path] if stage == "robot" else []
+            with self.subTest(stage=stage), mock.patch(f"semantic_crosscheck.{sxc.OPTIONAL[stage]}.run", run):
+                code, text = self.start(stage, *argv)
+                self.assertEqual(code, 0, text)
+                self.assertEqual(has_engine_value(self.inputs(stage)), stage in named)
+        code, text = self.start("check-model", "--config", EXAMPLES / "check-model/cube-check.toml")
+        self.assertEqual(code, 3, text)                                             # without a server, and with its inputs
+        self.assertEqual(has_engine_value(self.inputs("check-model")), "check-model" in named)
 
     def test_a_planted_mistake_is_found(self):
         for stage, argv, check in mistakes(self):

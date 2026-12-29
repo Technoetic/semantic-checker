@@ -307,3 +307,22 @@ v0.50.0에서 새로 참고한 다섯 건이다. 각 항목은 어떤 모듈·�
 - **Completeness of the Gaia-verse V** ([논문](https://arxiv.org/abs/2111.04127)): 출처/유형별 관측 대상의 분모와 평가된 결과의 일치율을 분리하는 원리만 참고했다. 모집단 정확도나 통계적 보장은 주장하지 않는다.
 - **SKOS Reference** ([S46 및 관계 정의](https://www.w3.org/TR/skos-reference/#mapping)): 특정 SKOS 술어의 정합성 진단에 참고했다. [LogMap](https://github.com/ernestojimenezruiz/logmap-matcher) 및 [매핑 복구 연구](https://arxiv.org/abs/1307.5322)는 외부 도구/문헌 후보이며 연결하거나 자동으로 매핑을 수정하지 않는다.
 - AstroQ 문헌 API와 이름 확인은 연구 시점의 탐색에 한정했다. 동일한 원본 데이터의 별칭 응답은 독립 출처가 아니며 타임아웃은 부재가 아니다. BioQ 조회는 월 한도에 걸려 실데이터를 받지 못했다. 실행 키·외부 자료·서비스 접속 코드는 패키지에 넣지 않았다.
+
+<a id="removed-in-v0-68-0"></a>
+## v0.68.0에서 뺀 함수와 클래스
+
+어떤 단계나 도구도 더는 쓰지 않는 공개 함수와 클래스 26개를 Python 패키지에서 뺐다. 모듈마다 한 줄로 적는다. 위의 항목과 예전 릴리스
+노트에 이 이름이 나오면 v0.67.0까지의 이야기다. 직접 import해서 쓰던 코드는 v0.67.0 태그에서 필요한 함수를 옮겨 간다.
+
+- `constant_sensitivity`: `classify_sql`
+- `disagreement`: `claim_readiness`, `clustered_null_guard`, `mondrian_conformal_check`, `null_control_summary`, `serving_freshness_audit`, `supersession_audit`, `three_cornered_hat_correlated`, `validate_stratum_labels`
+- `elk`: `ElkUnavailable`, `crosscheck`
+- `epistemic_audit`: `detectability_floor_check`, `open_set_failure_classify`
+- `flashprove`: `close_variant_line`, `tolerance_detail`
+- `ontop`: `OntopUnavailable`, `skipped_entities`
+- `population_scope`: `ordered_window_scope`, `tie_sensitive_order_scope`
+- `runtime_provenance`: `capture_snapshot_watermark`, `compare_snapshot_watermarks`
+- `shacl12_corpus`: `check_srl_stratification`, `eyeleng_available`
+- `shacl_order`: `validation_order`
+- `shacl_preflight`: `affected_shapes_for_update`
+- `valscope`: `check_value_invariance`

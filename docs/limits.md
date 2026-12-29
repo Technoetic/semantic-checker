@@ -101,7 +101,7 @@ gold 질의의 파라미터를 계층의 층(`strata`)에서 고르면, V2는 �
 | SHACL로 내보내는 행 | 200,000행. `verify.shacl_max_rows`로 바꿉니다. | `not_run` |
 | OWL의 개체 | 50,000개. `verify.owl_max_individuals`로 바꿉니다. | `not_run` |
 
-폐포 검산의 한도는 네 설정으로 바꿉니다. `[verify]`의 `closure_max_lines`·`closure_max_nodes`·`closure_max_pairs`·`closure_max_operations`입니다. 기본값의 10배까지 올릴 수 있습니다. 한도를 넘을 계층이 있으면 `doctor`와 `build`가 `WARN` 줄로 먼저 알리고 충분한 값을 말합니다.
+폐포 검산의 한도는 네 설정으로 바꿉니다. `[verify]`의 `closure_max_lines`·`closure_max_nodes`·`closure_max_pairs`·`closure_max_operations`입니다. 기본값의 10배까지 올릴 수 있습니다. 한도를 넘을 계층이 있으면 `WARN` 줄이 먼저 알리고 충분한 값을 말합니다. `doctor`는 줄과 노드의 수만 보고, `build`는 폐포의 쌍과 계산 횟수까지 네 가지를 모두 봅니다.
 
 가상 데이터로 두세 번씩 재 본 시간과 메모리입니다.
 
