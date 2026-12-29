@@ -246,7 +246,8 @@ class NextStepTest(unittest.TestCase):
         res = Result("verify")
         for cid, status, detail in checks:
             res.add(cid, status, "hierarchies.has_component", **detail)
-        return stage_verify._next_action(res, demo_with(), {}, obstacles={self.CID: self.OBSTACLE} if obstacles is None else obstacles)
+        return stage_verify._next_action(res, demo_with(), {},
+                                         obstacles={self.CID: self.OBSTACLE} if obstacles is None else obstacles)
 
     def test_it_names_the_key_and_a_value(self):
         self.assertEqual(self.step((self.CID, "not_run", {"reason": "budget_exceeded", "limit": "max_raw_rows"})),

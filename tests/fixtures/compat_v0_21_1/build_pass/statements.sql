@@ -439,13 +439,13 @@ JOIN pg_catalog.pg_class s ON s.oid = d.refobjid AND s.relnamespace <> c.relname
 JOIN pg_catalog.pg_namespace sn ON sn.oid = s.relnamespace AND sn.nspname NOT IN ('pg_catalog', 'information_schema')
 WHERE n.nspname = :s AND c.relkind = 'v'
 -- params {"s": "sxc_out"}
--- statement 104
+-- statement 119
 BEGIN TRANSACTION READ ONLY
 -- params {}
--- statement 105
+-- statement 120
 SET LOCAL statement_timeout = 120000
 -- params {}
--- statement 106
+-- statement 121
 WITH RECURSIVE ends(name, type, coll) AS (
         SELECT a.attname, a.atttypid, a.attcollation FROM pg_catalog.pg_attribute a
         WHERE a.attrelid = to_regclass(:table) AND a.attnum > 0 AND NOT a.attisdropped AND a.attname IN (:parent, :child)
@@ -457,11 +457,11 @@ WITH RECURSIVE ends(name, type, coll) AS (
     JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
     LEFT JOIN pg_catalog.pg_collation c ON c.oid = e.coll
 -- params {"child": "child_id", "parent": "parent_id", "table": "sxc_demo.bom_line"}
--- statement 107
+-- statement 122
 SELECT (SELECT count(*) FROM "sxc_demo"."bom_line"),
         (SELECT count(*) FROM (SELECT "parent_id" FROM "sxc_demo"."bom_line" WHERE "parent_id" IS NOT NULL AND "child_id" IS NOT NULL UNION SELECT "child_id" FROM "sxc_demo"."bom_line" WHERE "parent_id" IS NOT NULL AND "child_id" IS NOT NULL) n)
 -- params {}
--- statement 108
+-- statement 123
 WITH below AS (
                 SELECT ancestor, count(*) AS n FROM "sxc_out"."has_component_closure" GROUP BY ancestor)
             SELECT count(*), count(*) FILTER (WHERE x.min_depth = 1),
@@ -469,6 +469,6 @@ WITH below AS (
                    (SELECT count(*) FROM (SELECT DISTINCT "parent_id", "child_id" FROM "sxc_demo"."bom_line" WHERE "parent_id" IS NOT NULL AND "child_id" IS NOT NULL) e)
             FROM "sxc_out"."has_component_closure" x LEFT JOIN below b ON b.ancestor = x.descendant
 -- params {}
--- statement 109
+-- statement 124
 ROLLBACK
 -- params {}

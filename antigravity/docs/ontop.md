@@ -52,9 +52,10 @@ IRI는 매핑 템플릿 형태(`<iri><entity>/{key}`)라서, SXC는 접미사를
   12월 pgjdbc CVE가 있다). CI integration 잡은 Ontop 5.5.0과
   pgjdbc 42.7.15를 SHA-256 검증 후 설치하고, 실제 PostgreSQL JDBC
   연결로 데모 데이터베이스에 질의하는 테스트를 skip 없이 돌린다(Ubuntu).
-  Windows에서는 v0.68.0에 같은 Ontop으로 손으로 확인했다. 그 전에는 경로를
-  `D:\…` 그대로 넘겨 모든 엔터티가 `error`였다. Ontop은 매핑과 properties
-  파일의 경로를 URI로 읽으므로 이제 `file:///D:/…`로 넘긴다.
+  Windows에서는 v0.68.0에 같은 Ontop으로 손으로 확인했다. 그 전에는 드라이브
+  문자로 시작하는 Windows 경로를 그대로 넘겨 모든 엔터티가 `error`였다.
+  Ontop은 매핑과 properties 파일의 경로를 URI로 읽으므로 이제 `file:///`로
+  시작하는 URI로 바꾸어 넘긴다.
 
 ## 매핑
 
