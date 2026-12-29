@@ -140,7 +140,7 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual(result.status, 'fail')
         self.assertEqual(result.provenance['binding'], 'changed')
         self.assertFalse(result.provenance['stable'])
-        self.assertIn('rerun', result.next_safe_action)
+        self.assertIn('rerun build, cube and verify on', result.next_safe_action)       # no shape and no ontology
         self.assertNotIn('before', json.dumps(result.to_dict()))
 
     def test_different_source_and_cube_revisions_fail_before_stage(self):

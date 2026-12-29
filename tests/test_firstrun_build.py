@@ -126,6 +126,10 @@ class PartialBuildAndHints(unittest.TestCase):
         self.assertEqual(stage_build.next_action(self.cfg, res),
                          "this run left uses_part out (--hierarchy): rerun build without --hierarchy before reason, "
                          "cube and verify, so every closure is current")
+        self.cfg.ontology.hierarchy, self.cfg.shapes = "", []       # reason has nothing to compare, and report does not ask for it
+        self.assertEqual(stage_build.next_action(self.cfg, res),
+                         "this run left uses_part out (--hierarchy): rerun build without --hierarchy before cube and verify, so "
+                         "every closure is current")
         full = Result("build")
         stage_build.exclude_hierarchies(self.cfg, list(self.cfg.hierarchies.values()), full)
         self.assertEqual(full.checks, [])

@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import pgfixture  # puts the plugin scripts on sys.path
-from semantic_crosscheck import stage_verify
+from semantic_crosscheck import report, stage_verify
 from semantic_crosscheck.result import Result
 from test_compare_unit import demo_cfg, demo_model
 
@@ -447,6 +447,19 @@ class OracleNextActionTest(unittest.TestCase):
             result.add("v3:closure_oracle:has_component", "not_run", "hierarchies.has_component", **detail)
             with self.subTest(detail["reason"]):
                 self.assertEqual(stage_verify._next_action(result, cfg), wanted)
+
+    def test_reason_is_named_only_when_report_asks_for_it(self):
+        cfg = demo_cfg()
+        for ontology, shapes, wanted in ((True, True, "build, reason, cube and verify"), (True, False, "build, reason, cube and verify"),
+                                         (False, True, "build, reason, cube and verify"), (False, False, "build, cube and verify")):
+            changed = dataclasses.replace(cfg, shapes=cfg.shapes if shapes else [],
+                                          ontology=cfg.ontology if ontology else dataclasses.replace(cfg.ontology, hierarchy=""))
+            self.assertEqual("reason" in report.required_stages(changed), "reason" in wanted)
+            for reason in stage_verify.ORACLE_REASONS:
+                result = Result("verify")
+                result.add("v3:closure_oracle:has_component", "not_run", "hierarchies.has_component", reason=reason, limit="max_nodes")
+                with self.subTest(reason, ontology=ontology, shapes=shapes):
+                    self.assertTrue(stage_verify._next_action(result, changed).endswith(f", then rerun {wanted}"))
 
     def test_budget_action_identifies_the_exhausted_oracle_limit(self):
         self.assertIn("max_raw_rows", self.action("not_run", reason="budget_exceeded", limit="max_raw_rows"))

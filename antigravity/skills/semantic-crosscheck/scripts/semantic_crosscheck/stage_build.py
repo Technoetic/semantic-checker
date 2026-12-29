@@ -572,8 +572,8 @@ def _next_action(cfg, res: Result) -> str:
     if clauses:
         return "; ".join(clauses) + "; then rerun build"
     if excluded:
-        return (f"this run left {', '.join(excluded)} out (--hierarchy): rerun build without --hierarchy before reason, "
-                "cube and verify, so every closure is current")
+        return (f"this run left {', '.join(excluded)} out (--hierarchy): rerun build without --hierarchy before "
+                f"{shapes.rerun_stages(cfg).removeprefix('build, ')}, so every closure is current")
     if not shapes.reason_compares(cfg):
         return ("run `sxc.py cube`: without an [ontology] and without a [[shapes]] entry that has a SHACL form, reason has "
                 "nothing to compare and report does not ask for it")

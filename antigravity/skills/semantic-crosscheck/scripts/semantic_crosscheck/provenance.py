@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import sys
 
-from . import db, engine_files
+from . import db, engine_files, shapes
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 
 DATA_STAGES = ('build', 'reason', 'cube', 'verify')
@@ -179,7 +179,7 @@ def finish(cfg, res: Result, start: dict) -> Result:
         res.not_proven.append(BOUND_NOTE)
     if not res.provenance.get('stable'):
         res.next_safe_action = ('the data revision could not be held stable: do not reuse these comparisons or cached '
-                                'answers; rerun build, reason, cube and verify on one stable owner-versioned dataset')
+                                f'answers; rerun {shapes.rerun_stages(cfg)} on one stable owner-versioned dataset')
     return res
 
 

@@ -105,7 +105,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import (closure_limits, closure_oracle, compare, config, cube_gen, cube_run, data_rules, db, evidence, gold_catalog, gold_lineage, mutate, mutation_coverage, naming,
-               next_step, periods, shape_q, sweep)
+               next_step, periods, shape_q, shapes, sweep)
 from .result import EXIT_CONFIG, Check, Result, StageError, check_status, require_stage
 from .parameter_pairs import PairAudit
 
@@ -1365,7 +1365,7 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
 def _oracle_action(c: Check, obstacle: str, cfg) -> str:
     """A closure that the re-calculation did not judge: too large, or a type or a value of a key or quantity it cannot take."""
     why, limit = c.detail.get("reason", "not_run"), c.detail.get("limit", "")
-    again = "then rerun build, reason, cube and verify"
+    again = f"then rerun {shapes.rerun_stages(cfg)}"
     if obstacle:
         return f"{c.id} compared nothing, {obstacle}; {again}"
     if why == "budget_exceeded" and limit in closure_oracle.KEYS:
