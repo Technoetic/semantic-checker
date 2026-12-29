@@ -445,7 +445,7 @@ cube(`orders`, {""")
         code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
         self.assertEqual((code, checks["model:members"][0], checks["model:key:stock"][0], checks["model:join:parts.stock"][0],
                           checks["model:key:parts"][0]), (1, "pass", "error", "error", "pass"), text)
-        self.assertTrue(self.result["next_safe_action"].startswith("model:key:stock: the database role of this run may not read"), text)
+        self.assertTrue(self.result["next_safe_action"].startswith("model:key:stock: the database role of this run lacks a right that the messages name"), text)
 
     def test_the_draft_loads_and_is_no_pass(self):
         draft = self.root / "draft.toml"
