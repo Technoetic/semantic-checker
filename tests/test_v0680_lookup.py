@@ -29,7 +29,7 @@ def tearDownModule():
 
 
 class Catalog:
-    """What the generator asks a server for: the columns of a table, whether a table exists."""
+    """What the generator asks a server for: the columns of a table, the names of time zones, whether a table exists."""
 
     def __init__(self, **types):
         self.types = {**TYPES, **{f"shop.{name}": {**TYPES[f"shop.{name}"], **columns} for name, columns in types.items()}}
@@ -37,6 +37,8 @@ class Catalog:
     def run(self, sql, **params):
         if "information_schema.columns" in sql:
             return [list(row) for row in self.types[f"{params['s']}.{params['t']}"].items()]
+        if "pg_timezone_names" in sql:
+            return [[name] for name in params["names"]]
         if "to_regclass" in sql:
             return [[True]]
         raise AssertionError(sql)
@@ -215,6 +217,19 @@ class GeneratedSql(unittest.TestCase):
                                       '(t."order__ordered_on"::timestamp AT TIME ZONE \'UTC\') AS ts, t."amount" AS v FROM (SELECT t."amount", t."line_id", l1."shop_id" AS '
                                       '"order__shop_id", l1."ordered_on" AS "order__ordered_on" FROM "shop"."order_line" t LEFT JOIN "shop"."orders" l1 '
                                       'ON l1."order_id" = t."order_id") t WHERE t."order__shop_id" IS NOT NULL')
+
+    def test_the_days_of_a_time_zone_on_another_table(self):
+        """The rows, the range and the mutant that counts days in UTC all read the timestamp of the order."""
+        cfg = load('entity = "order_line"\nby = "product_id"\ncolumn = "amount"\nagg = "sum"\ndate_column = "order.ordered_on"\n'
+                   'timezone = "Asia/Seoul"\nfilter_range = { "order.ordered_on" = { max_inclusive = 2026-01-31 } }\n')
+        model = model_of(cfg, orders={"ordered_on": cube_gen.TIMESTAMPTZ})
+        sql = next(c for c in model["cubes"] if c["name"] == "m_m")["sql"]
+        self.assertIn("(date_trunc('milliseconds', t.\"order__ordered_on\" AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'UTC') AS ts", sql)
+        self.assertIn("t.\"order__ordered_on\" < '2026-02-01 00:00:00 Asia/Seoul'", sql)
+        utc = next(m for m in mutate.operators(cfg, model) if m.operator == "dated_days_in_utc")
+        sql = next(c for c in utc.model["cubes"] if c["name"] == "m_m")["sql"]
+        self.assertIn('t."order__ordered_on" AS ts', sql)
+        self.assertIn("t.\"order__ordered_on\" < '2026-02-01 00:00:00 UTC'", sql)
 
     def test_one_term_is_the_measure_times_its_factor(self):
         sql = cube_of({"r": RUN, "m": 'agg = "combine"\nterms = { r = -1 }\n'})["sql"]
