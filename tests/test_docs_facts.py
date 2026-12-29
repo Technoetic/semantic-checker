@@ -24,6 +24,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pgfixture
@@ -32,7 +33,8 @@ import test_docs_catalogue as catalogue
 from test_docs_cli import COMMAND_DOC, STAGE_PAGE, load_text, stage_options, stage_parsers, with_value
 
 from semantic_crosscheck import (bom_exhaustive, canon, config, cube_client, cube_install, cube_run, db, doctor, evidence,
-                                 metamorphic, mutate, origin, provenance, report, runtime_provenance, shacl_check, stage_check_model)
+                                 metamorphic, mutate, next_step, origin, provenance, report, runtime_provenance, shacl_check,
+                                 stage_check_model)
 from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL
 
 ROOT = pgfixture.ROOT
@@ -702,6 +704,30 @@ class ReportTest(unittest.TestCase):
         fingerprint = " ".join(read(CONFIG_MD).split("### What the engine fingerprint covers", 1)[1].split("\n### ", 1)[0].split())
         self.assertIn("finds the results of `build`, `reason`, `cube` and `verify` of an earlier version stale", fingerprint)
         self.assertIn("so run `doctor` again after an update", fingerprint)
+
+    def test_build_runs_again_after_a_change_of_any_entry(self):
+        """report compares the digest of the whole file for every stage, so a changed measure makes the result of build stale as
+        well. The page named only entities, hierarchies and shapes."""
+        self.assertIn("config_sha256", report.INPUTS["build"])
+        bullet = read(ROOT / "commands" / "xc-build.md").split("\n- Again after ", 1)[1].split("\n- ", 1)[0]
+        self.assertTrue(" ".join(bullet.split()).startswith("every change to `crosscheck.toml`, whichever entry it concerns (also a "
+                                                            "measure, a gold query or a comment"), bullet)
+
+
+class WrongKeyTest(unittest.TestCase):
+    def test_when_gold_queries_alone_name_the_key_of_a_node_table(self):
+        """docs/design.md promised the key first for any two measures. Two that look it up by one column are left to a run with
+        V3, because a mistake in that measure shows in both."""
+        bullet = " ".join(read(ROOT / "docs" / "design.md").split("\n- The key of a node entity (", 1)[1].split("\n- ", 1)[0].split())
+        for words in ("When only gold queries show it, as in a run without V3, there must be no column by which all that show it look "
+                      "the key up", "a run with V3 decides"):
+            self.assertIn(words, bullet)
+        stock, orders = ("stock", "part_id"), ("orders", "part_id")
+        for second, v3, named in ((orders, False, True), (stock, False, False), (stock, True, True)):
+            with self.subTest(second=second, v3=v3):
+                lost = {("on_hand", frozenset({stock})), ("another", frozenset({second}))}
+                search = SimpleNamespace(lost={"part": (lost, {"q1", "q2"}, v3)})
+                self.assertEqual(next_step._Search.wrong_key(search, "part"), named)
 
 
 class TimeFormTest(unittest.TestCase):

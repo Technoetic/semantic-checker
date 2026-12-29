@@ -153,11 +153,15 @@ def note_replaced(cfg, res: Result) -> None:
 
 
 def note_dependencies(cfg, res: Result, views: int, sources: int) -> None:
-    """The last line of a build: its views hold the source tables in place."""
+    """The last line of a build: its views hold the source tables in place. So do the views that it found, when this
+    configuration makes none (a hierarchy makes tables only): no later build makes those again."""
     if views:
-        note(res, f"{cfg.source.output_schema}: {views} view(s) now depend on {sources} source table(s), so PostgreSQL "
-                  "refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on what they read. Run `sxc.py build "
-                  "--clean=views` before such a change; the next build creates the views again")
+        made = cfg.shapes or cfg.data_rules is not None and cfg.data_rules.views
+        note(res, f"{cfg.source.output_schema}: {views} view(s) {'now' if made else 'of an earlier or another configuration'} "
+                  f"depend on {sources} source table(s), so PostgreSQL refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on "
+                  "what they read. " + ("Run `sxc.py build --clean=views` before such a change; the next build creates the views "
+                                        "again" if made else "No entry of this configuration makes them again: when nobody needs "
+                                        "them, run `sxc.py build --clean=views` as the role that owns them"))
 
 
 def source_rows(conn, cfg, res: Result) -> None:

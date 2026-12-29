@@ -86,7 +86,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" report 
   `challenge:summary`) from a `challenge/result.json`. Default outputs without these options are unchanged.
 - **Meta-Audit (since v0.62.0):** `sxc.py report-audit --config crosscheck.toml --out .sxc` independently
   re-derives the report view from trusted stage results (T1-T4) and fails on any closed finding enum. It reads
-  the database again when `report` did.
+  the database again when `report` did. Run it after a `report` without other options than `--require-doctor` and
+  `--permitted-assumptions`: it takes the lines of the others for changes
+  ([limits](../docs/report-meta-audit.md)).
 - **Contract lock gate (opt-in, since v0.52.0):** pass `--spec-lock FILE` to verify `--config` and
   gold SQL against a specification lock produced by `sxc.py contracts --snapshot FILE` before granting
   `PASS` (`contracts:lock`). Any specification drift or lock integrity failure fails the report (exit 1).

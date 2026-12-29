@@ -1053,8 +1053,9 @@ def audit(cfg, out: Path) -> Result:
         detail["finding_ids"] = sorted(items)[:MAX_IDS]
         res.add(check_id, "fail" if items else "pass", "", **detail)
     if any(findings[cid] for cid, _ in CHECKS):
-        res.next_safe_action = ("rerun report from the current stage results or inspect the reported view files; "
-                               "report-audit found tampered or stale report view data")
+        res.next_safe_action = ("rerun report from the current stage results, with no other option than --require-doctor and "
+                               "--permitted-assumptions, then rerun report-audit, or inspect the reported view files; report-audit "
+                               "found report view data that is stale, was changed or was added by another option")
     return res
 
 

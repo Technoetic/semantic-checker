@@ -617,7 +617,7 @@ pipeline.
 | verify | `v4:<operator>:<target>` | the mutant was killed: a replayed suite item failed against it (`killed_by`). The item can be a gold item or a V3 item; `detection` says which kind (`authored` only when a gold item a person wrote failed). With `verify.gold_observation = "require"` only an `authored` kill passes, or a kill `verify.accepted_gaps` lists | `fail` (it survived; in require mode also a kill whose `detection` is `generated_only` or `unattributed`, with that `reason` and `killed_by` kept); `error` (`suite_error`, `startup`, `cube`, `write`, `model_mismatch`, `witness`); `not_run` (`closure_not_passed`, `suite_incomplete`: a survivor of a suite with items left out, and in require mode also such a kill). Equivalent and not applicable mutants get no check, only a `not_proven` line |
 | verify | `v4:suite` | never passes | `not_run` (`no_passing_suite_item`): no suite item passes on the unmutated model |
 | verify | `scope:v1`, `scope:v2`, `scope:v3`, `scope:v4`, `scope:gold:<gold>` | never pass | `not_run` (`excluded_by_only`, `excluded_by_gold`): the part or gold query a narrowed run left out |
-| verify | `gold_values` | since 0.67.0, in both modes, one check on a full-scope run in which a gold query ran: every measure those gold queries compare had a value in at least one comparison, and at least one comparison had a row. A value is a Cube value that is not NULL, read before `zero_if_null` makes it 0, or a gold value other than NULL and 0; for a `count`, `count_distinct` or `ratio` measure 0 is no value, because nothing was counted. The detail counts `measures` and `gold_queries`; what `verify.accepted_gaps` lists is named in `accepted_empty` or `accepted_empty_gold` and in `not_proven` | `not_run`: `no_values_compared` names the measures (`empty`); `no_rows_compared` names the gold queries (`empty_gold`) when every comparison of the run had zero rows on both sides. Never `fail`: nothing was found wrong, nothing was compared. A measure that no gold query compares, or whose gold queries did not run, is not judged here (N4, or the check of that gold query, names it) |
+| verify | `gold_values` | since 0.67.0, in both modes, one check on a full-scope run in which a gold query ran (since 0.68.0 also for a configuration with measures and no gold query, shape, hierarchy or data rule view, unless `verify.accepted_gaps` lists every measure): every measure those gold queries compare had a value in at least one comparison, and at least one comparison had a row. A value is a Cube value that is not NULL, read before `zero_if_null` makes it 0, or a gold value other than NULL and 0; for a `count`, `count_distinct` or `ratio` measure 0 is no value, because nothing was counted. The detail counts `measures` and `gold_queries`; what `verify.accepted_gaps` lists is named in `accepted_empty` or `accepted_empty_gold` and in `not_proven` | `not_run`: `no_values_compared` names the measures (`empty`); `no_rows_compared` names the gold queries (`empty_gold`) when every comparison of the run had zero rows on both sides; `no_gold_queries` names the measures (`empty`) of a configuration that has nothing else, because Cube was compared only with SQL made from the same entries. Never `fail`: nothing was found wrong, nothing was compared. A measure that no gold query compares, or whose gold queries did not run, is not judged here (N4, or the check of that gold query, names it) |
 | verify | `gold_lineage:deployed_relations` | optional PG17 check of declared base relation kinds and direct view-to-relation edges against one catalog snapshot | `fail` for a mismatch, `not_run` for incomplete coverage without a known mismatch; details contain counts only |
 | verify | `gold_evidence:<element>` | opt-in (`verify.gold_observation = "require"`), full-scope runs only, one per measure, hierarchy and `ontology.class_column` (`<element>` is `measures.<m>`, `hierarchies.<h>` or `ontology.class_column`): no facet of the element is a gap (each is compared with rows holding values by an authored gold query, detected by an authored V4 kill, or accepted by `verify.accepted_gaps`); the detail counts `facets`, `with_evidence`, `accepted`, `gaps` and names `operators_not_selected` | `fail` with the reason of the first gap that does not make it `not_run` (`no_values`, `no_rows_compared`, `generated_text`, `filter_only`, `no_gold_reads`, `not_detected`); `not_run` when every gap is `gold_not_run`, `not_in_model` or `no_effect_on_data` (reason: the first of them), or the element has no facet in the model (`not_in_model`) |
 | report | `stage:<name>` | the stage (`doctor`, `demo`, `build`, `reason`, `cube`, `verify`) ran, is current and passed | its own status; `not_run` with `reason` `missing` (a required stage without a result) or `stale` (`after`, `why`; since 0.67.0 also `names`, when the database, the source data or a generated table, view or file is not the one the stage worked on) |
@@ -910,7 +910,11 @@ well, so the step names them after the entry. What the run already knows narrows
 - The key of a node entity (`entities.<node>.key`) comes before everything else when nothing that Cube looks up by it is
   found (`no_value_joined` of the additive tests, `no_key_joined` or no answered key of the pair tests) or, in two gold
   queries or more, every value of the columns looked up by it differs. Two of them have to show it, two measures or a
-  measure and a hierarchy, and one of them that finds a row or agrees speaks for the key.
+  measure and a hierarchy, and one of them that finds a row or agrees speaks for the key. When only gold queries show it,
+  as in a run without V3, there must be no column by which all that show it look the key up (the table and `by` of a
+  measure, or of every part for a `combine` or `ratio`): a mistake in one measure shows in every measure that shares it. A
+  sum and a count of one table, or a measure and its ratio, then lead to the entry that they share, and a run with V3
+  decides whether it is the key.
 - Rows whose key came more than once are not compared, and the step names the side that repeats it. When Cube alone does
   (`duplicate_keys_cube`), that is the `cube_query` of the gold query, its `filters` before its `dimensions`, and then the
   members that `map` gives to `key`: the other differences of that query follow from them. When the gold SQL alone does,
@@ -1872,7 +1876,8 @@ scope). A narrowed run records `facets` null and `facets_reason` "narrowed", wri
 In disclose mode a facet gap changes no status, with one exception that is a check of its own: `gold_values` (section
 6) is `not_run` when the gold comparisons held no value at all of a measure they compare. It does not follow the facet
 status: every kind of gold query counts, a 0 that Cube returns is a value although the facet reason is then
-`no_values`, and a facet that is `detected` through a mutant kill is still named when its measure had no value.
+`no_values`, and a facet that is `detected` through a mutant kill is still named when its measure had no value. It is
+`not_run` as well for a configuration of measures alone, without a gold query (`no_gold_queries`).
 
 #### The verify evidence object
 
@@ -1896,7 +1901,7 @@ Lists hold ids only; lists in lines are cut at 10 ids with `, and <n> more`.
 | mutant split buckets | `killed_authored`, `killed_generated_only`, `unattributed`, `accepted`, `survived`, `not_judged`, `equivalent`, `not_applicable` |
 | V4 `reason` (require mode) | `generated_only`, `unattributed`, `suite_incomplete` |
 | `v1:<gold>` `reason` (require mode) | `no_rows_compared` |
-| `gold_values` `reason` | `no_values_compared`, `no_rows_compared` |
+| `gold_values` `reason` | `no_values_compared`, `no_rows_compared`, `no_gold_queries` |
 | report.json `mutation_reason` | `not_recorded`, `not_included`, `v4_not_run` (empty when the split is shown) |
 | report.json `facets_reason` | `not_recorded`, `not_included`, `narrowed` (empty when facets are shown) |
 
@@ -1960,6 +1965,7 @@ Next actions (`next_safe_action`) for the checks require mode adds or rewrites, 
 | `v1:<gold>` `not_run` (`no_rows_compared`) | `{cid}: every comparison of this gold query had zero rows on both sides; check its parameters, strata and the data, then rerun verify` |
 | `gold_values` `not_run` (`no_values_compared`, both modes; `{its}` and `{it}` read "their" and "them" for several measures) | `{refs} held no value in any gold comparison (NULL, nothing counted, or no row at all): check {its} filter and load rows it selects, add a parameter set that reaches some, or list {it} in verify.accepted_gaps; then rerun verify` |
 | `gold_values` `not_run` (`no_rows_compared`, both modes) | `every gold comparison had zero rows on both sides ({golds}), so nothing was compared: check the data and the parameters and strata of these gold queries, then rerun verify` |
+| `gold_values` `not_run` (`no_gold_queries`, both modes) | `crosscheck.toml has no [[gold]] entry, so Cube was compared only with SQL made from the same file, which does not show a wrong column or filter of {refs}: add a [[gold]] query that reads {it} (references/config.md), or list {it} in verify.accepted_gaps; then rerun build, cube and verify` |
 | `v4:<operator>:<target>` `fail`, survived (both modes) | `{cid} survived: no replayed suite item detects this kind of error in {config_ref}; add a gold query, a mapped column or a stratum that would, then rerun verify (do not drop the operator)` |
 
 #### Configuration

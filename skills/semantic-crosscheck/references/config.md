@@ -58,7 +58,8 @@ The other top-level keys are the tables `source`, `entities`, `hierarchies`, `sh
 `entities`, `hierarchies` and `measures` hold one table per entry with its name (`[measures.on_hand]`), `shapes` and
 `gold` one `[[shapes]]` or `[[gold]]` table per entry. Shapes and hierarchies are optional: since v0.68.0 a file with
 entities, measures and gold queries alone can pass `build`, which then checks the entities and the measures and makes
-nothing in the database.
+nothing in the database. Such a file needs a gold query: without one a full `verify` ends as `not_run`
+(`no_gold_queries`), because everything that it compares comes from the same entries, and a wrong column would pass.
 
 ## `[source]`
 
@@ -913,7 +914,9 @@ none: Cube answers NULL, the gold SQL coalesces to 0, and `zero_if_null` calls t
 `not_run` (`no_values_compared`) and names the measures; it is also `not_run` (`no_rows_compared`) when no comparison of
 the run had a row. A 0 that Cube returns is a value, because the measure had rows and they add up to 0; for
 `agg = "count"`, `"count_distinct"` and `"ratio"` a 0 is none. Check the filter and the rows of a named measure, add a parameter set that reaches some,
-or accept the state with `measures.<m>` in `verify.accepted_gaps`, which leaves a not_proven line.
+or accept the state with `measures.<m>` in `verify.accepted_gaps`, which leaves a not_proven line. A file with measures
+and without any gold query, shape, hierarchy and data rule view gets the check as `not_run` (`no_gold_queries`) for every
+measure that `verify.accepted_gaps` does not list.
 
 Since 0.23.0 verify reads each gold SQL file for text copied from the generated layers: the output schema used as a
 qualifier, the bare name of a generated relation (`<h>_closure`, `<h>_cycles`, `v_shape_<id>`, `v_rule_<id>`,
