@@ -580,6 +580,38 @@ class NotProven(unittest.TestCase):
             self.assertEqual(lines(server), [f"this stage is tested with PostgreSQL 17 only; the server has version {server}"])
 
 
+class MissingRights(unittest.TestCase):
+    step = NextSteps.step
+
+    def test_a_right_that_the_role_lacks_comes_before_the_sql(self):
+        def members(*codes):
+            return self.step("model:members", "fail", problems=[{"member": "a.b", "error": "x", "sqlstate": code} for code in codes])
+        usual = "compare the SQL of these members with the tables of the database"
+        self.assertIn("GRANT USAGE ON SCHEMA", members("42501", "42501"))
+        self.assertNotIn(usual, members("42501", "42501"))
+        self.assertIn("GRANT USAGE ON SCHEMA", members("42703", "42501"))
+        self.assertTrue(members("42703", "42501").endswith(f"for the others, {usual}"))
+        self.assertEqual(members("42703", "42P01"), usual)
+        for side in ("gold", "cube"):
+            self.assertIn("GRANT USAGE ON SCHEMA", self.step("gold:a", "error", side=side, case=1, sqlstate="42501"))
+        self.assertIn("run a.sql by itself", self.step("gold:a", "error", side="gold", case=1, sqlstate="42703"))
+        self.assertIn("correct first what model:members", self.step("model:key:stock", "error", sqlstate="42501"))
+
+    def test_nothing_compared_has_three_causes(self):
+        def coverage(body):
+            run = object.__new__(stage_check_model.Run)
+            run.cfg, run.compared, run.res = load(body), {}, Result("check-model")
+            run._check_coverage()
+            return run.res.checks[0].status, model_report.next_step(run.res.checks[0])
+        skip = "[gold.b]\nskip = 'why'\n"
+        for body, words in (("", "map a gold file in cube-check.toml (check-model --init"), (skip, "remove its skip line"),
+                            (MAP, "what the gold files above name"), (MAP + skip, "what the gold files above name")):
+            with self.subTest(body=body):
+                status, step = coverage(body)
+                self.assertEqual(status, "not_run")
+                self.assertIn(words, step)
+
+
 class ForgottenParameter(unittest.TestCase):
     """A parameter that filter and dates do not give to Cube: only a difference makes it worth a word."""
 

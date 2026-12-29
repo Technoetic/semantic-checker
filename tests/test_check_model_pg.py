@@ -324,6 +324,22 @@ cube(`orders`, {""")
         self.assertIn("orders.gone (orders.js:17) [42703]", text)
         self.assertIn("model:members: compare the SQL of these members", text)
 
+    def test_a_role_without_rights_is_sent_to_the_grant(self):
+        def run(sql):
+            admin = pgfixture._admin(self.fixture.name)
+            try:
+                admin.run(sql)
+            finally:
+                admin.close()
+        run(f'REVOKE USAGE ON SCHEMA sxc_demo FROM "{self.fixture.check}"')
+        self.addCleanup(run, f'GRANT USAGE ON SCHEMA sxc_demo TO "{self.fixture.check}"')
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["model:members"][0]), (1, "fail"), text)
+        self.assertIn("GRANT USAGE", self.result["next_safe_action"])
+        self.assertNotIn("compare the SQL of these members", text)
+        self.assertEqual(checks["model:coverage"], ("not_run", {"reason": "nothing_compared", "mapped_files": 2}))
+        self.assertIn("next: model:coverage: correct first what the gold files above name", text)
+
     def test_the_draft_loads_and_is_no_pass(self):
         draft = self.root / "draft.toml"
         arguments = ["--model", str(self.root / "model"), "--gold", str(self.root / "reports"), "--config", str(draft)]

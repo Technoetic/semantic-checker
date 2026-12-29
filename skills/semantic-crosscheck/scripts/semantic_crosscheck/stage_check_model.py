@@ -272,7 +272,9 @@ class Run:
     # ---- the run itself -------------------------------------------------------------------------------------------
     def _check_coverage(self) -> None:
         if not self.compared:
-            self.res.add("model:coverage", "not_run", "", reason="nothing_compared")
+            skipped = sum(bool(entry.skip) for entry in self.cfg.files.values())
+            counts = {"mapped_files": len(self.cfg.files) - skipped, "skipped_files": skipped}
+            self.res.add("model:coverage", "not_run", "", reason="nothing_compared", **{k: n for k, n in counts.items() if n})
             return
         self.res.add("model:coverage", "pass", gold_files=len(self.compared))
         empty = [column for tally in self.compared.values() if not tally.entry.allow_empty

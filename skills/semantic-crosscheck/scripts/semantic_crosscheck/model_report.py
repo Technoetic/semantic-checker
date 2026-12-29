@@ -83,6 +83,24 @@ def _compile_step(detail: dict) -> str:
     return NEXT["model:compile"]
 
 
+def _grant_step(check) -> str:
+    """The step for a right that the role lacks; what is wrong besides it follows. Empty when no right is missing."""
+    codes = [problem.get("sqlstate") for problem in check.detail.get("problems", [check.detail])]
+    if "42501" not in codes:
+        return ""
+    also = "" if set(codes) == {"42501"} else f"; for the others, {NEXT['model:members']}"
+    return ("the database role of this run may not read these tables (the messages name them): GRANT USAGE ON SCHEMA and SELECT ON "
+            f"TABLE to it, then rerun{also}")
+
+
+def _coverage_step(detail: dict) -> str:
+    if "mapped_files" in detail:
+        return "correct first what the gold files above name, then rerun"
+    if "skipped_files" in detail:
+        return "complete an entry that has skip and remove its skip line, so that at least one gold file is compared"
+    return NEXT["model:coverage"]
+
+
 def next_step(check) -> str:
     """What to do about a check that did not pass."""
     if check.detail.get("reason") in NEXT_OUTSIDE:
@@ -91,6 +109,8 @@ def next_step(check) -> str:
         return _compile_step(check.detail)
     if check.detail.get("sqlstate") == "57014" or (check.id.startswith("gold:") and check.detail.get("cube") == "timeout"):
         return "the query was stopped after statement_timeout_ms; raise it under [model]"
+    if (check.id == "model:members" or check.id.startswith("gold:")) and _grant_step(check):
+        return _grant_step(check)
     if check.id.startswith("gold:"):
         step = _gold_step(check.id[5:], check.status, check.detail)
         if check.status == "fail" and check.detail.get("only_in_sql"):
@@ -110,7 +130,7 @@ def next_step(check) -> str:
         return "correct the relationship or the sql of this join; until then a query across it multiplies measures"
     if "draft" in check.detail:
         return f"read {check.detail['draft']} line by line, correct it, then run check-model with it"
-    return NEXT.get(check.id, "")
+    return _coverage_step(check.detail) if check.id == "model:coverage" else NEXT.get(check.id, "")
 
 
 def first_step(res) -> str:
