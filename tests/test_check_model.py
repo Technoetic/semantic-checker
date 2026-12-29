@@ -387,6 +387,10 @@ class Values(unittest.TestCase):
         self.assertIn("factor of 100", self.pattern([(5, 500), (7, 700), (9, 900)]))
         self.assertIn("factor of 1/60", self.pattern([(60, 1), (120, 2), (30, 0.5)]))
         self.assertIn("multiplied by a join", self.pattern([(5, 10), (7, 21), (9, 36)]))
+        # One factor in every row is a unit first of all, whatever its size, also in negative values.
+        for factor in (2, 10, 12):
+            self.assertIn(f"one constant factor of {factor} (a unit, or a join that", self.pattern([(5, 5 * factor), (-7, -7 * factor), (9, 9 * factor)]))
+        self.assertIn("counts rows", self.pattern([(1, 2), (1, 2), (1, 2)]))                 # ones and twos show no factor
         self.assertIn("rounding", self.pattern([(1000.01, 1000.0100001), (7000.02, 7000.0200003), (900, 900.0000001)]))
         self.assertIn("decimals = { on_hand = 1 }", self.pattern([(2.5, 2.4583), (3.1, 3.1333), (4, 4.0412)]))
         # Whole numbers are never rounded: here one row is missing in every large sum.

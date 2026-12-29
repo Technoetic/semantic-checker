@@ -465,8 +465,9 @@ def looks_like(tally: Tally, column: str, agg: str | None, two_cubes: bool) -> s
         if fits(lambda g, c: _is_factor(g, c, factor, tolerance)):
             return f"one constant factor of {name} (a unit or a sign)"
     multiples = {c / g for g, c in pairs if g and c / g == (c / g).to_integral_value() and c / g >= 2}
-    if (len(multiples) > 1 or two_cubes) and sum(1 for g, _ in pairs if abs(g) > 1) >= 3 and fits(
-            lambda g, c: g and c / g in multiples):
+    if sum(1 for g, _ in pairs if abs(g) > 1) >= 3 and fits(lambda g, c: g and c / g in multiples):
+        if len(multiples) == 1:
+            return f"one constant factor of {int(multiples.pop())} (a unit, or a join that gives every row the same number of partners)"
         return "the rows are multiplied by a join (check the relationship and the condition of the joins in between)"
     compare = f"compare its filter{' and the joins of the query' if two_cubes else ''} with the gold SQL"
     if agg in ADDITIVE and fits(lambda g, c: c < g):
