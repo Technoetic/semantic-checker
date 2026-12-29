@@ -19,6 +19,7 @@ import pgfixture  # noqa: F401
 import sxc
 from semantic_crosscheck import config, evidence, report, report_audit
 from semantic_crosscheck.result import EXIT_CONFIG, inputs_fingerprint
+from test_docs_cli import stage_options
 from test_report_evidence import ORDER, STAGE_CHECKS, recorded, run_report, write_pipeline, write_stage
 
 ROOT = pgfixture.ROOT
@@ -252,6 +253,25 @@ class UntouchedReportTest(unittest.TestCase):
         self.assertEqual((self.code, self.audit()), (0, (0, [])))
         self.report("--require-doctor")
         self.assertEqual((self.code, self.audit()), (1, (1, ["source_text:doctor.config"])))
+
+    def test_the_page_names_the_options_after_which_an_untouched_report_has_findings(self):
+        """The audit knows the lines of the default view, and most options of report add others. The page said that a report
+        that nobody touched has no finding, and the next step did not name the options either."""
+        page = (pgfixture.ROOT / "docs" / "report-meta-audit.md").read_text(encoding="utf-8")
+        covered, outside = " ".join(page.split("\nLimits: ", 1)[1].split()).split("The lines and checks that other options add", 1)
+        self.ran(ORDER, 0)
+        lock, some_file = self.tmp / "lock.json", str(self.config)
+        with contextlib.redirect_stdout(io.StringIO()):
+            sxc.main(["contracts", "--config", str(self.config), "--out", str(self.tmp / "contracts"), "--snapshot", str(lock)])
+        values = {"--permitted-assumptions": ["none"], "--spec-lock": [str(lock)], "--blast-radius": [some_file],
+                  "--guardrail-check": [some_file], "--challenge-check": [some_file]}
+        for option in sorted(stage_options("report") - stage_options("report-audit")):
+            with self.subTest(option=option):
+                self.report(option, *values.get(option, []))
+                found = self.audit()[1]
+                self.assertEqual((f"`{option}`" in outside, f"`{option}`" in covered), (bool(found), not found), found)
+                step = json.loads((self.out / "report_audit" / "result.json").read_text(encoding="utf-8"))["next_safe_action"]
+                self.assertEqual("with no other option than --require-doctor and --permitted-assumptions" in step, bool(found))
 
     def test_only_a_valid_result_of_report_says_that_the_option_was_given(self):
         self.ran(ORDER, 0)

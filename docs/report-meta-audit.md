@@ -29,7 +29,8 @@ database again, so the DSN variable must be set. Without it the audit checks the
 when the report's own verdict rests on that comparison, all four checks are `not_run` (`database_not_contacted`).
 After a change of the database between the two runs the audit reports findings: run `report` again first.
 
-A report that nobody touched has no finding. `source_text:<stage>.config` names a stage that ran with another
+A report that nobody touched has no finding when it was made without options, with `--require-doctor` or with
+`--permitted-assumptions` (see Limits for the others). `source_text:<stage>.config` names a stage that ran with another
 `crosscheck.toml` than the current file, `source_text:verify.gold` a `verify` result of other gold SQL. They are given
 for the stages that `report` judges by these files: the first for `build`, `cube` and `verify`, `reason` when `report`
 requires it, and `doctor` with `verify.doctor_observation = "require"` or `report --require-doctor`, the second for
@@ -46,6 +47,10 @@ Findings: `drop_edge`, `add_edge`, `edge_flag`, `ext_drop`, `ext_add`, `ext_proj
 `python tools/report_mutation_check.py` builds a deterministic offline baseline, plants 19
 single-field mutations (one per family) and requires 19/19 detection with minimality.
 
-Limits: the independent renderer covers the default report view; option-added sections
-(`--epistemic-audit`, `--spec-lock`, `--blast-radius`) are outside it. Meta-Audit checks the view's
-consistency with trusted results; it does not prove business truth or that stage results are correct.
+Limits: the audit covers the default report view, `--require-doctor` and `--permitted-assumptions`. The lines and checks
+that other options add are outside it, so it reports them as findings although nobody touched the report:
+`source_text:report.md` after `--epistemic-audit`, `--failure-attribution`, `--spec-lock`, `--blast-radius` or
+`--guardrail-check`, and after `--pair-check` or `--challenge-check` when their check does not pass, together with `root`
+findings when such a check changes the verdict or the next step. Run `report` without these options before `report-audit`.
+Meta-Audit checks the view's consistency with trusted results; it does not prove business truth or that stage results are
+correct.
