@@ -1339,7 +1339,8 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
         refused = _refused_measure(cfg, res, gold) if gold is not None and res is not None and d["http_status"] == 400 else None
         if refused:
             m, check = refused
-            settings = next_step.settings(m) if m.parts else {"column": m.column, "agg": m.agg, "by": m.by}
+            settings = next_step.settings(m) if m.parts else {"column": m.column, "agg": m.agg, "by": m.by, **{
+                key: getattr(m, key) for key in ("factor", "divisor") if getattr(m, key)}}
             named = ", ".join(f"{key} ({value})" for key, value in settings.items()) + ("" if m.parts else " and filters")
             return (f"measures.{m.name}: Cube rejected the query of {c.id} (HTTP 400) and also {check.id}, a check of this "
                     f"measure without gold SQL. Check its {named} first, "
@@ -1347,6 +1348,13 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
         return (f"Cube rejected the query of {c.id} (HTTP {d['http_status']}): check the members, filters and "
                 f"parameters of {ref}, then rerun verify")
     why = d.get("sqlstate") or d.get("error") or reason or "error"
+    m = cfg.measures.get(ref.removeprefix("measures.")) if cfg is not None and c.id.startswith("v3:total:") else None
+    if m is not None and why in ("21000", "22012"):   # more than one row in a subquery, division by zero
+        keys = dict.fromkeys(f"node_key:{found.entity}" for t in m.sources for found in t.joined)
+        checks = [*keys, *dict.fromkeys(f"factor:{t.name}" for t in m.sources if t.divisor)]
+        said = "a lookup found more than one row for a key" if why == "21000" else "a divisor is 0"
+        return (f"{c.id} could not run ({why}), because {said}: rerun build and read its checks {_cut(checks)}, correct what they name, "
+                "then rerun build, cube and verify")
     return (f"{c.id} could not run ({why}): fix the gold SQL, the crosscheck.toml entry {ref} or the environment it "
             "points to (the check detail has the error type, SQLSTATE or HTTP status), then rerun verify")
 
