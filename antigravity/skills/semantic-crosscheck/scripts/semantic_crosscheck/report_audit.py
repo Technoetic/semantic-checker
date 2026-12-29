@@ -912,8 +912,8 @@ def audit(cfg, out: Path) -> Result:
         rec = r.get("inputs") if isinstance(r.get("inputs"), dict) else {}
         if rec.get("config_sha256") and rec["config_sha256"] != fp.get("config_sha256"):
             add(t3, "source_text", f"{stage}.config")
-        if rec.get("gold_sha256") and rec["gold_sha256"] != fp.get("gold_sha256"):
-            add(t3, "source_text", f"{stage}.gold")
+        if "gold_sha256" in INPUTS.get(stage, ()) and rec.get("gold_sha256") and rec["gold_sha256"] != fp.get("gold_sha256"):
+            add(t3, "source_text", f"{stage}.gold")     # report judges only verify by the text of the gold SQL
     for stage in derived_stages:
         if stage not in view_stages:
             add(t3, "drop_stage", stage)

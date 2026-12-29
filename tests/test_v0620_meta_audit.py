@@ -196,6 +196,20 @@ class UntouchedReportTest(unittest.TestCase):
         (self.out / "report.md").write_text(text.replace("**PASS**", "**PASSED**"), encoding="utf-8", newline="\n")
         self.assertEqual(self.audit(), (1, ["source_text:report.md"]))
 
+    def test_a_changed_gold_file_concerns_verify_alone(self):
+        """report judges only verify by the text of the gold SQL, so the audit names verify alone; when verify and report ran
+        again, as the next step says, nothing is left to find."""
+        self.ran(ORDER, 0)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
+        gold = self.tmp / "gold" / "q01_explosion.sql"
+        gold.write_text("-- a remark\n" + gold.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        self.report()
+        self.assertEqual((self.code, self.audit()), (1, (1, ["source_text:verify.gold"])))
+        self.ran(("verify",), 20)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
+
     def test_a_doctor_result_that_the_verdict_needs(self):
         """verify.doctor_observation = "require": report counts an older doctor result as stale, so the audit names it,
         and only it."""
