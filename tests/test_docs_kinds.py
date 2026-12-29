@@ -61,6 +61,11 @@ class ExampleCatalog(unit.Catalog):
 
 
 class ConfigTables(unittest.TestCase):
+    def test_the_page_begins_with_what_the_file_is(self):
+        first = CONFIG_MD.split("\n\n")[1]
+        self.assertTrue(first.startswith("`crosscheck.toml` is the single source of truth for every stage."), first)
+        self.assertIn("docs/okf.md)", CONFIG_MD.split("\n## `[data_rules]`", 1)[1])
+
     def test_what_a_measure_can_be(self):
         table = rows(section("What a measure can be"))
         kinds = [re.findall(r"`(\w+)`", row[0]) for row in table]

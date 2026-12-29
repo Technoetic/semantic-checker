@@ -1,11 +1,5 @@
 # crosscheck.toml reference
 
-Since v0.15.0: the optional [OKF metadata profile](../../../docs/okf.md)
-uses explicit local configuration and selected Gold contracts without new
-configuration keys. Export/preview never changes configuration, executes SQL,
-or contributes operational report authority. Business-source paths/labels are
-represented only by binding hashes in exported metadata.
-
 `crosscheck.toml` is the single source of truth for every stage. The generated SQL, SHACL shapes, Cube
 model and OWL ontology are derived from it; when a check fails, fix this file (or the gold SQL, or the
 data), never the generated output. The demo configuration `demo/crosscheck.toml` uses every section.
@@ -1000,6 +994,12 @@ described in [docs/data-rules.md](../../../docs/data-rules.md); a synthetic exam
 | `require_examples` | boolean | `True` | A rule without `[[rule.example]]` leaves `rule_example:<id>` `not_run` (`no_example`), so data-rules cannot pass; with `false` such a rule gets only a not-proven line |
 | `max_export_rows` | integer | `200000` | 1..2000000: rows the Python evaluation may export, all entities together |
 | `max_rule_rows` | integer | `200000` | 1..2000000: output rows one compiled rule may return |
+
+## OKF metadata (since v0.15.0, no key of its own)
+
+The stage `okf` exports the gold entries that `--select` names as metadata, or previews such a bundle
+([docs/okf.md](../../../docs/okf.md)). It needs no key in this file, never changes it, runs no SQL, and its results do not
+count for `report`. Paths and labels of business sources stand in the exported metadata only as hashes.
 
 ## ASTRA tables (since v0.61.0, opt-in)
 
