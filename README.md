@@ -122,7 +122,7 @@ next: gold:01_on_hand_by_part: compare the definition of part_overview.on_hand w
 
 설정 파일 `crosscheck.toml` 하나에 테이블, 부모·자식 관계, 지표, 데이터 규칙을 적습니다. gold SQL은 따로 씁니다. 이 도구는 설정 파일로 Cube 모델과 나머지 비교 대상을 만들고 서로 비교합니다. 만든 Cube 모델은 비교용이라 조인과 설명이 적습니다. 업무에서 쓰는 모델을 대신하지 않습니다.
 
-저장소에 든 가상 BOM 데이터로 먼저 해 봅니다. [빠른 시작](docs/quick-start.md)의 1단계와 2단계에서 Python 패키지, 버려도 되는 데이터베이스, 역할 두 개, Cube를 준비합니다. 그다음 일곱 명령을 차례로 실행합니다.
+저장소에 든 가상 BOM 데이터로 먼저 해 봅니다. [빠른 시작](docs/quick-start.md)의 1단계와 2단계에서 Python 패키지, 버려도 되는 데이터베이스, 역할 두 개, Cube를 준비합니다. 역할을 만들려면 PostgreSQL의 superuser 권한이 필요합니다. 그다음 일곱 명령을 차례로 실행합니다. 일곱 명령이 끝나기까지 <<DEMO-TIME>> 걸렸습니다.
 
 ```bash
 python skills/semantic-crosscheck/scripts/sxc.py demo --config demo/crosscheck.toml --variant clean

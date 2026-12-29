@@ -57,7 +57,7 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 
 모든 명령의 기대 종료 코드는 **0**입니다. 결과는 `demo/.sxc/`에 단계별 `result.json`으로 남습니다. 마지막에 `report.md`와 `report.json`이 생깁니다. 순서를 지켜야 하는 까닭과 결과를 읽는 법은 [결과 읽기](reference/results.md)에 있습니다.
 
-`verify`가 가장 오래 걸립니다. 모델을 하나 망가뜨릴 때마다 Cube를 새로 시작하기 때문입니다. 걸리는 시간은 환경에 따라 다릅니다. 약 43초로 잰 적이 있고, 다른 작업이 많은 PC에서는 4분 30초가 걸렸습니다.
+`verify`가 가장 오래 걸립니다. 모델을 하나 망가뜨릴 때마다 Cube를 새로 시작하기 때문입니다. 일곱 명령이 모두 끝나기까지 <<DEMO-TIME>> 걸렸고, 그 가운데 `verify`가 <<VERIFY-TIME>>입니다(<<DEMO-COMPUTER>>에서 잰 값). 다른 작업이 많은 컴퓨터에서는 몇 배가 걸릴 수 있습니다.
 
 <a id="expected-output"></a>
 ## 정상 데모의 기대 출력과 NOT PROVEN 23줄
