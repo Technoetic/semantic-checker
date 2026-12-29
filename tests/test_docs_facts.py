@@ -99,6 +99,30 @@ class ConfigurationTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"`([a-z_]+)`", sentence)) | {"version"}, set(config.TABLES))
 
 
+class ReportTest(unittest.TestCase):
+    """What `report` asks for and what it notices, in the pages that an agent and a user open first."""
+
+    def test_reason_is_asked_for_under_the_condition_of_the_program(self):
+        """report.required_stages: an [ontology], or a shape that is not one of shapes.only_in_sql. The program itself
+        is tested on both sides in test_firstrun_report."""
+        for path, start in ((SKILL_DIR / "SKILL.md", "`report` requires `build`, `cube` and `verify`"),
+                            (ROOT / "SECURITY.md", "requires `build`, `cube` and `verify`")):
+            passage = " ".join(read(path).split(start, 1)[1][:420].split())
+            for name in ("`reason`", "`[ontology]`", "without an `sql_violation`", "`verify.shacl_pairs = true`"):
+                with self.subTest(document=path.name, name=name):
+                    self.assertIn(name, passage)
+
+    def test_changes_after_the_check_are_named_with_their_limits(self):
+        origin_py = read(SKILL_DIR / "scripts" / "semantic_crosscheck" / "origin.py")
+        reasons = set(re.findall(r'"why": "([a-z_]+_changed)"', origin_py))
+        self.assertEqual(reasons, {"data_changed", "database_changed", "generated_files_changed", "generated_tables_changed"})
+        for path, start in ((SKILL_DIR / "SKILL.md", "`report` reads the database and the files again"), (README, "- **오래된 결과**")):
+            passage = read(path).split(start, 1)[1].split("\n- ", 1)[0]
+            for name in sorted(reasons) + ["`source.data_fingerprint", '"disclose"', '"off"', "DSN"]:
+                with self.subTest(document=path.name, name=name):
+                    self.assertIn(name, passage)
+
+
 class TimeFormTest(unittest.TestCase):
     def test_documents_show_the_form_that_is_compared(self):
         moment = datetime.datetime(2026, 1, 5, 10, 30, 0, 123999)

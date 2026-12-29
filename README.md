@@ -462,7 +462,7 @@ python skills/semantic-crosscheck/scripts/sxc.py counterexample --mutation-opera
 
 두 번째 명령의 차이 검출은 정상적인 `fail`/exit 1입니다. 같은 입력에 `--replay .sxc/counterexample/fixture.json`을 추가하면 재현합니다. 일반 검증 파이프라인의 최종 판정과 구분해서 읽습니다.
 
-- **데이터 버전과 실행 환경 바인딩:** `[source]`의 `data_revision_sql_file`을 지정하면 검증 시작·종료와 보고서에서 실제 DB 버전을 조회해 해시로 연결합니다(데이터 소유자가 관련 변경과 같은 트랜잭션에서 갱신하고 과거 값을 재사용하지 않아야 함). 버전·엔진·조회 파일이 달라지면 기존 PASS를 재사용하지 않으며, 미설정 시 데이터 최신성은 미확인으로 표시됩니다(SQL과 Cube의 여러 세션에 공통 스냅샷을 제공하지는 않음). `[source]`에 `runtime_evidence = true`를 지정하면 실제 PostgreSQL 버전·의미 설정, Node·Java 버전, 사용한 HermiT와 Cube 설치 파일의 해시도 연결합니다(기본값 꺼짐, 전체 실행 환경이 설치돼 있어야 함).
+- **데이터 버전과 실행 환경 바인딩:** `[source]`의 `data_revision_sql_file`을 지정하면 검증 시작·종료와 보고서에서 실제 DB 버전을 조회해 해시로 연결합니다(데이터 소유자가 관련 변경과 같은 트랜잭션에서 갱신하고 과거 값을 재사용하지 않아야 함). 버전·엔진·조회 파일이 달라지면 기존 PASS를 재사용하지 않으며, 미설정 시 데이터 버전은 미확인으로 표시되고 원본 행은 이 설정 없이도 견줍니다(SQL과 Cube의 여러 세션에 공통 스냅샷을 제공하지는 않음). `[source]`에 `runtime_evidence = true`를 지정하면 실제 PostgreSQL 버전·의미 설정, Node·Java 버전, 사용한 HermiT와 Cube 설치 파일의 해시도 연결합니다(기본값 꺼짐, 전체 실행 환경이 설치돼 있어야 함).
 
 </details>
 
@@ -552,7 +552,7 @@ Cube의 기본 오류 로그에는 오류 클래스·코드·대략적인 범주
 <details>
 <summary>결과가 오래되었거나 실행이 실패할 때</summary>
 
-- **오래된 결과**: 의존 단계가 나중에 실행되었으면 next가 지시한 순서로 다시 실행하고 report를 만듭니다. 설정·gold SQL 변경도 fingerprint로 검출합니다. 파일을 바이트 단위로 비교하므로 주석이나 줄 끝만 바꿔도 다시 실행해야 하고, 원래 내용으로 되돌리면 이전 결과가 다시 유효합니다. 원본 데이터 변경을 단계 사이에 완전히 묶는 기능은 제공하지 않습니다.
+- **오래된 결과**: 의존 단계가 나중에 실행되었으면 next가 지시한 순서로 다시 실행하고 report를 만듭니다. 설정·gold SQL 변경도 fingerprint로 검출합니다. 파일을 바이트 단위로 비교하므로 주석이나 줄 끝만 바꿔도 다시 실행해야 하고, 원래 내용으로 되돌리면 이전 결과가 다시 유효합니다. 통과한 뒤에 원본 행(`why=data_changed`), 생성한 테이블·뷰(`generated_tables_changed`), 생성한 파일(`generated_files_changed`), DB(`database_changed`)가 달라져도 통과로 세지 않습니다([이유와 할 일](docs/reference/results.md#changed-after-the-check)). 두 번 읽는 사이에 되돌린 변경은 보지 못합니다. `source.data_fingerprint`가 `"disclose"`이면 원본 변경을 알리기만 하고 `"off"`이면 견주지 않으며, DSN 변수가 없으면 DB를 읽지 않습니다. SQL과 Cube는 같은 스냅샷을 읽지 않습니다.
 - **설정 경로 오타**: `--config <name>: no such file`과 exit 2는 아무 단계도 실행하지 않았다는 뜻입니다.
 - **자원 제한**: SHACL·OWL 제한을 초과하면 not_run입니다. `verify.shacl_max_rows`·`verify.owl_max_individuals`와 입력 크기를 검토하고 reason을 다시 실행합니다.
 - **Cube 시작 실패**: exit 3과 정리된 오류가 나오면 `cube/server.log`를 확인합니다. 오류 전문이 필요하면 `SXC_CUBE_DEBUG=1`로 로컬에서 재실행합니다.

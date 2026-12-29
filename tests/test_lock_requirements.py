@@ -65,6 +65,9 @@ class CommittedLocksTest(unittest.TestCase):
 
 
 class CheckTest(unittest.TestCase):
+    MATCH = ("lock files: the versions match requirements/*.txt and each other. That the hashes are right and no indirect "
+             "package is missing is proven by the installation in CI.\n")
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -85,7 +88,17 @@ class CheckTest(unittest.TestCase):
         self.write(core=CORE, core_lock=CORE_LOCK, more="-r core.txt\nz3==4.0; python_version >= \"3.13\"\n",
                    more_lock=CORE_LOCK + f"z3==4.0 ; python_full_version >= '3.13' \\\n    --hash=sha256:{DIGESTS[1]}\n"
                                          "    # via\n    #   -r more.txt\n    #   other\n")
-        self.assertEqual(self.run_main("check"), (0, "lock files: complete\n", ""))
+        self.assertEqual(self.run_main("check"), (0, self.MATCH, ""))
+
+    def test_the_last_line_claims_no_more_than_was_compared(self):
+        """A changed hash and a missing indirect package are no differences for `check`; pip refuses both in CI."""
+        block = "six==1.17" + CORE_LOCK.split("six==1.17", 1)[1]
+        for name, lock in {"another hash": CORE_LOCK.replace(DIGESTS[1], "c" * 64), "six is missing": CORE_LOCK.replace(block, "")}.items():
+            with self.subTest(case=name):
+                self.assertNotEqual(lock, CORE_LOCK)
+                self.write(core=CORE, core_lock=lock)
+                self.assertEqual(self.run_main("check"), (0, self.MATCH, ""))
+        self.assertNotIn("complete", self.MATCH)
 
     def test_every_difference_is_named(self):
         cases = {

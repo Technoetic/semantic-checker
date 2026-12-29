@@ -10,11 +10,13 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pgfixture  # noqa: F401
 import sxc
@@ -25,8 +27,20 @@ from semantic_crosscheck.result import EXIT_CONFIG, StageError, inputs_fingerpri
 ROOT = pgfixture.ROOT
 ACTIVE_BASELINE = ["doctor_not_run", "trusted_sql_present", "unbound_data_revision",
                    "unbound_runtime_evidence", "verification_evidence_missing"]
-BASELINE_DEPS = [("cube", "1.8.47"), ("owlrl", "7.6.2"), ("oxigraph", "0.5.14"), ("pg8000", "1.31.5"),
-                 ("pglast", "7.22"), ("pyshacl", "0.40.2"), ("z3", "4.15.3.0")]
+PACKAGES = {"owlrl": "owlrl", "pg8000": "pg8000", "pglast": "pglast", "pyoxigraph": "oxigraph", "pyshacl": "pyshacl",
+            "z3-solver": "z3"}      # package in requirements/ -> its name in a challenge file
+
+
+def _pinned(root: Path = ROOT) -> list[tuple[str, str]]:
+    """What a challenge file has to allow in the tree `root`: Cube and the pinned packages. The versions are read here
+    and not by the program, so a security update changes requirements/ alone and a wrong reading of the program shows."""
+    text = "\n".join(path.read_text(encoding="utf-8") for path in (root / "requirements").glob("*.txt")
+                     if not path.name.endswith(".lock.txt"))
+    pins = dict(re.findall(r"(?m)^([A-Za-z0-9-]+)==([0-9][\w.]*)[ \t]*$", text))
+    return [("cube", config.CUBE_VERSION), *((name, pins[package]) for package, name in PACKAGES.items())]
+
+
+BASELINE_DEPS = _pinned()
 
 
 def _challenge_text(assumptions=None, deps=None) -> str:
@@ -144,6 +158,40 @@ class ChallengeContractTest(unittest.TestCase):
                                        "--quiet"]), 0)
             self.assertEqual(_run_cli(["challenge", "verify", "--config", str(cfg_path), "--out", str(out),
                                        "--quiet"]), 0)
+
+    def test_the_version_in_requirements_is_the_one_to_allow(self):
+        """One package raised in a copy of requirements/, as a security update does it."""
+        module = "skills/semantic-crosscheck/scripts/semantic_crosscheck/challenge_contract.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path, out, _spec = _challenge_baseline(Path(tmp))
+            cfg = config.load(cfg_path)
+            for package, name in PACKAGES.items():
+                root = Path(tmp) / name
+                shutil.copytree(ROOT / "requirements", root / "requirements")
+                for path in (root / "requirements").glob("*.txt"):
+                    text = path.read_text(encoding="utf-8")
+                    path.write_text(re.sub(rf"(?m)^({package}==[\w.]+)", r"\g<1>.1", text), encoding="utf-8")
+                raised = _pinned(root)
+                cases = {"the new version": (raised, {}), "the version before": (BASELINE_DEPS, {"mismatch_ids": [name]}),
+                         "left out": ([dep for dep in raised if dep[0] != name], {"not_allowed_ids": [name]})}
+                for case, (deps, found) in cases.items():
+                    with self.subTest(package=package, case=case), mock.patch.object(cc, "__file__", str(root / module)):
+                        spec = cc.parse_challenge(_challenge_text(deps=deps).encode("utf-8"), cfg)
+                        got = cc.dependencies_check(cfg, spec, out)
+                        self.assertEqual(got["status"], "fail" if found else "pass")
+                        self.assertEqual({key: got[key] for key in ("mismatch_ids", "not_allowed_ids")},
+                                         {"mismatch_ids": [], "not_allowed_ids": [], **found})
+
+    def test_verify_refuses_an_old_version_and_a_package_that_is_left_out(self):
+        others = [dep for dep in BASELINE_DEPS if dep[0] != "pyshacl"]
+        for case, deps in {"old version": [*others, ("pyshacl", "0.0.1")], "left out": others}.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                cfg_path, out, _spec = _challenge_baseline(Path(tmp), _challenge_text(deps=deps))
+                _run_cli(["challenge", "build", "--config", str(cfg_path), "--out", str(out), "--quiet"])
+                self.assertEqual(_run_cli(["challenge", "verify", "--config", str(cfg_path), "--out", str(out),
+                                           "--quiet"]), 1)
+                res = json.loads((out / "challenge" / "result.json").read_text(encoding="utf-8"))
+                self.assertEqual([c["id"] for c in res["checks"] if c["status"] != "pass"], ["challenge:dependencies"])
 
     def test_verify_challenge_hash_mismatch_exits_2(self):
         with tempfile.TemporaryDirectory() as tmp:

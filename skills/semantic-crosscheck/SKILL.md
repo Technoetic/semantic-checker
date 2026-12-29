@@ -200,13 +200,17 @@ after it.
   them with the verdict. They never change it. `verify.gold_observation = "require"` (opt-in) turns those
   disclosures into statuses (`generated_only`, `unattributed`, `no_rows_compared`, `gold_evidence:<element>`), and
   a require-mode `fail` V4 check still carries `killed_by`: read `detection`.
-- `report` requires `build`, `cube` and `verify` (and `reason` with an ontology or shapes) to have run
-  after the stages they depend on, and passes only when all of them passed. A `doctor` or `demo` result that
-  exists and did not pass also fails the report; one that was never run does not.
-- With `source.data_revision_sql_file`, start/end probes and report freshness checks bind evidence
-  to a hashed source revision and engine fingerprint. The source owner must advance the revision
-  atomically with every relevant data change and never reuse it. Without this contract, data freshness
-  remains explicitly unbound/unproven. Independent SQL/Cube sessions do not share an MVCC snapshot.
+- `report` requires `build`, `cube` and `verify` to have run after the stages they depend on, and passes only when
+  all of them passed. It requires `reason` too with an `[ontology]` or a shape that `reason` can compare: one without
+  an `sql_violation`, or a property pair with `verify.shacl_pairs = true`. Otherwise skip `reason`; it would end
+  `not_run`. A `doctor` or `demo` result that exists and did not pass also fails the report; one never run does not.
+- `report` reads the database and the files again. A stage is `stale` when source rows (`why=data_changed`), generated
+  tables (`generated_tables_changed`), generated files (`generated_files_changed`) or the database (`database_changed`)
+  differ from what it checked: rerun as `next:` says. Not seen: a change undone between two readings. For source rows
+  `source.data_fingerprint = "disclose"` only adds a `not_proven` line and `"off"` compares nothing; without the DSN
+  variable the database is not read. SQL and Cube sessions share no MVCC snapshot.
+- `source.data_revision_sql_file` also binds evidence to a hashed revision, which the source owner must advance
+  atomically with every relevant data change and never reuse.
 
 Every check id is listed in [docs/design.md](../../docs/design.md).
 

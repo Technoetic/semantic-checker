@@ -3,9 +3,11 @@
 ## [0.67.0] - 2026-12-29
 
 An outside review of v0.66.0 planted mistakes in configurations, data and databases and looked for runs that still
-ended in PASS. This release closes what it found. It has no new stage and no new runtime dependency; PostgreSQL 17 and
-Cube 1.8.47 are unchanged. The first `build` stops once and `cube-install` is needed again: see "Before you update" in
-the [release notes](docs/releases/v0.67.0.md).
+ended in PASS. This release closes three kinds of them: something changed after the check, nothing was compared, or a run
+accepted a key, a role, a file or a setting that it should have refused. A rule that is missing in `crosscheck.toml`, or
+too weak, still passes: 9 of 54 planted mistakes are noticed neither by the pipeline nor by `expect`. There is no new
+stage and no new runtime dependency; PostgreSQL 17 and Cube 1.8.47 are unchanged. The first `build` stops once and
+`cube-install` is needed again: see "Before you update" in the [release notes](docs/releases/v0.67.0.md).
 
 - **A pass belongs to the database and the rows it was made on.** `build`, `reason`, `cube` and `verify` store digests
   of the database, the source rows, the generated tables and views and the generated files (`origin`). `report` reads
@@ -29,10 +31,12 @@ the [release notes](docs/releases/v0.67.0.md).
 - **More mistakes are found before anything is compared.** `build` checks that the key column of a node table holds one
   row per node (`node_key:<entity>`), that the columns of the measures exist, and that PostgreSQL has the aggregate
   and the join of every measure for the types of its columns: a sum over text or an integer `by` with a text key ends
-  with exit 2 instead of HTTP 400 in `verify`. The table and the key of every entity are checked before the entries
-  that use them. A hierarchy with one column as parent and child is refused, and so is a name that is too long for the
-  names made from it. Rows that break a rule with `severity = "warning"` are printed as `WARN` lines, also in
-  `report`.
+  with exit 2. Before, `verify` ended with HTTP 400, or passed when no gold query needed the join. The table and the key
+  of every entity are checked before the entries that use them. A hierarchy with one column as parent and child is
+  refused, and so is a name that is too long by itself for the names made from it. Cube also joins two names into one,
+  which PostgreSQL cuts at 63 characters: such names can still end with HTTP 400 or 500 in `verify` ([lengths that
+  worked](skills/semantic-crosscheck/references/config.md)). Rows that break a rule with `severity = "warning"` are
+  printed as `WARN` lines, also in `report`.
 - **A failed comparison names the entry to look at first.** The next step names the measure, hierarchy or shape of
   `crosscheck.toml`, its filters and the period of the gold query, instead of the gold query alone. The key of a node
   entity comes first when nothing that Cube looks up by it is found. For a measure over a `real` or `double precision`

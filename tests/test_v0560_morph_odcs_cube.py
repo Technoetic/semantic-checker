@@ -113,8 +113,8 @@ class PinTests(unittest.TestCase):
 
     def test_reason_pins(self):
         reason = (ROOT / "requirements/reason.txt").read_text()
-        self.assertIn("pyshacl==0.40.2", reason)
-        self.assertIn("shacl==0.35.0", reason)
+        for name in ("pyshacl", "shacl"):           # an exact version, whichever: a security update may raise it
+            self.assertRegex(reason, rf"(?m)^{name}==\d+(?:\.\d+)+$")
         self.assertNotIn("morph-kgc", reason)
         self.assertNotIn("datacontract", reason)
 
