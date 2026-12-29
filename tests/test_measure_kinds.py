@@ -196,6 +196,25 @@ class TypesDoNotFit(unittest.TestCase):
             with self.subTest(wanted):
                 self.assertIn(f"[measures.m]: {wanted}", self.refusal({"m": LINE + entry}))
 
+    def test_a_distinct_count_of_another_type(self):
+        """The columns view of the catalog calls every enum and every type of an extension USER-DEFINED, and every array ARRAY."""
+        real = {"grade": "bake.grade", "code": "citext", "tags": "text[]"}
+        run = Catalog.run
+
+        def answer(catalog, sql, **params):
+            return [[real[params["c"]]]] if "format_type" in sql else run(catalog, sql, **params)
+        needs = 'agg = "count_distinct" needs a column with text, numbers, dates, timestamps or booleans, and '
+        view = " in a view and name the view as the table of the entity"
+        lines = {**COLUMNS["bake.order_line"], "grade": "USER-DEFINED", "code": "USER-DEFINED", "tags": "ARRAY", "price": "money"}
+        with mock.patch.object(Catalog, "run", answer), mock.patch.dict(COLUMNS, {"bake.order_line": lines}):
+            for column, said in (("grade", "bake.grade. Cast it to text"), ("tags", "text[]. Cast it to text"), ("price", "money. Cast it to text"),
+                                 ("code", "citext. Cast it to text in one spelling, for example lower(code::text),")):
+                with self.subTest(column):
+                    self.assertIn(f"[measures.m]: {needs}{column} has the type {said}{view} (",
+                                  self.refusal({"m": LINE + f'column = "{column}"\nagg = "count_distinct"\n'}))
+            self.assertIn("grade has the type bake.grade (", self.refusal({"m": LINE + 'column = "grade"\nagg = "avg"\n'}))
+            cube_gen.generate(load({"m": LINE + 'column = "customer_id"\nagg = "count_distinct"\n'}), Catalog())
+
     def test_timezone(self):
         waste = 'entity = "waste"\nby = "product_id"\ncolumn = "pieces"\nagg = "sum"\ntimezone = "Asia/Seoul"\n'
         for column, kind in (("wasted_on", "date"), ("logged_at", "timestamp without time zone")):

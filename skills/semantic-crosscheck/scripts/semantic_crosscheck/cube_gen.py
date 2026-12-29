@@ -261,7 +261,16 @@ def composed_cube(cfg, m, types: dict) -> dict:
                  _quotient(m.scale) if m.agg == "ratio" else [_member(naming.MEASURE_VALUE, column, "sum")])
 
 
-def _check_types(m, types: dict, table: str) -> None:
+def _type_name(conn, table: str, column: str, data_type: str) -> str:
+    """The type of a column as PostgreSQL writes it: information_schema has one word for all enums and the types of extensions, and
+    one for all arrays."""
+    rows = conn.run("""SELECT pg_catalog.format_type(a.atttypid, a.atttypmod) FROM pg_catalog.pg_attribute a
+                       WHERE a.attrelid = to_regclass(:t) AND a.attname = :c AND NOT a.attisdropped""", t=ident.qualified(table),
+                    c=column) if data_type in ("USER-DEFINED", "ARRAY") else ()
+    return rows[0][0] if rows else data_type
+
+
+def _check_types(conn, m, types: dict, table: str) -> None:
     """ValueError for a column that the table lacks, and for a setting that the type of its column cannot hold. What a
     v0.67.0 configuration can say is left to PostgreSQL as before."""
     ref = f"measures.{m.name}"
@@ -294,7 +303,11 @@ def _check_types(m, types: dict, table: str) -> None:
                                                                 "other date_column are those that the table holds: remove timezone)"))
     for setting, c, wanted, what in needs:
         if cols[c] not in wanted:
-            raise ValueError(f"{ref}: {setting} needs {what}, and {c} has the type {cols[c]}")
+            kind, way_out = _type_name(conn, table, c, cols[c]), ""
+            if setting.endswith('"count_distinct"'):                       # citext takes Yes and YES for one value, text for two
+                text = f"text in one spelling, for example lower({c}::text)," if kind.endswith("citext") else "text"
+                way_out = f". Cast it to {text} in a view and name the view as the table of the entity"
+            raise ValueError(f"{ref}: {setting} needs {what}, and {c} has the type {kind}{way_out}")
 
 
 def _check_zones(cfg, conn) -> None:
@@ -352,7 +365,7 @@ def generate(cfg, conn) -> tuple[dict, list[str]]:
     types, kept = {name: dict(c) for name, c in cols.items()}, {}
     _check_zones(cfg, conn)
     for m in sorted(cfg.measures.values(), key=lambda m: bool(m.parts)):       # the parts of a measure before the measure
-        _check_types(m, types, "" if m.parts else cfg.entities[m.entity].table)
+        _check_types(conn, m, types, "" if m.parts else cfg.entities[m.entity].table)
     for m in cfg.measures.values():
         measure_cubes.append(composed_cube(cfg, m, types) if m.parts else measure_cube(cfg, m, types[m.entity]))
         if m.node and not m.dated:
