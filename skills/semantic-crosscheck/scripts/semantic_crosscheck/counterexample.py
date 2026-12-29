@@ -280,6 +280,19 @@ def fixture_sql(option, path, tables=SCHEMA):
     return text, digest
 
 
+def note_empty_tables(result, scenario, seed, filled, *queries):
+    """Names in a bounded search without a witness the tables that the queries read and that no example filled: what a query
+    does with their rows was compared nowhere. The next step then names the scenarios that fill them."""
+    read = {relation[0] for query in queries for relation in fixture_relations.relations(query) or ()}
+    empty = [table for table in SCHEMA if table in read and table not in filled]
+    if empty:
+        names = ', '.join(empty)
+        result.checks[-1].detail['empty_tables'] = names
+        others = [other for other in SCENARIOS if all(generate(other, seed, 0)[table] for table in empty)]
+        result.next_safe_action = (f'{names} had no row in any example of the scenario {scenario}, so nothing that the queries read '
+                                   f'from there was compared: rerun with --scenario {" or --scenario ".join(others)}.')
+
+
 def _replay(raw, scenario, seed, digests, profile=None):
     try:
         payload = constraints.decode_json(raw)
@@ -371,7 +384,7 @@ def run(cfg, args, out):
         result.not_proven.append('Only this exact version 1 integrity profile is enforced; it does not represent every PostgreSQL DDL feature or production data rule.')
         result.not_proven.append('Constrained fixture text columns use PostgreSQL C collation and exact equality; production collation behavior is not reproduced and ordered text CHECKs are rejected.')
     checked = attempted = invalid_domain = 0
-    conn = None
+    conn, filled = None, set()
     try:
         found = None
         for index in ([replay['case_index']] if replay else range(maximum)):
@@ -386,6 +399,7 @@ def run(cfg, args, out):
                 conn = db.connect(args.dsn_env)
             answer = evaluate(conn, fixture, reference, candidate, timeout, profile)
             checked += 1
+            filled.update(table for table, rows in fixture.items() if rows)
             if not answer['equal']:
                 found = (index, fixture, answer)
                 break
@@ -396,6 +410,8 @@ def run(cfg, args, out):
                        reason='no_admissible_generated_examples' if checked == 0 else 'no_disagreement_in_bounded_search')
             result.not_proven.append('No disagreement within the generated examples proves neither SQL equivalence nor correctness on other inputs.')
             result.next_safe_action = 'Review the supported synthetic scenarios and trusted SQL, or increase the bounded search budget.'
+            if checked and not replay:
+                note_empty_tables(result, scenario, seed, filled, reference, candidate)
             return result
         index, fixture, answer = found
         def predicate(trial):
