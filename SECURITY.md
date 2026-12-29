@@ -37,6 +37,21 @@ anyone continue the project as a fork.
 Changes are merged without a review by a second person. What every change has to pass are the 11 automatic checks of the
 Tests workflow that `main` requires, from administrators as well.
 
+## When a release turns out to be wrong
+
+The files and the tag of a published release cannot be changed or deleted, so a wrong version stays available. What
+happens then:
+
+1. A new patch release repairs it. The entry in `CHANGELOG.md` names the affected versions and says whether it was a
+   vulnerability or a pass that was not earned.
+2. The page of the wrong release gets a first line that says what is wrong and which version to use. The notes of a
+   published release can still be edited.
+3. For a vulnerability, a GitHub security advisory is published together with the repaired version.
+
+To hear of it, choose **Watch > Custom** on GitHub and select releases and security alerts. An installation that follows
+`main` gets the repaired version with the commands in [docs/install.md](docs/install.md#update). A pinned tag (Codex, a
+clone) stays on the old version until you change it.
+
 ## What is protected
 
 1. **Source data integrity.** No stage may change the source tables.
