@@ -22,6 +22,13 @@ DIGESTS = ("a" * 64, "b" * 64)
 CORE = "# comment\npg==1.0\n"
 CORE_LOCK = (f"# written by a tool\npg==1.0 \\\n    --hash=sha256:{DIGESTS[0]} \\\n    --hash=sha256:{DIGESTS[1]}\n    # via -r core.txt\n"
              f"six==1.17 ; python_full_version < '3.12' \\\n    --hash=sha256:{DIGESTS[0]}\n    # via pg\n")
+AGREE = "lock files: direct packages, versions, form and `# via` lines agree (pip compares the hashes)\n"
+
+
+def entry(name: str, *via: str, version: str = "1.0") -> str:
+    """The block of one package in a lock file."""
+    lines = [f"    # via {via[0]}\n"] if len(via) == 1 else ["    # via\n"] * bool(via) + [f"    #   {source}\n" for source in via]
+    return f"{name}=={version} \\\n    --hash=sha256:{DIGESTS[0]}\n" + "".join(lines)
 
 
 class CommittedLocksTest(unittest.TestCase):
@@ -84,8 +91,51 @@ class CheckTest(unittest.TestCase):
     def test_a_complete_pair_passes(self):
         self.write(core=CORE, core_lock=CORE_LOCK, more="-r core.txt\nz3==4.0; python_version >= \"3.13\"\n",
                    more_lock=CORE_LOCK + f"z3==4.0 ; python_full_version >= '3.13' \\\n    --hash=sha256:{DIGESTS[1]}\n"
-                                         "    # via\n    #   -r more.txt\n    #   other\n")
-        self.assertEqual(self.run_main("check"), (0, "lock files: complete\n", ""))
+                                         "    # via\n    #   -r more.txt\n    #   six\n")
+        self.assertEqual(self.run_main("check"), (0, AGREE, ""))
+
+    def test_an_indirect_package_that_is_missing_or_that_nobody_needs_is_named(self):
+        missing = "requirements/core.lock.txt: {} is missing, although `# via` names it for {}.\n"
+        unused = "requirements/core.lock.txt: {} is there, but no direct package brings it in (`# via`).\n"
+        for name, blocks, expected in (
+                ("one step below", entry("tz", "date") + entry("num", "date"), missing.format("date", "num, tz")),
+                ("two steps below", entry("tz", "date") + entry("zone", "tz"), missing.format("date", "tz")),
+                ("one of two parents", entry("tz", "date", "pg"), missing.format("date", "tz")),
+                ("no parent", entry("tz"), unused.format("tz")),
+                ("only itself", entry("tz", "tz"), unused.format("tz")),
+                ("in a circle", entry("tz", "zone") + entry("zone", "tz"), unused.format("tz") + unused.format("zone"))):
+            with self.subTest(name):
+                self.write(core=CORE, core_lock=CORE_LOCK + blocks)
+                code, out, err = self.run_main("check")
+                self.assertEqual((code, err), (1, ""))
+                self.assertEqual(out, expected + f"lock files: {expected.count(chr(10))} difference(s). Run `{tool.UPDATE}`.\n")
+
+    def test_packages_that_somebody_needs_are_no_finding(self):
+        """Several parents, a parent with extras or a marker, another spelling of its name, and a chain in any order."""
+        for name, blocks in (("several parents", entry("tz", "pg", "six")), ("extras", entry("tz", "pg[ssl,x]")),
+                             ("a marker", entry("tz", "six ; python_version >= '3.12'")),
+                             ("spelling", entry("a.b", "zone_info") + entry("Zone-Info", "pg")),
+                             ("a chain", entry("a", "b") + entry("b", "c", "a") + entry("c", "pg"))):
+            with self.subTest(name):
+                self.write(core=CORE, core_lock=CORE_LOCK + blocks)
+                self.assertEqual(self.run_main("check"), (0, AGREE, ""))
+
+    def test_a_direct_package_that_is_missing_is_named_once(self):
+        self.write(core=CORE, core_lock=entry("six", "pg", version="1.17"))
+        self.assertEqual(self.run_main("check")[:2], (
+            1, "requirements/core.lock.txt: pg 1.0 from requirements/core.txt is missing.\n"
+               f"lock files: 1 difference(s). Run `{tool.UPDATE}`.\n"))
+
+    def test_a_file_that_cannot_be_read_is_a_message_without_its_folder(self):
+        self.write(core=CORE, core_lock=CORE_LOCK, more="# comment\n-r other.txt\n", more_lock=CORE_LOCK)
+        self.assertEqual(self.run_main("check"), (
+            2, "", "lock files: requirements/more.txt: line 2 includes other.txt, and there is no such file.\n"))
+        for name in ("more.lock.txt", "more.txt"):
+            with self.subTest(name):
+                self.write(more=CORE, more_lock=CORE_LOCK)
+                (self.root / "requirements" / name).write_bytes(b"\xff\xfe\x00")
+                self.assertEqual(self.run_main("check"), (
+                    2, "", f"lock files: requirements/{name}: cannot be read (UnicodeDecodeError).\n"))
 
     def test_every_difference_is_named(self):
         cases = {
