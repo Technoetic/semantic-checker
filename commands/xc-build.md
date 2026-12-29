@@ -86,7 +86,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   wrote or changed in any way stays, and a NOTE line says so.
 - Since v0.67.0 the result also records the database, the source data and the generated tables, views and files
   (`origin`). `report` compares them with the current state, so a later change of the data or a hand edit of a
-  generated table, view or file is no pass: see [/xc-report](xc-report.md), "Failures".
+  generated table, view or file is no pass: see [/xc-report](xc-report.md), "Failures". Only `build/fk_review.sql` can
+  be edited or removed without that, because no stage reads it.
 - Codex: replace `${CLAUDE_PLUGIN_ROOT}` as described in
   [references/codex.md](../skills/semantic-crosscheck/references/codex.md).
 

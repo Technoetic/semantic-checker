@@ -492,6 +492,16 @@ class PassBelongsToItsData(OriginCase):
         finally:
             conn.close()
 
+    def test_work_on_the_review_file_is_still_a_pass(self):
+        review = self.out / "build" / "fk_review.sql"
+        text = review.read_text(encoding="utf-8")
+        self.assertNotIn(origin.FOR_REVIEW, self.recorded("build")["files"])
+        for name, do in (("edited", lambda: review.write_text(text + "-- agreed with the owner\n", encoding="utf-8")), ("removed", review.unlink),
+                         ("written by hand", lambda: review.write_text("-- to be discussed\n", encoding="utf-8"))):
+            with self.subTest(name):
+                do()
+                self.assert_pass()
+
     def test_edited_generated_files_are_no_pass(self):
         yaml = next((self.out / "cube" / "model").glob("m_on_hand.yml"))
         text = yaml.read_text(encoding="utf-8")

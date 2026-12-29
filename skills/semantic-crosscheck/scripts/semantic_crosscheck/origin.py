@@ -13,6 +13,7 @@ files, and SHA-256 digests:
   generated        digests of the closure tables and of the definitions of the generated views: after build, and as
                    reason and verify found them when they started.
   files            digests of the files in build/ (build) and of the Cube model (cube, and as verify served it).
+                   build/fk_review.sql is left out: no stage reads it, and a person edits it before applying it.
 
 A relation's digest covers its name, the names and types of the columns that count, the number of rows, and
 sum(hashtextextended(ROW(columns)::text, 0)): the order of the rows does not matter, repeated rows do. It is salted with
@@ -48,6 +49,7 @@ MAX_NAMED = 5
 SETTINGS = ("TimeZone = 'UTC'", "DateStyle = 'ISO, YMD'", "IntervalStyle = 'postgres'", "extra_float_digits = 1",
             "bytea_output = 'hex'", "lc_monetary = 'C'")
 NOT_WRITTEN_BY_BUILD = ("result.json", "source.json")   # beside build's files: the result itself and [pairs] binding
+FOR_REVIEW = "build/fk_review.sql"       # no stage reads this file, and a person edits it before applying it
 OTHER_FILES = "cube/model/(files with other names)"
 FROM_DATABASE = ("database_changed", "database_unreachable", "generated_tables_changed", "data_changed", "data_unverified")
 NOT_RECORDED = "no stage result records its database or its source data, so nothing was compared with the database"
@@ -570,7 +572,7 @@ def build_files(out: Path) -> dict[str, str]:
     folder = Path(out) / "build"
     return {f"build/{p.name}": _sha256(p) for p in sorted(folder.glob("*"))
             if p.is_file() and p.name not in NOT_WRITTEN_BY_BUILD and _PLAIN_NAME.fullmatch(p.name)
-            and not p.name.startswith(".")}
+            and not p.name.startswith(".") and f"build/{p.name}" != FOR_REVIEW}
 
 
 def model_files(out: Path) -> dict[str, str]:
@@ -760,7 +762,7 @@ def _objects(stage: str, mine: dict, recorded: dict, results: dict, last: str, n
         return {"after": "database", "why": "data_unverified", "names": [now["env"]] if reason == "not_set" else [], "reason": reason}
     if ours != theirs:
         return {"after": "database", "why": "database_changed", "names": [last or now["env"]]}
-    files, present = _table(mine.get("files")), now["files"]
+    files, present = {f: digest for f, digest in _table(mine.get("files")).items() if f != FOR_REVIEW}, now["files"]
     if not files and stage != "reason" and _passed(results[stage]):
         return {"after": "generated files", "why": "data_unverified", "names": [], "reason": "not_recorded"}
     names = set(files) if stage == "build" or not files else {f for f in {*files, *present} if f.startswith("cube/")}

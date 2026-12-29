@@ -220,6 +220,18 @@ class Differences(unittest.TestCase):
         served = {**record("verify"), "files": {"cube/model.json": A, "cube/model/part.yml": C}}
         self.assertEqual(self.judge(results(verify=served), now()), {"verify": ("generated_files_changed", ["cube/model.json"])})
 
+    def test_the_review_file_does_not_count(self):
+        """No stage reads build/fk_review.sql, and a person edits it before applying it. A result can still list it."""
+        built = {"build/build.sql": A, "build/shapes.ttl": B}
+        for listed in ({}, {origin.FOR_REVIEW: C}):
+            saved = results(build={**record("build"), "files": {**built, **listed}})
+            state = {**now()["files"], **built}
+            for name, files in (("removed", state), ("edited", {**state, origin.FOR_REVIEW: A})):
+                self.assertEqual(self.judge(saved, now(files=files)), {}, (name, listed))
+            for name, files in (("build/build.sql", {**state, "build/build.sql": C}), ("build/shapes.ttl", {**state, "build/shapes.ttl": C}),
+                                ("build/shapes.ttl", {k: v for k, v in state.items() if k != "build/shapes.ttl"})):
+                self.assertEqual(self.judge(saved, now(files=files)), {"build": ("generated_files_changed", [name])}, listed)
+
     def test_a_reading_that_failed(self):
         for reason, names in (("statement_timeout", ["entities.stock"]), ("no_privilege", ["entities.part"]), ("connection_lost", [])):
             mine = record("verify", status="unavailable", reason=reason, names=names, relations={})
@@ -359,6 +371,7 @@ class AroundAStage(unittest.TestCase):
 
     def test_files(self):
         for name, text in (("build/build.sql", "a"), ("build/result.json", "b"), ("build/source.json", "c"), ("build/.hidden", "d"),
+                           (origin.FOR_REVIEW, "k"),
                            ("build/sub/x.sql", "e"), ("cube/model.json", "f"), ("cube/result.json", "g"), ("cube/server.log", "h"),
                            ("cube/model/part.yml", "i"), ("cube/model/deep/x.js", "j")):
             path = self.out / name
