@@ -94,8 +94,8 @@ The optional diagnostics hold a fixed `reason` instead of the message, because a
 what a file holds. Beside it stand the names of the place, never a value: `option`, `table` or `variable`, or the entry of
 `crosscheck.toml` as `config_ref`. The `next:` line says what to do there; it repeats an error text only when that text
 stands word for word in the engine's code (`stops.py`). Since 0.68.0 a refusal of the second configuration (`impact
---config-new`, `report --blast-radius`) names the option, the file without its folder and the key, and leaves out every value of
-the file (`config.load_other`).
+--config-new`, `report --blast-radius`) names the option, the file without its folder and the key. It leaves out every value of
+the file, and every name that is no plain identifier or is too long (`config.load_other`).
 
 A connection to the database that ends while the stage runs is such a stop in every stage since 0.68.0 (`stops.run()`):
 exit 3, `reason=connection_lost` beside a `message` with the variable of the connection, and the check of the server as
