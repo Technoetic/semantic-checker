@@ -1,6 +1,6 @@
 {
   "title": "정상 데모 7단계: 검사 105건 중 verify에 48건 집중",
-  "subtitle": "단계별 통과 검사 수 · 괄호는 함께 공시되는 NOT PROVEN (총 20줄)",
+  "subtitle": "단계별 통과 검사 수 · 괄호는 함께 공시되는 NOT PROVEN (총 22줄)",
   "note": "출처: demo/crosscheck.toml clean 콘솔 출력 (CI 대조)",
   "highlight": "verify",
   "items": [
@@ -32,7 +32,7 @@
     {
       "label": "verify",
       "value": 48,
-      "text": "48건 (미증명 8)"
+      "text": "48건 (미증명 10)"
     },
     {
       "label": "report",

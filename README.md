@@ -139,7 +139,7 @@ python skills/semantic-crosscheck/scripts/sxc.py report --config demo/crosscheck
 <!-- md-viz:start:stages -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-stage-checks-dark.svg">
-  <img src="docs/images/demo-stage-checks.svg" width="640" alt="정상 데모 7단계: 검사 105건 중 verify에 48건 집중. 단계별 통과 검사 수 · 괄호는 함께 공시되는 NOT PROVEN (총 20줄). demo: 5건; doctor: 21건 (미증명 1); build: 8건 (미증명 2); reason: 10건 (미증명 6); cube: 7건 (미증명 2); verify: 48건 (미증명 8); report: 6건 (미증명 1)">
+  <img src="docs/images/demo-stage-checks.svg" width="640" alt="정상 데모 7단계: 검사 105건 중 verify에 48건 집중. 단계별 통과 검사 수 · 괄호는 함께 공시되는 NOT PROVEN (총 22줄). demo: 5건; doctor: 21건 (미증명 1); build: 8건 (미증명 2); reason: 10건 (미증명 6); cube: 7건 (미증명 2); verify: 48건 (미증명 10); report: 6건 (미증명 1)">
 </picture>
 <!-- md-viz:end:stages -->
 

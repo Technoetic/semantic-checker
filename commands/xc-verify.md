@@ -27,7 +27,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" verify 
 
 - V1 runs the first binding of each gold query; V2 runs every sampled binding per stratum (`top`,
   `mid`, `leaf`, `leaf_parent`, `deep`, `shared`, `empty`, explicit `values`, `values_of` or
-  `param_sets`). Rows are matched on the key and every mapped column must be identical in the form of
+  `param_sets`); since 0.68.0 not proven says how many values of a larger stratum it compared.
+  Rows are matched on the key and every mapped column must be identical in the form of
   its Cube member type: `string` columns as exact text (`'1.10'` is not `'1.1'`), `number` columns as
   exact decimals (`2.50` is `2.5`), `time` columns as UTC timestamps (a date is its midnight) and
   `boolean` columns as booleans. Duplicate keys fail and `zero_if_null` is the only declared equivalence.
@@ -134,7 +135,7 @@ disclosed as having no nonempty coverage.
 Exit code 0: every check passed (`v1:<gold>`, `v2:<gold>:<stratum>`, `v3:total:<member>`,
 `v3:additive:<member>:<member>`, `v3:pair:<member>+<member>`, `v4:<operator>:<target>`, `gold_values`) and none
 was left out. A pass means only what these checks prove on this data. Always show the NOT PROVEN lines (empty
-strata, equivalent mutants, sampled or chunked pair tests, pair tests that compared no key, join paths additivity
+or sampled strata, equivalent mutants, sampled or chunked pair tests, pair tests that compared no key, join paths additivity
 does not apply to, kills by checks
 between generated layers only, facets without authored evidence, gold queries that compared no row, measures
 accepted although they held no value, gold SQL with generated text) next to the verdict. A full verify that passes still says nothing about which mutants a gold query

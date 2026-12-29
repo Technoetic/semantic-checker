@@ -134,7 +134,7 @@ exit 3, so one run lists everything to fix.
   inside them. Where that would break the path of the interpreter or of the plugin (`&`, `(`, `)`, `;`, `,`, `=`, `^`,
   `%NAME%`), the command is the one of PowerShell, `& "<path>"`, and the line below it says that cmd takes it without
   this `&`. A `$` in the path in PowerShell and `%NAME%` in cmd remain for the user to correct.
-- `res.not_proven` lists what the run could not prove (an empty stratum, an equivalent mutant, a shape compared
+- `res.not_proven` lists what the run could not prove (an empty or sampled stratum, an equivalent mutant, a shape compared
   only in SQL, a vacuous defined class, a SHACL or closure comparison of two empty sets, a pair test that compared
   no key, a sampled or chunked pair test, a join path additivity does not apply to, a component that is not
   installed). It does not change the status; `report` shows every line. Since v0.68.0 every run of an optional stage
@@ -561,7 +561,7 @@ configuration ids; `<member>` is a Cube member (`cube.member`); `<stratum>` is a
 | cube | `cube:gold_members:<gold>` | every member the gold entry names exists in the model and is public | `fail` (`missing`, `hidden`, `malformed` counts) |
 | cube | `cube:meta` | Cube's `/meta` lists exactly the public members of the model | `fail` (`missing`, `extra`); `error` (HTTP status, connection error, unexpected response). Every outcome records `cube_version` and `sql_planner` of the adapter that answered |
 | verify | `v1:<gold>` | the first binding matches exactly (both sides empty passes with `empty = true` and is listed in the `evidence` zero-row lists) | `fail`; `error` (gold or Cube side: error type, SQLSTATE, HTTP status, `cube` `timeout`/`row_limit`/`invalid_response`/`query_error`; `members_not_in_model`; `bindings_failed`); `not_run` (`closure_not_passed`, `no_binding`; with `verify.gold_observation = "require"` also `no_rows_compared`: a passing check of a gold query whose every comparison that ran had zero rows on both sides; an `error` or `fail` stays) |
-| verify | `v2:<gold>:<stratum>` | every binding of the stratum matches exactly; an empty stratum passes (`empty_stratum`) and is listed in `not_proven` | `fail`; `error` (binding errors counted by type under `errors` and by SQLSTATE under `sqlstates`, without `side`, HTTP status or `cube`; a gold query that could not be planned gives the plan problem as in `v1:<gold>`: `members_not_in_model`, or `bindings_failed` with its error type and any SQLSTATE); `not_run` (`closure_not_passed`) |
+| verify | `v2:<gold>:<stratum>` | every binding of the stratum matches exactly; an empty stratum passes (`empty_stratum`) and is listed in `not_proven`; since 0.68.0 the detail of a stratum of the hierarchy holds its size (`stratum_size`), and one `not_proven` line per gold query names the strata that have more values than were compared | `fail`; `error` (binding errors counted by type under `errors` and by SQLSTATE under `sqlstates`, without `side`, HTTP status or `cube`; a gold query that could not be planned gives the plan problem as in `v1:<gold>`: `members_not_in_model`, or `bindings_failed` with its error type and any SQLSTATE); `not_run` (`closure_not_passed`) |
 | verify | `v3:total:<member>` | the Cube total equals SQL computed from the configuration (or the closure table); the total of a measure is compared in the form of its kind, so a `min` or `max` over a time column as a time | `fail`; `error` (since 0.67.0 also `expected_check_missing`: the configuration asks for this check and the run left it out; section 7 names the checks it covers); `not_run` (`closure_not_passed`) |
 | verify | `v3:additive:<member>:<member>` | the groups of the measure by the ontology class column of a cube joined through many_to_one / one_to_one steps only, the NULL group included, add up to its total, and the NULL group equals independent SQL over the measure source (`null_group_equal`: an anti-join, or the matched rows without a class when Cube roots the query at the dimension's cube) | as `v3:total:<member>`; a join path with a one_to_many or unknown step gets no check, only a `not_proven` line (not applicable) |
 | verify | `v3:pair:<member>+<member>` | the two measures queried together equal the same measures queried alone, per key; since 0.25.0 a pass that compared no key has `empty = true` and is listed in `not_proven` | as `v3:total:<member>`; since 0.9.0 also `not_run` (`keys_not_answered`): a chunked test whose Cube answers left out keys it asked for |
@@ -793,7 +793,7 @@ pass with `empty = true`. A gold query whose Cube members belong to a hierarchy 
 in `build` is `not_run`. Detail keys: `gold_rows`, `cube_rows`, `matched_rows`, `missing_in_cube`,
 `extra_in_cube`, `duplicate_keys_gold`, `duplicate_keys_cube`, `mismatched_columns`, `empty`,
 `declared_null_as_zero` (V2 adds `bindings`, `failed_bindings`, `error_bindings`, `empty_bindings`,
-`rows_compared` and the positions of failed bindings).
+`rows_compared`, the `stratum_size` of a stratum of the hierarchy and the positions of failed bindings).
 
 **After a difference.** The console line and `report.md` name the columns that differ with their counts, the highest
 count first and at most five (`mismatched_columns: on_hand=12, consigned=3`). `next_safe_action` names the entry of
@@ -882,8 +882,10 @@ deterministic order `md5(id || seed) COLLATE "C", id`):
 | `shared` | has at least two distinct parents |
 | `empty` | node-entity keys without children |
 
-V1 compares the first binding; V2 compares every binding of each stratum. An empty stratum is `not_proven`, not
-a failure; a gold query without any binding is `not_run` (`no_binding`) in V1.
+V1 compares the first binding; V2 compares every binding of each stratum. The statement that samples the strata also
+returns their sizes. Since 0.68.0 one `not_proven` line per gold query says `compared 8 of 377 values in top` for every
+stratum with more values than k. An empty stratum is `not_proven`, not a failure; a gold query without any binding is
+`not_run` (`no_binding`) in V1.
 
 **V3 query shapes** (derived from the model): `total` compares each measure's Cube total with SQL computed from
 the configuration (`cube_gen.where_sql`), and the closure cube's `qty`/`pairs` with the closure table (a NULL

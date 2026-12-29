@@ -638,7 +638,8 @@ class ScenarioTest(DemoStages):
                          AGG_TO_MAX + ["gold_evidence:measures.firm_open"])
         self.assertEqual((sum(c["status"] == "pass" for c in result["checks"]), len(result["checks"])), (50, 54))
         self.assertEqual(ev["mutation"], CLEAN_MUTATION, "a rewritten fail stays in its detection bucket")
-        self.assertEqual(result["not_proven"], [f"{cid} equivalent on this data" for cid in CLEAN_EQUIVALENT],
+        self.assertEqual([line for line in result["not_proven"] if ": compared " not in line],
+                         [f"{cid} equivalent on this data" for cid in CLEAN_EQUIVALENT],
                          "require mode writes no N4 or N5 line")
 
 

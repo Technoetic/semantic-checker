@@ -351,8 +351,9 @@ class BindingsTest(unittest.TestCase):
 
     def test_strata_sample_k_ids_per_stratum_in_one_statement(self):
         g = gold_of(self.cfg, "q01_explosion")      # strata top, mid, deep, leaf_parent, empty
-        conn = FakeConn(rows=[(0, "A"), (0, "B"), (2, "C")])
+        conn = FakeConn(rows=[(0, "A", 9), (0, "B", 9), (2, "C", 1)])
         b = sweep.bindings(conn, self.cfg, g)
+        self.assertEqual(b.sizes, {"top": 9, "deep": 1})
         self.assertEqual(b, [("top", {"root": "A"}), ("top", {"root": "B"}), ("mid", None), ("deep", {"root": "C"}),
                              ("leaf_parent", None), ("empty", None)])
         sql, params = next(c for c in conn.calls if isinstance(c[0], str) and "row_number" in c[0])
