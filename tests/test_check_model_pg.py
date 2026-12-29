@@ -109,6 +109,33 @@ class CheckModel(unittest.TestCase):
         for value in ("PNL-", "RAW-", "SO-0"):
             self.assertNotIn(value, text + json.dumps(self.result))
 
+    def test_a_time_dimension_is_checked_as_a_period_too(self):
+        """Cube writes ::timestamptz behind the expression when a query asks for months, which breaks one without brackets."""
+        before = "`${CUBE}.due_date::timestamp`"
+        for sql, state in (("`${CUBE}.due_date::timestamp AT TIME ZONE 'UTC'`", "22007"), ("`${CUBE}.due`", "42703")):
+            self.change("model/orders.js", before, sql)
+            before = sql
+            code, checks, text = self.run_stage("--config", str(self.config))
+            self.assertEqual((code, checks["model:members"][0], checks["gold:02_firm_open_by_month"][0]), (1, "fail", "error"), text)
+            self.assertIn(f"orders.due_date (orders.js:8) [{state}]", text)
+            self.assertIn("next: gold:02_firm_open_by_month: Cube could not answer; look first at the members that", text)
+        for sql in ("`(${CUBE}.due_date::timestamp AT TIME ZONE 'UTC')`", "`due_date`"):
+            self.change("model/orders.js", before, sql)
+            before = sql
+            code, checks, text = self.run_stage("--config", str(self.config), "--structure-only")
+            self.assertEqual((code, checks["model:members"][0]), (0, "pass"), text)
+
+    def test_an_error_of_cube_does_not_send_to_members_that_are_right(self):
+        """The column stands alone in every member and is ambiguous in the join of the query."""
+        (self.root / "model" / "views.yml").unlink()
+        self.change("model/parts.yml", "THEN {CUBE}.qty END", "AND part_id > '' THEN {CUBE}.qty END")
+        text = self.config.read_text(encoding="utf-8")
+        text = text.replace("part_overview.on_hand", "stock.on_hand").replace("part_overview.", "parts.")
+        self.config.write_text(text, encoding="utf-8", newline="\n")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((checks["model:members"][0], checks["gold:01_on_hand_by_part"][0]), ("pass", "error"), text)
+        self.assertIn("next: gold:01_on_hand_by_part: Cube could not answer; rerun with SXC_CUBE_DEBUG=1", text)
+
     def test_null_keys_are_counted_and_a_rollup_does_not_get_in_the_way(self):
         self.change("model/parts.yml", "    sql_table: sxc_demo.stock\n", "    sql: SELECT NULLIF(part_id, (SELECT min(part_id) "
                     "FROM sxc_demo.stock)) AS part_id, location_id, qty FROM sxc_demo.stock\n")
@@ -145,6 +172,36 @@ class CheckModel(unittest.TestCase):
         self.change("cube-check.toml", "orders.firm_open\" }\nfilter", "stock.on_hand\" }\nfilter")
         self.assertIn("correct the condition of the join parts.stock, which connects no rows at all",
                       self.run_stage("--config", str(self.config))[2])
+
+    def test_the_joins_of_a_view_are_those_of_its_join_path(self):
+        """Two ways lead from parts to stock. The view goes the longer one, so the direct join is in no query."""
+        first = "gold:01_on_hand_by_part"
+        self.change("model/parts.yml", "    joins:\n", "    joins:\n      - name: links\n        relationship: one_to_one\n"
+                    "        sql: \"{CUBE.part_id} = {links.part_id}\"\n")
+        (self.root / "model" / "links.yml").write_text("""cubes:
+  - name: links
+    sql: SELECT part_id FROM sxc_demo.part
+    joins:
+      - name: stock
+        relationship: one_to_many
+        sql: "{CUBE}.part_id = {stock.part_id}"
+    dimensions:
+      - {name: part_id, sql: part_id, type: string, primary_key: true, public: true}
+""", encoding="utf-8")
+        self.change("model/parts.yml", "\"{CUBE.part_id} = {stock.part_id}\"", "\"{CUBE.part_id} = {stock.location}\"")
+        self.change("model/parts.yml", "IN ('MAIN', 'SUB')", "IN ('MAIN')")
+        self.change("model/views.yml", "join_path: parts.stock", "join_path: parts.links.stock")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual(checks[first][1]["joins"], ["links.stock", "parts.links"], text)
+        self.assertIn("joins in this query: links.stock, parts.links (join_path in views.yml)\n", text)
+        self.assertNotIn("connects no rows at all", text)              # parts.stock connects none and is not in the query
+        self.change("model/links.yml", "{stock.part_id}", "{stock.location}")
+        self.assertIn("correct the condition of the join links.stock, which connects no rows at all",
+                      self.run_stage("--config", str(self.config))[2])
+        self.change("model/views.yml", "join_path: parts.links.stock", "join_path: parts.stock")
+        _, checks, text = self.run_stage("--config", str(self.config))
+        self.assertIn("joins in this query: parts.stock\n", text)
+        self.assertEqual(checks[first][1]["joins_without_rows"], ["parts.stock"])
 
     def test_without_a_mapping_there_is_no_pass(self):
         code, checks, _ = self.run_stage("--model", str(self.root / "model"), "--gold", str(self.root / "reports"),

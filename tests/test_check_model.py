@@ -34,7 +34,8 @@ FACTS = {
     "cubes": [cube("stock"), cube("orders"), cube("overview", view=True), cube("remote", source="lake"), cube("private")],
     "members": [
         member("stock.id", public=False), member("stock.item_id"), member("stock.secret", public=False), member("stock.counted_on", type_="time"),
-        member("stock.on_hand", "measure", "number", agg="sum"), member("stock.main_only", "segment", None),
+        member("stock.on_hand", "measure", "number", agg="sum"), member("stock.mean", "measure", "number", agg="avg"),
+        member("stock.main_only", "segment", None),
         member("orders.item_id"), member("orders.count", "measure", "number", agg="count"),
         member("overview.on_hand", "measure", "number", agg="sum", alias="stock.on_hand"),
         member("remote.item_id"), member("private.id", public=False),
@@ -386,6 +387,10 @@ class Values(unittest.TestCase):
         self.assertIn("factor of 100", self.pattern([(5, 500), (7, 700), (9, 900)]))
         self.assertIn("factor of 1/60", self.pattern([(60, 1), (120, 2), (30, 0.5)]))
         self.assertIn("multiplied by a join", self.pattern([(5, 10), (7, 21), (9, 36)]))
+        # One factor in every row is a unit first of all, whatever its size, also in negative values.
+        for factor in (2, 10, 12):
+            self.assertIn(f"one constant factor of {factor} (a unit, or a join that", self.pattern([(5, 5 * factor), (-7, -7 * factor), (9, 9 * factor)]))
+        self.assertIn("counts rows", self.pattern([(1, 2), (1, 2), (1, 2)]))                 # ones and twos show no factor
         self.assertIn("rounding", self.pattern([(1000.01, 1000.0100001), (7000.02, 7000.0200003), (900, 900.0000001)]))
         self.assertIn("decimals = { on_hand = 1 }", self.pattern([(2.5, 2.4583), (3.1, 3.1333), (4, 4.0412)]))
         # Whole numbers are never rounded: here one row is missing in every large sum.
@@ -410,6 +415,29 @@ class Values(unittest.TestCase):
         lost = [("2026-01-01T00:00:00.000", 9), ("2026-02-01T00:00:00.000", 19), ("2026-03-01T00:00:00.000", 29)]
         self.assertIn("stock.counted_on puts the rows into another period", self.tally(body, (gold, moved))[1][1])
         self.assertIn("leaves rows out", self.tally(body, (gold, lost))[1][1])
+
+    def test_only_a_measure_that_adds_up_shows_that_rows_moved(self):
+        """The averages of some periods add up to almost the same total whatever is wrong with them."""
+        times = [f"2026-0{month}-01T00:00:00.000" for month in (1, 2, 3)]
+        body = """[gold.a]
+map = { m = "stock.counted_on.month", on_hand = "stock.on_hand", mean = "stock.mean" }
+dates = { "stock.counted_on" = ["2026-01-01", "2026-03-31"] }
+"""
+        gold = [("2026-01", 10, 40), ("2026-02", 20, 41), ("2026-03", 30, 42)]
+        def hints(sums, means, agg):
+            members = [{**m, "agg": agg} if m["name"] == "stock.mean" else m for m in FACTS["members"]]
+            with mock.patch.dict(FACTS, members=members):
+                total, lines = self.tally(body, (gold, list(zip(times, sums, means))))
+            return total, [line for line in lines if "another period" in line]
+        for agg in ("avg", "min", "max", "number"):
+            with self.subTest(agg=agg):
+                total, lines = hints((10, 20, 30), (39, 42, 42.5), agg)               # rows of the average are wrong, none moved
+                self.assertEqual((total.failed, lines, compare.key_suspects(total)), (1, [], []))
+                total, lines = hints((12, 23, 25), (39, 42, 42.5), agg)               # the sum shows that rows moved
+                self.assertEqual((len(lines), compare.key_suspects(total)), (1, ["stock.counted_on"]))
+        for agg in compare.ADDITIVE:
+            with self.subTest(agg=agg):
+                self.assertEqual(len(hints((10, 20, 30), (39, 42, 42.5), agg)[1]), 1)
 
     BODY = """[gold.a]
 map = { m = "stock.counted_on.month", item_id = "stock.item_id", on_hand = "stock.on_hand" }
@@ -476,6 +504,29 @@ class Joins(unittest.TestCase):
         self.assertEqual(between(["driver", "fines"], *chain), [])          # visit reaches both, but no cube of the query does
         self.assertEqual(between(["a", "b"], "a.b", "b.a"), ["a.b"])
 
+    def test_the_join_path_of_a_view_decides_the_way(self):
+        joins = [dict(zip(("from", "to"), join.split("."))) for join in
+                 ("visits.clinics", "visits.vets", "clinics.vets", "clinics.visits", "visits.animals", "lines.visits")]
+        def between(cubes, *asked):
+            return compare.joins_between(set(cubes), joins, list(asked))
+        longer = ("visits.clinics", "clinics.vets")
+        self.assertEqual(between(["visits", "vets"]), ["visits.vets"])                       # no view: the shortest way
+        self.assertEqual(between(["visits", "vets"], "visits.vets"), ["visits.vets"])
+        self.assertEqual(between(["visits", "vets"], *longer), ["clinics.vets", "visits.clinics"])
+        self.assertEqual(between(["vets"], *longer), ["clinics.vets", "visits.clinics"])     # the view starts at visits
+        # Members of a cube beside those of the view: the rest of the way is the shortest one.
+        self.assertEqual(between(["visits", "vets", "animals"], *longer), ["clinics.vets", "visits.animals", "visits.clinics"])
+        self.assertEqual(between(["lines", "vets"], *longer), ["clinics.vets", "lines.visits", "visits.clinics"])
+        # Two ways to one cube in one query: Cube takes one of them, and which one is not known here.
+        self.assertEqual(between(["visits", "vets"], "visits.vets", *longer), [])
+
+    def test_the_joins_that_the_members_of_a_view_need(self):
+        members = [{**m, "joins": ["parts.stock"]} if m["name"] == "overview.on_hand" else m for m in FACTS["members"]]
+        members = mc.Members({**FACTS, "members": members})
+        entry = resolved(MAP.replace("stock.on_hand", "overview.on_hand"))
+        self.assertEqual(compare.view_joins(entry, members), (["parts.stock"], ["cubes/overview.yml"]))
+        self.assertEqual(compare.view_joins(resolved(MAP), members), ([], []))
+
 
 class NextSteps(unittest.TestCase):
     """What to do has to fit the reason: a check that could not run says nothing about a key or a relationship."""
@@ -499,6 +550,10 @@ class NextSteps(unittest.TestCase):
         self.assertIn("place that Cube names", self.step("model:compile", "fail", cube="a cube: x"))
         self.assertNotIn("where", self.step("gold:a", "error", side="gold", case=1))
         self.assertIn("check where in the mapping", self.step("gold:a", "error", side="gold", case=1, condition="where"))
+        asked = self.step("gold:a", "error", side="cube", case=1, error="CubeError", http_status=400)
+        self.assertTrue(asked.startswith("Cube could not answer; rerun with SXC_CUBE_DEBUG=1"), asked)     # no member is broken
+        asked = self.step("gold:a", "error", side="cube", case=1, error="CubeError", broken_members=["stock.on_hand"])
+        self.assertIn("look first at the members that model:members names, then rerun with SXC_CUBE_DEBUG=1", asked)
 
 
 class ChangedData(unittest.TestCase):

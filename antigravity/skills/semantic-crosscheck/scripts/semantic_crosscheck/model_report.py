@@ -47,8 +47,9 @@ def _gold_step(name: str, status: str, detail: dict) -> str:
         if detail.get("side") == "gold":
             also = "check where in the mapping, and " if "condition" in detail else ""
             return f"{also}run {name}.sql by itself with the values of this case"
-        return ("Cube could not answer; look first at the members that model:members names, then rerun with SXC_CUBE_DEBUG=1 "
-                "and read check-model/server.log (it can then hold row values)")
+        first = "look first at the members that model:members names, then " if detail.get("broken_members") else ""
+        return (f"Cube could not answer; {first}rerun with SXC_CUBE_DEBUG=1 and read check-model/server.log (it can then "
+                "hold row values)")
     if detail.get("joins_without_rows"):
         return f"correct the condition of the join {names(detail['joins_without_rows'])}, which connects no rows at all"
     if detail.get("only_zero_rows"):
