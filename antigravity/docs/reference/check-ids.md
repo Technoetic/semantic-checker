@@ -6,7 +6,7 @@
 <details>
 <summary><b>단계별 검사 조건 펼치기</b></summary>
 
-이 표에 없는 검사는 설계 문서 6절에만 있습니다: `cube-install`·`cube-replay`·`grain`·`morph-kgc`·`okf`·`shacl-repair`의 검사, `tlp`의 TLP·NoREC·ValScope 검사, `counterexample`의 변이·변환·제약 감사 검사.
+이 표에 없는 검사는 설계 문서 6절에만 있습니다: `cube-install`·`cube-replay`·`grain`·`morph-kgc`·`okf`·`shacl-repair`의 검사, `tlp`의 TLP·NoREC·ValScope 검사, `counterexample`의 변이·변환·제약 감사 검사, 그리고 `diagnostic:output`·`owl:explanation`·`robot:extract_entailments`·`shacl12_suite:suite`·`data_rules:inputs`·`expect:spec_source:<gold-id>[<case-index>]`.
 
 | 단계 | 검사 ID | 통과 조건 |
 |---|---|---|
@@ -64,8 +64,13 @@
 | verify | `gold_values` | 0.67.0부터, 전체 범위 실행에서 gold 질의가 하나라도 실행되었을 때, 두 모드 모두: gold 질의가 비교하는 지표마다 어느 비교에서든 값이 있었음. Cube가 돌려준 0은 값이지만, `zero_if_null`이 0으로 바꾼 NULL은 값이 아니며 `count`·`count_distinct`·`ratio` 지표의 0도 값이 아님. 값이 하나도 없던 지표가 있으면 `not_run`(`no_values_compared`)이고 `empty`에 지표 이름이 나옴. 실행된 비교가 모두 0행이면 `not_run`(`no_rows_compared`)이고 `empty_gold`에 gold 질의가 나옴. `verify.accepted_gaps`에 적은 지표는 `not_proven` 줄을 남기고 통과 |
 | verify | `gold_evidence:<element>` | 0.23.0부터, `verify.gold_observation = "require"`이고 전체 범위 실행일 때만: 지표·계층·`ontology.class_column`마다 모든 facet이 사람이 쓴 gold 질의와 값이 있는 행으로 비교되었거나, 사람이 쓴 항목의 변이 검출이 있거나, `verify.accepted_gaps`에 있음. 0.68.0부터 `avg`·`count_distinct`·`combine`·`ratio`의 구성 요소와 `filter_not`·`filter_range`·`timezone`도 facet이며, 이 facet은 사람이 쓴 항목의 변이 검출로만 채워짐(`not_detected`, 이 데이터에서 결과를 바꾸지 않는 설정이면 `no_effect_on_data`) |
 | measure-oracle | `measure_oracle` | 명시한 한 테이블의 원시 행으로 독립 계산한 SUM/COUNT와 Cube 지표 일치. `avg`·`count_distinct`·`combine`·`ratio` 지표는 not_run(`unsupported_measure_kind`). 빈 범위와 서로 다른 스냅샷의 한계는 별도 공개하며, 기본 report 판정에는 포함하지 않음 |
-| plan-compare | `plan_compare.consistency`, `plan_compare.cleanup` | 서로 다른 실제 스캔 계획에서 같은 합성 질의의 전체 타입 행 다중집합 비교; 정리 실패는 오류. 전역 동등성·정답 보장이 아닌 선택 진단 |
+| boundary-schema | `boundary_schema:derived`, `boundary_schema:inputs`, `boundary_schema:artifact` | 비교 조건 하나를 시험 데이터 명세로 바꾸어 저장하면 `derived`가 pass. 실행 중에 입력이나 프로그램이 바뀌면 `inputs`가, 파일을 쓰거나 다시 읽지 못하면 `artifact`가 `error` |
+| sql-structure | `relation`, `selection`, `grouping`, `predicates` | SQL의 표, 고른 열, 묶음, 조건이 기대 파일과 같음. 다르면 fail(`structure_mismatch`). 조건의 형 변환만 다르면 `cast_mismatch` |
+| sql-structure | `structure_admission` | 비교하지 못했을 때만 나오며 pass가 없음. 기대 파일에 빠진 항목(`needs_clarification`), 파서 없음(`parser_unavailable`), 지원하지 않는 SQL(`unsupported_or_invalid_sql`)은 not_run, 쓸 수 없는 입력(`invalid_expectation_or_sql`)은 `error` |
+| measure-oracle·plan-compare | `diagnostic` | pass가 없음. 입력 파일을 쓸 수 없거나(`invalid_or_unavailable_inputs`) 단계가 예상 밖으로 멈추면(`execution_failed`) `error` |
+| plan-compare | `plan_compare.consistency`, `plan_compare.prepared_cache`, `plan_compare.raw_metadata`, `plan_compare.cleanup` | 서로 다른 실제 스캔 계획에서 같은 합성 질의의 전체 타입 행 다중집합 비교; `prepared_cache`는 `--prepared-cache`, `raw_metadata`는 `--raw-metadata`를 줄 때만; 정리 실패는 오류. 전역 동등성·정답 보장이 아닌 선택 진단 |
 | report | `stage:<name>`, `assumptions:permitted`, `epistemic:wiring`, `contracts:lock`, `guardrail:receipt`, `impact:config` | 단계가 실행되었고 최신이며 통과(0.67.0부터 검사한 DB·원본 데이터·생성한 테이블·뷰·파일이 지금과 같아야 하며, 다르면 `reason=stale`과 `why`·`names`로 알림); `--permitted-assumptions` 선택 시 활성 가정 코드가 모두 허용목록 안에 있음; `--epistemic-audit` 선택 시 미연결 미지 단계와 미등록 검사 ID 없음; `--spec-lock` 선택 시 고정 명세 잠금과 드리프트 없음 |
+| report | `report_publication` | `[semantic_preflight]`가 있을 때만, pass가 없음. 고른 입력 파일 곁에 보고서를 안전하게 쓰지 못하면 `error`(`protected_or_changed_output`) |
 | build·reason·cube·verify / report | `data_revision:stable`, `data_revision:current` | 구성된 데이터 버전이 안정적이며 현재 근거와 일치; 조회 오류는 실패로 닫음 |
 | build·reason·cube·verify / report | `runtime_evidence:stable`, `runtime_evidence:current` | 선택한 실제 실행 환경 근거가 안정적이며 현재와 일치; 누락·변경·조회 실패 시 기존 PASS 재사용 차단 |
 | counterexample | `counterexample:search`, `counterexample:query`, `counterexample:recheck`, `counterexample:inputs`, `counterexample:artifact` | 합성 SQL 차이와 축소·재현 범위; 오류·미발견은 동등성 증명 불가, 재생 파일 크기 상한 초과 시 저장 거부. 스키마가 붙은 이름이나 생성 표가 아닌 관계를 읽는 SQL은 0.68.0부터 실행 전에 거부합니다(exit 2) |

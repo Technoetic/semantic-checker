@@ -116,16 +116,21 @@ def _assignments(func) -> dict[str, list[str]]:
             text = render(node.value)
             if text is not None:
                 found.setdefault(node.targets[0].id, []).append(text)
+    dicts = {n.targets[0].id: n.value for n in ast.walk(func) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict)
+             and isinstance(n.targets[0], ast.Name)}
+    for node in ast.walk(func):                            # for check_id, same in matches.items(): the keys of `matches`
+        if isinstance(node, ast.For) and isinstance(node.target, ast.Tuple) and isinstance(node.target.elts[0], ast.Name) \
+                and isinstance(node.iter, ast.Call) and isinstance(node.iter.func, ast.Attribute) \
+                and node.iter.func.attr == "items" and isinstance(node.iter.func.value, ast.Name):
+            keys = [render(key) for key in getattr(dicts.get(node.iter.func.value.id), "keys", [])]
+            found.setdefault(node.target.elts[0].id, []).extend(key for key in keys if key)
     return found
 
 
 def _first_arg(call: ast.Call):
     f = call.func
-    if isinstance(f, ast.Attribute) and f.attr == "add":
-        receiver = f.value
-        if (isinstance(receiver, ast.Name) and receiver.id == "res") or \
-                (isinstance(receiver, ast.Attribute) and receiver.attr == "res"):
-            return call.args[0] if call.args else None
+    if isinstance(f, ast.Attribute) and f.attr == "add" and len(call.args) > 1:     # an id and a status; a set takes one value
+        return call.args[0]
     if isinstance(f, ast.Attribute) and f.attr == "append" and isinstance(f.value, ast.Name) \
             and f.value.id in ("checks", "rows") and call.args and isinstance(call.args[0], ast.Tuple):
         return call.args[0].elts[0] if call.args[0].elts else None
@@ -136,9 +141,9 @@ def _first_arg(call: ast.Call):
 
 @lru_cache(maxsize=None)
 def created_ids() -> tuple[tuple[str, str], ...]:
-    """(module, template) of the ids passed to the calls that create checks."""
+    """(module, template) of the ids passed to the calls that create checks, in every stage of the parser."""
     out = []
-    for path in sorted(PACKAGE.glob("*.py")):
+    for path in [PACKAGE.parent / "sxc.py", *sorted(PACKAGE.glob("*.py"))]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         scopes = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))] or [tree]
         for scope in scopes:
@@ -187,6 +192,11 @@ def covered(template: str) -> bool:
     return any(rx.match(skeleton(p)) for p in patterns()) or matches(template.replace("*", "x"))
 
 
+def page_section() -> str:
+    """Section 6 of design.md with its text: the dotted ids of plan-compare stand below the table."""
+    return DESIGN.read_text(encoding="utf-8").split("## 6. Check catalogue", 1)[1].split("\n## ", 1)[0]
+
+
 def source_text() -> str:
     return "\n".join(p.read_text(encoding="utf-8") for p in sorted(PACKAGE.glob("*.py")))
 
@@ -230,7 +240,25 @@ class CatalogueTest(unittest.TestCase):
             if template.startswith("*"):
                 continue                       # composed from parts elsewhere (doctor's component ids)
             with self.subTest(module=module, template=template):
-                self.assertTrue(covered(template), "the code creates a check id the catalogue does not list")
+                self.assertTrue(covered(template) or f"`{template}`" in page_section(),
+                                "the code creates a check id the catalogue does not list")
+
+    def test_check_ids_md_has_every_check_or_says_that_design_md_has_it(self):
+        """docs/reference/check-ids.md: a row, a family (`reason:*`), or the sentence above its table that names the rest."""
+        text = (ROOT / "docs" / "reference" / "check-ids.md").read_text(encoding="utf-8")
+        rest = next(line for line in text.split("\n") if line.startswith("이 표에 없는 검사는"))
+        tokens = set(BACKTICKED.findall(text))
+        families = tuple(token[:-1] for token in tokens if token.endswith("*"))
+        dotted = [("plan-compare", token) for token in BACKTICKED.findall(page_section()) if token.startswith("plan_compare.")]
+        internal = {"grain:c", "pair:<member>+<member>"}                            # design.md: never emitted as a check
+        for stage, pattern in [*catalogue(), *dotted]:
+            with self.subTest(stage=stage, pattern=pattern):
+                self.assertTrue(pattern in tokens or pattern in internal or f"`{stage}`" in rest
+                                or bool(families) and pattern.startswith(families))
+        for stage in sxc.STAGES:
+            with self.subTest(stage=stage):
+                self.assertTrue(re.search(rf"(?m)^\| (?:[^|]*[·/ ])?{re.sub('[-_]', '[-_]', stage)}(?:[·/ ][^|]*)?\|", text) or f"`{stage}`" in rest,
+                                "the page names no check of this stage")
 
     def test_no_file_of_the_pipeline_creates_an_id_of_the_optional_stages(self):
         """The evidence registry lists the ids of the pipeline (test_evidence) and leaves `optional` out."""
