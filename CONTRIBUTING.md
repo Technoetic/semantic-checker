@@ -51,7 +51,8 @@ that it still catches what it should.
   package is new or gone there, change the table "Pulled in by" of `THIRD_PARTY.md` too, and for `core.lock.txt` the
   names in `tests/test_lock_requirements.py`. The tests read the versions from `requirements/`;
   `git grep -nF <old version>` finds the documents that name one. Three packages need more:
-  - `pglast`: change `PGLAST_VERSION` in `sql_structure.py` too, because the program refuses every other version;
+  - `pglast`: change `PGLAST_VERSION` in `sql_structure.py` too, because the program refuses every other version. It
+    also refuses a version that parses the SQL of another PostgreSQL than 17;
   - `shacl` and `purrdf`: what they support was counted with one version. Run `shacl-corpus --shacl12-suite` again and
     correct the version and the counts in `tests/test_v0540_shacl12_semops_robot.py` and `docs/shacl-corpus.md`, for
     `purrdf` also `PINNED_VERSION` in `purrdf_shacl.py` and its test.
@@ -101,9 +102,9 @@ higher version for each direct Python package except `shacl` and `purrdf`, for `
 entry less in the advisory list. The versions were made up. With the edits named here the tests that read them passed
 each time, and with all changes together every test that needs no database. Nothing was installed for that, so a test
 that reads the installed version could not fail. In a second pass copies of the eight installed Python packages, with
-only the version text changed, stood in for the new versions, and the tests that use these packages passed. What a real
-new version does differently was not tested. Whether GitHub opens such a pull request has to be seen at the next
-security update.
+only the version text changed, stood in for the new versions, and the tests that use these packages passed, without
+those that need Jena or the W3C suite. What a real new version does differently was not tested. Whether GitHub opens
+such a pull request has to be seen at the next security update.
 
 ## Before you push
 
