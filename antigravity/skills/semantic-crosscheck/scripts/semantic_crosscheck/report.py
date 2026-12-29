@@ -164,7 +164,7 @@ DOCTOR_INPUTS = ("config_sha256", "engine_sha256", "revision_query_sha256")
 
 def required_stages(cfg, *, require_doctor: bool = False) -> list[str]:
     """build, cube and verify; reason with [ontology] or a shape it can compare (or unknown cfg); doctor when opted in."""
-    reason = cfg is None or bool(cfg.ontology.hierarchy) or len(shapes.only_in_sql(cfg)) < len(cfg.shapes)
+    reason = cfg is None or shapes.reason_compares(cfg)
     need_doc = require_doctor or (cfg is not None and getattr(cfg.verify, "doctor_observation", "disclose") == "require")
     required = [s for s in PIPELINE if s in ALWAYS_REQUIRED or (s == "reason" and reason) or (s == "doctor" and need_doc)]
     if cfg is not None and cfg.semantic_preflight is not None:
@@ -966,4 +966,6 @@ def run(cfg, args, out: Path) -> Result:
         # attributes are not serialized by Result's dataclass envelope.
         res._contract_evidence = evidence
         res._contract_report_outputs = contract_evidence.capture_outputs((out / 'report.json', out / 'report.md'))
+    if "reason" not in required:     # with a result of reason, report.md has these lines from there, but the console has none
+        res.not_proven = res.not_proven + [n for n in shapes.only_in_sql_notes(cfg) if n not in res.not_proven]
     return res
