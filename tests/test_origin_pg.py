@@ -16,7 +16,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, cube_gen, db, origin, provenance, report, stage_cube, stage_reason, stage_verify
+from semantic_crosscheck import config, cube_gen, data_rules_sql, db, origin, provenance, report, stage_cube, stage_reason, stage_verify
 from semantic_crosscheck.result import Result
 
 ENV, OWNER_ENV = "SXC_PG_DSN", "SXC_PG_OWNER_DSN"
@@ -472,17 +472,23 @@ class PassBelongsToItsData(OriginCase):
         self.assertEqual({name for name in self.recorded("build", out)["generated"] if name.startswith("view:rule")},
                          {"view:rule:big_quantity", "view:rule:unknown_parent", "view:rules_subjects"})
         self.assert_pass(report.DATA_RULES_NOTE, out=out, config=config)
+        # Somebody else's view with such a name is not one of build's: it does not make the results stale.
+        self.addCleanup(self.owner, "DROP VIEW IF EXISTS sxc_out.v_rule_of_somebody", env=ENV)
+        self.owner("CREATE VIEW sxc_out.v_rule_of_somebody AS SELECT 1 AS a", env=ENV)
+        self.assert_pass(report.DATA_RULES_NOTE, out=out, config=config)
         for view, do, label in (
                 ("v_rule_big_quantity", "CREATE OR REPLACE VIEW {} AS SELECT * FROM ({}) AS q LIMIT 0", "view:rule:big_quantity"),
-                ("v_rules_subjects", "DROP VIEW {}", "view:rules_subjects")):
-            with self.subTest(view):
+                ("v_rules_subjects", "DROP VIEW {}", "view:rules_subjects"),
+                ("v_rule_big_quantity", "COMMENT ON VIEW {} IS 'mine now'", "view:rule:big_quantity")):
+            with self.subTest(view, do=do):
                 text = self.definition(view).rstrip(";")
                 self.owner(do.format(f"sxc_out.{view}", text), env=ENV)
                 try:
                     self.assert_stale("generated_tables_changed", label, stages=("build", "reason", "verify"), out=out, config=config)
                     self.assert_pass()          # a run of a configuration without data rules: these views are not its own
                 finally:
-                    self.owner(f"CREATE OR REPLACE VIEW sxc_out.{view} AS {text}", env=ENV)
+                    self.owner(f"CREATE OR REPLACE VIEW sxc_out.{view} AS {text}", f"COMMENT ON VIEW sxc_out.{view} IS "
+                               f"'{data_rules_sql.view_marker(view)}'", env=ENV)
         self.assert_pass(report.DATA_RULES_NOTE, out=out, config=config)
 
     def definition(self, view: str) -> str:

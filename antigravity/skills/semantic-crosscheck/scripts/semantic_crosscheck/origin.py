@@ -39,7 +39,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from . import db, ident, naming, periods
+from . import db, ident, marks, naming, periods
 from .result import Result, StageError
 
 DATA_STAGES = ("build", "reason", "cube", "verify")
@@ -89,7 +89,8 @@ _BELOW_SQL = """WITH RECURSIVE below(top, oid) AS (
       AND d.refclassid = CAST('pg_catalog.pg_class' AS regclass)
 )
 SELECT DISTINCT top::int8, coalesce(pg_catalog.pg_partition_root(oid)::oid, oid)::int8 FROM below WHERE oid <> top"""
-_VIEWS_SQL = """SELECT c.relname::text, pg_catalog.pg_get_viewdef(c.oid) FROM pg_catalog.pg_class c
+_VIEWS_SQL = """SELECT c.relname::text, pg_catalog.pg_get_viewdef(c.oid),
+       coalesce(pg_catalog.obj_description(c.oid, 'pg_class'), '') FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = :schema AND c.relkind = 'v'
   AND (c.relname = ANY(CAST(:names AS text[])) OR (:rules = 'yes' AND c.relname ~ '^(v_rule_|v_rules_subjects$)'))"""
@@ -377,7 +378,8 @@ def _has_rule_views(cfg) -> bool:
 
 def _generated(conn, cfg, salt: list) -> dict:
     """Digests of the closure tables and generated view definitions that exist. The cycles tables are left out: they
-    hold examples for people and no stage reads them."""
+    hold examples for people and no stage reads them. A view whose name starts like that of a data rule view counts only
+    with the comment of build (marks.kind_of): somebody else's view in the output schema makes no result stale."""
     schema, found = cfg.source.output_schema, {}
     tables = {ident.split(naming.closure_table(cfg, h))[1]: h for h in cfg.hierarchies}
     present = {r[2]: r[0] for r in conn.run(_RELATIONS_SQL, names=list(tables)) if r[1] == schema} if tables else {}
@@ -390,7 +392,9 @@ def _generated(conn, cfg, salt: list) -> dict:
     views = {ident.split(naming.shape_view(cfg, s.id))[1]: f"view:shape:{s.id}" for s in cfg.shapes}
     rules = "yes" if _has_rule_views(cfg) else "no"
     conn.run("SET LOCAL search_path = pg_catalog")          # definitions are written with full names, whoever asks
-    for view, definition in sorted(conn.run(_VIEWS_SQL, schema=schema, names=list(views), rules=rules)):
+    for view, definition, comment in sorted(conn.run(_VIEWS_SQL, schema=schema, names=list(views), rules=rules)):
+        if view not in views and marks.kind_of(cfg, marks.Existing(view, marks.VIEW, view, comment)) != marks.RULE:
+            continue
         label = views.get(view) or ("view:rules_subjects" if view == "v_rules_subjects" else f"view:rule:{view[7:]}")
         found[label] = {"sha256": _digest(salt, view, definition)}
     conn.run("SET LOCAL search_path TO DEFAULT")

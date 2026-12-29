@@ -99,7 +99,8 @@ class NameLengthTest(unittest.TestCase):
     def test_a_name_of_another_form_keeps_its_message(self):
         with self.assertRaises(StageError) as caught:
             config.loads(DEMO.replace("qty_positive", "Qty-Positive").encode("utf-8"), pgfixture.DEMO_CONFIG)
-        self.assertEqual(str(caught.exception), "crosscheck.toml: invalid identifier: 'Qty-Positive' (use ^[a-z_][a-z0-9_]*$)")
+        self.assertEqual(str(caught.exception),
+                         "crosscheck.toml [shapes[1] Qty-Positive]: invalid identifier: 'Qty-Positive' (use ^[a-z_][a-z0-9_]*$)")
 
 
 class SameColumnTest(unittest.TestCase):

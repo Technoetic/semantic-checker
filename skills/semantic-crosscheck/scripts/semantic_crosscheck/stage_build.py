@@ -343,18 +343,20 @@ def build_rule_views(conn, cfg, spec, plan, res: Result, executed: list[str]) ->
     v_rule_<id> per rule under a savepoint with its marker comment (rule_view:<id>), drop the marked rule views the rule
     file no longer generates, then create v_rules_subjects when every subject rule's view exists (rule_subjects:view).
     A rule reading a column of an unsupported type or a nondeterministic collation gets no view (not_run). A database
-    error outside the savepoints rolls everything back and makes every check an error, as in build_shapes. A view of
-    one of these names without the marker comment stops the stage (marks.ForeignObjects)."""
+    error outside the savepoints rolls everything back and makes every check an error, as in build_shapes. When another
+    object reads v_rules_subjects, only that view cannot be made again: rule_subjects:view is the one error, and every
+    view stays as it was. A view of one of these names without the marker comment stops the stage (marks.ForeignObjects)."""
     from . import data_rules, data_rules_sql as dsql, stage_data_rules as sdr
     unusable, views, subjects_sql = sdr.view_statements(cfg, spec, plan)
     subjects_view = data_rules.subjects_view_name(cfg)
-    outcomes, blocks, kept, subjects_code, gone = {}, [], 0, None, []
+    outcomes, blocks, kept, subjects_code, gone, dropped = {}, [], 0, None, [], False
     try:
         with db.write_tx(conn, cfg.source.statement_timeout_ms):
             lock = lock_output_schema(conn, cfg)
             old = marks.check(conn, cfg, marks.planned_rule_views(cfg, [r.id for r in spec.rules if r.id not in unusable]))
             drop = dsql.drop_view_statement(subjects_view)
             conn.run(drop)
+            dropped = True
             blocks.append(drop + ";")
             for rule in spec.rules:
                 if rule.id not in unusable:
@@ -382,10 +384,11 @@ def build_rule_views(conn, cfg, spec, plan, res: Result, executed: list[str]) ->
             raise
         executed.append(f"-- data rule views: SQLSTATE {code}, transaction rolled back (its statements are not "
                         "recorded)")
-        for rule in spec.rules:
+        held = code == DEPENDENT_OBJECTS and not dropped
+        for rule in () if held else spec.rules:
             res.add(f"rule_view:{rule.id}", "error", rule.config_ref, sqlstate=code, kind=rule.kind,
                     view=data_rules.view_name(cfg, rule.id))
-        if spec.subject_rules:
+        if held or spec.subject_rules:
             res.add("rule_subjects:view", "error", "data_rules", sqlstate=code, view=subjects_view,
                     subject_rules=len(spec.subject_rules))
         return
@@ -471,6 +474,10 @@ def error_hint(cfg, c) -> str:
                 "schema counts against the timeout too)")
     if code in CONCURRENT_SQLSTATES:
         return f"another run was writing output schema {cfg.source.output_schema} at the same time: rerun build"
+    if code == DEPENDENT_OBJECTS and c.id == "rule_subjects:view":
+        return (f"another view or table in the database reads {c.detail['view']}, which every build drops and makes again. Run "
+                f"`DROP VIEW {c.detail['view']};` in psql, which names that object; drop it, or let it read the views "
+                "v_rule_<id> (build never uses CASCADE)")
     if code == DEPENDENT_OBJECTS:
         return (f"another view or table in the database reads the object that build makes for [{c.config_ref}], so it "
                 "cannot be replaced: drop that dependent object (build never uses CASCADE)")

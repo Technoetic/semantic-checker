@@ -1318,6 +1318,22 @@ class BuildViewsTest(StageCase):
         self.assertNotIn("run `sxc.py data-rules`", res.next_safe_action)
         self.assertIn("another run was writing output schema sxc_out", res.next_safe_action)
 
+    def test_an_object_that_reads_the_subjects_view_is_the_only_error(self):
+        """The rule views were all errors before, and the next step blamed the first of them, which nothing reads."""
+        w = self.clean_room()
+        w.errors['DROP VIEW IF EXISTS "sxc_out"."v_rules_subjects"'] = "2BP01"
+        res = self.build(w)
+        rules = [c for c in res.checks if c.id.startswith("rule_")]
+        self.assertEqual([(c.id, c.status, c.detail["sqlstate"]) for c in rules], [("rule_subjects:view", "error", "2BP01")])
+        self.assertIn("ROLLBACK", w.conn.sql())
+        self.assertFalse([s for s in w.conn.sql() if s.startswith("CREATE OR REPLACE VIEW") and "v_rule_" in s])
+        for words in ("rule_subjects:view hit a database error (SQLSTATE 2BP01): another view or table in the database reads "
+                      "sxc_out.v_rules_subjects", "Run `DROP VIEW sxc_out.v_rules_subjects;` in psql, which names that object",
+                      "or let it read the views v_rule_<id>"):
+            with self.subTest(words=words):
+                self.assertIn(words, res.next_safe_action)
+        self.assertNotIn("run `sxc.py data-rules`", res.next_safe_action)
+
     def dropped(self, res: Result) -> list:
         """The NOTE lines about rule views that build dropped."""
         return [line for line in getattr(res, "_note_lines", []) if "data rule view(s)" in line]

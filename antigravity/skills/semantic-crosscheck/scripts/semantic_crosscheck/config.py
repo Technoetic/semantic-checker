@@ -105,7 +105,23 @@ def _id(ref: str, name, made: str = "") -> None:
     if isinstance(name, str) and len(name) > longest:
         _err(ref, f"the name has {len(name)} characters, at most {longest} are allowed"
                   + (f", because {made.format('<name>')} is made from it and PostgreSQL ends a name after 63" if made else ""))
-    ident.check(name)
+    _name(ref, name)
+
+
+def _name(ref: str, value) -> str:
+    """The name of a schema, table, column or parameter, refused with the entry in which it stands."""
+    try:
+        return ident.check(value)
+    except ident.IdentError as e:
+        _err(ref, str(e))
+
+
+def _table_schema(ref: str, table) -> str:
+    """The schema of a table = "schema.table" entry whose two parts are plain names."""
+    parts = table.split(".") if isinstance(table, str) else []
+    if len(parts) != 2:
+        _err(ref, f'table needs the schema and the name, as in "app.part" (got {table!r})')
+    return [_name(ref, part) for part in parts][0]
 
 
 def _known_keys(table: dict, allowed: tuple[str, ...], ref: str, required: tuple[str, ...] = ()):
@@ -525,7 +541,7 @@ def _filter_values(ref: str, flt: dict, key: str):
     if not isinstance(flt, dict):
         _err(ref, f"{key} must be a table of columns, such as {key} = {{ status = [\"OPEN\"] }}")
     for col, vals in flt.items():
-        ident.check(col)
+        _name(f"{ref}.{key}", col)
         if not isinstance(vals, list) or not vals:
             _err(ref, f"{key} {col!r} needs a non-empty list of values")
         flags = sum(isinstance(v, bool) for v in vals)
@@ -561,7 +577,7 @@ def _filter_range(ref: str, ranges) -> dict:
         _err(ref, "filter_range must be a table of columns, such as filter_range = { amount = { min_exclusive = 0 } }")
     checked = {}
     for col, bounds in ranges.items():
-        ident.check(col)
+        _name(f"{ref}.filter_range", col)
         place = f"{ref}.filter_range.{col}"
         _known_keys(bounds, BOUNDS, place)
         found = {name: _bound(f"{place}.{name}", bounds[name]) for name in BOUNDS if name in bounds}
@@ -637,14 +653,14 @@ def _measure(cfg: Config, name: str, table: dict) -> Measure:
     if agg == "combine":
         if not isinstance(mm.terms, dict) or len(mm.terms) < 2:
             _err(ref, "terms needs at least two measures, each with a factor, such as { revenue = 1, cost = -1 }")
-        mm.terms = {ident.check(part): _factor(f"{ref}.terms.{part}", factor) for part, factor in mm.terms.items()}
+        mm.terms = {_name(f"{ref}.terms", part): _factor(f"{ref}.terms.{part}", factor) for part, factor in mm.terms.items()}
     if agg == "ratio":
         mm.scale = _factor(f"{ref}.scale", mm.scale, above_zero=True)
     if composed:
         return mm
     cfg.entity(mm.entity, ref)
     for c in [mm.column, mm.by] + ([mm.date_column] if mm.date_column else []):
-        ident.check(c)
+        _name(ref, c)
     for key in ("filter", "filter_normalized", "filter_not"):
         _filter_values(ref, getattr(mm, key), key)
     if set(mm.filter) & set(mm.filter_normalized):
@@ -904,8 +920,9 @@ def _parse(text: str, p: Path) -> Config:
     _int("source.statement_timeout_ms", src.statement_timeout_ms, 1000)
     if not isinstance(src.schemas, list) or not src.schemas:
         _err("source.schemas", "list the source schemas")
-    for s in src.schemas + [src.output_schema]:
-        ident.check(s)
+    for s in src.schemas:
+        _name("source.schemas", s)
+    _name("source.output_schema", src.output_schema)
     if src.output_schema in src.schemas:
         _err("source.output_schema", "the output schema must differ from the source schemas")
 
@@ -916,13 +933,15 @@ def _parse(text: str, p: Path) -> Config:
         _known_keys(e, ("table", "key", "allow_empty"), ref, ("table", "key"))
         if not e.get("key"):
             _err(ref, "key is required")
+        if not isinstance(e["key"], list):
+            _err(ref, 'key must be a list of columns, such as ["item_id"]')
         if type(e.get("allow_empty", False)) is not bool:
             _err(f"{ref}.allow_empty", "must be true or false")
-        schema, _t = ident.split(e["table"])
+        schema = _table_schema(ref, e["table"])
         if schema not in src.schemas:
             _err(ref, f"table schema {schema!r} is not listed in source.schemas")
         for k in e["key"]:
-            ident.check(k)
+            _name(ref, k)
         entities[name] = Entity(name, e["table"], list(e["key"]), e.get("allow_empty", False))
 
     _check_keys(raw.get("cube", {}), Cube, "cube")
@@ -1020,7 +1039,7 @@ def _parse(text: str, p: Path) -> Config:
         if len(node.key) != 1:
             _err(ref, "the node entity needs a single-column key")
         for c in (hh.parent, hh.child):
-            ident.check(c)
+            _name(ref, c)
         if hh.parent == hh.child:
             _err(ref, f"parent and child are the same column {hh.parent!r}: name the column of the item above as parent and the "
                       "column of the item below it as child")
@@ -1048,7 +1067,7 @@ def _parse(text: str, p: Path) -> Config:
         seen.add(sh.id)
         cfg.entity(sh.target, ref)
         if sh.path:
-            ident.check(sh.path)
+            _name(ref, sh.path)
         for b in ("min_exclusive", "min_inclusive", "max_inclusive"):
             if getattr(sh, b) is not None:
                 if not sh.path:
@@ -1077,13 +1096,17 @@ def _parse(text: str, p: Path) -> Config:
     o = raw.get("ontology", {})
     if o:
         _known_keys(o, ("iri", "hierarchy", "class_column", "classes", "no_children", "defined"), "ontology")
+        if not isinstance(o.get("classes", {}), dict):
+            _err("ontology.classes", 'must be a table of column values and class names, such as { raw = "RawMaterial" }')
+        if not isinstance(o.get("no_children", []), list):
+            _err("ontology.no_children", 'must be a list of keys of ontology.classes, such as ["raw"]')
         ont = Ontology(iri=o.get("iri", Ontology.iri), hierarchy=o.get("hierarchy", ""), class_column=o.get("class_column", ""),
                        classes=dict(o.get("classes", {})), no_children=list(o.get("no_children", [])))
         if not ont.hierarchy or ont.hierarchy not in cfg.hierarchies:
             _err("ontology.hierarchy", f"unknown hierarchy {ont.hierarchy!r}")
         _iri("ontology.iri", ont.iri)
         if ont.class_column:
-            ident.check(ont.class_column)
+            _name("ontology.class_column", ont.class_column)
         for cname in ont.classes.values():
             if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", cname):
                 _err("ontology.classes", f"bad OWL class name {cname!r}")
@@ -1126,7 +1149,7 @@ def _parse(text: str, p: Path) -> Config:
         if not gg.key or not gg.map:
             _err(ref, "key and map are required")
         for col, member in gg.map.items():
-            ident.check(col)
+            _name(ref, col)
             _mapped(ref, member)
         for k in gg.key + gg.zero_if_null:
             if k not in gg.map:
@@ -1141,7 +1164,7 @@ def _parse(text: str, p: Path) -> Config:
                       "granularity written as cube.member.granularity")
         _gold_decimals(cfg, ref, gg)
         for pname, spec in params.items():
-            ident.check(pname)
+            _name(ref, pname)
             _known_keys(spec, ("strata", "values_of", "values", "hierarchy"), f"{ref} params.{pname}")
             pp = Param(name=pname, strata=list(spec.get("strata", [])), values_of=spec.get("values_of", ""),
                        values=list(spec.get("values", [])), hierarchy=spec.get("hierarchy", ""))
@@ -1156,7 +1179,7 @@ def _parse(text: str, p: Path) -> Config:
             if pp.values_of:
                 ent, col = (pp.values_of.split(".") + [""])[:2]
                 cfg.entity(ent, f"{ref} params.{pname}")
-                ident.check(col)
+                _name(f"{ref} params.{pname}", col)
             gg.params[pname] = pp
         if len(gg.params) > 1:
             _err(ref, "sweep one parameter per gold query; use param_sets for several")
@@ -1166,7 +1189,7 @@ def _parse(text: str, p: Path) -> Config:
             if not isinstance(ps, dict) or not ps:
                 _err(ref, "param_sets entries must be non-empty tables")
             for pname in ps:
-                ident.check(pname)
+                _name(ref, pname)
         if gg.pair_domain is not None:
             pair_domains += 1
             if pair_domains > parameter_pairs.MAX_DOMAINS:

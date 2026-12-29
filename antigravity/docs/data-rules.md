@@ -343,7 +343,9 @@ SELECT * FROM sxc_out.v_rule_kit_without_bom ORDER BY ord;
   current rule file, or `v_rules_subjects`, without the comment of this name stops build with exit code 2 before anything
   is changed, and the message lists the `DROP` statement. Any other view whose name starts with `v_rule_` is dropped only
   when it carries its comment, and never with CASCADE, so a user view with the same prefix and no comment survives, and
-  so does a rule view that somebody renamed. Before 0.67.0 all views had one comment without the name of the rule. Build
+  so does a rule view that somebody renamed. Such a view of yours makes no result stale. A view of yours that reads
+  `v_rules_subjects` stops every later build with an error of `rule_subjects:view`, because build drops that view first:
+  let it read the `v_rule_<id>` views. Before 0.67.0 all views had one comment without the name of the rule. Build
   still takes them for its own, also a renamed one whose name starts with `v_rule_`, and gives the views it creates again
   the new comment. Keep the output schema for generated objects.
 - build does not apply the data-dependent gates: `data-rules` decides whether a view's rows can be certified.

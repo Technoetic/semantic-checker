@@ -86,6 +86,9 @@ CASES = (
     ("source.schemas", {"source.schemas": []}, "list the source schemas"),
     ("source.output_schema", {"source.output_schema": "app"}, "the output schema must differ from the source schemas"),
     ("entities.part", {"entities.part.key": []}, "key is required"),
+    ("entities.part", {"entities.part.key": "part_id"}, 'key must be a list of columns, such as ["item_id"]'),
+    ("entities.part", {"entities.part.table": "part"}, """table needs the schema and the name, as in "app.part" (got 'part')"""),
+    ("entities.part", {"entities.part.table": "app.Part"}, "invalid identifier: 'Part' (use ^[a-z_][a-z0-9_]*$)"),
     ("entities.part", {"entities.part.table": "other.part"}, "table schema 'other' is not listed in source.schemas"),
     ("hierarchies.has", {"hierarchies.has.edge": "lines"}, "unknown entity 'lines'"),
     # [cube] and [verify]
@@ -171,6 +174,8 @@ CASES = (
     # [ontology]
     ("ontology.hierarchy", {"ontology.hierarchy": "other"}, "unknown hierarchy 'other'"),
     ("ontology.iri", {"ontology.iri": "parts"}, "iri must be an http(s) IRI ending with # or /"),
+    ("ontology.classes", {"ontology.classes": ["raw"]}, "must be a table of column values and class names"),
+    ("ontology.no_children", {"ontology.no_children": "raw"}, "must be a list of keys of ontology.classes"),
     ("ontology.classes", {"ontology.classes.raw": "1st class"}, "bad OWL class name '1st class'"),
     ("ontology.classes", {"ontology.classes.raw": "Made"}, "OWL class names must be distinct"),
     ("ontology.no_children", {"ontology.no_children": ["bought"]}, "'bought' is not a key of ontology.classes"),
@@ -238,7 +243,7 @@ CASES = (
     ("gold[0] stock expect[0]", case(rows=[ROW, ROW]), "rows[0] and rows[1] have the same key"),
 )
 # helper functions of config.py whose every refusal must have a case above
-WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_id", "_known_keys", "_named_tables", "_table_array", "_decimal",
+WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_id", "_name", "_table_schema", "_known_keys", "_named_tables", "_table_array", "_decimal",
          "_relative_file", "_census", "_claims_sources", "_challenge", "_pairs", "_data_rules", "entity", "hierarchy", "_member",
          "_expect_cases", "_expect_rows", "_accepted_gaps", "_filter_values", "_bound", "_filter_range", "_factor", "_zone",
          "_measure", "check_measures", "_parts", "_gold_periods", "_gold_decimals")
@@ -322,6 +327,30 @@ class RefusalTest(unittest.TestCase):
         # test_a_misspelled_key and test_a_missing_key reach the two other refusals of _known_keys
         left = [line for line, function in refusals().items() if function in WHOLE and line not in reached]
         self.assertEqual(len(left), 2, f"refusals of config.py without a case here: lines {left}")
+
+    def test_a_name_is_refused_with_its_entry(self):
+        """Every name that goes into SQL: the message used to give the name alone, or a Python error for a table without a schema."""
+        bad = "Part No"
+        for place, changes in (
+                ("source.schemas", {"source.schemas": ["app", bad]}), ("source.output_schema", {"source.output_schema": bad}),
+                ("entities.part", {"entities.part.table": f"app.{bad}"}), ("entities.part", {"entities.part.table": f"{bad}.part"}),
+                ("entities.part", {"entities.part.key": [bad]}), ("hierarchies.has", {"hierarchies.has.parent": bad}),
+                ("hierarchies.has", {"hierarchies.has.child": bad}), ("shapes[1] positive", {"shapes.1.path": bad}),
+                ("measures.on_hand", {"measures.on_hand.column": bad}), ("measures.on_hand", {"measures.on_hand.by": bad}),
+                ("measures.on_hand", {"measures.on_hand.date_column": bad}),
+                ("measures.on_hand.filter", {"measures.on_hand.filter": {bad: ["x"]}}),
+                ("measures.on_hand.filter_range", {"measures.on_hand.filter_range": {bad: {"min_inclusive": 0}}}),
+                ("measures.net.terms", {"measures.net": {"agg": "combine", "terms": {bad: 1, "on_hand": 1}}}),
+                ("ontology.class_column", {"ontology.class_column": bad}),
+                ("gold[0] stock", {"gold.0.map": {bad: "part.part_id", "on_hand": "m_on_hand.value"}}),
+                ("gold[0] stock", {"gold.0.params": {bad: {"values": [1]}}}), ("gold[0] stock", {"gold.0.param_sets": [{bad: 1}]}),
+                ("gold[0] stock params.p", {"gold.0.params": {"p": {"values_of": f"part.{bad}"}}})):
+            with self.subTest(place=place, changes=str(changes)):
+                self.assertEqual(self.refused(changes), f"crosscheck.toml [{place}]: invalid identifier: {bad!r} (use ^[a-z_][a-z0-9_]*$)")
+        for table in ("", "part", "db.app.part", 7, ["app", "part"]):
+            with self.subTest(table=table):
+                self.assertEqual(self.refused({"entities.part.table": table}),
+                                 f'crosscheck.toml [entities.part]: table needs the schema and the name, as in "app.part" (got {table!r})')
 
     def test_a_bound_that_is_no_value(self):
         """A day that no calendar has is refused like a word is, and the message names the measure, the column and the bound."""
