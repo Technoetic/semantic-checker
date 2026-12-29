@@ -326,7 +326,7 @@ class FrontPageTest(unittest.TestCase):
         text = read(README)
         row = next(line for line in read(ROOT / "docs" / "concepts.md").split("\n") if line.startswith("| **V4"))
         self.assertIn("다시 실행한 검사 항목 하나라도 실패하는가?", row)
-        self.assertIn("하나라도 실패해야 V4가 통과합니다", section_behind(text, "verification")[1])
+        self.assertIn("답이 달라지는 변이를 아무 검사도 알아채지 못하면 V4가 실패합니다", section_behind(text, "verification")[1])
         changed = next(line for line in read(RESULTS).split("\n") if line.startswith("| `data_changed` |"))
         stage = re.search(r"`(\w+)`부터 모든 단계를 다시 실행", changed).group(1)
         self.assertIn(f"이때는 `{stage}`부터 다시 실행합니다", section_behind(text, "limitations-and-not-proven")[1])
