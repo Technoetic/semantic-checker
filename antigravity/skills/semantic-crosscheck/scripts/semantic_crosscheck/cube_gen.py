@@ -137,15 +137,17 @@ def joins(cfg, entity, columns) -> tuple[str, Callable[[str], str]]:
     return sql, at
 
 
-def source(cfg, m) -> str:
+def source(cfg, m, more: dict | None = None) -> str:
     """The rows of a measure over a table as a FROM item with the alias t: the table, or for a measure that reads a lookup a
-    derived table with the own columns that the measure and its key need and the looked-up ones, named as ref() names them."""
+    derived table with the own columns that the measure and its key need and the looked-up ones, named as ref() names them.
+    more: name -> <lookup>.<column>, further columns of the lookups that the measure reads."""
     entity = cfg.entity(m.entity, f"measures.{m.name}")
     if not m.joined:
         return f"{ident.qualified(entity.table)} t"
     sql, at = joins(cfg, entity, m.columns)
     own = [at(column) for column in dict.fromkeys([*m.columns, *entity.key]) if "." not in column]
     looked_up = [f"{at(column)} AS {ident.quote(column.replace('.', '__'))}" for column in m.columns if "." in column]
+    looked_up += [f"{at(column)} AS {ident.quote(name)}" for name, column in (more or {}).items()]
     return f"(SELECT {', '.join([*own, *looked_up])} FROM {sql}) t"
 
 

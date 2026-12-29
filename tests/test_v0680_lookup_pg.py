@@ -351,6 +351,7 @@ class ChangeTest(ShopTest):
         names = ("new_orders", "run_time", "setup_hours", "cost")
         self.write({name: world.MEASURES[name] for name in names}, {}, rest=CUBE)
         run = sum(e[1] is not None and e[2] == "RUN" and e[4] is not None and not world._BLOCKED[e[1]] for e in world.ENTRY)
+        days = sum(e[1] is not None and e[2:4] == ("RUN", "DAY") and e[4] is not None and not world._BLOCKED[e[1]] for e in world.ENTRY)
         setup = sum(e[1] is not None and e[5] is not None for e in world.ENTRY)
         repeated = {"reason": "lookup_not_unique"}
         for change, back, expected, named in (
@@ -368,11 +369,16 @@ class ChangeTest(ShopTest):
                  "entities.capacity_entry.lookup.setup: only_row needs exactly one row in shop.setup, which has 2"),
                 (["UPDATE shop.capacity_entry SET cap_unit_code = 'WEEK' WHERE entry_no = 1"],
                  ["UPDATE shop.capacity_entry SET cap_unit_code = 'HOUR' WHERE entry_no = 1"],
-                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 1, "no_divisor": 0, "reason": "no_factor"})},
-                 "measures.run_time: unit.minutes is NULL for 1 row(s) that have a run_time: complete minutes in shop.time_factor (entities.time_factor)"),
+                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 1, "no_divisor": 0, "reason": "no_factor", "no_factor_row": 1})},
+                 "measures.run_time: unit.minutes is NULL for 1 row(s) that have a run_time, for which entities.capacity_entry.lookup.unit finds no row: "
+                 "correct by of entities.capacity_entry.lookup.unit (cap_unit_code) if it names the wrong column, add the missing rows to shop.time_factor "),
+                (["UPDATE shop.time_factor SET minutes = NULL WHERE unit_code = 'DAY'"], ["UPDATE shop.time_factor SET minutes = 1440 WHERE unit_code = 'DAY'"],
+                 {"factor:run_time": ("fail", {"rows": run, "no_factor": days, "no_divisor": 0, "reason": "no_factor"})},
+                 f"measures.run_time: unit.minutes is NULL for {days} row(s) that have a run_time: correct by of entities.capacity_entry.lookup.unit "
+                 "(cap_unit_code) if it names the wrong column, complete minutes in shop.time_factor (entities.time_factor), or "),
                 (["UPDATE shop.setup SET show_capacity_in = NULL"], ["UPDATE shop.setup SET show_capacity_in = 'HOUR'"],
-                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 0, "no_divisor": run, "reason": "no_divisor"}),
-                  "factor:setup_hours": ("fail", {"rows": setup, "no_factor": 0, "no_divisor": setup, "reason": "no_divisor"})},
+                 {"factor:run_time": ("fail", {"rows": run, "no_factor": 0, "no_divisor": run, "reason": "no_divisor", "no_divisor_row": run}),
+                  "factor:setup_hours": ("fail", {"rows": setup, "no_factor": 0, "no_divisor": setup, "reason": "no_divisor", "no_divisor_row": setup})},
                  f"measures.setup_hours: target.minutes is NULL or 0 for {setup} row(s) that have a setup_minutes"),
                 (["UPDATE shop.time_factor SET minutes = 0 WHERE unit_code = 'HOUR'"], ["UPDATE shop.time_factor SET minutes = 60 WHERE unit_code = 'HOUR'"],
                  {"factor:run_time": ("fail", {"rows": run, "no_factor": 0, "no_divisor": run, "reason": "no_divisor"}),

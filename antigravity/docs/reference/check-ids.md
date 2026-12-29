@@ -22,7 +22,7 @@
 | build | `closure:<h>`, `closure_apply:<h>` | 순환 정책·최대 깊이 충족, 적용한 폐포가 재계산과 일치 |
 | build | `node_key:<entity>` | 0.67.0부터: 계층이나 지표의 `node`로 쓰이는 엔터티마다, 키가 비어 있는 행(`null_keys`)과 두 행 이상이 함께 쓰는 키(`duplicate_keys`)가 없음. Cube는 이 키 하나에 행 하나라는 전제로 폐포와 지표를 조인하므로, 키가 겹치면 합계에 같은 행이 두 번 들어감. 0.68.0부터 `lookup`이 키로 찾는 엔터티도 같은 방법으로 검사 |
 | build | `lookup:<entity>:<name>` | 0.68.0부터: 다른 표를 찾아보는 설정(`lookup`)마다, 키는 있는데 상대 표에 그 행이 없는 행의 수(`without_row`)를 셈. 그런 행이 있어도 통과하고 WARN 줄로 알림. `only_row = true`이면 상대 표의 행이 정확히 하나여야 하고, 아니면 fail(`not_one_row`). 먼저 거치는 `lookup`의 키가 겹치면 not_run(`lookup_not_unique`) |
-| build | `factor:<measure>` | 0.68.0부터, `factor`나 `divisor`가 있는 지표마다: 값은 있는데 곱할 수가 없는 행(`no_factor`)과 나눌 수가 비었거나 0인 행(`no_divisor`)이 없음. 그런 행은 합계에서 말없이 빠지거나 질의를 멈추게 함 |
+| build | `factor:<measure>` | 0.68.0부터, `factor`나 `divisor`가 있는 지표마다: 값은 있는데 곱할 수가 없는 행(`no_factor`)과 나눌 수가 비었거나 0인 행(`no_divisor`)이 없음. 그런 행은 합계에서 말없이 빠지거나 질의를 멈추게 함. 그중 `lookup`이 상대 표에서 행을 찾지 못한 수는 `no_factor_row`, `no_divisor_row`에 나옴 |
 | build | `build:clean` | 0.67.0부터, `--clean`일 때만 나오며 통과하지 않음: build의 표식이 있는 뷰·표를 지웠으면 `not_run`(`cleaned`), 하나라도 지우지 못해 모두 되돌렸으면 `error`(`dependent_objects`, `not_owner`, `database_error`) |
 | build | `rule_view:<id>`, `rule_subjects:view` | 0.22.0부터, `[data_rules]`의 `views = true`일 때만: 현재 규칙 파일로 규칙별 조회 뷰 `v_rule_<id>`와 문제 키 뷰 `v_rules_subjects`를 생성. 뷰의 행이 맞는지는 data-rules가 확인 |
 | reason | `shacl:<id>` | pySHACL의 위반 대상과 SQL 위반 키 일치. 0.67.0부터 설정이 요구하는 검사가 결과에서 빠지면 그 ID가 `error`(`expected_check_missing`)로 추가됨(아래 OWL 검사와 `scope:shacl`·`scope:owl`도 같음) |

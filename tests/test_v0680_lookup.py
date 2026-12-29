@@ -443,6 +443,53 @@ class BuildChecks(unittest.TestCase):
         self.assertEqual((node_keys.has_checks(without), node_keys.node_entities(without)), (False, []))
         self.assertTrue(node_keys.has_checks(load({"m": RUN + 'factor = "quantity"\n'}, lookups={}, rest="")))
 
+    def test_the_next_step_names_the_lookup_that_finds_no_factor(self):
+        """A wrong key column finds no row or another one, while the table of the factor is complete. So the lookup comes before the table."""
+        unit, target = 'factor = "unit.minutes"\n', 'divisor = "target.minutes"\n'
+        cfg = load({"hours": RUN + unit, "avg_hours": RUN.replace('"sum"', '"avg"') + unit, "shown": RUN + unit + target, "own": RUN + 'factor = "quantity"\n',
+                    "far": 'entity = "order_line"\nby = "product_id"\ncolumn = "product.weight_g"\nagg = "sum"\nfactor = "buyer.customer_id"\n'})
+
+        def said(**details) -> list:
+            found = Result("build")
+            for name, detail in details.items():
+                found.add(f"factor:{name}", "fail", f"measures.{name}", **{"rows": 50, "no_factor": 0, "no_divisor": 0, **detail})
+            return node_keys.clauses(cfg, found)
+        lookup = "entities.capacity_entry.lookup.unit"
+        start, by = "unit.minutes is NULL for 12 row(s) that have a run_time", f"correct by of {lookup} (cap_unit_code) if it names the wrong column, "
+
+        def rest(name: str) -> str:
+            return f", or leave out with a filter in measures.{name} the rows that have none on purpose"
+        complete = "complete minutes in shop.time_factor (entities.time_factor)"
+        self.assertEqual(said(hours={"no_factor": 12, "no_factor_row": 12}, avg_hours={"no_factor": 12, "no_factor_row": 12}), [
+            f"measures.hours: {start}, for which {lookup} finds no row: {by}add the missing rows to shop.time_factor (entities.time_factor){rest('hours')}",
+            f"measures.avg_hours: {start}, for which {lookup} finds no row: as for measures.hours"])
+        self.assertEqual(said(hours={"no_factor": 12, "no_factor_row": 5}),
+                         [f"measures.hours: {start}, and for 5 of them {lookup} finds no row: {by}{complete}{rest('hours')}"])
+        self.assertEqual(said(hours={"no_factor": 12}), [f"measures.hours: {start}: {by}{complete}{rest('hours')}"])
+        self.assertEqual(said(shown={"no_divisor": 50, "no_divisor_row": 50}), [
+            "measures.shown: target.minutes is NULL or 0 for 50 row(s) that have a run_time, for which entities.capacity_entry.lookup.target finds no row: "
+            "correct by of entities.capacity_entry.lookup.target (setup.show_capacity_in) if it names the wrong column, add the missing rows to "
+            f"shop.time_factor (entities.time_factor){rest('shown')}"])
+        # the lookups that one goes on from, and that of the column, which decides which rows have a value
+        ways = ("entities.order_line.lookup.buyer (order.bill_to_id), entities.order_line.lookup.order (order_id) or "
+                "entities.order_line.lookup.product (product_id)")
+        self.assertEqual(said(far={"no_factor": 3}), [
+            f"measures.far: buyer.customer_id is NULL for 3 row(s) that have a product.weight_g: correct by of {ways} if it names the wrong column, "
+            f"complete customer_id in shop.customer (entities.customer){rest('far')}"])
+        # the neighbour: no lookup finds a factor of the own table
+        self.assertEqual(said(own={"no_factor": 3}), [
+            f"measures.own: quantity is NULL for 3 row(s) that have a run_time: complete quantity in shop.capacity_entry (entities.capacity_entry){rest('own')}"])
+
+    def test_the_rows_without_a_factor_are_counted_in_one_query(self):
+        cfg = load({"both": RUN + 'factor = "line.unit_cost"\ndivisor = "target.minutes"\n', "own": RUN + 'factor = "quantity"\n',
+                    "only": RUN + 'factor = "setup.setup_id"\n'})
+        both, own, only = (node_keys.factor_statement(cfg, cfg.measures[name]) for name in ("both", "own", "only"))
+        for text in ('."order_no" AS "sxc_factor_row"', '."unit_code" AS "sxc_divisor_row"', "(WHERE t.sxc_factor_row IS NULL)", "(WHERE t.sxc_divisor_row IS NULL)"):
+            self.assertIn(text, both)
+        for sql in (own, only):                                               # the own row and the only row are always there
+            self.assertNotIn("sxc_", sql)
+            self.assertEqual(sql.count("(WHERE false)"), 3)
+
     def test_the_next_step_after_a_total_that_stopped(self):
         cfg = load({"hours": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n', "new": COUNT})
         said = {code: stage_verify._error_action(Check("v3:total:m_hours.value", "error", detail, "measures.hours"), cfg) for code, detail in (

@@ -275,7 +275,7 @@ own table.
 |---|---|
 | `node_key:<entity>` | the key of the looked-up table is repeated (its rows would count twice) or NULL |
 | `lookup:<entity>:<name>` | a `WARN` line: rows hold a key that the looked-up table does not have. With `only_row` it fails unless there is exactly one row |
-| `factor:<measure>` | a row of the measure has a value and no factor, or a divisor that is NULL or 0. Such a row would be missing in the sum, so add the factor to its table, or leave out with a filter the rows that have none on purpose |
+| `factor:<measure>` | a row of the measure has a value and no factor, or a divisor that is NULL or 0. Such a row would be missing in the sum, so correct `by` of the lookup when it names the wrong column, add the factor to its table, or leave out with a filter the rows that have none on purpose |
 
 PostgreSQL sees `customer.customer_type` as `customer__customer_type`. This name may have 63 characters and may not be the name
 of a column of the own table that the measure reads; otherwise exit 2 names the lookup that needs another name. Only
