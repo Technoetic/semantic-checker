@@ -387,7 +387,7 @@ def _next_action(results: dict, counted: dict, required: list[str], stale: dict)
         if status not in (None, "pass"):
             if stage == "doctor" and (later := newer_than_doctor(results)):
                 return (f"fix doctor first ({status}): its result is older than the result of {later}, so rerun `sxc.py doctor` "
-                        "with the same --config and --out, then rerun report")
+                        "with the same --config, --out and --require, then rerun report")
             hint = results[stage].get("next_safe_action") or f"fix its failing checks and rerun `sxc.py {stage}`"
             return f"fix {stage} first ({status}): {hint}"
     return ("every required stage ran after the stages it depends on and passed; rerun the pipeline after changing "
