@@ -259,7 +259,7 @@ def run(cfg, args, out: Path) -> Result:
                   gold_sha256=str(inputs.get("gold_sha256", "")))
         st = challenge_contract.verify_statement_check(cfg, spec, v.res.to_dict())
         v.res.add("challenge:statement", st.pop("status"), "challenge", **st)
-    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model, v.res), v.obstacles)
+    v.res.next_safe_action = _next_action(v.res, cfg, v.tried, next_step.float_notes(cfg, model, v.res, v.differing), v.obstacles)
     return v.res
 
 
@@ -368,8 +368,8 @@ def _by_stratum(bindings: list) -> dict[str, list]:
 
 def _detail(r: dict) -> dict:
     """A comparison as a check detail: without its verdict, its value_rows (kept for the evidence object), its filled_rows
-    (kept for gold_values) and its cube_values (kept for the next step)."""
-    return {k: v for k, v in r.items() if k not in ("pass", "value_rows", "filled_rows", "cube_values")}
+    (kept for gold_values), and its cube_values and apart (kept for the next step)."""
+    return {k: v for k, v in r.items() if k not in ("pass", "value_rows", "filled_rows", "cube_values", "apart")}
 
 
 def mutation_suite(items: list) -> Callable:
@@ -1356,9 +1356,14 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
         return f"{c.id} timed out in Cube: raise [cube].query_timeout_s or narrow the query of {ref}, then rerun verify"
     if d.get("cube") == "row_limit":
         return f"{c.id} reached Cube's row limit: narrow the query of {ref} (filters or parameters), then rerun verify"
-    if d.get("sqlstate") == "57014":
-        return f"{c.id} hit source.statement_timeout_ms: raise it in crosscheck.toml, then rerun verify"
     measure = cfg.measures.get(ref.removeprefix("measures.")) if cfg is not None and c.id.startswith("v3:total:") else None
+    if d.get("sqlstate") == "57014":
+        found = [cfg.entities[e] for e in dict.fromkeys(f.entity for t in (measure.sources if measure else ()) for f in t.joined if not f.only_row)]
+        if found:                                            # V3 searches a looked-up table once per row of the measure
+            keys = " and ".join(f"{', '.join(e.key)} of {e.table} (entities.{e.name}.key)" for e in found)
+            return (f"{c.id} hit source.statement_timeout_ms: it looks for {keys} once per row, so make sure that an index on "
+                    f"{'this key' if len(found) == 1 else 'these keys'} exists, or raise the time limit in crosscheck.toml, then rerun verify")
+        return f"{c.id} hit source.statement_timeout_ms: raise it in crosscheck.toml, then rerun verify"
     if d.get("http_status"):
         gold = next((g for g in (cfg.gold if cfg is not None else ())
                      if c.id == f"v1:{g.id}" or c.id.startswith(f"v2:{g.id}:")), None)
@@ -1565,6 +1570,9 @@ def _fail_action(res: Result, c: Check, cfg, tried: dict | None, floats: dict) -
         if named:
             return named
         note = floats.get(c.id.split(":")[2]) if c.id.startswith(("v3:total:", "v3:additive:")) else None
+        noted = cfg.measures.get(note.split(":")[0].removeprefix("measures.")) if note and cfg is not None else None
+        if noted is not None and (noted.factor or noted.divisor):   # both sides of V3 compute a product in numeric, only gold SQL may not
+            note = None
         if note and c.detail.get("orphan_rows"):   # rows without a parent and last digits: either can be the reason
             return f"{note}; also {_model_action(c)}"
         return next_step.float_step(note) if note else _model_action(c)

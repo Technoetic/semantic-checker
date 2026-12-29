@@ -7,12 +7,14 @@ import json
 import shutil
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 import lookupworld as world
-from semantic_crosscheck import (challenge_contract, config, console, constant_sensitivity, contracts, cube_gen, evidence, expect, mutate, next_step,
-                                 node_keys, origin, shape_q, stage_cube, stage_verify)
-from semantic_crosscheck.result import EXIT_CONFIG, Check, StageError
+from semantic_crosscheck import (challenge_contract, compare, config, console, constant_sensitivity, contracts, cube_gen, evidence, expect, measure_checks,
+                                 mutate, next_step, node_keys, origin, shape_q, stage_cube, stage_verify)
+from bakeryworld import columns_of
+from semantic_crosscheck.result import EXIT_CONFIG, Check, Result, StageError
 from test_measure_kinds_stages import StageTest
 from test_v0670_messages import TypeConn
 
@@ -339,6 +341,32 @@ class Mutants(unittest.TestCase):
                 self.assertIn("IS DISTINCT FROM", mutant.witness_sql)
         self.assertEqual(json.dumps(self.model), self.before)
 
+    def test_a_divisor_of_0_that_only_the_mutant_reads(self):
+        """A filter can be there to leave the rows with the divisor 0 out. The mutant without it gives them no value, for the witness and
+        for Cube, instead of a division by zero. The model keeps its division, which has to stop at such a row, and so does every
+        mutant that reads the rows of the model."""
+        divided = ENTRY + 'column = "run_time"\nagg = "sum"\ndivisor = "unit.minutes"\n'
+        only, dated = 'filter = { "unit.unit_code" = ["MIN"] }\n', 'date_column = "posted_on"\n'
+        cfg = load({"f": divided + only, "n": divided + 'filter_not = { "unit.unit_code" = ["LUMP"] }\n', "d": divided + only + dated,
+                    "r": divided + 'filter_range = { "unit.minutes" = { min_exclusive = 0 } }\n', "a": divided.replace('"sum"', '"avg"') + only,
+                    "z": divided + 'filter_normalized = { "unit.unit_code" = ["MIN"] }\n', "c": 'agg = "combine"\nterms = { f = 1, r = 1 }\n',
+                    "q": 'agg = "ratio"\nnumerator = "f"\ndenominator = "r"\nscale = 1\n', "plain": COUNT + 'filter = { "customer.customer_type" = ["new"] }\n'})
+        model = model_of(cfg)
+        before, seen = json.dumps(model), {}
+        for mutant in mutate.operators(cfg, model):
+            if mutant.operator in ("measure_filter_drop", "measure_normalization_drop", "measure_filter_not_drop", "measure_range_drop",
+                                   "measure_range_edge", "measure_part_filter_drop", "measure_agg_to_max", "measure_term_sign"):
+                name = mutant.target.partition(".")[0]
+                sql = next(c for c in mutant.model["cubes"] if c["name"] == f"m_{name}")["sql"]
+                seen.setdefault((mutant.operator, name), []).append((sql.count(' / t."unit__minutes"::numeric'), sql.count(' / NULLIF(t."unit__minutes"::numeric, 0)')))
+        self.assertEqual(seen, {**{("measure_filter_drop", name): [(0, 1)] for name in "fda"}, ("measure_filter_drop", "plain"): [(0, 0)],
+                                ("measure_normalization_drop", "z"): [(0, 1)], ("measure_filter_not_drop", "n"): [(0, 1)],
+                                ("measure_range_drop", "r"): [(0, 1)], ("measure_range_edge", "r"): [(0, 1)],
+                                ("measure_part_filter_drop", "c"): [(0, 2)] * 2, ("measure_part_filter_drop", "q"): [(0, 2)] * 2,
+                                ("measure_term_sign", "c"): [(2, 0)] * 2, **{("measure_agg_to_max", name): [(1, 0)] for name in "fndrz"},
+                                ("measure_agg_to_max", "c"): [(2, 0)], ("measure_agg_to_max", "plain"): [(0, 0)]})
+        self.assertEqual(json.dumps(model), before)
+
     def test_a_combine_with_one_term_keeps_it(self):
         self.assertEqual(self.targets("measure_term_drop"), {f"{name}.{part}" for name, parts in (
             ("all_hours", ("run_time", "setup_hours")), ("all_hours_by_day", ("run_by_day", "setup_by_day"))) for part in parts})
@@ -376,6 +404,16 @@ class Types(unittest.TestCase):
                           self.refusal(RUN + f'{setting} = "unit.minutes"\n', capacity_entry={"run_time": "text"}))
         self.assertIn('[measures.m]: agg = "avg" needs a numeric column, and customer.customer_type has the type text',
                       self.refusal(ORDER + 'column = "customer.customer_type"\nagg = "avg"\n'))
+
+
+class LinesOfCube(unittest.TestCase):
+    def test_a_sum_with_a_factor_does_not_depend_on_the_order_of_the_rows(self):
+        """The cube stage says so about a sum of floating-point numbers. With a factor or a divisor the sum is one of numeric."""
+        cfg = load({"m": RUN + 'factor = "unit.minutes"\n', "d": RUN + 'divisor = "unit.minutes"\n', "own": RUN})
+        types = {"capacity_entry": {"run_time": "real", "unit.minutes": "double precision"}}
+        self.assertEqual(measure_checks._type_lines(list(cfg.measures.values()), types), [f"measures.own: {measure_checks.FLOAT_NOTE}"])
+        for name, value in (("m", '::double precision::numeric * t."unit__minutes"::numeric'), ("d", '::double precision::numeric / t."unit__minutes"::numeric')):
+            self.assertIn(f'sum(t."run_time"{value})', cube_gen.amount(cfg.measures[name], "sum", types["capacity_entry"], False, False))
 
 
 class Origin(unittest.TestCase):
@@ -420,6 +458,57 @@ class BuildChecks(unittest.TestCase):
         self.assertEqual((node_keys.has_checks(without), node_keys.node_entities(without)), (False, []))
         self.assertTrue(node_keys.has_checks(load({"m": RUN + 'factor = "quantity"\n'}, lookups={}, rest="")))
 
+    def test_the_next_step_names_the_lookup_that_finds_no_factor(self):
+        """A wrong key column finds no row or another one, while the table of the factor is complete. So the lookup comes before the table."""
+        unit, target = 'factor = "unit.minutes"\n', 'divisor = "target.minutes"\n'
+        cfg = load({"hours": RUN + unit, "avg_hours": RUN.replace('"sum"', '"avg"') + unit, "shown": RUN + unit + target,
+                    "own": RUN + 'factor = "quantity"\ndivisor = "line_no"\n', "half": RUN + 'factor = "quantity"\n',
+                    "far": 'entity = "order_line"\nby = "product_id"\ncolumn = "product.weight_g"\nagg = "sum"\nfactor = "buyer.customer_id"\n'})
+
+        def said(**details) -> list:
+            found = Result("build")
+            for name, detail in details.items():
+                found.add(f"factor:{name}", "fail", f"measures.{name}", **{"rows": 50, "no_factor": 0, "no_divisor": 0, **detail})
+            return node_keys.clauses(cfg, found)
+        lookup = "entities.capacity_entry.lookup.unit"
+        start, by = "unit.minutes is NULL for 12 row(s) that have a run_time", f"correct by of {lookup} (cap_unit_code) if it names the wrong column, "
+
+        def rest(name: str) -> str:
+            return f", or leave out with a filter in measures.{name} the rows that have none on purpose"
+        complete = "complete minutes in shop.time_factor (entities.time_factor)"
+        self.assertEqual(said(hours={"no_factor": 12, "no_factor_row": 12}, avg_hours={"no_factor": 12, "no_factor_row": 12}), [
+            f"measures.hours: {start}, for which {lookup} finds no row: {by}add the missing rows to shop.time_factor (entities.time_factor){rest('hours')}",
+            f"measures.avg_hours: {start}, for which {lookup} finds no row: as for measures.hours"])
+        self.assertEqual(said(hours={"no_factor": 12, "no_factor_row": 5}),
+                         [f"measures.hours: {start}, and for 5 of them {lookup} finds no row: {by}{complete}{rest('hours')}"])
+        self.assertEqual(said(hours={"no_factor": 12}), [f"measures.hours: {start}: {by}{complete}{rest('hours')}"])
+        self.assertEqual(said(shown={"no_divisor": 50, "no_divisor_row": 50}), [
+            "measures.shown: target.minutes is NULL or 0 for 50 row(s) that have a run_time, for which entities.capacity_entry.lookup.target finds no row: "
+            "correct by of entities.capacity_entry.lookup.target (setup.show_capacity_in) if it names the wrong column, add the missing rows to "
+            f"shop.time_factor (entities.time_factor){rest('shown')}"])
+        # the lookups that one goes on from, and that of the column, which decides which rows have a value
+        ways = ("entities.order_line.lookup.buyer (order.bill_to_id), entities.order_line.lookup.order (order_id) or "
+                "entities.order_line.lookup.product (product_id)")
+        self.assertEqual(said(far={"no_factor": 3}), [
+            f"measures.far: buyer.customer_id is NULL for 3 row(s) that have a product.weight_g: correct by of {ways} if it names the wrong column, "
+            f"complete customer_id in shop.customer (entities.customer){rest('far')}"])
+        # the neighbour: no lookup finds a factor or a divisor of the own table, whose words stay as they were
+        table = "in shop.capacity_entry (entities.capacity_entry)"
+        self.assertEqual(said(own={"no_factor": 3, "no_divisor": 2}, half={"no_factor": 3}), [
+            "measures.own: quantity is NULL for 3 row(s) that have a run_time and line_no is NULL or 0 for 2 row(s) that have a run_time: complete "
+            f"quantity {table} and line_no {table}{rest('own')}",
+            f"measures.half: quantity is NULL for 3 row(s) that have a run_time: complete quantity {table}{rest('half')}"])
+
+    def test_the_rows_without_a_factor_are_counted_in_one_query(self):
+        cfg = load({"both": RUN + 'factor = "line.unit_cost"\ndivisor = "target.minutes"\n', "own": RUN + 'factor = "quantity"\n',
+                    "only": RUN + 'factor = "setup.setup_id"\n'})
+        both, own, only = (node_keys.factor_statement(cfg, cfg.measures[name]) for name in ("both", "own", "only"))
+        for text in ('."order_no" AS "sxc_factor_row"', '."unit_code" AS "sxc_divisor_row"', "(WHERE t.sxc_factor_row IS NULL)", "(WHERE t.sxc_divisor_row IS NULL)"):
+            self.assertIn(text, both)
+        for sql in (own, only):                                               # the own row and the only row are always there
+            self.assertNotIn("sxc_", sql)
+            self.assertEqual(sql.count("(WHERE false)"), 3)
+
     def test_the_next_step_after_a_total_that_stopped(self):
         cfg = load({"hours": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n', "new": COUNT})
         said = {code: stage_verify._error_action(Check("v3:total:m_hours.value", "error", detail, "measures.hours"), cfg) for code, detail in (
@@ -432,6 +521,23 @@ class BuildChecks(unittest.TestCase):
                          "Cube rejected the query of v3:total:m_new.value (HTTP 400): check the members, filters and parameters of measures.new, then "
                          "rerun verify")
 
+    def test_the_next_step_after_a_total_that_took_too_long(self):
+        """V3 searches the looked-up table once per row: without an index on its key a higher limit alone is no remedy."""
+        cfg = load({"hours": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n', "cost": RUN + 'factor = "line.unit_cost"\n', "plain": RUN,
+                    "both": 'agg = "combine"\nterms = { hours = 1, cost = 1 }\n'})
+
+        def said(name: str) -> str:
+            return stage_verify._error_action(Check(f"v3:total:m_{name}.value", "error", {"sqlstate": "57014"}, f"measures.{name}"), cfg)
+        factor, line = "unit_code of shop.time_factor (entities.time_factor.key)", "order_no, line_no of shop.routing_line (entities.routing_line.key)"
+        limit = "or raise the time limit in crosscheck.toml, then rerun verify"
+        self.assertEqual(said("hours"), f"v3:total:m_hours.value hit source.statement_timeout_ms: it looks for {factor} once per row, so make sure that an "
+                                        f"index on this key exists, {limit}")
+        self.assertIn(f"it looks for {factor} and {line} once per row, so make sure that an index on these keys exists, {limit}", said("both"))
+        # the neighbours: a measure without a lookup and another check keep their text
+        for check_id, ref in (("v3:total:m_plain.value", "measures.plain"), ("v1:q", "gold[0] q")):
+            self.assertEqual(stage_verify._error_action(Check(check_id, "error", {"sqlstate": "57014"}, ref), cfg),
+                             f"{check_id} hit source.statement_timeout_ms: raise it in crosscheck.toml, then rerun verify")
+
     def test_the_warning_of_the_report(self):
         def said(*ids) -> list:
             return console.warnings_md([{"id": i, "stage": "build", "config_ref": "x", "violations": 2} for i in ids])[2:-1 - len(ids)]
@@ -441,6 +547,131 @@ class BuildChecks(unittest.TestCase):
 
 
 class NextStep(unittest.TestCase):
+    ROWS = 40                                            # of every gold query below, each with a value in every column
+
+    def after(self, measures, gold: dict, differing: dict, **more) -> str:
+        """The next step after the V1 checks of authored gold queries. gold: id -> columns, differing: id -> {column: rows that differ}."""
+        cfg = load({name: world.MEASURES[name] for name in measures}, {name: columns_of(world.GOLD[name], columns) for name, columns in gold.items()}, **more)
+        found = Result("verify")
+        for i, g in enumerate(cfg.gold):
+            columns = differing.get(g.id, {})
+            found.add(f"v1:{g.id}", "fail" if columns else "pass", f"gold[{i}] {g.id}", gold_rows=self.ROWS, mismatched_columns=dict(sorted(columns.items())))
+        found.evidence = {"gold": [{"id": g.id, "kind": "authored", "nonempty_comparisons": 1, "comparisons": 1,
+                                    "value_rows": dict.fromkeys(g.map.values(), self.ROWS)} for g in cfg.gold]}
+        return next_step.after_differences(cfg, found, {})
+
+    def test_lookups_that_explain_the_same_differences_are_named_together(self):
+        """run_time and avg_run_time read a factor and a divisor of the same table by two lookups. Whichever of them is wrong, both values
+        differ, so naming the first of them would send a reader to the right entry."""
+        names = ("run_time", "avg_run_time")
+        gold = {"capacity": names, "capacity_section": names}
+        said = self.after(names, gold, {name: dict.fromkeys(names, 30) for name in gold})
+        lookups = {name: f"entities.capacity_entry.lookup.{name}" for name in ("center", "unit", "setup", "target")}
+        self.assertTrue(said.startswith(f"{lookups['center']}: columns avg_run_time and run_time differ in capacity and capacity_section; either "
+                                        f"{lookups['center']}, {lookups['unit']}, {lookups['setup']}, {lookups['target']} or the gold SQL is wrong. Compare "
+                                        "its entity (entities.work_center), by (work_center_no), "), said)
+        for lookup, found in (("unit", "entities.time_factor by cap_unit_code"), ("setup", "the only row of entities.manufacturing_setup"),
+                              ("target", "entities.time_factor by setup.show_capacity_in")):
+            self.assertIn(f"{lookups[lookup]} ({found})", said)
+
+    def test_a_measure_that_differs_elsewhere_confirms_no_lookup(self):
+        """The orders are found by the wrong one of two key columns. By chance the late orders of the two sections agree, and only the other gold
+        query shows that this measure is wrong as well. Before, the right table of the customers was named and the lookup was not."""
+        names = ("new_orders", "customer_types", "late_orders")
+        gold = {"orders": names, "orders_section": names}
+        differing = {"orders": {"new_orders": 30, "customer_types": 25, "late_orders": 9}, "orders_section": {"new_orders": 35, "customer_types": 31}}
+        said = self.after(names, gold, differing)
+        self.assertTrue(said.startswith("entities.order.lookup.customer: columns customer_types, late_orders and new_orders differ in orders and "
+                                        "orders_section; either entities.order.lookup.customer or the gold SQL is wrong. Compare its entity "
+                                        "(entities.customer) and by (bill_to_id), then "), said)
+        # the neighbours: only one gold query differs and another one confirms the measures, so the gold SQL of the first is the likely place
+        self.assertTrue(self.after(names, gold, {"orders": differing["orders"]}).startswith("gold[0] orders: "))
+        # and a measure that agrees in every gold query confirms the lookup: new_orders alone is wrong
+        said = self.after(names, gold, {name: {"new_orders": 30} for name in gold})
+        self.assertTrue(said.startswith("measures.new_orders: "), said)
+        self.assertNotIn("lookup.", said)
+
+    def test_a_largest_value_confirms_no_lookup(self):
+        """The newest customer of forty shops can be the same whichever customer the orders are given to."""
+        names = ("new_orders", "customer_types", "newest_customer")
+        gold = {"orders": names, "orders_section": names}
+        said = self.after(names, gold, {name: {"new_orders": 30, "customer_types": 25} for name in gold})
+        self.assertTrue(said.startswith("entities.order.lookup.customer: columns customer_types and new_orders differ in orders and orders_section; "), said)
+
+    def test_a_table_is_named_with_the_lookups_that_find_it(self):
+        """A factor and a divisor come from one table by a lookup each. The table explains more than either of them, and the sentence
+        names the lookups with it, because a wrong key column finds wrong rows of a right table."""
+        names = ("run_minutes", "setup_hours", "cost")                      # cost agrees, and so the table of the entries is the right one
+        gold = {"capacity": names, "capacity_section": names}
+        said = self.after(names, gold, {name: {"run_minutes": 30, "setup_hours": 30} for name in gold})
+        self.assertTrue(said.startswith("entities.time_factor: columns run_minutes and setup_hours differ in capacity and capacity_section; either "
+                                        "entities.time_factor, entities.capacity_entry.lookup.unit, entities.capacity_entry.lookup.target or the gold "
+                                        "SQL is wrong. Compare its table (shop.time_factor), key (unit_code), entities.capacity_entry.lookup.unit "
+                                        "(entities.time_factor by cap_unit_code) and entities.capacity_entry.lookup.target (entities.time_factor by "
+                                        "setup.show_capacity_in), then measures.run_minutes and measures.setup_hours, "), said)
+        # the neighbour: a table that no lookup finds is named as before
+        names = ("shop_pieces",)
+        said = self.after(names, {"shop_lines": ("pieces",)}, {"shop_lines": {"pieces": 30}})
+        self.assertNotIn("entities.shop.lookup", said)
+
+    def test_a_lookup_that_explains_more_is_named_alone(self):
+        """The neighbours: setup_hours has no factor, so the two lookups of the divisor explain more than that of the factor. And the
+        lookup of the country explains less than the one of the customer from which it goes on."""
+        names = ("run_time", "setup_hours")
+        said = self.after(names, {"capacity": names, "capacity_section": names}, {name: dict.fromkeys(names, 30) for name in ("capacity", "capacity_section")})
+        self.assertIn("either entities.capacity_entry.lookup.setup, entities.capacity_entry.lookup.target or the gold SQL is wrong", said)
+        self.assertNotIn("lookup.unit", said)
+        names = ("new_orders", "avg_vat")
+        said = self.after(names, {"orders": names}, {"orders": dict.fromkeys(names, 30)})
+        self.assertTrue(said.startswith("entities.order.lookup.customer: columns avg_vat and new_orders differ in orders; either entities.order.lookup.customer or the "
+                                        "gold SQL is wrong. Compare its entity (entities.customer) and by (bill_to_id), then "), said)
+        self.assertNotIn("lookup.country", said)
+
+    def noted(self, cfg, model, shown, gold=100.0) -> str:
+        """The next step when the gold SQL returned one value and Cube another one, from the comparison to the sentence."""
+        found, differing = Result("verify"), {}
+        compared = compare.compare_rows(cfg.gold[0], [{"work_center_no": "W1", "run_minutes": gold}], [{"work_center_no": "W1", "run_minutes": shown}],
+                                        {"run_minutes": "number"})
+        next_step.remember(differing, "capacity", {}, compared)
+        found.add("v1:capacity", compare.status(compared), "gold[0] capacity", stratum="all", **stage_verify._detail(compared))
+        self.assertNotIn("apart", found.checks[0].detail)                     # a number that comes from values stays out of the result
+        return stage_verify._next_action(found, cfg, {}, next_step.float_notes(cfg, model, found, differing))
+
+    def test_a_floating_point_factor_hides_no_wrong_lookup(self):
+        """The model multiplies in numeric and gold SQL often in double precision, so their last digits differ. A wrong key column gives
+        another amount or none, and the note about last digits would hide it."""
+        cfg = load({"run_minutes": world.MEASURES["run_minutes"]}, {"capacity": columns_of(world.GOLD["capacity"], ("run_minutes",))})
+        model = model_of(cfg, time_factor={"minutes": "double precision"})
+        for shown in (Decimal(150), Decimal("100.0000002"), None, Decimal(0)):
+            with self.subTest(shown=shown):
+                said = self.noted(cfg, model, shown)
+                self.assertIn("entities.capacity_entry.lookup.unit", said)
+                self.assertNotIn("last digits", said)
+        # the neighbours: last digits, also of an amount that is left when two large ones cancel out
+        for shown, gold in ((Decimal("100.00000000000001"), 100.0), (Decimal(0), 5.8e-11)):
+            with self.subTest(shown=shown):
+                self.assertTrue(self.noted(cfg, model, shown, gold).startswith("measures.run_minutes: column unit.minutes is double precision, whose last digits "))
+        # one binding with last digits and another one with a wrong amount: the largest difference counts
+        differing = {}
+        for apart in (1e-13, 0.5, 1e-13):
+            next_step.remember(differing, "capacity", {}, {"mismatched_columns": {"run_minutes": 1}, "apart": {"run_minutes": apart}})
+        self.assertEqual((differing["capacity"]["apart"], next_step.float_notes(cfg, model, None, differing)), ({"run_minutes": 0.5}, {}))
+
+    def test_a_total_with_a_factor_is_exact(self):
+        """Both sides of V3 compute the product in numeric, so a difference there has another reason than the type of the factor."""
+        types = {"time_factor": {"minutes": "double precision"}, "capacity_entry": {"setup_minutes": "real"}}
+        cfg = load({"m": RUN + 'factor = "unit.minutes"\n', "plain": ENTRY + 'column = "setup_minutes"\nagg = "sum"\n',
+                    "both": 'agg = "combine"\nterms = { m = 1, plain = 1 }\n'})
+        notes = next_step.float_notes(cfg, model_of(cfg, **types))
+        self.assertEqual(set(notes), {"m_m.value", "m_plain.value", "m_both.value"})
+        for name, noted in (("m", False), ("plain", True), ("both", True)):
+            with self.subTest(name):
+                found = Result("verify")
+                found.add(f"v3:total:m_{name}.value", "fail", f"measures.{name}", equal=False)
+                said = stage_verify._next_action(found, cfg, {}, notes)
+                self.assertEqual("measures.plain: column setup_minutes is real, whose last digits " in said, noted, said)
+                self.assertEqual("no gold SQL is involved" in said, not noted, said)
+
     def test_a_floating_point_factor_is_named_with_its_table(self):
         cfg = load({"m": RUN + 'factor = "unit.minutes"\n', "d": RUN + 'factor = "unit.minutes"\ndivisor = "target.minutes"\n', "own": RUN})
         notes = next_step.float_notes(cfg, model_of(cfg, time_factor={"minutes": "double precision"}))

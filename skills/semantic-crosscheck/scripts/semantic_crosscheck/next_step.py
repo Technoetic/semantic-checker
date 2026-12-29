@@ -8,13 +8,14 @@ entry instead of the gold query that happened to notice, narrowed down by what t
               of the member without a difference and compared so many that it would have shown this one (UNSEEN). A
               measure is confirmed in parts: its definition (entity, column, agg, by, filters) also by another measure
               with the same definition, date_column only by a query that filters by date, closure_join only by a query
-              through the closure. A lookup is confirmed by another measure that reads it, one that only finds the date by a
-              query that uses the date. A combine or ratio measure is followed by the measures that it is made of. The copy of
-              a node table at one end of the closure confirms nothing about the copy at the other end, which holds other
-              nodes (a node without children is no ancestor)
+              through the closure. A lookup and the table that it finds are confirmed by another measure that reads them, one
+              that only finds the date by a query that uses the date (found_right). A combine or ratio measure is followed
+              by the measures that it is made of. The copy of a node table at one end of the closure confirms nothing about
+              the copy at the other end, which holds other nodes (a node without children is no ancestor)
   shared      the entry that explains the most differences comes first, and every entry is named once. When two gold
               queries differ in the same member, its entry is named although a third query confirms it: that is likelier
-              than two wrong gold queries, and the third may ask for rows where the mistake does not show
+              than two wrong gold queries, and the third may ask for rows where the mistake does not show. Lookups that
+              explain the same differences are named together
   key         when nothing that Cube looks up by the key of a node entity is found (V3 additive and pair checks) or
               agrees (gold queries), the key comes before the entries that look it up. Two of them have to show it, two
               measures or a measure and a hierarchy, and one that finds a row speaks for the key. With gold queries alone
@@ -50,6 +51,7 @@ MAX_EXCHANGED = 4   # differing columns of one gold query whose members are exch
 MAX_READ = 6        # other members tried for the columns of one gold query, each with a query of its own
 HELD = 3            # values a column has to hold before its agreement with another member says something
 NAMED = 3           # columns, gold queries or entries named in one sentence; the rest are counted
+LAST_DIGITS = {"real": 1e-4, "double precision": 1e-9}   # how far a sum can be off because of its last digits (canon.apart)
 UNSEEN = 0.05       # a query confirms an entry when the chance that its rows all miss the difference is below this
 ENDS = ("ancestor", "descendant")
 WALKED = ("min_depth", "max_depth", "path_count")
@@ -80,11 +82,13 @@ def oracle_notes(cfg, h) -> dict[str, str]:
             f"values, use the view as the table of entities.{h.edge} and read it in the gold SQL too"}
 
 
-def float_notes(cfg, model: dict, res=None) -> dict[str, str]:
+def float_notes(cfg, model: dict, res=None, differing: dict | None = None) -> dict[str, str]:
     """{Cube member: what to do} for the measures whose value comes from a real or double precision column (cube_gen
     records that type as meta.sxc_type), also through a term of a combine measure, and for the qty of a hierarchy whose quantity
     the closure oracle of `res` could not read exactly. There is no tolerance: numeric gives both sides the same digits. An
-    average, a ratio or a value with a divisor is calculated in numeric already, and the gold SQL rounds it."""
+    average, a ratio or a value with a divisor is calculated in numeric already, and the gold SQL rounds it. A measure that is
+    further apart from a gold query of the run than last digits explain (`differing`, from remember) gets no note: a filter, a
+    key column or a table is wrong, and the note would hide that. The term without a factor or a divisor is named first."""
     meta = {f"{c.get('name')}.{x.get('name')}": x.get("meta") or {} for c in model.get("cubes", []) for x in c.get("measures", [])}
     members = {m.name: f"{naming.cube_measure(m.name)}.{naming.MEASURE_VALUE}" for m in cfg.measures.values()}
 
@@ -94,8 +98,15 @@ def float_notes(cfg, model: dict, res=None) -> dict[str, str]:
         return (f"measures.{t.name}: column {column} is {found['sxc_type']}, whose last digits differ between Cube and PostgreSQL and "
                 "with the order of addition; cast it to numeric in a view, use the view as the table of entities."
                 f"{cfg.held(t.entity, column)[0].name} and read it in the gold SQL too")
-    notes = {members[m.name]: note(t) for m in cfg.measures.values() if m.agg != "ratio"
-             for t in reversed(m.sources) if meta.get(members[t.name], {}).get("sxc_type")}       # the first of several terms stays
+    apart: dict[str, float] = {}
+    for g in cfg.gold:
+        for column, part in (differing or {}).get(g.id, {}).get("apart", {}).items():
+            apart[g.map[column]] = max(part, apart.get(g.map[column], 0.0))
+    notes = {}
+    for m in cfg.measures.values():
+        inexact = [t for t in m.sources if m.agg != "ratio" and meta.get(members[t.name], {}).get("sxc_type")]
+        if inexact and apart.get(members[m.name], 0.0) <= max(LAST_DIGITS.get(meta[members[t.name]]["sxc_type"], 0.0) for t in inexact):
+            notes[members[m.name]] = note(min(inexact, key=lambda t: bool(t.factor or t.divisor)))
     for h in cfg.hierarchies.values():
         if any(c.id == f"v3:closure_oracle:{h.name}" and c.detail.get("reason") == "unsupported_quantity"
                for c in (res.checks if res is not None else ())):
@@ -122,10 +133,13 @@ class _Remembering:
 
 
 def remember(differing: dict, gold_id: str, params: dict, result: dict) -> None:
-    """Keep the first binding of a gold query whose columns differ, and the first with rows on one side only for which
-    the gold SQL returned rows (without them no change could make rows agree)."""
+    """Keep the first binding of a gold query whose columns differ, how far each column is apart at most, and the first
+    binding with rows on one side only for which the gold SQL returned rows (without them no change could make rows agree)."""
     if result.get("mismatched_columns"):
-        differing.setdefault(gold_id, {}).setdefault("columns", (params, sorted(result["mismatched_columns"])))
+        seen = differing.setdefault(gold_id, {})
+        seen.setdefault("columns", (params, sorted(result["mismatched_columns"])))
+        most = seen.setdefault("apart", {})
+        most.update({column: max(part, most.get(column, 0.0)) for column, part in result.get("apart", {}).items()})
     if result.get("gold_rows") and (result.get("missing_in_cube") or result.get("extra_in_cube")):
         differing.setdefault(gold_id, {}).setdefault("rows", params)
 
@@ -337,8 +351,13 @@ def settings(m, node: str = "") -> dict:
             **(filters or {"filter": "none"})}
 
 
-def _found_by(lookup) -> str:
-    return f"the only row of entities.{lookup.entity}" if lookup.only_row else f"entities.{lookup.entity} by {', '.join(lookup.by)}"
+def _lookup(found) -> dict:
+    return {"entity": f"entities.{found.entity}", **({"only_row": "true"} if found.only_row else {"by": ", ".join(found.by)})}
+
+
+def _found_by(parts: dict) -> str:
+    """The settings of a lookup (_lookup) as one part of another entry."""
+    return f"the only row of {parts['entity']}" if "only_row" in parts else f"{parts['entity']} by {parts['by']}"
 
 
 class _Search:
@@ -384,7 +403,8 @@ class _Search:
         """The entity reads the right table: a gold query agreed on its own cube or on a measure of it. `member` is the one
         the difference was seen in; unless it is the key, only a query that uses the same column says something about it.
         A copy of a node table at a closure end is confirmed by that copy as well, and the table by the copies at both
-        ends when most rows differ: only nodes outside the hierarchy are in neither."""
+        ends when most rows differ: only nodes outside the hierarchy are in neither. A table that lookups find is confirmed
+        with one of them."""
         cube, _, column = member.partition(".")
         column = "" if column in self.cfg.entities[entity].key else column
         if self.agrees(share, naming.cube_entity(entity), column):
@@ -394,7 +414,8 @@ class _Search:
             if h.node == entity and (cube in ends or share > 0.5) and all(
                     self.agrees(share, end, column) for end in ({cube} if cube in ends else ends)):
                 return True
-        return not column and any(m.entity == entity and self.defined(share, m) for m in self.cfg.measures.values())
+        return not column and (any(m.entity == entity and self.defined(share, m) for m in self.cfg.measures.values()) or self.found_right(
+            share, {(e.name, found.name) for e in self.cfg.entities.values() for found in e.lookup.values() if found.entity == entity}))
 
     # -- the parts of an entry that can explain a difference; none when all of them are confirmed
     def measure(self, s: _Seen, share: float, name: str, asked: str = "") -> dict:
@@ -411,7 +432,7 @@ class _Search:
             parts.update({"timezone": m.timezone} if m.timezone else {})
             read.append(m.date_column)
         if read and not m.parts:                  # the lookups behind these settings
-            parts.update({f"entities.{m.entity}.lookup.{found.name}": _found_by(found) for found in self.cfg.entities[m.entity].joined(read)
+            parts.update({f"entities.{m.entity}.lookup.{found.name}": _found_by(_lookup(found)) for found in self.cfg.entities[m.entity].joined(read)
                           if self.lookup(share, m.entity, found)})
         closures = [naming.cube_closure(h) for h in self.cfg.hierarchies if s.uses(naming.cube_closure(h))]
         if m.closure_join and any(not self.confirmed(share, value, c) for c in closures):
@@ -437,13 +458,23 @@ class _Search:
 
     def lookup(self, share: float, entity: str, found) -> dict:
         """A lookup of an entity, unless a measure that reads it is confirmed."""
+        return {} if self.found_right(share, {(entity, found.name)}) else _lookup(found)
+
+    def found_right(self, share: float, lookups: set) -> bool:
+        """Whether a measure that reads one of these lookups, (entity, name), is confirmed. A smallest, a largest or a distinct value
+        often stays the same when the rows of a wrong key are read, so min, max and count_distinct confirm none. A measure
+        that differs in one gold query confirms none in another, once two gold queries differ in measures that read them."""
+        def reads(m, columns) -> bool:
+            return any((m.entity, found.name) in lookups for found in self.cfg.entities[m.entity].joined(columns))
+        readers = {}                                       # value of a measure -> the member that a query has to use as well
         for m in self.cfg.measures.values():
-            cube = naming.cube_measure(m.name)
-            if m.entity == entity and (
-                    found in self.cfg.entities[entity].joined([c for c in m.columns if c != m.date_column]) and self.defined(share, m)
-                    or found in m.joined and self.confirmed(share, f"{cube}.{naming.MEASURE_VALUE}", f"{cube}.{naming.MEASURE_TS}")):
-                return {}
-        return {"entity": f"entities.{found.entity}", **({"only_row": "true"} if found.only_row else {"by": ", ".join(found.by)})}
+            if not m.parts and reads(m, m.columns):
+                cube, undated = naming.cube_measure(m.name), [c for c in m.columns if c != m.date_column]
+                readers[f"{cube}.{naming.MEASURE_VALUE}"] = m.agg, "" if reads(m, undated) else f"{cube}.{naming.MEASURE_TS}"
+        differing = {(s.gold.id, s.map[c]) for s in self.seen for c in s.columns if s.map.get(c) in readers}
+        doubted = {value for _gold, value in differing} if len({gold_id for gold_id, _value in differing}) > 1 else set()
+        return any(agg in ("sum", "count", "avg") and value not in doubted and self.confirmed(share, value, also)
+                   for value, (agg, also) in readers.items())
 
     def entity(self, share: float, name: str, member: str = "") -> dict:
         e = self.cfg.entities[name]
@@ -636,7 +667,8 @@ class _Search:
     @staticmethod
     def explain(found: dict, left: list, queries: int) -> list:
         """Adds the entry that explains the most differences to `found`, then the next one, as long as an entry explains
-        differences of that many gold queries. Returns what is left."""
+        differences of that many gold queries. Lookups that explain the same differences are named together, because nothing says
+        which one is wrong: a factor and a divisor come from two of them. Returns what is left."""
         while True:
             votes: dict[str, list] = {}
             for s, _c, entries in left:
@@ -651,6 +683,10 @@ class _Search:
             cause = found.setdefault((best, ""), _Cause(best, {}))
             cause.parts.update({k: v for _s, _c, p in mine for k, v in p.items() if k in shared or not shared})
             cause.differences += [(s, c) for s, c, _p in mine]
+            if ".lookup." in best:
+                reached = [entries for _s, _c, entries in left if best in entries]
+                cause.parts.update({entry: _found_by(parts) for entry, parts in reached[0].items() if ".lookup." in entry and entry != best
+                                    and len(votes.get(entry, ())) == len(reached) and all(entry in entries for entries in reached)})
             left = [d for d in left if best not in d[2]]
 
 
@@ -781,6 +817,11 @@ def _entry_sentence(cfg, cause: _Cause) -> str:
         on_it = [f"measures.{m.name}" for m in cfg.measures.values() if any(map(reads, m.sources))
                  and any(s.uses(naming.cube_measure(m.name)) for s, _c in cause.differences)]
         then = [_join(on_it) if on_it else "", *then]
+        if ".lookup." not in entry:              # a table that measures find by a lookup: its key columns can be the wrong ones instead
+            behind = {naming.cube_measure(m.name): m for m in cfg.measures.values()}
+            measures = [behind.get(s.map.get(c, "").split(".", 1)[0]) for s, c in cause.differences]
+            cause.parts.update({f"entities.{t.entity}.lookup.{found.name}": _found_by(_lookup(found)) for m in measures if m is not None
+                                for t in m.sources for found in t.joined if found.entity == name})
     after = "".join(f", then {place}" for place in then if place)
     either = ", ".join([entry, *(part for part in cause.parts if part.startswith("entities."))])
     return (f"{entry}: {said}; either {either} or the gold SQL is wrong. {compare_it} its {_parts(cause.parts)}"

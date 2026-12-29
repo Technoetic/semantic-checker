@@ -16,7 +16,8 @@ lookup:<entity>:<name>  every lookup, used or not. without_row counts the rows o
                    fails unless the looked-up table holds exactly one row
 factor:<measure>   for every measure with a factor or divisor. no_factor and no_divisor count its rows that have a value and no
                    factor, or a divisor that is NULL or 0: the check fails unless both are 0, because such a row would
-                   be missing in the sum without a word
+                   be missing in the sum without a word. no_factor_row and no_divisor_row count those of them for which
+                   the lookup of the number finds no row
 measure_columns()  every column that a lookup or a [measures.<name>] entry names, for build's look into the catalogs: a name
                    that does not exist is exit 2 in build instead of a stop in cube
 check_types()      PostgreSQL is asked whether it has the aggregate and the joins of every measure for the types of their
@@ -231,22 +232,35 @@ def _problems(entity, nulls: int, repeated: int) -> str:
 
 def lookup_statement(cfg, entity, lookup) -> str:
     """The rows of an entity and those of them whose lookup has a complete key and finds nothing; for only_row the rows of
-    the looked-up table."""
+    the looked-up table. NOT EXISTS stands in a WHERE clause, where PostgreSQL makes one join of it: in the FILTER of an aggregate it
+    would search the looked-up table once per row, for minutes when its key has no index."""
     found = cfg.entities[lookup.entity]
     if lookup.only_row:
         return f"SELECT count(*) FROM {ident.qualified(found.table)}"
     rows, at = cube_gen.joins(cfg, entity, lookup.by)
     given = " AND ".join(f"{at(c)} IS NOT NULL" for c in lookup.by)
     same = " AND ".join(f"n.{ident.quote(key)} = {at(c)}" for key, c in zip(found.key, lookup.by))
-    return (f"SELECT count(*), count(*) FILTER (WHERE {given} AND NOT EXISTS (SELECT 1 FROM {ident.qualified(found.table)} n WHERE {same})) "
-            f"FROM {rows}")
+    return (f"SELECT (SELECT count(*) FROM {ident.qualified(entity.table)}), (SELECT count(*) FROM {rows} WHERE {given} "
+            f"AND NOT EXISTS (SELECT 1 FROM {ident.qualified(found.table)} n WHERE {same}))")
+
+
+def _row_of(cfg, m, column: str) -> str:
+    """The key column of the row that holds a factor or a divisor, as <lookup>.<column>: it is NULL when the lookup finds no row.
+    '' when no key finds the row: a column of the own table, or of the only row of a table."""
+    lookup = column.rpartition(".")[0]
+    found = cfg.entities[m.entity].lookup[lookup] if lookup else None
+    return f"{lookup}.{cfg.entities[found.entity].key[0]}" if found is not None and not found.only_row else ""
 
 
 def factor_statement(cfg, m) -> str:
-    """The rows of a measure that have a value, and those of them without a factor or without a divisor."""
+    """The rows of a measure that have a value, those of them without a factor or without a divisor, and those for which the
+    lookup of the factor or of the divisor finds no row."""
     lacks = [f"{cube_gen.ref(m.factor)} IS NULL" if m.factor else "false",
              f"{cube_gen.ref(m.divisor)} IS NULL OR {cube_gen.ref(m.divisor)} = 0" if m.divisor else "false"]
-    return (f"SELECT count(*), {', '.join(f'count(*) FILTER (WHERE {lack})' for lack in lacks)} FROM {cube_gen.source(cfg, m)} "
+    rows = {"sxc_factor_row": _row_of(cfg, m, m.factor), "sxc_divisor_row": _row_of(cfg, m, m.divisor)}
+    lacks += [f"t.{name} IS NULL" if key else "false" for name, key in rows.items()]
+    return (f"SELECT count(*), {', '.join(f'count(*) FILTER (WHERE {lack})' for lack in lacks)} "
+            f"FROM {cube_gen.source(cfg, m, {name: key for name, key in rows.items() if key})} "
             f"WHERE {cube_gen.where_sql(m)} AND {cube_gen.ref(m.column)} IS NOT NULL")
 
 
@@ -297,27 +311,46 @@ def add_checks(conn, cfg, res) -> None:
         check_id, ref, entity = FACTOR + m.name, f"measures.{m.name}", cfg.entities[m.entity]
         counted = through(check_id, ref, entity, m.joined) and count(check_id, ref, factor_statement(cfg, m))
         if counted:
-            rows, no_factor, no_divisor = counted
+            rows, no_factor, no_divisor, *lost = counted
             reason = {"reason": "no_factor" if no_factor else "no_divisor"} if no_factor or no_divisor else {}
-            res.add(check_id, "fail" if reason else "pass", ref, rows=rows, no_factor=no_factor, no_divisor=no_divisor, **reason)
+            res.add(check_id, "fail" if reason else "pass", ref, rows=rows, no_factor=no_factor, no_divisor=no_divisor, **reason,
+                    **{name: n for name, n in zip(("no_factor_row", "no_divisor_row"), lost) if n})
 
 
-def _without(cfg, c) -> str:
-    """What to do about a failed factor check: the table in which the number is missing, or a filter."""
-    m, said, tables = cfg.measures[c.id.removeprefix(FACTOR)], [], {}
-    for setting, count, wrong in (("factor", c.detail["no_factor"], "is NULL"), ("divisor", c.detail["no_divisor"], "is NULL or 0")):
-        if count:
-            column = getattr(m, setting)
-            held, name = cfg.held(m.entity, column)
-            said.append(f"{column} {wrong} for {count} row(s) that have a {m.column}")
-            tables[f"{name} in {held.table} (entities.{held.name})"] = None
-    return (f"measures.{m.name}: {' and '.join(said)}: complete {' and '.join(tables)}, or leave out with a filter in {c.config_ref} the rows "
+def _without(cfg, c, told: dict) -> str:
+    """What to do about a failed factor check. The number is missing in its table, or a lookup finds no row or a wrong one: then its by comes
+    first, that of the factor or divisor before those from which it goes on and before that of the column, which decides which rows
+    have a value. A filter is for rows that have none on purpose. told: (lookups, tables) -> the measure whose clause named them."""
+    m, said, behind = cfg.measures[c.id.removeprefix(FACTOR)], [], {}
+    todo: dict[str, dict] = {"complete": {}, "add the missing rows to": {}}
+    for setting, wrong in (("factor", "is NULL"), ("divisor", "is NULL or 0")):
+        count, lost = c.detail[f"no_{setting}"], c.detail.get(f"no_{setting}_row", 0)
+        if not count:
+            continue
+        column = getattr(m, setting)
+        held, name = cfg.held(m.entity, column)
+        finds = f"entities.{m.entity}.lookup.{column.rpartition('.')[0]} finds no row"
+        said.append(f"{column} {wrong} for {count} row(s) that have a {m.column}"
+                    + (f", for which {finds}" if lost == count else f", and for {lost} of them {finds}" if lost else ""))
+        table = f"{held.table} (entities.{held.name})"
+        todo["add the missing rows to" if lost == count else "complete"][table if lost == count else f"{name} in {table}"] = None
+        behind.update({found.name: ", ".join(found.by) for found in reversed(cfg.entities[m.entity].joined([column])) if not found.only_row})
+    places = [f"{what} {' and '.join(tables)}" for what, tables in todo.items() if tables]
+    if behind:
+        behind.update({found.name: ", ".join(found.by) for found in reversed(cfg.entities[m.entity].joined([m.column]))
+                       if not found.only_row and found.name not in behind})
+        first = told.setdefault((m.entity, *behind, *places), m.name)
+        if first != m.name:
+            return f"measures.{m.name}: {' and '.join(said)}: as for measures.{first}"
+        *others, last = [f"entities.{m.entity}.lookup.{name} ({held})" for name, held in behind.items()]
+        places = [f"correct by of {', '.join(others)}{' or ' if others else ''}{last} if it names the wrong column", *places]
+    return (f"measures.{m.name}: {' and '.join(said)}: {', '.join(places)}, or leave out with a filter in {c.config_ref} the rows "
             "that have none on purpose")
 
 
 def clauses(cfg, res) -> list[str]:
     """For the next step of build: the place, the count and what to do for every node_key, lookup and factor check that failed."""
-    found = []
+    found, told = [], {}
     for c in res.checks:
         if c.status != "fail":
             continue
@@ -331,5 +364,5 @@ def clauses(cfg, res) -> list[str]:
             found.append(f"{c.config_ref}: only_row needs exactly one row in {table}, which has {c.detail['rows']}: name by, the column that holds "
                          "the key of its row, or make table a view with the one row that counts")
         elif c.id.startswith(FACTOR):
-            found.append(_without(cfg, c))
+            found.append(_without(cfg, c, told))
     return found

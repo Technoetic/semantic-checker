@@ -531,8 +531,8 @@ pipeline.
 | demo | `demo:load` | never passes | `error`: the load was rolled back (SQLSTATE) |
 | build | `source:rows` | since v0.67.0: the relation of every entity holds at least one row, as the check role sees it (`EXISTS`, never a count; detail `entities`); a relation without a row whose entity has `allow_empty = true` passes, is named under `accepted_empty` and listed in `not_proven`. Since 0.68.0 a row of the edge table of every hierarchy also has both ends, unless that table is empty or the hierarchy has `allow_empty = true`. Runs before the output schema is touched and only when the configuration has a shape, a hierarchy, a rule view or (since 0.68.0) a measure or a lookup | `not_run` (`empty_source`; the detail `empty` names the entities and hierarchies, the rest is still built); `error` (SQLSTATE) |
 | build | `node_key:<entity>` | since v0.67.0, for every entity that is the `node` of a hierarchy or of a measure and, since 0.68.0, for every entity that a lookup finds by its key: no row whose key has a NULL (detail `null_keys`) and no key that more than one row has (`duplicate_keys`). Cube joins closures and measures to the node table, and a lookup to the rows of a measure, by this key as one row per key. One read-only scan per entity before the output schema is touched. Since 0.68.0 a configuration with measures alone has it too: build then passes on this check and `source:rows`, with a `not_proven` line that nothing was made in the database | `fail` (`reason` `null_keys` or `duplicate_keys`; the rest is still built); `error` (SQLSTATE) |
-| build | `lookup:<entity>:<name>` | since 0.68.0, for every lookup, used or not: `rows` counts the rows of the entity and `without_row` those that hold a complete key which no row of the looked-up table has. Such rows can be meant, so the check passes with a `WARN` line (`severity = "warning"`, `violations`). With `only_row`: the looked-up table holds exactly one row (`rows`) | `fail` (`not_one_row`, only with `only_row`); `not_run` (`lookup_not_unique`: this lookup goes on from the one in `lookup`, whose key more than one row has); `error` (SQLSTATE) |
-| build | `factor:<measure>` | since 0.68.0, for every measure with a `factor` or a `divisor`: of its rows with a value (`rows`, all filters applied) none is without a factor (`no_factor`), and none has a divisor that is NULL or 0 (`no_divisor`). Such a row would be missing in the sum without a word, or end the query with a division by zero | `fail` (`no_factor`, `no_divisor`); `not_run` (`lookup_not_unique`, as above); `error` (SQLSTATE) |
+| build | `lookup:<entity>:<name>` | since 0.68.0, for every lookup, used or not: `rows` counts the rows of the entity and `without_row` those that hold a complete key which no row of the looked-up table has. Such rows can be meant, so the check passes with a `WARN` line (`severity = "warning"`, `violations`). With `only_row`: the looked-up table holds exactly one row (`rows`) | `fail` (`not_one_row`, only with `only_row`); `not_run` (`lookup_not_unique`: this lookup goes on from the one in `lookup`, whose key more than one row has, or whose table does not hold exactly one row with `only_row`); `error` (SQLSTATE) |
+| build | `factor:<measure>` | since 0.68.0, for every measure with a `factor` or a `divisor`: of its rows with a value (`rows`, all filters applied) none is without a factor (`no_factor`), and none has a divisor that is NULL or 0 (`no_divisor`). Such a row would be missing in the sum without a word, or end the query with a division by zero. `no_factor_row` and `no_divisor_row` count those of them for which the lookup of the number finds no row; `next_safe_action` names its `by` before the table, because a wrong key column finds no row or another one | `fail` (`no_factor`, `no_divisor`); `not_run` (`lookup_not_unique`, as above); `error` (SQLSTATE) |
 | build | `shape:<id>` | no violations (a `warning` shape passes; its count is in the detail and in a `WARN` line) | `fail` (`no_key_found` when the table of the shape's class entity has rows and no row of the target finds its key: `next_safe_action` then names `entities.<class>.key` as well); `error` (SQLSTATE; the view is dropped, the other views still build) |
 | build | `closure:<h>` | acyclic (or `on_cycle = "report"`) within `max_depth`; since 0.67.0 a `not_proven` line says when the edge table has rows and none of them has both ends (`edges` 0), because the hierarchy is then empty (since 0.68.0 `source:rows` is `not_run` then) | `fail` (`reason` `cycle` or `depth_limit`); `error` (SQLSTATE); `not_run` (`excluded_by_option`: left out by `--hierarchy`) |
 | build | `closure_apply:<h>` | after the MERGE the table equals the recomputation in both directions | `fail` |
@@ -859,7 +859,7 @@ the clock of that zone as well.
   that nothing in this data shows whether other spellings count; no check of any stage could.
 - Cube and PostgreSQL write the last digits of a `real` or `double precision` number differently, and those of a sum depend on
   the order of the rows, so two right queries can disagree. One not_proven line names the measures with a `sum`, `min` or
-  `max` of such a column. An `avg` is calculated in `numeric`.
+  `max` of such a column. An `avg` and a sum with a `factor` or a `divisor` are calculated in `numeric` and are not named.
 - A `date_column` or a day in `filter_range` over `timestamp with time zone` without a `timezone` gives days in UTC. One
   not_proven line names these measures.
 
@@ -888,9 +888,14 @@ well, so the step names them after the entry. What the run already knows narrows
   node table is confirmed only by a query that uses it. The nodes at one end of a closure confirm nothing about the node
   table seen from the other end, which holds other nodes; both ends together confirm the table when most of its rows
   differ.
+- A lookup, and the table that it finds, is confirmed by another measure that reads it and is a sum, a count or an average.
+  A smallest, a largest or a distinct value often stays the same when a wrong key column finds other rows. When two gold
+  queries differ in measures that read the lookup, none of these measures confirms it in a third one.
 - The entry that explains the most differences of the run comes first, and every entry is named once. When the same
   member differs in two gold queries, its entry is named although a third query confirms it: one wrong entry is likelier
-  than two wrong gold queries.
+  than two wrong gold queries. Lookups that explain the same differences are named together, because a factor and a
+  divisor often come from two of them. A table is named with the lookups that find it: a wrong key column finds wrong rows
+  of a right table.
 - The first differing comparison of up to five gold queries is repeated with one thing changed in memory: columns moved
   into or out of `zero_if_null`, the members of two differing columns exchanged in `map`, one column reading another
   member (the value of another measure, another depth or count of the closure), ancestor and descendant exchanged. When
@@ -902,9 +907,12 @@ well, so the step names them after the entry. What the run already knows narrows
   filters of its parts, for a `ratio` those of its denominator (without a numerator it is 0). The old order stays for a
   measure without a filter, for one whose rows join no node (`orphan_rows` of the additive tests), and while the key of
   its node may be wrong.
-- A measure over a `real` or `double precision` column comes first when no such change explains its difference: both
-  sides can be right and differ in the last digits. The step names the column and its type and asks for a view that casts
-  it to `numeric`, as the table of the entity and in the gold SQL. `v3:total` and `v3:additive` do the same, and so does
+- A measure over a `real` or `double precision` column comes first when no such change explains its difference and the
+  values of the run are nowhere further apart than last digits are: by 1 part in 10^9, or in 10^4 for `real`. Both
+  sides can be right then. The step names the column and its type and asks for a view that casts
+  it to `numeric`, as the table of the entity and in the gold SQL. A larger difference or a value on one side only has another
+  reason, and the step names the entry. A `factor` counts like the column, because gold SQL can multiply in double precision.
+  `v3:total` and `v3:additive` do the same for the column alone (they multiply in `numeric` on both sides), and so does
   the `qty` of a closure when `v3:closure_oracle:<h>` is `not_run` with `unsupported_quantity`, also when a NaN or an
   infinity there ends `v3:additive` in an error (`ValueError`). There is no tolerance, and no status depends on it.
 - The key of a node entity (`entities.<node>.key`) comes before everything else when nothing that Cube looks up by it is
@@ -1294,7 +1302,9 @@ day of a key when the rows are dated, and in total, and counts the values that d
 part in 10^9 on, so that the order of floating point numbers and the digits of a division are no difference. The filters
 of an `avg` and a `count_distinct` use the same witness with `measure_filter_drop` and `measure_normalization_drop`,
 whose facets there are `m_<m>.value[filter]` and `m_<m>.value[filter_normalized]`; `measure_agg_to_max` also applies to
-`combine`. No operator reads another column or another lookup, because which one could be meant is not known: a not_proven line names the
+`combine`. A filter can be there to leave out the rows whose `divisor` is 0. Its mutant reads them, so it divides by
+`NULLIF(<divisor>, 0)`: such a row has no value in it, and a filter that keeps only such rows out is equivalent on this data.
+The served model keeps the plain division, which ends the query. No operator reads another column or another lookup, because which one could be meant is not known: a not_proven line names the
 `avg` and `count_distinct` measures, for which only a gold query shows a wrong column.
 
 `closure_join_swap` counts which measure row each end of a pair joins, not the two values: Cube aggregates a
