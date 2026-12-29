@@ -978,10 +978,11 @@ def _contradiction_action(cfg, detail: dict) -> list[str]:
     """What a failed owl:consistency asks for, from the SQL counts in its detail."""
     o, h = cfg.ontology, cfg.hierarchies[cfg.ontology.hierarchy]
     node, edge = cfg.entities[h.node], cfg.entities[h.edge]
+    tables = node.table if node.table == edge.table else f"{edge.table} or {node.table}"
     leaves, twice = detail.get("no_children_with_children"), detail.get("items_with_two_classes")
     if leaves is None or twice is None:
         return [f"the rows contradict the ontology (an item of an ontology.no_children class with a child, or a key with two "
-                f"disjoint classes): fix the rows of {edge.table} or {node.table}, or the [ontology] entry"]
+                f"disjoint classes): fix the rows of {tables}, or the [ontology] entry"]
     if not leaves and not twice:
         return ["owl:consistency: HermiT finds the rows contradictory, but SQL counts no item with a forbidden child or with "
                 "two classes, so report a defect with this result"]
@@ -992,13 +993,14 @@ def _contradiction_action(cfg, detail: dict) -> list[str]:
         out.append(f"hierarchies.{h.name}: {found}, so parent and child may be swapped or ontology.no_children names the wrong "
                    f"class: compare both entries with the rows of {edge.table}, correct the wrong one and rerun build, or fix "
                    "the rows" if leaves >= SWAPPED_SHARE * inside
-                   else f"ontology.no_children: {found}, so fix the rows of {edge.table} or {node.table}, or the entry")
+                   else f"ontology.no_children: {found}, so fix the rows of {tables}, or the entry")
     if twice:
         out.append(f"ontology.class_column: {twice} item{'' if twice == 1 else 's'} of {node.table} {_have(twice)} two different "
                    f"classes in {o.class_column}, so give each item one")
     if detail.get("reason") == "sql_disagrees":
         out.append(f"HermiT did not find this contradiction, so also compare the types of {node.table}.{node.key[0]} with "
-                   f"{edge.table}.{h.parent} and {h.child} (for example char and varchar), and report a defect if they are equal")
+                   f"{edge.table}.{h.parent} and {h.child} (for example char and varchar), look at the collation of {node.table}."
+                   f"{o.class_column} (one that ignores case finds 'raw' for 'RAW'), and report a defect if neither explains it")
     return out
 
 
