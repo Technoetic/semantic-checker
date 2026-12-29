@@ -8,7 +8,8 @@ report.md and report.json, and the check lists). The v0.29.0 report.md / report.
 metric table; since v0.67.0 the statements, results, console lines and reports include build's source:rows check (one
 read-only transaction with one EXISTS per entity). Every golden must stay byte-identical to its baseline; capture.py
 normalises only
-run times, the engine fingerprint (new modules change it by design) and output paths. The command-line stage list
+run times, the engine fingerprint (new modules change it by design) and output paths. Since v0.68.0 source:rows also
+asks the edge table of every hierarchy for one row with both ends. The command-line stage list
 may gain data-rules and the explicitly optional measure-oracle/plan-compare/ontop/robot/rdfunit diagnostics and nothing else, here and
 in capture.py's check mode. With [data_rules] and views = false, build still sends exactly the statements it sends
 without the table and writes the same build.sql; report adds its one data-rules line only when [data_rules] is configured;
