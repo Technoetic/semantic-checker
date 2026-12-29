@@ -5,6 +5,7 @@ import contextlib
 import copy
 import dataclasses
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -148,6 +149,64 @@ class SqlTexts(unittest.TestCase):
         gold[0].params["part_class"] = dataclasses.replace(cfg.gold[2].params["part_class"], values_of="has_component_ancestor.colour")
         self.assertEqual(origin.configured_columns(dataclasses.replace(cfg, gold=gold))["part"],
                          {"part_id", "part_class", "unit", "name", "procure", "colour"})
+
+
+@unittest.skipUnless(importlib.util.find_spec("pg8000"), "pg8000 not installed")
+class SentTexts(unittest.TestCase):
+    """What PostgreSQL gets when it is asked for the plan of a text. The stand-in for the connection prepares as the driver does."""
+
+    class Conn:
+        def __init__(self):
+            self.sent, self.open = [], 0
+
+        def run(self, sql):
+            if sql.startswith("EXPLAIN"):
+                self.sent.append(sql.split(") ", 1)[1])
+            return [["[]"]]
+
+        def prepare(self, sql):
+            from pg8000.native import PreparedStatement
+            return PreparedStatement(self, sql)
+
+        def prepare_statement(self, statement, oids=None):
+            self.sent.append(statement)
+            self.open += 1
+            return b"one", [], []
+
+        def close_prepared_statement(self, _name):
+            self.open -= 1
+
+    def predicate(self, sql: str):
+        cfg = config.load(pgfixture.DEMO_CONFIG)
+        cfg.shapes = [dataclasses.replace(next(s for s in cfg.shapes if s.sql_violation), sql_violation=sql)]
+        return origin._texts(cfg, gold=False)[0]
+
+    def gold(self, sql: str):
+        return origin._Text("gold.g", sql, sql)
+
+    def sent(self, text) -> list[str]:
+        conn = self.Conn()
+        text.explain(conn)
+        self.assertEqual((text.complete, conn.open), (True, 0))
+        return conn.sent
+
+    def test_a_predicate_is_sent_as_it_stands(self):
+        """It has no parameters: a colon with a number or a name behind it is the end of an array slice."""
+        for predicate in ("t.codes[1:2] IS NULL", "t.codes[1:n] IS NULL AND t.codes[:2] <> '{}'", "t.note = 'a :b' /* don't: x */"):
+            with self.subTest(predicate):
+                self.assertEqual(self.sent(self.predicate(predicate)), [f'SELECT 1 FROM "sxc_demo"."sales_order" AS t WHERE (\n{predicate}\n)'] * 2)
+
+    def test_the_parameters_of_gold_sql_are_still_converted(self):
+        self.assertEqual(self.sent(self.gold("SELECT a FROM t WHERE b = :n AND c::text <> :m /* don't: x */ AND d <> :n")),
+                         ["SELECT a FROM t WHERE b = $1 AND c::text <> $2" + " " * 16 + "AND d <> $1"] * 2)
+
+    def test_a_column_behind_the_colon_of_a_slice_counts(self):
+        for predicate, counts in (("t.codes[1:n] IS NULL", True), ("t.codes[:N] IS NULL", True), ("t.codes[a::int:n] IS NULL", True),
+                                  ("t.codes[1:t.n] IS NULL", True), ("t.codes::n IS NULL", False), ("t.codes[1:2]::n IS NULL", False),
+                                  ("t.code = ':n' /* [1:n] */", False)):
+            with self.subTest(predicate):
+                self.assertEqual("n" in self.predicate(predicate).words, counts)
+        self.assertNotIn("n", self.gold("SELECT a FROM t WHERE b = :n").words)
 
 
 class Differences(unittest.TestCase):

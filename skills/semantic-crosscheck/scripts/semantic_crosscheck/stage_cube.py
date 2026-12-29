@@ -240,8 +240,8 @@ def config_message(e: ValueError) -> str:
 def generate(cfg) -> tuple[dict, list[str]]:
     conn = db.connect(cfg.source.dsn_env)
     try:
-        # The information_schema queries the model is built from read one snapshot (the to_regclass probes are
-        # catalog lookups outside it); nothing waits on Cube inside this transaction.
+        # The columns come from information_schema.columns, those of a materialized view from pg_catalog: these queries
+        # read one snapshot. to_regclass looks a closure table up outside it. Nothing waits on Cube inside this transaction.
         with db.read_only(conn, cfg.source.statement_timeout_ms, isolation="repeatable read"):
             model, notes = cube_gen.generate(cfg, conn)
             check_date_style(cfg, model, db.scalar(conn, "SHOW DateStyle"))

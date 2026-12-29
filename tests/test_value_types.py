@@ -170,6 +170,36 @@ class FloatMeasureTest(unittest.TestCase):
                 said = stage_verify._next_action(res, cfg, None, next_step.float_notes(cfg, model, res))
                 self.assertEqual(said, note + self.ALONE if first else before)       # and it is said once
 
+    def test_a_quantity_that_is_no_number_is_named_although_it_ends_the_additive_test(self):
+        """With an [ontology] the sum over the classes of the parts ends in a ValueError. The step is the one that a run without
+        an [ontology] gets for the same quantity."""
+        cfg = demo_cfg()
+        model = demo_model(cfg)
+
+        def step(member: str, value: str, oracle: dict) -> str:
+            test = next(t for t in shape_q.tests(cfg, model) if t["kind"] == "additive" and t["measure"] == member)
+            client = FakeClient(data=[{member: value, test["dimension"]: "raw"}])
+            status, detail = shape_q.run_test(FakeConn(rows=[[None, 0, 0]]), client, cfg, model, test)
+            self.assertEqual((status, detail), ("error", {"error": "ValueError"}))
+            res = Result("verify")
+            res.add("v3:closure_oracle:has_component", "not_run" if oracle else "pass", "hierarchies.has_component", **oracle)
+            res.add(f"v3:{test['id']}", status, test["config_ref"], **detail)
+            said = stage_verify._next_action(res, cfg, None, next_step.float_notes(cfg, model, res))
+            self.assertEqual(res.status, "error")
+            return said
+        unread = {"reason": "unsupported_quantity"}
+        for value in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(value):
+                self.assertEqual(step("has_component_closure.qty", value, unread),
+                                 "hierarchies.has_component: quantity (qty_per) of sxc_demo.bom_line is real or double precision, or holds "
+                                 "NaN or an infinity, so the closure has no exact quantity to compare; cast it to numeric in a view, "
+                                 "correct NaN and infinite values, use the view as the table of entities.bom_line and read it in the gold "
+                                 "SQL too, then rerun build, reason, cube and verify")
+        for member, oracle in (("has_component_closure.qty", {}), ("has_component_closure.pairs", unread), ("m_on_hand.value", unread),
+                               ("has_component_closure.qty", {"reason": "budget_exceeded", "limit": "max_nodes"})):
+            with self.subTest(member=member, oracle=oracle):
+                self.assertRegex(step(member, "NaN", oracle), rf"^v3:additive:{member}:\S+ could not run \(ValueError\): fix the gold SQL, ")
+
     def test_everything_else_keeps_its_text(self):
         float_total = ("v3:total:m_on_hand.value", "measures.on_hand", {"equal": False})
         for name, checks, setting in (
