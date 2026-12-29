@@ -6,8 +6,9 @@ review assertion. All emitted strings are fixed enums or bounded index labels.
 import datetime
 import re
 import unicodedata
+import zoneinfo
 
-from . import naming
+from . import naming, periods
 from .result import EXIT_CONFIG, Result, StageError
 
 _ID = re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
@@ -150,6 +151,17 @@ def _normalize(text):
     return unicodedata.normalize('NFC', text).strip().casefold()
 
 
+def _other_clock(identifier, zone):
+    """Whether a contract's identifier is UTC or a region (asia_seoul is Asia/Seoul) with another clock than this time zone, on
+    some day of 2000 to 2038. Short names such as EST or Factory are words of the business as well, so they say nothing."""
+    named = [name for name in zoneinfo.available_timezones()
+             if ('/' in name or name == 'UTC') and re.sub(r'\W', '_', name).lower() == identifier]
+    first = datetime.datetime(2000, 1, 1, tzinfo=datetime.timezone.utc)
+    clocks = [[(first + datetime.timedelta(days=day)).astimezone(periods.zone(name)).utcoffset() for day in range(0, 14000, 7)]
+              for name in (zone, *named)]
+    return bool(named) and clocks[0] not in clocks[1:]
+
+
 def _contract_reason(cfg, metric):
     binding, context = metric['binding'], metric['context']
     measure = cfg.measures.get(binding['measure'])
@@ -170,9 +182,9 @@ def _contract_reason(cfg, metric):
         return 'unsupported_measure_kind'
     if context['grain'] not in grains:
         return 'grain_mismatch'
-    if measure.agg == 'ratio' and context['denominator'] == 'not_applicable':
+    if measure.agg == 'ratio' and context['denominator'] in {'not_applicable', *cfg.measures} - {measure.denominator}:
         return 'denominator_mismatch'
-    if measure.zone and context['timezone'] == 'not_applicable':
+    if measure.zone and (context['timezone'] == 'not_applicable' or _other_clock(context['timezone'], measure.zone)):
         return 'timezone_mismatch'
     return 'declarations_match'
 

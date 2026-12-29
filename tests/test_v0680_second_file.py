@@ -39,12 +39,15 @@ MISTAKES = (
      f"map.part_class {WHY}"),
     ('no_children = ["raw"]', 'no_children = ["bought"]', "ontology.no_children", "", f"the value {WHY}"),
     ('iri = "https://example.org/sxc-demo#"', 'iri = "https://example.org/부품#"', "ontology.iri", "", f"the value {WHY}"),
+    ('iri = "https://example.org/sxc-demo#"', 'iri = "https://example.org/부품%20a#"', "ontology.iri", "", f"the value {WHY}"),
+    ('location_id = ["CONSIGN"]', 'location_id = [739155]', "measures.consigned", "filter_normalized.location_id[0]",
+     f"filter_normalized.location_id[0] {WHY}"),
     ('hierarchy = "has_component"', 'hierarchy = "has_part"', "ontology.hierarchy", "", f"the value {WHY}"),
     ('column = "qty"\nagg = "sum"\nby = "part_id"\nfilter_normalized = { location_id = ["MAIN", "SUB"] }',
      'column = "On Hand"\nagg = "sum"\nby = "part_id"', "measures.on_hand", "column", f"column {WHY}"),
     ("version = 1\n", "version 1\n", "", "", "Expected '=' after a key in a key/value pair (at line 3, column 9)"),
 )
-VALUES = ("stok", "avgg", "child_id", "True", "gone.sql", "bought", "부품", "%EB", "has_part", "On Hand")   # of the second file
+VALUES = ("stok", "avgg", "child_id", "True", "gone.sql", "bought", "부품", "%EB", "739155", "has_part", "On Hand")   # of the second file
 
 
 class SecondFileTest(unittest.TestCase):
@@ -70,6 +73,10 @@ class SecondFileTest(unittest.TestCase):
             code = sxc.main([stage, "--config", str(main), OPTIONS[stage], str(second), "--out", str(self.dir / "out")])
         return code, said.getvalue()
 
+    def stored(self, stage: str) -> str:
+        result = json.loads((self.dir / "out" / stage / "result.json").read_text(encoding="utf-8"))
+        return json.dumps(result, ensure_ascii=False)
+
     def test_a_mistake_in_the_second_file_is_told_with_the_option_the_file_and_the_key(self):
         for old, new, place, key, words in MISTAKES:
             self.assertEqual(DEMO.count(old), 1, old)
@@ -91,8 +98,9 @@ class SecondFileTest(unittest.TestCase):
                         self.assertIn(f"  next: c{act}\n", text)
                     self.assertNotIn("crosscheck.toml", text)
                     self.assertNotIn("private-folder", text)
+                    said = text + self.stored(stage)
                     if not key.startswith("parent"):   # allowed is the name of a key, and child_id is one there
-                        self.assertEqual([value for value in VALUES if value in text], [])
+                        self.assertEqual([value for value in VALUES if value in said], [])
 
     def test_a_key_that_is_no_plain_name_is_not_repeated(self):
         for old, new in (("[measures.on_hand]\n", '[measures.on_hand]\n"p4ss=word" = 1\n'),
@@ -114,6 +122,11 @@ class SecondFileTest(unittest.TestCase):
         self.assertEqual(code, EXIT_CONFIG)
         self.assertIn("message=crosscheck.toml [measures.on_hand]: unknown configuration key colour (allowed: entity, ", text)
         self.assertIn("  next: correct [measures.on_hand] in crosscheck.toml, then rerun report\n", text)
+        self.write(broken, DEMO.replace('location_id = ["CONSIGN"]', "location_id = [739155]"))
+        code, text = self.console("report", broken, self.main)
+        self.assertEqual(code, EXIT_CONFIG)
+        self.assertIn("message=crosscheck.toml [measures.consigned]: filter_normalized 'location_id': values must be upper-case and "
+                      "trimmed (739155)", text)
 
     def test_a_second_file_that_does_not_exist_is_told_as_before(self):
         for stage, option in OPTIONS.items():
