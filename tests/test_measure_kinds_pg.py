@@ -188,10 +188,11 @@ GROUP BY p.product_class
             admin.close()
 
     def test_examples_and_the_mutants_of_every_operator(self):
-        toml, view, files = examples()
-        self.assertEqual(sorted(files), ["discount", "margin", "sales_by_month", "sales_until"])
-        self.as_owner(view)
-        self.as_owner(f'GRANT SELECT ON bake.order_line_discount TO "{self.fx.check}"')
+        toml, views, files = examples()
+        self.assertEqual(sorted(files), ["customers_30_days", "discount", "margin", "sales_by_month", "sales_until"])
+        for name, view in views.items():
+            self.as_owner(view)
+            self.as_owner(f'GRANT SELECT ON bake.{name} TO "{self.fx.check}"')
         lines = bakery.columns_of(bakery.GOLD["lines_class"], self.OTHERS)
         by_class = {"sql": "margin_by_class", "key": ["product_class"], "decimals": {"margin_pct": 2},
                     "map": {"product_class": "product.product_class", "margin_pct": "m_margin_pct.value"},
@@ -212,7 +213,7 @@ GROUP BY p.product_class
         self.assertEqual({i.split(":")[1] for i in authored}, set(NEW_OPERATORS))
         self.assertEqual(targets - authored, {f"v4:measure_filter_not_drop:{name}.entry_type" for name in ("revenue", "cost")})
 
-        self.as_owner(view.replace("CREATE VIEW", "CREATE OR REPLACE VIEW").rstrip() + " WHERE l.product_id <> 'P0002'")
+        self.as_owner(views["order_line_discount"].replace("CREATE VIEW", "CREATE OR REPLACE VIEW").rstrip() + " WHERE l.product_id <> 'P0002'")
         result = self.stage("verify", "--only", "v1", "--gold", "discount", code=1)
         self.assertEqual(self.with_status(result, "fail"), ["v1:discount"])
         self.assertIn("measures.discount", result["next_safe_action"])

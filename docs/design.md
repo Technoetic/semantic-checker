@@ -1927,7 +1927,7 @@ the operator (`{m}` is `measures.<m>`):
 |---|---|
 | `measure_agg_to_max` | `a gold query that returns one row per key of {m} cannot see this change, because the measure cube holds one pre-aggregated row per key; add a gold query that aggregates {m} over more than one key` |
 | `measure_filter_drop`, `measure_normalization_drop` | `add a gold query, stratum or parameter set whose keys have source rows that the filter of {m} excludes` |
-| `dated_shift_one_day` | `add a parameter set whose date range starts or ends on a date with rows of {m}` |
+| `dated_shift_one_day` | `add a parameter set whose date range ends on a date with rows of {m}` |
 | `measure_average_of_averages` | `add a gold query that shows {m} for several keys in one row, for example per class, or for several days of a dated measure` |
 | `measure_average_counts_nulls` | `add a gold query, stratum or parameter set whose keys have source rows of {m} without a value` |
 | `measure_distinct_to_count` | `add a gold query in which a value of {m} occurs more than once, for example per class` |

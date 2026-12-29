@@ -31,17 +31,17 @@ def rows(text: str) -> list[list[str]]:
     return [[cell.strip() for cell in line.strip("|").split(" | ")] for line in lines[2:]]
 
 
-def examples() -> tuple[str, str, dict]:
-    """(TOML, view, SQL files) of the examples from "What a measure can be" on, as they are printed."""
-    text = CONFIG_MD.split("\n### What a measure can be\n", 1)[1].split("\n## ", 1)[0]
-    view, files = "", {}
+def examples(heading: str = "") -> tuple[str, dict, dict]:
+    """(TOML, views, SQL files) of the examples from "What a measure can be" on, or of one section, as they are printed."""
+    text = section(heading) if heading else CONFIG_MD.split("\n### What a measure can be\n", 1)[1].split("\n## ", 1)[0]
+    views, files = {}, {}
     for block in re.findall(r"```sql\n(.*?)```", text, re.DOTALL):
         first, _, sql = block.partition("\n")
         if name := re.fullmatch(r"-- gold/(\w+)\.sql", first):
             files[name[1]] = sql
         else:
-            view = sql
-    return "\n".join(re.findall(r"```toml\n(.*?)```", text, re.DOTALL)), view, files
+            views[re.match(r"CREATE VIEW bake\.(\w+) WITH \(security_invoker = true\) AS\n", sql)[1]] = sql
+    return "\n".join(re.findall(r"```toml\n(.*?)```", text, re.DOTALL)), views, files
 
 
 def anchor(heading: str) -> str:
@@ -50,11 +50,13 @@ def anchor(heading: str) -> str:
 
 
 class ExampleCatalog(unit.Catalog):
-    """The columns of the bakery and of the view of the example."""
+    """The columns of the bakery and of the views of the examples."""
+    VIEWS = {"order_line_discount": [["line_id", "integer"], ["product_id", "text"], ["discount", "numeric"]],
+             "order_line_30_days": [["line_id", "integer"], ["product_id", "text"], ["customer_id", "text"], ["day", "date"]]}
 
     def run(self, sql, **params):
-        if "information_schema.columns" in sql and params["t"] == "order_line_discount":
-            return [["line_id", "integer"], ["product_id", "text"], ["discount", "numeric"]]
+        if "information_schema.columns" in sql and params["t"] in self.VIEWS:
+            return self.VIEWS[params["t"]]
         return super().run(sql, **params)
 
 
@@ -85,11 +87,11 @@ class Examples(unittest.TestCase):
         return config.load(bakery.write(folder, text, files))
 
     def test_they_load_and_give_a_model(self):
-        toml, view, files = examples()
+        toml, views, files = examples()
         cfg = self.loaded(bakery.text({}, {}) + "\n" + toml, files)
         self.assertEqual(sorted(files), sorted(g.id for g in cfg.gold))
         self.assertLessEqual({"combine", "ratio"}, {m.agg for m in cfg.measures.values()})
-        self.assertIn("CREATE VIEW bake.order_line_discount WITH (security_invoker = true) AS\n", view)
+        self.assertEqual(sorted(views), sorted(ExampleCatalog.VIEWS))
         model = cube_gen.generate(cfg, ExampleCatalog())[0]
         stage_cube.check_kinds(cfg, model)
         self.assertLessEqual({f"m_{name}" for name in cfg.measures}, {cube["name"] for cube in model["cubes"]})

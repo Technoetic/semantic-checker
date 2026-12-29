@@ -438,7 +438,7 @@ below that names a column, the four filters included, also takes a column that t
 | `timezone` | string | `""` | Since 0.68.0. The time zone whose days a `date_column` of type `timestamp with time zone` has, for example `"Asia/Seoul"`; days in `filter_range` are days of this zone too. The name must be known to Python and to PostgreSQL. Without it the days are days in UTC, and `cube` says so in a not_proven line. |
 | `closure_join` | string | `""` | `"ancestor"` or `"descendant"`: join the measure to that end of the closure cube. Needs exactly one hierarchy; not allowed with `date_column`, nor with `avg`, `count_distinct` and `ratio`, whose values of several keys do not add up. |
 | `decision` | string | `""` | Since v0.61.0, optional ASTRA decision selection `"<decision>.<option>"`. |
-| `node` | string | `""` | Entity whose key `by` refers to. Defaults to the node entity of the only hierarchy, so a measure whose `by` holds the key of another entity, for example of a customer, needs it. The measure is joined to it unless it has a `date_column`. |
+| `node` | string | `""` | Entity whose key `by` refers to. Defaults to the node entity of the only hierarchy, so a measure whose `by` holds the key of another entity, for example of a customer, needs it. The measure is joined to it unless it has a `date_column`. To group a measure by a column of its own table, name its own entity here and the key of that entity in `by`. |
 
 ### Items without a row in a measure
 
@@ -595,12 +595,15 @@ has one row for each row of the measured table; the entity then names the view a
 |---|---|
 | any other expression over the columns of a row, such as `pieces * unit_price - amount` | the expression as a column |
 | a grain of several columns, such as shop and product | the columns joined into one text, in the view of the rows and in a view of the node table |
-| a filter that compares two columns | the comparison as a boolean column |
+| a filter that compares two columns, or that selects the rows in which a column is NULL | the condition as a boolean column |
 | a row of another table that no key finds, such as the price that was valid on the day | the column, joined in the view |
 
 Write the gold SQL over the tables, not over the view: a view that repeats rows or loses them then fails. With
 `security_invoker` the view reads with the rights of the role that asks, not with those of its owner; without it
 `doctor` prints a NOT PROVEN line.
+
+Rows in which a column is NULL can also be counted without a view: a `combine` of all rows minus the same measure with
+`filter_not` and a value that never occurs, because `filter_not` leaves out the rows with a NULL.
 
 ```sql
 -- once in the database, by the owner of the tables
@@ -637,8 +640,67 @@ LEFT JOIN bake.order_line l ON l.product_id = p.product_id AND l.unit_price IS N
 GROUP BY p.product_id
 ```
 
-Not available: medians and percentiles, a value compared with that of an earlier period, and distinct counts over a moving
-window. Growth between two fixed periods is a `ratio` or `combine` of two measures with a `filter_range` each.
+### Moving windows and earlier periods
+
+A row that counts in several periods has to stand in each of them. A view repeats it, once for every period; the period is
+the `date_column` of the measure and part of the key of the entity:
+
+| What you want to measure | How often the view holds a row | The measure |
+|---|---|---|
+| customers of the last 30 days, for every day | on each of the 30 days that still see it | `count_distinct` |
+| sales so far, for every day | on its day and on every later one, up to a last day | `sum` |
+| growth against the month before | in its month, and once more in the next one with a column `is_earlier` that is true | two sums with a `filter` on `is_earlier`, a `combine` for the change and a `ratio` of it to the earlier month, each with a gold query |
+
+Ask such a measure only for the period that the view holds: over a whole month, a sum over a view of 30 days adds a row up
+to 30 times. When the column holds only the first day of each month, let one parameter set end on such a day (`date_to =
+"2026-04-01"`): V4 moves every date by one day, and a query by month notices that only at the end of its range.
+
+```sql
+-- once in the database, by the owner of the tables
+CREATE VIEW bake.order_line_30_days WITH (security_invoker = true) AS
+SELECT l.line_id, l.product_id, l.customer_id, (l.ordered_at AT TIME ZONE 'Asia/Seoul')::date + n AS day
+FROM bake.order_line l CROSS JOIN generate_series(0, 29) AS n
+```
+
+```toml
+[entities.order_line_30_days]
+table = "bake.order_line_30_days"
+key = ["line_id", "day"]
+
+[measures.customers_30_days]
+entity = "order_line_30_days"
+column = "customer_id"
+agg = "count_distinct"
+by = "product_id"
+date_column = "day"
+
+[[gold]]
+id = "customers_30_days"
+sql = "gold/customers_30_days.sql"
+key = ["product_id", "day"]
+map = { product_id = "m_customers_30_days.key", day = "m_customers_30_days.ts.day", customers = "m_customers_30_days.value" }
+param_sets = [{ date_from = "2026-01-20", date_to = "2026-02-10" }]
+[gold.cube_query]
+dimensions = ["m_customers_30_days.key"]
+measures = ["m_customers_30_days.value"]
+timeDimensions = [{ dimension = "m_customers_30_days.ts", granularity = "day", dateRange = [":date_from", ":date_to"] }]
+```
+
+The gold SQL starts from the days and looks back, over the table:
+
+```sql
+-- gold/customers_30_days.sql
+SELECT l.product_id, d.day::date AS day, count(DISTINCT l.customer_id) AS customers
+FROM generate_series(CAST(:date_from AS date), CAST(:date_to AS date), interval '1 day') AS d(day)
+JOIN bake.order_line l ON (l.ordered_at AT TIME ZONE 'Asia/Seoul')::date > d.day::date - 30
+                      AND (l.ordered_at AT TIME ZONE 'Asia/Seoul')::date <= d.day::date
+WHERE l.product_id IS NOT NULL
+GROUP BY 1, 2
+```
+
+Growth between two fixed periods needs no view: it is a `ratio` or `combine` of two measures with a `filter_range` each.
+
+Not available: medians and percentiles, and the product of two totals.
 
 ## `[ontology]`
 

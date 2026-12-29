@@ -253,7 +253,7 @@ _REMEDIES = {
                            "{m} excludes",
     "measure_normalization_drop": "add a gold query, stratum or parameter set whose keys have source rows that the "
                                   "filter of {m} excludes",
-    "dated_shift_one_day": "add a parameter set whose date range starts or ends on a date with rows of {m}",
+    "dated_shift_one_day": "add a parameter set whose date range ends on a date with rows of {m}",
     "measure_average_of_averages": "add a gold query that shows {m} for several keys in one row, for example per class, or "
                                    "for several days of a dated measure",
     "measure_average_counts_nulls": "add a gold query, stratum or parameter set whose keys have source rows of {m} without a "

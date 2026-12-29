@@ -833,7 +833,7 @@ class AttributionHelpersTest(unittest.TestCase):
         for op in ("measure_filter_drop", "measure_normalization_drop"):
             self.assertEqual(evidence.remedy(op, "on_hand"), FILTER_REMEDY.format(m="measures.on_hand"), op)
         self.assertEqual(evidence.remedy("dated_shift_one_day", "firm_open_dated"),
-                         "add a parameter set whose date range starts or ends on a date with rows of "
+                         "add a parameter set whose date range ends on a date with rows of "
                          "measures.firm_open_dated")
         for op in ("closure_depth_shift", "closure_path_count_one", "closure_qty_single_path", "closure_join_swap",
                    "closure_end_swap", "not_an_operator"):
