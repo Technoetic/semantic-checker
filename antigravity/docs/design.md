@@ -94,8 +94,8 @@ The optional diagnostics hold a fixed `reason` instead of the message, because a
 what a file holds. Beside it stand the names of the place, never a value: `option`, `table` or `variable`, or the entry of
 `crosscheck.toml` as `config_ref`. The `next:` line says what to do there; it repeats an error text only when that text
 stands word for word in the engine's code (`stops.py`). Since 0.68.0 a refusal of the second configuration (`impact
---config-new`, `report --blast-radius`) names the option, the file without its folder and the key, and leaves out every value of
-the file (`config.load_other`).
+--config-new`, `report --blast-radius`) names the option, the file without its folder and the key. It leaves out every value of
+the file, and every name that is no plain identifier or is too long (`config.load_other`).
 
 A connection to the database that ends while the stage runs is such a stop in every stage since 0.68.0 (`stops.run()`):
 exit 3, `reason=connection_lost` beside a `message` with the variable of the connection, and the check of the server as
@@ -793,7 +793,9 @@ is the exact closure comparison, not agreement with build's counts, and a pass d
 `character(n)`, read through a cast to `text`, which removes the trailing blanks that PostgreSQL does not compare, and a
 domain, which compares like the type under it. citext, floating-point keys, two different types and a nondeterministic
 collation are refused (`unsupported_key_type_or_collation`), and `doctor` and `build` say so in a `WARN` line that names
-the column, its type and the view to write. These database-only checks are not replayed as V4
+the column, its type and the view to write. They say the same about a quantity in `real` or `double precision`, whose sums
+have no exact value (`unsupported_quantity`). A NaN or an infinity in a `numeric` column is a value, so only `verify` finds
+it. These database-only checks are not replayed as V4
 Cube mutation suite items. They do not create a shared snapshot with Cube or other stages.
 
 **Synthetic OWL definition witnesses.** `reason --synthetic-witnesses` adds separate small graph

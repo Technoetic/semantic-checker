@@ -62,6 +62,30 @@ COLUMN_VIEW = ("Columns are named in lower case with letters, digits and undersc
                "holds the calculated value) and name the view as the table of the entity")
 TABLE_VIEW = ("Schemas and tables are named in lower case with letters, digits and underscores: make a view with such a name, in a "
               "schema with such a name, and name the view as the table of the entity")
+CLAIM = {"id": "c1", "claim": "a text",
+         "evidence": [{"id": "e1", "doi": "10.1000/x", "source": "paper", "quote": {"exact": "a text", "location": "p. 1"}}]}
+COMPLETE = {     # what BASE leaves out: the optional tables and keys
+    **case(source="authored", spec="count them", partial=True, params={"p": 1}),
+    "gold.0.params": {"p": {"strata": ["top"], "hierarchy": "has"}}, "gold.0.zero_if_null": ["on_hand"], "gold.0.decision": "calc.one",
+    "source": {"dsn_env": "SXC_PG_DSN", "schemas": ["app"], "output_schema": "out", "statement_timeout_ms": 5000,
+               "data_fingerprint": "disclose", "runtime_evidence": False},
+    "entities.part.allow_empty": False, "hierarchies.has.max_depth": 5, "hierarchies.has.on_cycle": "error",
+    "shapes.0.severity": "warning", "shapes.0.fk_ddl": "review_only", "shapes.1.max_inclusive": 9.5,
+    "measures.on_hand.filter": {"place": ["MAIN"]}, "measures.on_hand.filter_normalized": {"part_id": ["P1"]},
+    "measures.on_hand.closure_join": "descendant", "ontology.iri": "https://example.org/parts#",
+    "ontology.defined.1": {"name": "Pair", "kind": "contains_class", "class": "raw"},
+    "cube": {"version": config.CUBE_VERSION, "port": 4000, "dsn_env": "SXC_PG_DSN"},
+    "verify": {"sweep_k": 5, "seed": 1, "mutation_operators": ["default"], "accepted_gaps": ["measures.on_hand"]},
+    "census": {"exclude": ["build"]}, "challenge": {**PINNED, "sha256": "a" * 64}, "pairs": {"bind": True},
+    "data_rules": {"file": "rules.toml", "views": True}, "semantic_preflight": {"contract": "c.json", "plan": "p.json"},
+    "claims": {"sources": [{"id": "paper", "file": "paper.txt", "sha256": "a" * 64}],
+               "editions": [{"claim": "c1", "edition": 1, "source": "paper"}]},
+    "prior_insights": [CLAIM], "findings": [{**CLAIM, "id": "f1", "status": "active"}],
+    "decisions": {"calc": {"options": {"one": {"overrides": {"hierarchies.has.max_depth": 6}}, "two": {"excluded": "no"}}}},
+    "universes": {"u": {"decisions": {"calc": "one"}}, "w": {"derived_from": "u", "decisions": {"calc": "one"}}},
+}
+
+
 CASES = (
     # numbers, names and files
     ("verify.sweep_k", {"verify.sweep_k": "many"}, "must be an integer >= 1 (got str)"),
@@ -518,6 +542,41 @@ class RefusalTest(unittest.TestCase):
                 ({"gold.0.key": "on_order"}, "crosscheck.toml [gold[0] stock]: column 'on_order' is not in map")):
             with self.subTest(changes=changes):
                 self.assertEqual(self.refused(changes), text)
+
+    # -- the file of --config-new and --blast-radius (config.load_other)
+    def told(self, raw: dict) -> str:
+        other = self.path.with_name("other.toml")
+        other.write_text("".join(f"{json.dumps(key)} = {toml(value)}\n" for key, value in raw.items()), encoding="utf-8")
+        try:
+            config.load_other(other, "--config-new", "impact")
+        except StageError as refusal:
+            return f"{refusal}\n{refusal.next_action}"
+        return ""
+
+    def test_a_second_file_shows_no_value_and_no_unusual_name_wherever_they_stand(self):
+        """Each value of a complete file becomes an address with a password, or a number. Each name becomes the address, or too long."""
+        base, refused = changed(COMPLETE), 0
+        self.assertEqual(self.told(base), "")
+        for (*parents, key), _value in config._walk(base):
+            for new, is_name in ((SECRET, False), (739155, False), (SECRET, True), ("secret" * 12, True)):
+                raw = table = copy.deepcopy(base)
+                for part in parents:
+                    table = table[part]
+                if not is_name:
+                    table[key] = new
+                elif isinstance(key, str):
+                    table[new] = table.pop(key)
+                with self.subTest(place=(*parents, key), new=new, is_name=is_name):
+                    said = self.told(raw)
+                    refused += bool(said)
+                    self.assertNotRegex(said, "(?i)secret|739155|crosscheck.toml")
+                    self.assertRegex(said, r"\A(--config-new other\.toml.*\ncorrect .*--config-new other\.toml, then rerun impact)?\Z")
+        self.assertGreater(refused, 500)
+
+    def test_a_second_file_names_a_place_that_an_override_is_named_after(self):
+        self.assertEqual(self.told(changed({**COMPLETE, "hierarchies.has.max_depth": 99})),
+                         "--config-new other.toml [hierarchies.has.max_depth]: must be an integer 1..64\n"
+                         "correct [hierarchies.has.max_depth] of --config-new other.toml, then rerun impact")
 
     # -- outside the file
     def test_refusals_of_a_loaded_configuration(self):

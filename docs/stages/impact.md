@@ -16,7 +16,8 @@ python skills/semantic-crosscheck/scripts/sxc.py impact --config old.toml --conf
 - `report --blast-radius OLD.toml` puts the same comparison into the report.
 - A mistake in the file of `--config-new` or `--blast-radius` stops the stage with exit 2. Since 0.68.0 the message and `next:`
   name the option, the file and the key, for example `--config-new new.toml [measures.on_hand]: unknown configuration key
-  colour`. They repeat no value of that file; `doctor --config new.toml` prints the whole text.
+  colour`. They repeat no value of that file and no name that is not allowed there, for example an address with a password;
+  `doctor --config new.toml` prints the whole text.
 
 ## Reading the result
 

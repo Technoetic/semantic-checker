@@ -45,9 +45,32 @@ MISTAKES = (
     ('hierarchy = "has_component"', 'hierarchy = "has_part"', "ontology.hierarchy", "", f"the value {WHY}"),
     ('column = "qty"\nagg = "sum"\nby = "part_id"\nfilter_normalized = { location_id = ["MAIN", "SUB"] }',
      'column = "On Hand"\nagg = "sum"\nby = "part_id"', "measures.on_hand", "column", f"column {WHY}"),
+    ('path = "child_id"\nclass = "part"', 'path = "ChildId"\nclass = "part"', "shapes[0] child_exists", "path",
+     f"path {WHY}"),
     ("version = 1\n", "version 1\n", "", "", "Expected '=' after a key in a key/value pair (at line 3, column 9)"),
 )
-VALUES = ("stok", "avgg", "child_id", "True", "gone.sql", "bought", "부품", "%EB", "739155", "has_part", "On Hand")   # of the second file
+# A name can be a pasted secret: ODD is no plain identifier, LONG is one that is too long.
+ODD, LONG = "postgresql://app:SECRET@host/db", "secret" * 12
+NAMES = (     # what stands in the demo, what stands there in the second file, what is told after the name of the file
+    ("[measures.on_hand]\n", f'[measures.on_hand]\n"{ODD}" = 1\n',
+     " [measures.on_hand]: unknown configuration key (allowed: entity, "),
+    ('filter = { status = ["FIRM"] }\nclosure_join', f'filter = {{ "{ODD}" = ["FIRM"] }}\nclosure_join',
+     f" [measures.firm_open.filter]: the value {WHY}"),
+    ("version = 1\n", f'version = 1\n["{ODD}"]\n', ": unknown top-level key (expected version, source, "),
+    ("version = 1\n", f'version = 1\n["x]: {ODD}"]\n', ": unknown top-level key (expected version, source, "),
+    ("version = 1\n", f'version = 1\n[entities."{ODD}"]\n[entities."{ODD}"]\n', f": line 5, column 44 {WHY}"),
+    ("version = 1\n", f'version = 1\nx = {{ "{ODD}" = 1, "{ODD}" = 2 }}\n', f": line 4, column 83 {WHY}"),
+    ("[source]\n", f'[source]\n"password {ODD}" = 1\n', " [source]: credentials are never stored in the config: "),
+    ("[entities.part]\n", f"[entities.{LONG}]\n", " [entities]: the name has 72 characters, at most 63 are allowed"),
+    ("[hierarchies.has_component]\n", f"[hierarchies.{LONG[:60]}]\n",
+     " [hierarchies]: the name has 60 characters, at most 52 are allowed, "),
+    ('id = "child_exists"', f'id = "{LONG[:60]}"', " [shapes[0]]: the name has 60 characters, at most 55 are allowed, "),
+    ('id = "q01_explosion"', f'id = "{LONG}"', " [gold[0]]: the name has 72 characters, at most 63 are allowed"),
+    ('id = "q01_explosion"', f'id = "{ODD}"\ncolour = 1', " [gold[0]]: unknown configuration key colour (allowed: id, sql, "),
+    ("[measures.on_hand]\n", "[measures.on_hand]\n[measures.on_hand]\n",      # a plain name is told
+     ": Cannot declare ('measures', 'on_hand') twice (at line "),
+)
+VALUES = ("stok", "avgg", "child_id", "ChildId", "True", "gone.sql", "bought", "부품", "%EB", "739155", "has_part", "On Hand")   # of the second file
 
 
 class SecondFileTest(unittest.TestCase):
@@ -102,15 +125,17 @@ class SecondFileTest(unittest.TestCase):
                     if not key.startswith("parent"):   # allowed is the name of a key, and child_id is one there
                         self.assertEqual([value for value in VALUES if value in said], [])
 
-    def test_a_key_that_is_no_plain_name_is_not_repeated(self):
-        for old, new in (("[measures.on_hand]\n", '[measures.on_hand]\n"p4ss=word" = 1\n'),
-                         ('filter = { status = ["FIRM"] }\nclosure_join', 'filter = { "p4ss=word" = ["FIRM"] }\nclosure_join')):
+    def test_a_name_that_is_no_plain_one_is_not_repeated(self):
+        for old, new, told in NAMES:
+            self.assertEqual(DEMO.count(old), 1, old)
             self.write(self.other, DEMO.replace(old, new))
             for stage, option in OPTIONS.items():
                 with self.subTest(new=new, stage=stage):
-                    _code, text = self.console(stage, self.main, self.other)
-                    self.assertIn(f"{option} other.toml", text)
-                    self.assertNotIn("p4ss", text)
+                    code, text = self.console(stage, self.main, self.other)
+                    self.assertEqual(code, EXIT_CONFIG, text)
+                    self.assertIn(f"{'  next: ' if stage == 'impact' else '  message='}{option} other.toml{told}", text)
+                    self.assertRegex(text, f"[Cc]orrect .*{option} other.toml, then rerun {stage}\n")
+                    self.assertNotIn("secret", (text + self.stored(stage)).lower())
 
     def test_a_mistake_in_the_main_file_is_told_as_before(self):
         broken = self.write(self.dir / "old.toml", DEMO.replace("[measures.on_hand]\n", "[measures.on_hand]\ncolour = 1\n"))

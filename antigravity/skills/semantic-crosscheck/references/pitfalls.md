@@ -179,8 +179,9 @@ gold SQL and `crosscheck.toml` avoid them too.
   refused such keys in a hierarchy until 0.67.0. Since 0.68.0 it reads them through a cast to `text`, which removes the
   blanks, and a domain compares like the type under it. `parent` and `child` need the same type: a `char(3)` next to a
   `text` is refused (`unsupported_key_type_or_collation`), and so are `citext` and floating-point keys. The way out is a
-  view that casts both columns to the type of the node key; `doctor` and `build` name the columns and their types in a
-  `WARN` line.
+  view that casts both columns to the type of the node key. When the node key has a refused type itself, it needs such a
+  view as well: cast all three to `text`, for `citext` in one spelling (`lower(nr::text)`), and read the views in the gold
+  SQL too. `doctor` and `build` name the columns and their types in a `WARN` line.
 - **Prefer PostgreSQL 17 built-in `C.UTF-8` collation for deterministic text order.** OS `libc` and
   external ICU collations can drift across operating-system upgrades and break index or sort order, and
   nondeterministic ICU collations are refused by `data-rules`. For new dedicated databases or view casts,

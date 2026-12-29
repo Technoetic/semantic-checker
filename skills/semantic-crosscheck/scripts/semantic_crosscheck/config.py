@@ -9,6 +9,7 @@ type-checked here so a wrong type is a configuration error naming its entry, not
 """
 
 import datetime
+import itertools
 import re
 import tomllib
 import urllib.parse
@@ -966,9 +967,12 @@ def loads(raw: bytes, path: str | Path) -> Config:
 
 
 def _repeats(words: str, value) -> int:
-    """How much of a value of the file the text of a refusal holds: 2 for all of it, 1 for one part of a.b, 0 for nothing."""
+    """How much of a value of the file the text of a refusal holds: 3 if it ends with it, 2 for all of it, 1 for one part of a.b,
+    0 for nothing."""
+    if words.endswith((f", got {value!r}", f"({value!r})")):
+        return 3
     if not isinstance(value, str):
-        return 2 * words.endswith((f", got {value!r}", f"({value!r})"))
+        return 0
     own = {*AGGS, *COMPOSED, *DEFINED_KINDS, *STRATA, *([""] if "must be ''" in words else [])}      # words of the text itself
     if (value not in own and repr(value) in words or words.endswith(f": {value}")
             or len(value) > 2 and not value.isidentifier() and urllib.parse.unquote(value) in urllib.parse.unquote(words)):
@@ -976,41 +980,61 @@ def _repeats(words: str, value) -> int:
     return int(any(repr(part) in words for part in {*value.split(".")} - own))
 
 
-def _refused_key(path: Path, place: str, words: str) -> tuple[str, str]:
-    """The key below the place that a refusal is about, and the text of the refusal without a value of the file."""
+def _plain(part) -> bool:
+    """Whether a message may repeat this part of a path of a second file: a name of another form can be a pasted secret."""
+    return not isinstance(part, str) or part == "timeDimensions" or bool(_NAME.fullmatch(part))
+
+
+def _refused_key(path: Path, text: str) -> tuple[str, str, str]:
+    """The place of a refusal, the key below it that it is about, and its words. The place ends before a name that is not plain
+    or too long. The words are "" where they hold a value of the file or such a name."""
+    words = text.removeprefix("crosscheck.toml: ")
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except tomllib.TOMLDecodeError:                     # the words give the line, and quote a name that is declared twice
+        quoted = [one or two for one, two in re.findall(r"""'([^']*)'|"([^"]*)\"""", words)]
+        if all(_plain(name) or re.fullmatch(r"\W{0,3}|\\.", name) for name in quoted):
+            return "", "", words
+        at = re.search(r"line \d+, column \d+(?=\)$)", words)
+        return "", at[0] if at else "the last line", ""
     except ValueError:
-        return "", words                                # no TOML: the text gives the line
+        return "", "", words                            # no UTF-8
+    found = [*_walk(raw)]
+    names = [(_place(raw, table), name) for (*table, name), _ in found if all(map(_plain, table))]
+    names += [(f"{where[0]}[{where[1]}]", value) for where, value in found if where[2:] == ("id",) and isinstance(value, str)]
+    # Each of them ends its own place only: the name of an override, for example, is the path of another key.
+    odd = [rf"({re.escape(table)})[. ]?{re.escape(name)}(?:[. ].*?)?" for table, name in names
+           if name and (not _plain(name) or f"]: the name has {len(str(name))} characters, " in text)]
+    for place in (*sorted(odd, key=len, reverse=True), "(.*?)"):
+        m = re.fullmatch(rf"crosscheck\.toml \[{place}\]: (.*)", text, re.DOTALL)
+        if m:
+            break
+    place, words = m.groups() if m else ("", words)
     below = re.compile(re.escape(place) + r"(?!\w)[ .]?(.*)" if place else "(.*)", re.DOTALL)
-    inside = [(below.fullmatch(_place(raw, where)), value) for where, value in _walk(raw)]
-    # A name in the file that is no identifier can be a pasted secret, so it counts as a value of the table that holds it.
-    inside += [(below.fullmatch(_place(raw, where[:-1])), where[-1]) for where, _ in _walk(raw)
-               if isinstance(where[-1], str) and not _NAME.fullmatch(where[-1])]
+    found += [(where[:-1], where[-1]) for where, _ in found if not _plain(where[-1])]      # a value of the table that holds it
+    inside = [(below.fullmatch(_place(raw, [*itertools.takewhile(_plain, where)])), value) for where, value in found]
     entries = [(m[1], value) for m, value in inside if m] or [("", value) for _, value in inside]
     ranked = [(_repeats(words, value), key) for key, value in entries if not isinstance(value, (dict, list))]
     best = max((rank for rank, _ in ranked), default=0)
     if best:
-        keys = [re.match(r"(?:timeDimensions|[a-z_][a-z0-9_]*(?:\[\d+\])*|\.)*", key)[0].rstrip(".")
-                for rank, key in ranked if rank == best]
-        key = " or ".join(dict.fromkeys(filter(None, keys)))
-        return key, f"{key or 'the value'} is refused, and doctor with this file as --config prints why"
+        keys = [re.sub(r"^(\w+\[\d+\] \w+) (.+)", r"\2 in [\1]", key) for rank, key in ranked if rank == best and key[:1] != "["]
+        return place, " or ".join(dict.fromkeys(filter(None, keys))), ""
     m = re.match(r"(?:unknown configuration keys?|missing required key\(s\):) ([a-z_]+(?:, [a-z_]+)*)|([a-z_]+) (?:must|needs|is) ",
                  words)
-    return (m[1] or (m[2] if any(key == m[2] for key, _ in entries) else "")) if m else "", words
+    return place, (m[1] or (m[2] if any(key == m[2] for key, _ in entries) else "")) if m else "", words
 
 
 def load_other(path: str | Path, option: str, stage: str) -> Config:
     """load for the file of an option that names a second configuration. A refusal says so, because crosscheck.toml is the other
-    file there, and names the key, but repeats no value: where its text holds one, doctor with this file prints it."""
+    file there, and names the key, but repeats no value and no name that is not plain: where its text holds one, doctor with
+    this file prints it."""
     try:
         return load(path)
     except StageError as refusal:
         if not Path(path).is_file():
             raise                        # stops.py names the option
-        m = re.fullmatch(r"crosscheck\.toml(?: \[(.*?)\])?: (.*)", str(refusal), re.DOTALL)
-        place, words = (m[1] or "", m[2]) if m else ("", str(refusal))
-        key, words = _refused_key(Path(path), place, words)
+        place, key, words = _refused_key(Path(path), str(refusal))
+        words = words or f"{key or 'the value'} is refused, and doctor with this file as --config prints why"
         file, at = f"{option} {Path(path).name}", f"[{place}]" if place else ""
         where = " in ".join(filter(None, (key, at)))
         refusal.args = (f"{file}{at and ' ' + at}: {words}",)
