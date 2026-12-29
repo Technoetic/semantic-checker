@@ -48,6 +48,24 @@ class ChangelogTest(unittest.TestCase):
         self.assertIn(f"docs/releases/v{VERSION}.md", text)
         self.assertIn(released.isoformat(), read(NOTES))
 
+    def test_the_functions_that_were_removed_are_listed(self):
+        """docs/references.md names each public one with its module, and none of them exists any more."""
+        entry = read(CHANGELOG).split("\n## [0.68.0]", 1)[1].split("\n## [", 1)[0]
+        note = read(ROOT / "docs" / "releases" / "v0.68.0.md")
+        section = read(ROOT / "docs" / "references.md").split('<a id="removed-in-v0-68-0"></a>\n', 1)[1].split("\n## ", 1)[0]
+        listed = [(module, name) for module, names in re.findall(r"(?m)^- `(\w+)`: (.+)$", section)
+                  for name in re.findall(r"`(\w+)`", names)]
+        self.assertEqual(len(set(listed)), len(listed))
+        for text, words in ((entry, "**Removed.** {} public functions and classes"), (note, "package: {} functions and classes"),
+                            (section, "공개 함수와 클래스 {}개")):
+            self.assertIn(words.format(len(listed)), text)
+        for page in (entry, note):
+            self.assertIn("references.md#removed-in-v0-68-0)", page)
+        for module, name in listed:
+            with self.subTest(module=module, name=name):
+                source = read(ROOT / "skills" / NAME / "scripts" / "semantic_crosscheck" / f"{module}.py")
+                self.assertNotRegex(source, rf"(?m)^(?:def|class) {name}\b")
+
     def test_entry_names_the_tools_and_documents_shipped(self):
         text = read(CHANGELOG)
         for item in ("tools/leak_scan.py", ".githooks", "docs/design.md", "docs/setup-roles.sql", "security policy", "CI"):

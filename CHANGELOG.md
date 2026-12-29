@@ -116,8 +116,9 @@ the generated pipeline, and there is less to read and fewer commands. No new run
   still lead to the text; a link to a heading that moved opens the top of the page. New are how this tool
   differs from [tests of data](docs/concepts.md#data-tests) and what stays on the computer
   [after uninstalling](docs/install.md#uninstall).
-- **Removed.** 54 functions of the Python package that no stage, tool or documented sample used
-  ([list](docs/references.md)).
+- **Removed.** 26 public functions and classes of the Python package that no stage and no tool uses any more
+  ([list](docs/references.md#removed-in-v0-68-0)). `docs/disagreement-triage.md` described seven of them for use in your own
+  code.
 - [Release notes and verification](docs/releases/v0.68.0.md)
 
 ## [0.67.0] - 2026-12-29
