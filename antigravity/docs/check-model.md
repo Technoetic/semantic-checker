@@ -91,10 +91,18 @@ a class fails, although it does not know the class any more, and so does a model
 
 This needs a comparison with `=` in the gold SQL, such as `part_class = :part_class` or
 `to_char(due_date, 'YYYY-MM') = :month`: a column, or an expression over one row of one table. The table can stand in a
-view or a subquery. `model:cases` ends as `NOT_RUN` when the gold SQL uses the parameter in another way as well (`LIKE`,
-`>=`, `lower(:part_class)`), compares it with the result of an aggregate or a window function, contains a `VALUES` list or
-reads a foreign table, and when the role cannot read all rows of the table: write the values into `cases`. A dimension with
-`max_rows` values or more ends as `ERROR`: raise `max_rows` or write the values into `cases`.
+view or a subquery. `model:cases` ends as `NOT_RUN`, and the values have to be written into `cases`, when the gold SQL
+
+- uses the parameter in another way as well: `LIKE`, `>=`, `lower(:part_class)`, or as one of the values of
+  `IN (SELECT old_class ... UNION SELECT :part_class)`;
+- compares it with something that is no value of one row of a table any more: the result of an aggregate or a window
+  function, or a column of a subquery with `DISTINCT ON`, `LIMIT` or a window function;
+- compares it inside `FILTER`, `CASE` or `coalesce` with a column of a `UNION`, or behind a `LEFT JOIN` with a value that
+  the joined view or subquery computes;
+- contains a `VALUES` list, reads a foreign table or gives a table other column names (`FROM part AS p (id, class)`);
+
+and when the role cannot read all rows of the table, or not within `statement_timeout_ms`. A dimension with `max_rows`
+values or more ends as `ERROR`: raise `max_rows` or write the values into `cases`.
 
 A value in `cases` goes to the gold SQL. Cube gets it only through `filter` or `dates`: with `cases = [{ year = 2026 }]`
 alone, Cube counts all years. When a file differs, the output names the parameters that Cube did not get.

@@ -627,7 +627,8 @@ class NextSteps(unittest.TestCase):
     def test_rows_that_the_model_lost_are_told_first(self):
         """The cube can have the wrong table, a dimension the wrong column, and a join the wrong condition."""
         lost = {"values_that_the_model_lost": 1, "lost_rows": {"cube": "parts", "file": "p.yml", "member": "sales.class"}}
-        first = "the model leaves rows out; compare the sql or sql_table of the cube parts (p.yml){} and the dimension sales.class with a.sql"
+        first = ("the model leaves rows out or gives these values another form; compare the sql or sql_table of the cube parts (p.yml){} and the "
+                 "dimension sales.class with a.sql")
         self.assertEqual(self.step("gold:a", "fail", failed=1, key_members=["parts.id"], **lost), first.format(""))
         self.assertEqual(self.step("gold:a", "fail", failed=1, joins=["orders.parts"], **lost), first.format(", the join orders.parts"))
         self.assertEqual(self.step("gold:a", "fail", failed=3, members=["parts.n"], **lost),
@@ -794,6 +795,83 @@ class PlanOfTheGoldSql(unittest.TestCase):
                      *(self.node("Nested Loop", self.scan(), {"Node Type": kind, "Alias": "v"}) for kind in ("Values Scan", "Foreign Scan"))):
             with self.subTest(plan=plan):
                 self.assertEqual(model_values.plan_sources(plan), set())
+
+    def joined(self, kind, outer, inner, text):
+        return self.node("Hash Join", outer, {**inner, "Parent Relationship": "Inner"}, **{"Join Type": kind, "Filter": text})
+
+    def test_above_a_union_a_column_has_the_name_of_the_first_part(self):
+        """SELECT count(*) FILTER (WHERE class = :class) FROM a view over two tables: the plan names one of them."""
+        count, both = "count(*) FILTER (WHERE ({}.class = $1))", {(("s", "part"), "sxc_row.class"), (("s", "tool"), "sxc_row.class")}
+        a, b = self.scan("a", Filter="", Output=["a.class"]), self.scan("b", Filter="", Output=["b.class"], **{"Relation Name": "tool"})
+        self.assertEqual(model_values.plan_sources(self.node("Aggregate", a, Output=[count.format("a")])), {(("s", "part"), "sxc_row.class")})
+        for kind in ("Append", "Merge Append", "SetOp", "Recursive Union", "A Node Of The Future"):
+            with self.subTest(kind=kind):
+                self.assertEqual(model_values.plan_sources(self.node("Aggregate", self.node(kind, a, b), Output=[count.format("a")])), set())
+        # Each part counts for itself. The node above only repeats what the first part has computed.
+        parts = [self.node("Aggregate", scan, Output=[count.format(scan["Alias"])]) for scan in (a, b)]
+        self.assertEqual(model_values.plan_sources(self.node("Limit", self.node("Append", *parts), Output=[f"({count.format('a')})"])), both)
+        summed = self.node("Aggregate", self.node("Append", *parts), Output=[f"sum(({count.format('a')}))"])
+        self.assertEqual(model_values.plan_sources(summed), both)
+
+    def test_the_parameter_as_a_part_of_a_union(self):
+        """WHERE class IN (SELECT old_class ... WHERE new_class = :class UNION ALL SELECT :class)."""
+        names = self.scan("n", Filter="(n.new_class = $1)", Output=["n.old_class"], **{"Relation Name": "names"})
+        own, part = {"Node Type": "Result", "Output": ["$1"]}, self.scan(Filter="", Output=["p.id", "p.class"])
+        seen, hidden = (("s", "part"), "sxc_row.class"), (("s", "names"), "sxc_row.new_class")
+
+        def plan(shown, *parts, **more):
+            union = {**self.node("Append", *parts), "Parent Relationship": "Inner"}
+            return self.node("Aggregate", self.node("Hash Join", part, union, **{"Join Type": "Semi", "Hash Cond": f"(p.class = {shown})"}), **more)
+        self.assertEqual(model_values.plan_sources(plan("n.old_class", names, own)), set())
+        self.assertEqual(model_values.plan_sources(plan("n.old_class", names, self.node("Append", names, own))), set())
+        self.assertEqual(model_values.plan_sources(plan("($1)", own, names)), {seen, hidden})
+        # A label that every part has, and one at the end of the statement.
+        labelled = [{**names, "Output": ["$1", "n.old_class"]}, {**own, "Output": ["$1", "'x'::text"]}]
+        grouped = {"Group Key": ["($1)"], "Output": ["($1)", "count(*)"]}
+        self.assertEqual(model_values.plan_sources(self.node("Aggregate", self.node("Append", *labelled), **grouped)), {hidden})
+        self.assertEqual(model_values.plan_sources(self.node("Limit", self.node("Append", names, own))), {hidden})
+        self.assertEqual(model_values.plan_sources(self.node("Aggregate", self.node("Append", own, names), **grouped)), set())
+
+    def test_a_value_that_is_missing_behind_an_outer_join(self):
+        """The row of NULLs gives another value than the expression has when all of it is NULL."""
+        named, computed = "(COALESCE(p.class, 'none'::text) = $1)", "(COALESCE((CASE WHEN p.open THEN 'a'::text ELSE 'b'::text END), 'none'::text) = $1)"
+        case, plain = computed[11:computed.index("), 'none'")], ["p.id", 'p."a.b"']
+        other = {"Node Type": "Seq Scan", "Schema": "s", "Relation Name": "sale", "Alias": "q", "Output": ["q.id"]}
+        for kind, outer, inner, text, known in (
+                ("Left", other, plain, named, True), ("Left", other, [case], computed, False), ("Left", [case], other, computed, True),
+                ("Right", [case], other, computed, False), ("Right", other, [case], computed, True), ("Inner", other, [case], computed, True),
+                ("Full", [case], other, computed, False), ("Full", other, plain, named, True), ("Of The Future", [case], other, computed, False),
+                # A constant of the other side, and the same table on a second way: LATERAL (SELECT p.class WHERE p.open).
+                ("Left", plain, {**other, "Output": ["'yes'::text"]}, "(COALESCE(('yes'::text), p.class) = $1)", False),
+                ("Inner", plain, {**other, "Output": ["'yes'::text"]}, "(COALESCE(('yes'::text), p.class) = $1)", True),
+                ("Left", plain, {"Node Type": "Result", "Output": ["p.class"]}, "(COALESCE((p.class), p.name) = $1)", False)):
+            sides = [self.scan(Filter="", Output=side) if isinstance(side, list) else side for side in (outer, inner)]
+            with self.subTest(kind=kind, text=text):
+                self.assertEqual(len(model_values.plan_sources(self.joined(kind, *sides, text))), int(known))
+                below = self.node("Sort", self.joined(kind, sides[0], self.node("Hash", sides[1], Output=sides[1]["Output"]), ""), Filter=text)
+                self.assertEqual(len(model_values.plan_sources(below)), int(known))
+
+    def test_grouping_sets_empty_one_column_after_the_other(self):
+        for text, output, known in (("(COALESCE(p.class, 'all'::text) = $1)", ["p.class"], True), ("(COALESCE(p.class, p.name) = $1)", ["p.class", "p.name"], False),
+                                    ("(COALESCE((upper(p.class)), 'all'::text) = $1)", ["upper(p.class)"], False)):
+            with self.subTest(text=text):
+                plan = self.node("Aggregate", self.scan(Filter="", Output=output), **{"Grouping Sets": [{"Group Keys": [output, []]}], "Filter": text})
+                self.assertEqual(len(model_values.plan_sources(plan)), int(known))
+
+    def test_tables_whose_columns_have_other_names(self):
+        for text, names in (("FROM shop.part AS p (id, class)", ["part"]), ('from "a (b" p(id)', ['"a (b"']), ("FROM a, ONLY b AS c (x)", ["b"]),
+                            ("FROM (part p (id) JOIN tool USING (id))", ["part"]), ('LEFT JOIN "x"p("Y" , z) ON true', ['"x"']), ("FROM part * AS p (id)", ["part"]),
+                            ("FROM part WHERE (open)", []), ("JOIN part USING (id)", []), ("JOIN part ON (open)", []), ("FROM part AS p WHERE p.a IN (b, c)", []),
+                            ("FROM unnest(a, b) AS part (x)", []), ("WITH part (a, b) AS (SELECT 1, 2)", []), ("FROM part AS p, f(a, b)", [])):
+            with self.subTest(text=text):
+                self.assertEqual(model_values._RENAMED.findall(text), names)
+
+    def test_the_parameter_in_a_list_that_an_older_server_does_not_show(self):
+        for text, asked in (("$1 IN (SELECT a", True), ("CAST($1 AS text) NOT IN ( select a", True), ("$1::text = ANY (SELECT a", True), ("(p.id, $1) IN (SELECT a, b", True),
+                            ("p.class = $1 AND p.id IN (SELECT a", False), ("$1 IN ('a', 'b')", False), ("(p.class = $1) OR p.id IN (SELECT a", False),
+                            ("p.class = $1 GROUP BY p.id HAVING max(p.n) > ALL (SELECT a", False), ("p.class = $10 IN (SELECT a", False)):
+            with self.subTest(text=text):
+                self.assertEqual(bool(model_values._IN_SELECT.search(text)), asked)
 
     def test_the_columns_are_named_and_no_constant(self):
         source = model_values.Source("s.part", """COALESCE(sxc_row.a, sxc_row."B c", 'sxc_row.secret'::text)""")

@@ -4,7 +4,7 @@ import types
 import unittest
 
 import pgfixture
-from semantic_crosscheck import model_compare, model_values
+from semantic_crosscheck import db, model_compare, model_values
 
 SETUP = '''
 CREATE SCHEMA shop; CREATE SCHEMA closed; CREATE TYPE shop.mood AS ENUM ('ok', 'bad'); CREATE DOMAIN shop.code AS text;
@@ -16,6 +16,9 @@ INSERT INTO shop."Item list" (id) VALUES (3);
 CREATE TABLE shop.class (code text, label text); INSERT INTO shop.class VALUES ('raw', 'Raw'), ('fine', 'Fine'), ('never', 'Never');
 CREATE VIEW shop.fine AS SELECT class AS kind, id FROM shop."Item list" WHERE class <> 'raw';
 CREATE VIEW shop.both AS SELECT class AS k FROM shop."Item list" UNION ALL SELECT code FROM shop.class;
+CREATE TABLE shop.kind AS SELECT code, label FROM shop.class; CREATE TABLE shop.sort AS SELECT code, label FROM shop.class;
+CREATE VIEW shop.turned AS SELECT k.label FROM shop.kind AS k (label, code);
+CREATE FUNCTION shop.turned() RETURNS TABLE (label text) LANGUAGE sql STABLE AS 'SELECT s.label FROM shop.sort AS s (label, code)';
 CREATE TABLE shop.orders (day date, state text) PARTITION BY RANGE (day);
 CREATE TABLE shop.orders_25 PARTITION OF shop.orders FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
 CREATE TABLE shop.orders_26 PARTITION OF shop.orders FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
@@ -68,6 +71,17 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                 ("SELECT i.id FROM ITEMS i JOIN shop.class c ON c.code = i.class WHERE c.label = :x", [("shop.class", "sxc_row.label")]),
                 ("SELECT id FROM ITEMS WHERE class = (SELECT code FROM shop.class WHERE label = :x)", [("shop.class", "sxc_row.label")]),
                 ("SELECT k FROM shop.both WHERE k = :x", [CLASS, CODE]),
+                ("SELECT sum(n) FROM (SELECT count(*) FILTER (WHERE class = :x) AS n FROM ITEMS UNION ALL "
+                 "SELECT count(*) FILTER (WHERE code = :x) FROM shop.class) AS q", [CLASS, CODE]),
+                ("SELECT k, sum(n) FROM (SELECT :x AS k, id AS n FROM ITEMS WHERE class = :x UNION ALL SELECT :x, 0 FROM shop.class "
+                 "WHERE code = :x) AS q GROUP BY k", [CLASS, CODE]),
+                ("SELECT 'all' AS k, count(*) AS n FROM ITEMS UNION ALL SELECT :x, count(*) FROM shop.class WHERE code = :x", [CODE]),
+                ("SELECT id FROM ITEMS WHERE class IN (SELECT :x UNION ALL SELECT code FROM shop.class WHERE label = :x)",
+                 [CLASS, ("shop.class", "sxc_row.label")]),
+                ("SELECT i.id FROM ITEMS i LEFT JOIN shop.class c ON c.code = i.class WHERE coalesce(c.label, 'none') = :x",
+                 [("shop.class", "COALESCE(sxc_row.label, 'none'::text)")]),
+                ("SELECT coalesce(class, 'all') FROM ITEMS GROUP BY ROLLUP (class) HAVING coalesce(class, 'all') = :x",
+                 [(ITEMS, "COALESCE(sxc_row.class, 'all'::text)")]),
                 ("SELECT id FROM ITEMS WHERE to_char(day, 'YYYY-MM') = :x",
                  [(ITEMS, "to_char((sxc_row.day)::timestamp with time zone, 'YYYY-MM'::text)")]),
                 ("SELECT state FROM shop.orders WHERE state = :x", [("shop.orders", "sxc_row.state")]),
@@ -87,6 +101,16 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                     "SELECT class FROM ITEMS GROUP BY class HAVING max(code) = :x",
                     "SELECT id FROM (SELECT id, rank() OVER (ORDER BY id) AS r FROM ITEMS) AS q WHERE r = :x",
                     "SELECT t FROM ITEMS CROSS JOIN unnest(tags) AS t WHERE t = :x",
+                    "SELECT count(*) FILTER (WHERE k = :x) FROM shop.both",                                  # the plan names one of two tables
+                    "SELECT i.id FROM ITEMS i LEFT JOIN shop.both b ON b.k = i.class WHERE coalesce(b.k, 'none') = :x",
+                    "SELECT count(*) FILTER (WHERE u.k = :x) FROM shop.class c CROSS JOIN LATERAL (SELECT c.code AS k UNION ALL SELECT c.label) AS u",
+                    "SELECT id FROM ITEMS WHERE class IN (SELECT code FROM shop.class WHERE label = :x UNION ALL SELECT :x)",
+                    "SELECT i.id FROM ITEMS i LEFT JOIN (SELECT code, CASE WHEN label > 'N' THEN 'late' ELSE 'early' END AS t FROM shop.class) AS c "
+                    "ON c.code = i.class WHERE coalesce(c.t, 'none') = :x",
+                    "SELECT c.code FROM shop.class c LEFT JOIN LATERAL (SELECT c.label AS l WHERE c.code <> 'raw') AS n ON true WHERE coalesce(n.l, c.code) = :x",
+                    "SELECT coalesce(class, code) FROM ITEMS GROUP BY GROUPING SETS ((class), (code)) HAVING coalesce(class, code) = :x",
+                    "SELECT c.label FROM shop.class AS c (label, code) WHERE c.label = :x",                  # the plan shows the new names
+                    "SELECT label FROM shop.turned WHERE label = :x", "SELECT label FROM shop.turned() WHERE label = :x",
                     "SELECT class FROM shop.window WHERE class = :x", "SELECT class FROM shop.half WHERE secret = :x",      # no right
                     "SELECT class FROM shop.unguarded WHERE class = :x",               # the view shows rows that the table hides
                     "SELECT nowhere FROM ITEMS WHERE class = :x"):
@@ -123,6 +147,12 @@ class ValuesOfTheGoldSql(unittest.TestCase):
         self.assertEqual((everything.missing[2], len(one.missing), one.lost), ("never", 1, 3))
         cut = self.choose("SELECT id FROM ITEMS WHERE class = :x", max_rows=1)
         self.assertEqual((cut.lost, cut.more), (0, True))                                              # its first row is the NULL
+
+    def test_the_values_are_read_with_a_plan_of_their_own(self):
+        """A generic plan compares each value with every known one: 120,000 of them reached the time limit."""
+        with db.read_only(self.conn, 60000):
+            sources = model_values.sources_of(self.conn, "SELECT id FROM shop.\"Item list\" WHERE class = $1")
+            self.assertEqual((len(sources), self.conn.run("SHOW plan_cache_mode")), (1, [["auto"]]))
 
     def test_the_time_limit(self):
         slow = "SELECT id FROM ITEMS WHERE CASE WHEN pg_sleep(0.4) IS NULL THEN '' ELSE class END = :x"

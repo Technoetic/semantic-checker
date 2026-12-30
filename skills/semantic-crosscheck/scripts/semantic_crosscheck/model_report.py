@@ -16,8 +16,8 @@ NEXT = {
     "model:values": "choose cases for which the gold SQL returns values and check the decimals of these columns, or set "
                     "allow_empty = true for the file",
     "model:cases": "write the values into cases, because one that the model lost would go unseen: the plan of the gold SQL does "
-                   "not show that it only compares the parameter by = with columns of its tables, or this role cannot read all "
-                   "rows of such a table",
+                   "not show for certain with which columns it compares the parameter by =, or the values of these columns could "
+                   "not be read (a missing right, row security, an error, statement_timeout_ms)",
     "model:coverage": f"map a gold file in {DEFAULT_CONFIG} (check-model --init writes a draft)",
     "model:unchanged": "rerun while nobody edits the model or the gold files",
 }
@@ -90,8 +90,8 @@ def _lost_step(name: str, status: str, detail: dict) -> str:
     """The model lost all rows of a value; other cases can differ for a reason of their own."""
     lost = detail["lost_rows"]
     joins = f", the join {names(detail['joins'])}" if detail.get("joins") else ""
-    step = (f"the model leaves rows out; compare the sql or sql_table of the cube {lost['cube']} ({lost['file']}){joins} and the "
-            f"dimension {lost['member']} with {name}.sql")
+    step = (f"the model leaves rows out or gives these values another form; compare the sql or sql_table of the cube "
+            f"{lost['cube']} ({lost['file']}){joins} and the dimension {lost['member']} with {name}.sql")
     if detail["failed"] == detail["values_that_the_model_lost"]:
         return step
     return f"{step}; then {_gold_step(name, status, {key: value for key, value in detail.items() if key != 'lost_rows'})}"

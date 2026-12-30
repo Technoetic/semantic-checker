@@ -4,7 +4,9 @@ The model alone cannot give them. A model that lost all rows of a class does not
 ask for it, and the loss would pass. The table behind the model cannot give them either, because it may be the wrong one.
 The gold SQL itself says what it can be asked for: the plan that PostgreSQL makes for it shows every expression that it
 compares with the parameter. For a value that none of them has, every such comparison is false. So their values are
-complete, and those that the model lacks are asked as well. What the plan does not show like this counts as not known.
+complete, and those that the model lacks are asked as well. What the plan does not show like this counts as not known,
+and so does an expression that may hold other values than the plan says: the name of a column is certain only on a way
+from the table that hands its columns on as they are.
 """
 
 import json
@@ -19,6 +21,13 @@ from .model_compare import array_literal, as_text, sample
 MAX_SOURCES = 50
 _HIDING = {"Values Scan", "Foreign Scan", "Custom Scan"}      # nodes of a plan that do not show all their expressions
 _SAME_NAMES = {None, "Outer", "Inner", "Member"}
+_UNIONS = {"Append", "Merge Append", "SetOp"}                 # above them a column bears the name that it has in the first part
+# Nodes that hand the columns of their input on, so that each keeps its name and its values. And those that compare nothing.
+_KEEPING = {"Nested Loop", "Hash Join", "Merge Join", "Hash", "Materialize", "Memoize", "Gather", "Gather Merge", "Sort",
+            "Incremental Sort", "Aggregate", "Group", "Unique", "WindowAgg", "Limit", "Result", "ProjectSet"}
+_ENDING = {"Limit", "Sort", "Incremental Sort", "Unique", "Gather", "Gather Merge", "Append", "Merge Append"}
+# The sides of a join that can be a row of NULLs. Of every other kind, such as Full, both can.
+_FILLED = {"Inner": (), "Semi": (), "Right Semi": (), "Left": ("Inner",), "Anti": ("Inner",), "Right": ("Outer",), "Right Anti": ("Outer",)}
 _KEYS = {"Group Key", "Sort Key", "Presorted Key"}
 _NO_EXPRESSIONS = {"Plans", "Schema", "Relation Name", "Alias", "Index Name", "CTE Name", "Function Name"}
 _PARAMETER = re.compile(r"\$1(?!\d)")
@@ -27,6 +36,14 @@ _CAST = re.compile(r'::(?:[\w.]|"x*")+(?: varying| precision| with(?:out)? time 
 _NAME = r'(?:[\w$]+|"(?:[^"]|"")*")'
 _ROW_NAME = re.compile(rf'(?<![\w$".])({_NAME})\.(?=[\w"])')
 _COLUMN = re.compile(rf'(?<![\w$".])sxc_row\.({_NAME})')
+_PLAIN = re.compile(rf"{_NAME}\.{_NAME}")
+# FROM part AS p (id, class): the plan shows the new names, and they can be those of other columns of the table.
+_RENAMED = re.compile(rf"""(?i)(?:\bfrom\b|\bjoin\b|,)[\s(]*(?:only\b[\s(]*)?(?:{_NAME}\s*\.\s*)?({_NAME})(?:[\s*]+|(?<="))(?:as\b\s*)?"""
+                      r"(?!(?:as|on|using|where|having|limit|offset|join|union|except|intersect|in|and|or|then|else|when)\b)"
+                      rf"{_NAME}\s*\(\s*{_NAME}(?:\s*,\s*{_NAME})*\s*\)")
+# :class IN (SELECT ...): before version 17, PostgreSQL does not show this comparison.
+_IN_SELECT = re.compile(r"(?i)\$1(?!\d)(?:(?!\b(?:and|or|then|else|when|from|where|on|having|group|order|union)\b)[^,(])*"
+                        r"\b(?:in|any|some|all)\s*\(\s*(?:select|with|values|table)\b")
 # A partition stands for the table that it belongs to, when the role can read that one. Row security can hide rows from
 # this role that a view shows it.
 _TABLES = """SELECT m.nspname, r.relname, quote_ident(n.nspname) || '.' || quote_ident(c.relname),
@@ -36,6 +53,17 @@ JOIN pg_namespace m ON m.nspname = t.nspname JOIN pg_class r ON r.relname = t.re
 CROSS JOIN LATERAL (SELECT CAST(pg_partition_root(r.oid) AS oid) AS root) AS p
 JOIN pg_class c ON c.oid = CASE WHEN has_any_column_privilege(p.root, 'SELECT') THEN p.root ELSE r.oid END
 JOIN pg_namespace n ON n.oid = c.relnamespace"""
+# The names of the tables and of those that they are parts of, and every text through which PostgreSQL can read them: the
+# views on them, and the SQL functions that it puts into a statement as if they were views.
+_READERS = """WITH RECURSIVE t (oid) AS (
+    SELECT r.oid FROM unnest(CAST(:schemas AS text[]), CAST(:names AS text[])) AS u (nspname, relname)
+    JOIN pg_namespace n ON n.nspname = u.nspname JOIN pg_class r ON r.relname = u.relname AND r.relnamespace = n.oid
+    UNION SELECT i.inhparent FROM t JOIN pg_inherits i ON i.inhrelid = t.oid)
+SELECT CAST(r.relname AS text), '' FROM t JOIN pg_class r ON r.oid = t.oid
+UNION SELECT '', pg_get_viewdef(w.ev_class) FROM t JOIN pg_depend d ON d.refobjid = t.oid AND d.refclassid = CAST('pg_class' AS regclass)
+    AND d.classid = CAST('pg_rewrite' AS regclass) JOIN pg_rewrite w ON w.oid = d.objid
+UNION SELECT '', pg_get_functiondef(f.oid) FROM pg_proc f JOIN pg_language l ON l.oid = f.prolang
+WHERE l.lanname = 'sql' AND f.proretset AND f.prokind = 'f' AND f.oid >= 16384"""
 # The values of an expression that are not among the known ones, compared by PostgreSQL in their own type and collation,
 # and first a NULL when a row has it. The second SELECT is the row of NULLs that an outer join gives. An aggregate or a
 # window function is an error inside VALUES.
@@ -134,12 +162,24 @@ def compared(text: str) -> set[str] | None:
     return found
 
 
-def _over_one_table(expression: str, tables: dict[str, tuple[str, str]]) -> tuple[tuple[str, str], str] | None:
-    """The table that the expression reads, and the expression with sxc_row as the name of its row. None when it reads
-    no table or several."""
+def _plain_name(name: str) -> str:
+    """A name of a statement as the catalog holds it."""
+    return name[1:-1].replace('""', '"') if name[0] == '"' else name.lower()
+
+
+def _is_parameter(text: str) -> bool:
+    """Whether a text of the plan is nothing but the parameter, such as ($1)::text."""
+    shown = _masked(text)
+    use = _PARAMETER.search(shown)
+    return bool(use) and _operand(shown, *use.span()) == (0, len(shown))
+
+
+def _over_one_table(expression: str, tables: dict[str, tuple]) -> tuple[tuple, str] | None:
+    """What `tables` has for the table that the expression reads, and the expression with sxc_row as the name of its row.
+    None when it reads no table or several."""
     parts, last, used = [], 0, set()
     for found in _ROW_NAME.finditer(_masked(expression, "'")):
-        name = found[1][1:-1].replace('""', '"') if found[1][0] == '"' else found[1]
+        name = _plain_name(found[1])
         if name in tables:
             used.add(name)
             parts += [expression[last:found.start()], "sxc_row."]
@@ -147,13 +187,62 @@ def _over_one_table(expression: str, tables: dict[str, tuple[str, str]]) -> tupl
     return (tables[used.pop()], "".join(parts) + expression[last:]) if len(used) == 1 else None
 
 
-def _nodes(plan: dict, renamed: bool = False):
-    """Every node, and whether its columns get other names above it: a subquery, a CTE. The gold file itself is the
-    subquery sxc_gold of its statement."""
-    yield plan, renamed
+def _nodes(plan: dict, renamed: bool = False, above: tuple = ()):
+    """The path from the top to every node, and whether its columns get other names above it: a subquery, a CTE. The gold
+    file itself is the subquery sxc_gold of its statement."""
+    path = (*above, plan)
+    yield path, renamed
     below = renamed or plan["Node Type"] == "Subquery Scan" and plan["Alias"] != "sxc_gold"
     for child in plan.get("Plans", []):
-        yield from _nodes(child, below or child.get("Parent Relationship") not in _SAME_NAMES)
+        yield from _nodes(child, below or child.get("Parent Relationship") not in _SAME_NAMES, path)
+
+
+def _parts(union: dict) -> list[dict]:
+    """The parts of a union, also when one of them is a union itself."""
+    return [part for child in union.get("Plans", []) if child.get("Parent Relationship") in _SAME_NAMES
+            for part in (_parts(child) if child["Node Type"] in _UNIONS else [child])]
+
+
+def _hides_the_parameter(path: tuple) -> bool:
+    """Whether a union hands the parameter on in a way that the nodes above it do not show. A comparison there names the
+    column of the first part, and a GROUP BY puts the parameter of one part together with the values of another. At the end
+    of the statement nothing compares any more."""
+    *above, union = path
+    if union["Node Type"] not in _UNIONS or all(
+            step["Node Type"] in _ENDING or step.get("Alias") == "sxc_gold"
+            or step["Node Type"] == "Aggregate" and step.get("Output") == step.get("Group Key") for step in path):
+        return False
+    places = [{place for place, text in enumerate(part.get("Output", [])) if _is_parameter(text)} for part in _parts(union)]
+    grouped = any(step["Node Type"] == "WindowAgg" or any(map(_is_parameter, step.get("Group Key", [])))
+                  and step["Group Key"] != step.get("Output") for step in above)
+    return any(part - places[0] or grouped and places[0] - part for part in places)
+
+
+def _can_be_empty(way: tuple) -> bool:
+    """Whether a row from the end of this way can arrive at its start as a row of NULLs, or with NULL in some columns."""
+    return any("Grouping Sets" in step or "Join Type" in step
+               and below.get("Parent Relationship") in _FILLED.get(step["Join Type"], ("Outer", "Inner")) for step, below in zip(way, way[1:]))
+
+
+def _certain(node: tuple, scan: tuple, expression: str, paths: list[tuple]) -> bool:
+    """Whether an expression over one table, shown at the end of the path `node`, has no other values than those that it has
+    over the rows of this table and over a row of NULLs. `scan` is the path to the table."""
+    meet = sum(a is b for a, b in zip(scan, node)) - 1
+    way = scan[meet:]                                         # from the last node that both paths share down to the table
+    if any(step["Node Type"] not in _KEEPING for step in way[:-1]):
+        return False
+    for path in paths:
+        if len(path) <= meet + 1 or path[meet] is not way[0]:
+            continue
+        beside, empty = all(path[-1] is not step for step in way), _can_be_empty(path[meet:])
+        for text in path[-1].get("Output", []):
+            own = _over_one_table(text, {scan[-1]["Alias"]: scan})
+            # The columns of the table come on a second way as well: LATERAL (SELECT p.class UNION ALL SELECT p.old_class).
+            # Or a part of the expression was computed where it is NULL as a whole later, whatever a row of NULLs gives.
+            if own and beside or empty and not _PLAIN.fullmatch(text) and (own or f"({text})" in expression):
+                return False
+    grouped = any("Grouping Sets" in step for step in way[:-1])                          # each column can be NULL alone
+    return not grouped or len(set(_COLUMN.findall(_masked(expression, "'")))) == 1
 
 
 def _texts(value, key: str = ""):
@@ -172,28 +261,35 @@ def _texts(value, key: str = ""):
 def plan_sources(plan: dict) -> set[tuple[tuple[str, str], str]]:
     """((schema, table), expression) for all that a plan compares with $1. Empty when it may use $1 in another way."""
     nodes = list(_nodes(plan))
-    tables = {node["Alias"]: (node["Schema"], node["Relation Name"]) for node, _ in nodes if "Relation Name" in node}
-    if any(node["Node Type"] in _HIDING for node, _ in nodes):
+    paths = [path for path, _ in nodes]
+    if any(path[-1]["Node Type"] in _HIDING or _hides_the_parameter(path) for path in paths):
         return set()
+    scans = {path[-1]["Alias"]: path for path in paths if "Relation Name" in path[-1]}
+    # A node repeats in parentheses what a node below it has computed. That is looked at where it was computed.
+    computed = sorted({text for path in paths for _, text in _texts({"Output": path[-1].get("Output")}) if not _is_parameter(text)},
+                      key=len, reverse=True)
     found = set()
-    for node, renamed in nodes:
-        for key, text in _texts(node):
-            shown = _masked(text)
-            if _operand(shown, *_PARAMETER.search(shown).span()) == (0, len(shown)):      # nothing but the parameter
+    for path, renamed in nodes:
+        for key, text in _texts(path[-1]):
+            if _is_parameter(text):
                 if key in _KEYS or key == "Output" and not renamed:
                     continue
                 return set()
+            for part in computed:
+                text = text.replace(f"({part})", "NULL")
             expressions = compared(text)
-            sources = [_over_one_table(expression, tables) for expression in expressions or []]
-            if expressions is None or None in sources:
+            sources = [_over_one_table(expression, scans) for expression in expressions or []]
+            if expressions is None or None in sources or not all(_certain(path, *source, paths) for source in sources):
                 return set()
-            found.update(sources)
+            found.update(((scan[-1]["Schema"], scan[-1]["Relation Name"]), expression) for scan, expression in sources)
     return found
 
 
 # ---- PostgreSQL ---------------------------------------------------------------------------------------------------
 def sources_of(conn, statement: str) -> list[Source]:
     """What a statement with one parameter compares it with; empty when that is not known. Needs a transaction."""
+    if _IN_SELECT.search(statement):
+        return []
     conn.run("SET LOCAL plan_cache_mode = force_generic_plan")               # so that the plan shows $1 and no value
     conn.run("SET LOCAL enable_partition_pruning = off")
     name, _, _ = conn.prepare_statement(statement, ())
@@ -202,12 +298,17 @@ def sources_of(conn, statement: str) -> list[Source]:
                         f"EXECUTE {name.rstrip(bytes(1)).decode('ascii')} (NULL)")[0][0]
     finally:
         conn.close_prepared_statement(name)
+    conn.run("SET LOCAL plan_cache_mode = auto")                             # a plan for each list of values: it can hash them
     plan = json.loads(plan) if isinstance(plan, str) else plan
     found = plan_sources(plan[0]["Plan"])
+    if not found:
+        return []
     names = sorted({table for table, _ in found})
-    tables = conn.run(_TABLES, schemas=array_literal([schema for schema, _ in names]),
-                      names=array_literal([table for _, table in names]))
-    if any(row_security for *_, row_security in tables):
+    names = {"schemas": array_literal([schema for schema, _ in names]), "names": array_literal([table for _, table in names])}
+    tables, readers = conn.run(_TABLES, **names), conn.run(_READERS, **names)
+    called = {name for name, _ in readers}
+    if any(row_security for *_, row_security in tables) or any(
+            _plain_name(name) in called for text in [statement, *(text for _, text in readers)] for name in _RENAMED.findall(text)):
         return []
     whole = {(schema, table): name for schema, table, name, _ in tables}
     sources = sorted({Source(whole[table], expression) for table, expression in found})

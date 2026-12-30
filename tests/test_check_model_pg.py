@@ -302,8 +302,8 @@ class CheckModel(unittest.TestCase):
                 status, detail = checks["gold:01_on_hand_by_part"]
                 self.assertEqual((code, status, detail["cases"], detail["failed"], detail["values_that_the_model_lost"]), (1, "fail", 4, lost, lost), text)
                 self.assertEqual(self.result["next_safe_action"],
-                                 "gold:01_on_hand_by_part: the model leaves rows out; compare the sql or sql_table of the cube parts "
-                                 "(parts.yml), the join parts.stock and the dimension part_overview.part_class with 01_on_hand_by_part.sql")
+                                 "gold:01_on_hand_by_part: the model leaves rows out or gives these values another form; compare the sql or "
+                                 "sql_table of the cube parts (parts.yml), the join parts.stock and the dimension part_overview.part_class with 01_on_hand_by_part.sql")
                 self.assertIn(f"the model has no row for {lost} of the values in sxc_demo.part.part_class, with which "
                               "01_on_hand_by_part.sql compares :part_class, and the file returns rows for them", text)
                 self.assertNotIn("raw", text + json.dumps(self.result))              # a value of a row
@@ -361,6 +361,14 @@ class CheckModel(unittest.TestCase):
         self.change("cube-check.toml", "= \":part_class\" }\n", "= \":part_class\" }\ncases = [{ part_class = \"raw\" }]\n")
         code, checks, text = self.run_stage("--config", str(self.config))
         self.assertEqual((code, "model:cases" in checks), (0, False), text)
+        # The parameter as a part of a union: the plan names the first part, so the class that the model lost is not told.
+        self.setUp()
+        self.lose("part_class <> 'raw'")
+        self.change("reports/01_on_hand_by_part.sql", "= :part_class",
+                    "IN (SELECT part_class FROM sxc_demo.part WHERE part_id = :part_class UNION ALL SELECT :part_class)")
+        code, checks, text = self.run_stage("--config", str(self.config))
+        self.assertEqual((code, checks["gold:01_on_hand_by_part"][0], checks["model:cases"][0]), (1, "pass", "not_run"), text)
+        self.assertIn("could not be read", self.result["next_safe_action"])
 
     def test_both_sides_may_leave_a_value_out(self):
         self.lose("part_class <> 'raw'")
