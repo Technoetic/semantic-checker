@@ -62,6 +62,9 @@ the generated pipeline, and there is less to read and fewer commands. No new run
   processors, and every thread loads the compiler again. `cube` and `verify` start it with one thread. On a computer with
   32 logical processors a model of 14 files took 270 MB instead of 1,460 MB, and start and first answer 7 to 8 seconds
   instead of 12 to 19.
+- **Supply chain.** The Cube adapter installs `tar` 8.2.3 instead of 8.2.0. This closes two npm advisories of low
+  severity that were published on 2026-12-30, and `cube-install` has to run once more. Dependabot opened this update for
+  both copies of the lock file, and it passed every required check without a hand edit (#79).
 - **Results stay valid over releases.** A stored result was stale after every release. The engine fingerprint now covers
   the files that a stage can use, not the version number.
 - **Stops and next steps that name the right place.**
