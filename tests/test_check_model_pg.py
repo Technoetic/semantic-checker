@@ -378,7 +378,8 @@ class CheckModel(unittest.TestCase):
         (self.root / "model" / "prices.yml").write_text(f"""cubes:
   - name: prices
     sql: >
-      SELECT c.id AS customer, l.part, coalesce(a.price, l.price) AS price, a.price AS agreed FROM price.customer AS c CROSS JOIN price.list AS l
+      SELECT c.id AS customer, l.part, coalesce(a.price, l.price) AS price, a.price AS agreed, CASE WHEN a.price IS NULL THEN '00' ELSE '14' END AS code
+      FROM price.customer AS c CROSS JOIN price.list AS l
       LEFT JOIN price.agreed AS a ON a.customer = c.id AND a.part = l.part {lost}
     dimensions:
       - {{name: id, sql: "customer || part", type: string, primary_key: true}}
@@ -387,8 +388,9 @@ class CheckModel(unittest.TestCase):
     measures:
       - {{name: price, sql: price, type: sum}}
       - {{name: agreed, sql: agreed, type: count}}
+      - {{name: code, sql: "max({{CUBE}}.code)", type: string}}
 """, encoding="utf-8")
-        columns = 'n = "prices.agreed"' if "AS n" in gold else 'part = "prices.part", price = "prices.price"'
+        columns = 'n = "prices.agreed"' if "AS n" in gold else 'part = "prices.part", ' + ('code = "prices.code"' if "AS code" in gold else 'price = "prices.price"')
         with self.config.open("a", encoding="utf-8") as file:
             file.write(f'\n[gold.03_prices]\nmap = {{ {columns} }}\nfilter = {{ "prices.customer" = ":customer" }}\n{cases}\n')
         code, checks, text = self.run_stage("--config", str(self.config))
@@ -418,6 +420,12 @@ class CheckModel(unittest.TestCase):
                 self.assertIn("like a price list with a price for everybody else", self.result["next_safe_action"])
         self.assertEqual(self.add_a_price_list(prices, "", cases)[:3], (0, "pass", ""))
         self.assertEqual(self.add_a_price_list(prices, lost, cases)[:3], (1, "fail", ""))
+        # The general code 00 is a value and no zero: the model that lost it has fewer rows, and one that has it was compared.
+        codes = prices.replace("coalesce(a.price, l.price) AS price", "CASE WHEN a.price IS NULL THEN '00' ELSE '14' END AS code")
+        self.assertEqual(self.add_a_price_list(codes, lost)[:3], (1, "pass", "not_run"))
+        self.assertEqual(self.add_a_price_list(codes, "", 'cases = [{ customer = "usual" }]')[:3], (0, "pass", ""))
+        code, codes_, _, text = self.add_a_price_list(codes, lost, 'cases = [{ customer = "usual" }]\nignore_zero_rows = true')
+        self.assertEqual((code, codes_, "only_zero_rows" in text), (1, "fail", False), text)
         # Nothing, 0 and a division by zero for everybody else are no answer.
         for column in ("count(a.price) AS n", "count(*) / count(*) AS n"):
             with self.subTest(column=column):

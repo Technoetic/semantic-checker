@@ -16,9 +16,10 @@ NEXT = {
     "model:values": "choose cases for which the gold SQL returns values and check the decimals of these columns, or set "
                     "allow_empty = true for the file",
     "model:cases": "write the values into cases, because one that the model lost would go unseen. The plan of the gold SQL does "
-                   "not show for certain with which columns it compares the parameter by =; or the file returns rows, or fails, for a value "
-                   "that none of them has, like a price list with a price for everybody else or NOT EXISTS; or the values of these "
-                   "columns could not be read (a missing right, row security, an error, statement_timeout_ms)",
+                   "not show for certain with which columns it compares the parameter by =; or the type of the parameter drops or rounds "
+                   "a part of the values, as a date does with a time; or the file returns rows, or fails, for a value that none of these "
+                   "columns has, like a price list with a price for everybody else or NOT EXISTS; or the values of these columns could "
+                   "not be read (a missing right, row security, an error, statement_timeout_ms)",
     "model:coverage": f"map a gold file in {DEFAULT_CONFIG} (check-model --init writes a draft)",
     "model:unchanged": "rerun while nobody edits the model or the gold files",
 }
@@ -195,8 +196,8 @@ def _agreed_on_little(run):
         if tally.empty_cases:
             written = "" if name in run.values else (f" (case {names(map(str, tally.empty_cases))}: check the spelling of "
                                                          "the parameters)")
-            yield (f"{name}: in {len(tally.empty_cases)} of {tally.cases} cases neither side returned a value other than "
-                   f"NULL and 0, so nothing was compared there{written}")
+            yield (f"{name}: in {len(tally.empty_cases)} of {tally.cases} cases neither side returned a value that can be told "
+                   f"from NULL and 0, so nothing was compared there{written}")
         for column, count in tally.within.items():
             if count:
                 shown = f"{name}.{column} ({count} of {tally.rows} with decimals = {tally.entry.decimals[column]})"

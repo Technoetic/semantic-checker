@@ -2,17 +2,20 @@
 these values the model lacks. Skipped without SXC_TEST_ADMIN_DSN."""
 import types
 import unittest
+from unittest import mock
 
 import pgfixture
 from semantic_crosscheck import db, model_compare, model_values
 
 SETUP = '''
 CREATE SCHEMA shop; CREATE SCHEMA closed; CREATE TYPE shop.mood AS ENUM ('ok', 'bad', 'odd'); CREATE DOMAIN shop.code AS text;
+CREATE DOMAIN shop.amount AS numeric(8,2);
 CREATE TABLE shop."Item list" (id int, class text, "The ""class""" text, letters char(4), price numeric(8,2), open boolean, mood shop.mood,
                                code shop.code, day date, note json, tags text[]);
 INSERT INTO shop."Item list" VALUES (1, 'raw', 'r"\\s', 'A', 1.50, true, 'ok', 'a', '2026-01-01', '{}', '{x}'),
                                     (2, 'fine', 'NULL', 'B', 2.00, false, 'bad', 'b', '2026-01-02', '{}', '{y}');
 INSERT INTO shop."Item list" (id) VALUES (3);
+CREATE FUNCTION shop.of_day(d date) RETURNS TABLE (id int) LANGUAGE sql STABLE AS 'SELECT i.id FROM shop."Item list" AS i WHERE i.day = d';
 CREATE TABLE shop.class (code text, label text); INSERT INTO shop.class VALUES ('raw', 'Raw'), ('fine', 'Fine'), ('never', 'Never');
 CREATE VIEW shop.fine AS SELECT class AS kind, id FROM shop."Item list" WHERE class <> 'raw';
 CREATE VIEW shop.both AS SELECT class AS k FROM shop."Item list" UNION ALL SELECT code FROM shop.class;
@@ -21,8 +24,8 @@ CREATE TABLE shop.moved (id int, class text, was text) PARTITION BY RANGE (id);
 CREATE TABLE shop.moved_1 PARTITION OF shop.moved FOR VALUES FROM (0) TO (9); INSERT INTO shop.moved VALUES (1, 'raw', 'r'), (2, 'fine', 'f');
 CREATE VIEW shop.stale AS SELECT id, class FROM shop.moved;
 ALTER TABLE shop.moved RENAME class TO old_class; ALTER TABLE shop.moved RENAME was TO class;
-CREATE TABLE shop.more (id uuid, at interval, ip inet, n smallint, one boolean, clock time, zoned timetz);
-INSERT INTO shop.more VALUES ('5c0de000-0000-4000-8000-000000000010', '1 day', '10.0.0.1', 7, true, '10:00', '10:00+09');
+CREATE TABLE shop.more (id uuid, at interval, ip inet, n smallint, one boolean, clock time, zoned timetz, share real, seen timestamp, noon timestamp, said text);
+INSERT INTO shop.more VALUES ('5c0de000-0000-4000-8000-000000000010', '1 day', '10.0.0.1', 7, true, '10:00', '10:00+09', 0.5, '2026-01-01', '2026-01-01 12:00', '2026-01-01 12:00');
 CREATE TABLE shop.kind AS SELECT code, label FROM shop.class; CREATE TABLE shop.sort AS SELECT code, label FROM shop.class;
 CREATE VIEW shop.turned AS SELECT k.label FROM shop.kind AS k (label, code);
 CREATE FUNCTION shop.turned() RETURNS TABLE (label text) LANGUAGE sql STABLE AS 'SELECT s.label FROM shop.sort AS s (label, code)';
@@ -58,10 +61,11 @@ class ValuesOfTheGoldSql(unittest.TestCase):
         self.conn = self.fixture.check_conn()
         self.addCleanup(self.conn.close)
 
-    def choose(self, sql, given=(), max_cases=20, max_rows=50000, timeout_ms=60000):
+    def choose(self, sql, given=(), max_cases=20, max_rows=50000, timeout_ms=60000, where=""):
         path = types.SimpleNamespace(name="a.sql", read_bytes=lambda: sql.replace("ITEMS", ITEMS).encode())
         cfg = types.SimpleNamespace(max_cases=max_cases, max_rows=max_rows, statement_timeout_ms=timeout_ms)
-        return model_values.choose(self.conn, cfg, model_compare.GoldSql(path, None, 1000).statement, "x", "items.x", list(given))
+        gold = model_compare.GoldSql(path, types.SimpleNamespace(name="a", where=where), 1000)
+        return model_values.choose(self.conn, cfg, gold.statement, "x", "items.x", list(given))
 
     def sources(self, sql):
         return [(source.table, source.expression) for source in self.choose(sql).sources]
@@ -70,12 +74,17 @@ class ValuesOfTheGoldSql(unittest.TestCase):
         for sql, found in (
                 ("SELECT id FROM ITEMS WHERE class = :x", [CLASS]), ("SELECT id FROM ITEMS WHERE class = CAST(:x AS varchar)", [CLASS]),
                 ("SELECT id FROM ITEMS WHERE extract(year FROM day) = CAST(:x AS integer)", [(ITEMS, "EXTRACT(year FROM sxc_row.day)")]),
+                ("SELECT id FROM ITEMS WHERE date_part('year', day) = CAST(:x AS integer)",
+                 [(ITEMS, "date_part('year'::text, (sxc_row.day)::timestamp without time zone)")]),
+                ("SELECT id FROM ITEMS WHERE letters = CAST(:x AS varchar)", [(ITEMS, "sxc_row.letters")]),
+                ("SELECT :x AS k, id, class IN (SELECT code FROM shop.class) AS listed FROM ITEMS WHERE class = :x", [CLASS]),
                 ("SELECT id FROM ITEMS AS a WHERE a.id > 0 AND (CAST(:x AS text) IS NULL OR a.class = :x) ORDER BY id LIMIT 5", [CLASS]),
                 ("SELECT CAST(:x AS text) AS class, count(*) FROM ITEMS WHERE class = :x", [CLASS]),
                 ("WITH q AS (SELECT id, class FROM ITEMS), p AS (SELECT CAST(:x AS text) AS c) SELECT q.id FROM q JOIN p ON p.c = q.class", [CLASS]),
                 ("SELECT kind, count(*) FROM shop.fine GROUP BY kind HAVING kind = :x", [CLASS]),
                 ("SELECT count(*) FILTER (WHERE class = :x) AS n FROM ITEMS", [CLASS]),
                 ("SELECT i.id FROM ITEMS i JOIN shop.class c ON c.code = i.class WHERE i.class = :x", [CLASS, CODE]),
+                ("SELECT id FROM ITEMS WHERE (:x, id) IN (SELECT code, 1 FROM shop.class)", [CODE]),
                 ("SELECT i.id FROM ITEMS i JOIN shop.class c ON c.code = i.class WHERE c.label = :x", [("shop.class", "sxc_row.label")]),
                 ("SELECT id FROM ITEMS WHERE class = (SELECT code FROM shop.class WHERE label = :x)", [("shop.class", "sxc_row.label")]),
                 ("SELECT k FROM shop.both WHERE k = :x", [CLASS, CODE]),
@@ -106,10 +115,12 @@ class ValuesOfTheGoldSql(unittest.TestCase):
     def test_nothing_is_guessed(self):
         for condition in ("class LIKE :x", "class > :x", "class = lower(:x)", "class = ANY (string_to_array(:x, ','))", "class <> :x",
                           "(class = :x OR :x = 'all')", "class IS NOT DISTINCT FROM :x", ":x = ANY (tags)", "class || (SELECT max(label) FROM shop.class) = :x",
-                          "(:x, id) IN (SELECT code, 1 FROM shop.class)",
+                          ":x IN (SELECT code FROM shop.class)", "((:x, id) IN (SELECT code, 1 FROM shop.class) OR open)",
                           # Casts after which two values are the same: no row has 'raw-2' or 1.4, and the statement returns rows for them.
                           "class = CAST(:x AS varchar(3))", "class = CAST(:x AS name)", "letters = CAST(:x AS char(1))", "price = CAST(CAST(:x AS numeric) AS numeric(8,0))",
-                          "id = CAST(CAST(:x AS numeric) AS integer)", "day = CAST(CAST(:x AS timestamp) AS date)"):
+                          "id = CAST(CAST(:x AS numeric) AS integer)", "day = CAST(CAST(:x AS timestamp) AS date)", "date_part('year', day) = CAST(:x AS bigint)",
+                          # Here the type of the parameter does it, and the plan shows no cast.
+                          "price = CAST(:x AS shop.amount)", "CAST(price AS money) = :x", "code = CAST(:x AS shop.code)"):
             with self.subTest(condition=condition):
                 self.assertEqual(self.sources(f"SELECT id FROM ITEMS WHERE {condition}"), [])
         for sql in ("SELECT id FROM (SELECT id, class, CAST(:x AS text) AS c FROM ITEMS OFFSET 0) AS q WHERE class = c",
@@ -140,6 +151,16 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                 self.assertEqual((values.sources, values.missing, values.lost, values.known), ([], [], 0, 1))
         self.assertEqual(self.choose("SELECT id FROM ITEMS WHERE class = :x", ["fine"]).missing, ["raw"])       # the connection is still of use
 
+    def test_what_an_older_server_does_not_show(self):
+        """Before version 17 the plan names a subquery in an expression, but not what is looked up in it: here it is the parameter."""
+        hidden = ("SELECT count(*) FILTER (WHERE q.k IN (SELECT code FROM shop.class)) AS n FROM (SELECT CAST(:x AS text) AS k) AS q "
+                  "LEFT JOIN ITEMS i ON i.class = q.k")
+        flag = "SELECT :x AS k, id, class IN (SELECT code FROM shop.class) AS listed FROM ITEMS WHERE class = :x"
+        joined = "SELECT id FROM ITEMS WHERE class = :x AND id IN (SELECT id FROM shop.moved)"
+        for version, found in ((170000, ([], [CLASS], [CLASS])), (160010, ([], [], [CLASS]))):
+            with self.subTest(version=version), mock.patch.object(db, "server_version_num", return_value=version):
+                self.assertEqual(tuple(map(self.sources, (hidden, flag, joined))), found)
+
     def test_the_values_that_the_model_lacks(self):
         """PostgreSQL compares them, so the form in which Cube writes a value does not matter."""
         for column, given, missing in (
@@ -154,20 +175,64 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                 self.assertEqual(values.null, "items.x" if None in given else values.places())             # one row has no value
         self.assertEqual(self.choose("SELECT id FROM ITEMS WHERE id = :x", ["1", "2", "3"]).null, "")
 
+    def test_a_type_that_drops_a_part_of_a_value(self):
+        """PostgreSQL reads 2026-01-01 09:10 as the date 2026-01-01 and finds its rows. A model with such values can have lost
+        another one of the same day, and no row of the database shows it."""
+        days, moments = ["2026-01-01", "2026-01-02T00:00:00.000", "20260103"], ["2026-01-01 09:10", "2026-01-02"]
+        for sql, whole, cut in (
+                ("SELECT id FROM ITEMS WHERE day = CAST(:x AS date)", days, moments), ("SELECT id FROM ITEMS WHERE day = :x", days, moments),
+                ("WITH q AS (SELECT CAST(:x AS date) AS d) SELECT i.id FROM ITEMS i JOIN q ON q.d = i.day", days, moments),
+                ("SELECT id FROM shop.of_day(:x)", days, moments), ("SELECT id FROM shop.more WHERE seen = CAST(:x AS timestamptz)", moments, []),
+                ("SELECT id FROM shop.more WHERE seen = CAST(:x AS timestamp)", moments, ["2026-01-01", "2026-01-01 00:00-11"]),
+                ("SELECT id FROM shop.more WHERE clock = :x", ["10:00", "9:05:01.5"], ["10:00", "2026-01-01 10:00"]),
+                ("SELECT id FROM shop.more WHERE clock = :x", ["10:00:00.000"], ["10:00+05"]),
+                ("SELECT id FROM shop.more WHERE share = CAST(:x AS real)", ["1", "0.10", "1e3"], ["1", "1.00000001"]),
+                ("SELECT id FROM ITEMS WHERE id = CAST(:x AS double precision)", ["1.00000001"], ["1.00000000000000000001"])):
+            with self.subTest(sql=sql):
+                self.assertEqual((len(self.choose(sql, whole).sources), self.choose(sql, cut).sources if cut else []), (1, []))
+
+    def test_a_column_of_another_type_than_the_parameter(self):
+        """The values of the model and those of the column are compared in the type of the column. As a date, the model's
+        2026-01-01 09:10 is the day of the column, and this day would not be asked although the model does not have it."""
+        days, moments = ["2026-01-01", "2026-01-02T00:00:00.000"], ["2026-01-01 09:10"]
+        month = "SELECT id FROM ITEMS WHERE date_trunc('month', day) = CAST(:x AS date)"
+        for sql, given, known in (
+                ("SELECT id FROM ITEMS WHERE day = CAST(:x AS timestamp)", days, True), ("SELECT id FROM ITEMS WHERE day = CAST(:x AS timestamp)", moments, False),
+                ("SELECT id FROM ITEMS WHERE day = CAST(:x AS timestamptz)", days, True), ("SELECT id FROM ITEMS WHERE day = CAST(:x AS timestamptz)", moments, False),
+                (month, days, True), (month, moments, False), ("SELECT id FROM shop.more WHERE seen = CAST(:x AS date)", days, True),
+                ("SELECT id FROM shop.more WHERE noon = CAST(:x AS date)", days, False),                 # the table has a time that the date drops
+                ("SELECT id FROM shop.more WHERE said = CAST(CAST(:x AS date) AS text)", days, False),
+                ("SELECT id FROM shop.more WHERE share = CAST(:x AS double precision)", ["0.5"], False), ("SELECT id FROM ITEMS WHERE price = CAST(:x AS real)", ["2"], False),
+                ("SELECT id FROM shop.more WHERE n = CAST(:x AS bigint)", ["7"], True), ("SELECT id FROM ITEMS WHERE price = CAST(:x AS integer)", ["2"], True)):
+            with self.subTest(sql=sql, given=given):
+                self.assertEqual(bool(self.choose(sql, given).sources), known)
+        self.assertEqual(self.choose("SELECT id FROM ITEMS WHERE day = CAST(:x AS timestamp)", days).missing, [])          # both days are known
+
+    def test_a_condition_of_the_mapping_on_the_parameter(self):
+        """`where` can leave the rows for a made-up value out because of this value, although the gold SQL has an answer for it."""
+        prices = "SELECT CAST(:x AS text) AS k, c.label, coalesce(i.price, 1) AS n FROM shop.class c LEFT JOIN ITEMS i ON i.class = :x"
+        self.assertEqual(self.choose(prices, ["fine"], where="label <> 'Raw'").nobody, ["sxc-nobody-10"])
+        for sql in (prices, prices + " ORDER BY 2", prices.replace("coalesce(i.price, 1)", "max(i.price)") + " GROUP BY c.label"):
+            for where in ("k IN (SELECT code FROM shop.class)", "k IN ('fine', 'raw')", "k = 'fine'", "k NOT LIKE 'sxc%'"):
+                with self.subTest(sql=sql, where=where):
+                    self.assertEqual(self.choose(sql, ["fine"], where=where).sources, [])
+
     def test_a_value_that_nobody_has(self):
         """The gold SQL is asked for it, so PostgreSQL has to take it, and no row may have it."""
         for table, column, given, value in (
                 (ITEMS, "class", ["fine"], "sxc-nobody-10"), (ITEMS, "class", ["sxc-nobody-10"], "sxc-nobody-11"), (ITEMS, "letters", ["A"], "sxc-nobody-10"),
                 (ITEMS, "price", ["1.5"], "-20010"), (ITEMS, "code", ["a"], "sxc-nobody-10"), (ITEMS, "day", [], "1000-01-10"), (ITEMS, "mood", ["ok"], "odd"),
                 (ITEMS, "mood", ["ok", "odd"], None), (ITEMS, "open", [], None), ("shop.more", "one", [], "false"), ("shop.more", "n", [], "-20010"),
-                ("shop.more", "at", [], "-20010 days"), ("shop.more", "ip", [], "203.0.113.10"),
-                ("shop.more", "clock", [], "23:59:58.765410"), ("shop.more", "zoned", [], "23:59:58.765410+00"), ("shop.more", "id", [], "5c0de000-0000-4000-8000-000000000011")):
+                ("shop.more", "ip", [], "203.0.113.10"), ("shop.more", "clock", [], "23:59:58.765410"),
+                ("shop.more", "id", [], "5c0de000-0000-4000-8000-000000000011")):
             with self.subTest(column=column, given=given):
                 values = self.choose(f"SELECT count(*) FROM {table} WHERE {column} = :x", given)
                 self.assertEqual((len(values.sources), values.nobody), (1, [value] if value else []))
                 if value:
                     self.assertEqual(self.conn.run(f"SELECT count(*) FROM {table} WHERE {column} = '{value}'"), [[0]])
         self.assertEqual(self.choose("SELECT 1 WHERE CAST(:x AS json) IS NULL").sources, [])
+        for column in ("at", "zoned"):                         # 30 days are 1 month for =, and a time with a zone drops the day
+            self.assertEqual(self.choose(f"SELECT id FROM shop.more WHERE {column} = :x").sources, [])
 
     def test_values_of_the_model_that_the_gold_sql_does_not_know(self):
         """When it returns rows for one, it was read wrongly: a partition below a view shows the names of the day it was made."""
@@ -194,8 +259,9 @@ class ValuesOfTheGoldSql(unittest.TestCase):
 
     def test_the_values_are_read_with_a_plan_of_their_own(self):
         """A generic plan compares each value with every known one: 120,000 of them reached the time limit."""
-        with db.read_only(self.conn, 60000):
-            sources = model_values.sources_of(self.conn, "SELECT id FROM shop.\"Item list\" WHERE class = $1")
+        statement = "SELECT id FROM shop.\"Item list\" WHERE class = $1"
+        with db.read_only(self.conn, 60000), model_values._prepared(self.conn, statement) as name:
+            sources = model_values.sources_of(self.conn, statement, name, "text")
             self.assertEqual((len(sources), self.conn.run("SHOW plan_cache_mode")), (1, [["auto"]]))
 
     def test_the_time_limit(self):

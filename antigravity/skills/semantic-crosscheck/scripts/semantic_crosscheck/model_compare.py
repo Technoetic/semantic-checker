@@ -14,7 +14,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 
 from . import canon, db, periods
-from .compare import GoldRowLimitError, MissingMember, _index, error_detail, has_value
+from .compare import GoldRowLimitError, MissingMember, _index, error_detail
 from .cube_client import CubeError
 from .model_config import PARAMETER, WHOLE_PARAMETER, GoldFile, Members, near, refuse
 from .periods import period_start
@@ -308,9 +308,8 @@ def canonical_rows(rows: list[dict], names: dict, kinds: dict, entry: GoldFile, 
 
 # ---- the comparison -----------------------------------------------------------------------------------------------
 def _holds(value) -> bool:
-    """compare.has_value() of a canonical value: not NULL, not 0 and not an empty text."""
-    exact = canon.number(value)
-    return has_value(value if exact is None else exact)
+    """Whether a canonical value is something else than NULL and the number 0. A text such as 00 is a value: a code."""
+    return value not in (None, "0")
 
 
 def _shown_decimals(value: Decimal) -> int:
@@ -383,11 +382,11 @@ class Tally:
         return not self.entry.measures or any(_holds(row[column]) for column in self.entry.measures)
 
     def _tells(self, column: str, row: dict) -> bool:
-        """Whether a gold value can show a mistake: it holds something, and `decimals` can tell it from 0."""
+        """Whether a gold value can show a mistake: it holds something, no empty text, and `decimals` can tell it from 0."""
         exact, decimals = canon.number(row[column]), self.entry.decimals.get(column)
         if exact is not None and decimals is not None and abs(exact) <= canon.half_unit(decimals):
             return False
-        return _holds(row[column])
+        return _holds(row[column]) and row[column] != ""
 
     def _differences(self) -> int:
         return (self.only_gold + self.only_cube + self.repeated_gold + self.repeated_cube

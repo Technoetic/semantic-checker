@@ -38,8 +38,6 @@ _NO_EXPRESSIONS = {"Plans", "Schema", "Relation Name", "Alias", "Index Name", "C
 _PARAMETER = re.compile(r"\$1(?!\d)")
 _QUOTED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
 _CAST = re.compile(r'::(?:[\w.]|"x*")+(?: varying| precision| with(?:out)? time zone)?(?:\(\d+(?:,\d+)?\))?(?:\[\])*')
-# The casts that keep different values different. CAST(:part AS varchar(6)) does not: P-1001-B, which no row has, finds P-1001.
-_KEEPING_CAST = re.compile(r"::(?:text|character varying|numeric)(?![\w$.(\[])")
 _NAME = r'(?:[\w$]+|"(?:[^"]|"")*")'
 _ROW_NAME = re.compile(rf'(?<![\w$".])({_NAME})\.(?=[\w"])')
 _COLUMN = re.compile(rf'(?<![\w$".])sxc_row\.({_NAME})')
@@ -50,9 +48,8 @@ _RENAMED = re.compile(rf"""(?i)(?:\bfrom\b|\bjoin\b|,)[\s(]*(?:only\s*\(\s*{_TAB
                       r"(?!(?:as|on|using|where|having|limit|offset|join|union|except|intersect|in|and|or|then|else|when)\b)"
                       rf"{_NAME}\s*\(\s*{_NAME}(?:\s*,\s*{_NAME})*\s*\)")
 _COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
-# :class IN (SELECT ...): before version 17, PostgreSQL does not show this comparison.
-_IN_SELECT = re.compile(r"(?is)\$1(?!\d)(?:(?!\b(?:and|or|then|else|when|from|where|on|having|group|order|union)\b).)*"
-                        r"\b(?:in|any|some|all)\s*\(\s*(?:select|with|values|table)\b")
+# Before version 17 a plan only names a subquery that stands in an expression. What IN or ANY looks up in it can be the parameter.
+_SUBQUERY = re.compile(r"SubPlan \d")
 # A partition stands for the table that it belongs to, when the role can read that one. Row security can hide rows from
 # this role that a view shows it.
 _TABLES = """SELECT m.nspname, r.relname, quote_ident(n.nspname) || '.' || quote_ident(c.relname),
@@ -84,14 +81,36 @@ _OTHERS = """WITH sxc_values (sxc_value) AS MATERIALIZED (
 (SELECT CAST(sxc_value AS text), CAST(NULL AS integer) FROM sxc_values
  WHERE sxc_value IS NULL OR sxc_value <> ALL (:known) ORDER BY 1 NULLS FIRST LIMIT {limit})
 UNION ALL SELECT NULL, unnest(array_positions(:asked, sxc_value)) FROM sxc_values"""
-# The type of the parameter of a prepared statement, and all of its values when it is an enumeration.
-_TYPE = """SELECT CAST(t.typcategory AS text), CAST(t.typname AS text),
-    ARRAY(SELECT CAST(e.enumlabel AS text) FROM pg_enum e WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder)
+# The type of the parameter of a prepared statement with all of its values when it is an enumeration, and the type of an expression.
+_KIND = "SELECT CASE t.typtype WHEN 'b' THEN CAST(t.typname AS text) WHEN 'e' THEN 'enum' ELSE '' END"
+_TYPE = _KIND + """, ARRAY(SELECT CAST(e.enumlabel AS text) FROM pg_enum e WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder)
 FROM pg_prepared_statements s JOIN pg_type t ON t.oid = s.parameter_types[1] WHERE s.name = :name"""
-# How a value that nobody has is written, by the name of its type or its category (text, number, date, interval, address).
-_NOBODY = {"S": "sxc-nobody-{}", "N": "-200{}", "D": "1000-01-{}", "T": "-200{} days", "I": "203.0.113.{}",
-           "uuid": "5c0de000-0000-4000-8000-0000000000{}", "time": "23:59:58.7654{}", "timetz": "23:59:58.7654{}+00",
-           "name": None, "char": None}                       # these two cut off what is too long for them
+_TYPE_OF = _KIND + " FROM pg_type t WHERE t.oid = pg_typeof((SELECT {expression} FROM {table} AS sxc_row LIMIT 0))"
+_SHORTER = "SELECT 1 FROM unnest(CAST(:known AS text[])) AS sxc_given (sxc_text) WHERE ({keeps}) IS NOT TRUE LIMIT 1"
+
+
+@dataclass(frozen=True)
+class Kind:
+    """What is known about a type of the parameter, or of an expression that is compared with it. PostgreSQL reads the text of a
+    value in both, and it can lose a part of the text there without a word: 2026-03-02 14:30 becomes the date 2026-03-02 and
+    finds its rows, although no row has that value."""
+    nobody: str = ""                                    # how a value that nobody has is written
+    casts: str = "text|character varying"               # the casts after which two different values are still different
+    keeps: str = ""                                     # SQL: whether the type keeps all of sxc_text, when it can lose something
+
+
+_DIGITS = "CAST(sxc_text AS numeric) = CAST(CAST(CAST(sxc_text AS {}) AS text) AS numeric)"
+_MOMENT = "CAST(sxc_text AS {}) = CAST(sxc_text AS timestamptz)"
+# A type that is not named here counts as not known: money and a domain over numeric(8,2) round, and interval takes 30 days for
+# one month.
+_KINDS = {
+    **dict.fromkeys(("text", "varchar", "bpchar", "citext"), Kind("sxc-nobody-{}", "text|character varying|bpchar")),
+    **dict.fromkeys(("int2", "int4"), Kind("-200{}", "text|character varying|numeric|double precision")),
+    **dict.fromkeys(("int8", "numeric"), Kind("-200{}", "text|character varying|numeric")),
+    **{name: Kind("-200{}", keeps=_DIGITS.format(name)) for name in ("float4", "float8")},
+    **{name: Kind("1000-01-{}", keeps=_MOMENT.format(name)) for name in ("date", "timestamp", "timestamptz")},
+    "time": Kind("23:59:58.7654{}", keeps=r"sxc_text ~ '^\s*\d\d?:\d\d(:\d\d(\.\d{1,6})?)?\s*$'"),
+    "uuid": Kind("5c0de000-0000-4000-8000-0000000000{}"), "inet": Kind("203.0.113.{}"), "bool": Kind(), "enum": Kind()}
 
 
 @dataclass(frozen=True, order=True)
@@ -166,9 +185,10 @@ def _operand(text: str, start: int, end: int) -> tuple[int, int]:
     return start, end
 
 
-def compared(text: str) -> set[str] | None:
-    """What an expression of a plan compares with $1 by =; None when it uses $1 in another way, or after a cast that can give
-    two values the same form. PostgreSQL writes every operator with its operands into parentheses of their own."""
+def compared(text: str, casts: str = _KINDS["text"].casts) -> set[str] | None:
+    """What an expression of a plan compares with $1 by =; None when it uses $1 in another way, or after another cast than
+    `casts`: with CAST(:part AS varchar(6)), P-1001-B, which no row has, finds the rows of P-1001. PostgreSQL writes every
+    operator with its operands into parentheses of their own."""
     shown, found = _masked(text), set()
     for use in _PARAMETER.finditer(shown):
         start, end = _operand(shown, *use.span())
@@ -181,7 +201,7 @@ def compared(text: str) -> set[str] | None:
             continue
         else:
             return None
-        if ("::" in _KEEPING_CAST.sub("", shown[start:end]) or _PARAMETER.search(shown[other])
+        if ("::" in re.sub(rf"::(?:{casts})(?![\w$.(\[])", "", shown[start:end]) or _PARAMETER.search(shown[other])
                 or shown[other].startswith(("ANY (", "ALL ("))):
             return None
         found.add(text[other])
@@ -305,7 +325,7 @@ def _maybe_computed_again(part: str, node: tuple, paths: list[tuple]) -> bool:
                if path[-1]["Node Type"] in _UNIONS and len(path) > len(node) and path[len(node) - 1] is node[-1])
 
 
-def plan_sources(plan: dict) -> set[tuple[tuple[str, str], str]]:
+def plan_sources(plan: dict, casts: str = _KINDS["text"].casts) -> set[tuple[tuple[str, str], str]]:
     """((schema, table), expression) for all that a plan compares with $1. Empty when it may use $1 in another way."""
     nodes = list(_nodes(plan))
     paths = [path for path, _ in nodes]
@@ -326,7 +346,7 @@ def plan_sources(plan: dict) -> set[tuple[tuple[str, str], str]]:
                 if f"({part})" in text and _maybe_computed_again(part, path, paths):
                     return set()
                 text = text.replace(f"({part})", "NULL")
-            expressions = compared(text)
+            expressions = compared(text, casts)
             sources = [_over_one_table(expression, scans) for expression in expressions or []]
             if expressions is None or None in sources or not all(
                     _certain(path, *source, paths) and not _run_elsewhere(path, source[0], paths) for source in sources):
@@ -350,26 +370,23 @@ def renamed(text: str) -> set[str]:
     return {_plain_name(found[1] or found[2]) for shown in (text, _COMMENT.sub(" ", text)) for found in _RENAMED.finditer(shown)}
 
 
-def nobody(category: str, name: str, labels: list[str], taken: set[str]) -> list[str] | None:
-    """One value of a type that is none of the taken ones: empty when all of its values are taken, and None when it is not
-    known how a value of this type is written."""
-    if category in ("B", "E"):
+def nobody(kind: str, labels: list[str], taken: set[str]) -> list[str] | None:
+    """One value of a type that is none of the taken ones: empty when all of its values are taken, None when none was found."""
+    if kind in ("bool", "enum"):
         return [label for label in labels or ("true", "false") if label not in taken][:1]
-    form = _NOBODY.get(name, _NOBODY.get(category))
-    return form and next(([value] for n in range(10, 29) if (value := form.format(n)) not in taken), None)
+    return next(([value] for n in range(10, 29) if (value := _KINDS[kind].nobody.format(n)) not in taken), None)
 
 
-def sources_of(conn, statement: str) -> list[Source]:
-    """What a statement with one parameter compares it with; empty when that is not known. Needs a transaction."""
-    if _IN_SELECT.search(statement):
-        return []
+def sources_of(conn, statement: str, name: str, kind: str) -> list[Source]:
+    """What a statement, prepared under a name, compares its only parameter with; empty when that is not known. Needs a transaction."""
     conn.run("SET LOCAL plan_cache_mode = force_generic_plan")               # so that the plan shows $1 and no value
     conn.run("SET LOCAL enable_partition_pruning = off")
-    with _prepared(conn, statement) as name:
-        plan = conn.run(f"EXPLAIN (VERBOSE, COSTS OFF, FORMAT JSON) EXECUTE {name} (NULL)")[0][0]
+    plan = conn.run(f"EXPLAIN (VERBOSE, COSTS OFF, FORMAT JSON) EXECUTE {name} (NULL)")[0][0]
     conn.run("SET LOCAL plan_cache_mode = auto")                             # a plan for each list of values: it can hash them
-    plan = json.loads(plan) if isinstance(plan, str) else plan
-    found = plan_sources(plan[0]["Plan"])
+    plan = (json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"]
+    if db.server_version_num(conn) < 170000 and any(any(_texts(path[-1], wanted=_SUBQUERY)) for path, _ in _nodes(plan)):
+        return []
+    found = plan_sources(plan, _KINDS[kind].casts)
     if not found:
         return []
     names = sorted({table for table, _ in found})
@@ -383,24 +400,33 @@ def sources_of(conn, statement: str) -> list[Source]:
     return sources if len(sources) <= MAX_SOURCES else []
 
 
+def _shortened(conn, kinds: set[str], texts) -> bool:
+    """Whether one of these types drops or rounds a part of one of the texts."""
+    keeps = " AND ".join(f"({_KINDS[kind].keeps})" for kind in sorted(kinds) if _KINDS[kind].keeps)
+    return bool(keeps and texts and conn.run(_SHORTER.format(keeps=keeps), known=array_literal(list(texts))))
+
+
 def choose(conn, cfg, statement: str, parameter: str, member: str, given: list) -> Values:
     """given: the values that the model has for the member of the parameter."""
     known = sorted({as_text(value) for value in given if value is not None})
     values = Values(parameter, member, sample(known, cfg.max_cases), len(known), member if None in given else "")
     try:
-        with db.read_only(conn, cfg.statement_timeout_ms):
-            sources = sources_of(conn, statement)
-            if not sources:
+        with db.read_only(conn, cfg.statement_timeout_ms), _prepared(conn, statement) as name:
+            [[kind, labels]] = conn.run(_TYPE, name=name) or [["", []]]             # no row: the statement does not use $1
+            sources = sources_of(conn, statement, name, kind) if kind in _KINDS else []
+            kinds = {kind, *(conn.run(_TYPE_OF.format(table=source.table, expression=source.expression))[0][0] for source in sources)}
+            # 0.1 as double precision is not equal to 0.1 as real, so the text of a value would not find its own row.
+            if not sources or not kinds <= _KINDS.keys() or {"float4", "float8"} <= kinds or _shortened(conn, kinds, known):
                 return values
             read = [conn.run(_OTHERS.format(table=source.table, expression=source.expression, limit=int(cfg.max_rows)),
                              known=array_literal(known), asked=array_literal(values.asked)) for source in sources]
-            with _prepared(conn, statement) as name:
-                kind = conn.run(_TYPE, name=name)[0]
+            found = [[value for value, place in rows if place is None] for rows in read]
+            times = Counter(value for others in found for value in others if value is not None)
+            if len(kinds) > 1 and _shortened(conn, kinds, times):
+                return values
     except expected_errors():
         return values
-    found = [[value for value, place in rows if place is None] for rows in read]
-    times = Counter(value for others in found for value in others if value is not None)
-    unknown = nobody(*kind, {*known, *times})
+    unknown = nobody(kind, labels, {*known, *times})
     if unknown is None:
         return values
     had = {place for rows in read for _, place in rows}
