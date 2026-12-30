@@ -106,7 +106,8 @@ _MOMENT = "CAST(sxc_text AS {}) = CAST(sxc_text AS timestamptz)"
 # for it. It makes 14:31 of 14:30:60 and the next day of 24:00, and it rounds the seventh digit of a second.
 _DAY = r"(?:\d{8}|\d{4}([-/.])\d\d?\1\d\d?|\d\d?([-/.])\d\d?\2\d{4})"
 _CLOCK = r"(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6}0*)?)?"
-_CLOCKS = {"date": r"00:00(?::00(?:\.0+)?)?", "timestamp": _CLOCK, "timestamptz": rf"{_CLOCK}(?:Z|[+-]\d\d(?::?\d\d)?)?"}
+_CLOCKS = {"date": r"00:00(?::00(?:\.0+)?)?", "timestamp": _CLOCK, "timestamptz": _CLOCK}
+_ZONE = r"(?:Z|[+-]\d\d(?::?\d\d){0,2})?"               # a date and a timestamp drop it. `keeps` tells whether it is that of the server
 # A type that is not named here counts as not known: money and a domain over numeric(8,2) round, and interval takes 30 days for
 # one month.
 _KINDS = {
@@ -114,7 +115,7 @@ _KINDS = {
     **dict.fromkeys(("int2", "int4"), Kind("-200{}", "text|character varying|numeric|double precision")),
     **dict.fromkeys(("int8", "numeric"), Kind("-200{}", "text|character varying|numeric")),
     **{name: Kind("-200{}", keeps=_DIGITS.format(name)) for name in ("float4", "float8")},
-    **{name: Kind("1000-01-{}", form=rf"{_DAY}(?:[T ]{clock})?", keeps=_MOMENT.format(name)) for name, clock in _CLOCKS.items()},
+    **{name: Kind("1000-01-{}", form=rf"{_DAY}(?:[T ]{clock}{_ZONE})?", keeps=_MOMENT.format(name)) for name, clock in _CLOCKS.items()},
     "time": Kind("23:59:58.7654{}", form=rf"{_CLOCK}|24:00(?::00)?"),
     "uuid": Kind("5c0de000-0000-4000-8000-0000000000{}"), "inet": Kind("203.0.113.{}"), "bool": Kind(), "enum": Kind()}
 
@@ -421,12 +422,15 @@ def choose(conn, cfg, statement: str, parameter: str, member: str, given: list) 
     values = Values(parameter, member, sample(known, cfg.max_cases), len(known), member if None in given else "")
     try:
         with db.read_only(conn, cfg.statement_timeout_ms), _prepared(conn, statement) as name:
-            conn.run("SET LOCAL extra_float_digits = 1")                                     # a server can be set to show 0.1 + 0.2 as 0.3
             [[kind, labels]] = conn.run(_TYPE, name=name) or [["", []]]             # no row: the statement does not use $1
             sources = sources_of(conn, statement, name, kind) if kind in _KINDS else []
             kinds = {kind, *(conn.run(_TYPE_OF.format(table=source.table, expression=source.expression))[0][0] for source in sources)}
-            # 0.1 as double precision is not equal to 0.1 as real, so the text of a value would not find its own row.
-            if not sources or not kinds <= _KINDS.keys() or {"float4", "float8"} <= kinds or _shortened(conn, kinds, known):
+            floats = kinds & {"float4", "float8"}
+            # The text of a value would not find its own row: 0.1 as double precision is not equal to 0.1 as real, and with
+            # extra_float_digits below 1 a server shows 0.1 + 0.2 as 0.3. It is no help to set that here, because the gold SQL
+            # runs without it: where it compares the text of such a number, it knows 0.3.
+            if (not sources or not kinds <= _KINDS.keys() or len(floats) > 1 or _shortened(conn, kinds, known)
+                    or floats and int(conn.run("SHOW extra_float_digits")[0][0]) < 1):
                 return values
             read = [conn.run(_OTHERS.format(table=source.table, expression=source.expression, limit=int(cfg.max_rows)),
                              known=array_literal(known), asked=array_literal(values.asked)) for source in sources]

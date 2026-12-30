@@ -199,12 +199,34 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                     self.assertEqual(self.conn.run(f"SELECT CAST('{text}' AS {kind}) IS NULL"), [[False]])          # PostgreSQL takes it
                     self.assertEqual(self.choose(sql, [text]).sources, [])
 
-    def test_all_digits_of_a_value_are_read(self):
-        """A server can be set to show 0.1 + 0.2 as 0.3. The gold SQL finds nothing for 0.3, so a loss would go unseen."""
-        self.conn.run("SET extra_float_digits = 0")
-        double = "SELECT id FROM ITEMS WHERE id * CAST(0.1 AS double precision) + CAST(0.2 AS double precision) = CAST(:x AS double precision)"
-        self.assertEqual(self.choose(double, ["0.4", "0.5"]).missing, ["0.30000000000000004"])
-        self.assertEqual(self.conn.run("SHOW extra_float_digits"), [["0"]])
+    def test_a_server_that_shows_fewer_digits(self):
+        """With extra_float_digits = 0 it shows 0.1 + 0.2 as 0.3. The gold SQL finds no row for the number 0.3, so a loss would go
+        unseen. Where it compares the text of the number, 0.3 is what it knows and what it has to be asked for."""
+        number, exact = "id * CAST(0.1 AS double precision) + CAST(0.2 AS double precision)", "0.30000000000000004"
+        for left, kind, unit, short in ((number, "double precision", "", None), (f"CAST({number} AS text) || ' mm'", "text", " mm", "0.3"),
+                                        (f"CAST(CAST({number} AS text) AS double precision)", "double precision", "", None),
+                                        (f"CAST({number} AS numeric)", "numeric", "", "0.3")):
+            sql = f"SELECT id FROM ITEMS WHERE {left} = CAST(:x AS {kind})"
+            for digits in (1, 3, 0):
+                with self.subTest(sql=sql, digits=digits):
+                    self.conn.run(f"SET extra_float_digits = {digits}")
+                    values, shown = self.choose(sql, ["0.4" + unit, "0.5" + unit]), exact if digits and kind != "numeric" else short
+                    self.assertEqual((values.missing, len(values.sources)), ([shown + unit], 1) if shown else ([], 0))
+                    for value in values.missing:
+                        self.assertEqual(self.conn.run(sql.replace("ITEMS", ITEMS).replace(":x", f"'{value}'")), [[1]])        # the row of 0.1 + 0.2
+
+    def test_the_zone_that_the_server_writes_behind_a_clock(self):
+        """date_trunc makes a moment of a day. Its text ends with the zone of the server, which a date drops, and that loses nothing.
+        Another zone does: 2026-01-02 00:00+00 is 09:00 in Seoul."""
+        month, day = "SELECT id FROM ITEMS WHERE date_trunc('month', day) = CAST(:x AS date)", "SELECT id FROM ITEMS WHERE day = CAST(:x AS {})"
+        for zone, own, other in (("UTC", "+00", "+09"), ("Asia/Seoul", "+09", "+00")):
+            self.conn.run(f"SET TimeZone = '{zone}'")
+            with self.subTest(zone=zone):
+                self.assertEqual(self.choose(month, ["2026-02-01"]).missing, ["2026-01-01 00:00:00" + own])
+                for kind in ("date", "timestamp"):
+                    self.assertEqual(self.choose(day.format(kind), ["2026-01-02 00:00:00" + own]).missing, ["2026-01-01"])
+                    self.assertEqual(self.choose(day.format(kind), ["2026-01-02 00:00:00" + other]).sources, [])
+        self.assertEqual(len(self.choose(day.format("date"), ["1900-01-01 00:00:00+08:27:52"]).sources), 1)       # the time of Seoul before 1908
 
     def test_a_column_of_another_type_than_the_parameter(self):
         """The values of the model and those of the column are compared in the type of the column. As a date, the model's

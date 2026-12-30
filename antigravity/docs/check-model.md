@@ -107,9 +107,11 @@ written into `cases`, when the gold SQL
 - compares it in a type that drops or rounds a part of the values. A `date` drops the time: with `valid_on = :booked_at`,
   `2026-03-02 14:30` finds the rows of 2 March, and so does `2026-03-02 AM`. So days and moments have to be written in
   digits, such as `2026-03-02`, `20260302` or `2026-03-02 14:30:00`, with at most six decimals of a second. When the
-  values of the model are plain days, nothing shows that the file answers for a moment as well, so write `cases` if it is
-  asked with one. A parameter of the type `money`, `interval` or `time with time zone`, or of a domain, always needs
-  `cases`, and so does one of the type `double precision` beside a `real` column, or the other way round;
+  values of the model are plain days, or moments at midnight only, nothing shows that the file answers for other moments
+  as well, so write `cases` if it is asked with one. A parameter of the type `money`, `interval` or `time with time zone`,
+  or of a domain, always needs `cases`, and so does one of the type `double precision` beside a `real` column, or the other
+  way round. On a server that shows fewer digits than such a number has (`extra_float_digits` below 1; the default is 1),
+  every comparison of these two types needs `cases`;
 - has it as a text in one place and as a number or a date in another, as in `SELECT CAST(:price AS text) ... WHERE price =
   CAST(:price AS numeric)`: write the same type in both;
 - compares it with something that is no value of one row of a table any more: the result of an aggregate, a window function
@@ -142,10 +144,11 @@ zone of the server is. A date that is no period start needs its granularity (`cu
 Cube returns a moment on the clock of `timezone`. For a column of type `timestamptz`, write the time zone into the gold
 SQL (`AT TIME ZONE`), because the server cuts the months in its own.
 
-Text is compared exactly: `"A "` is not `"A"`. Numbers are compared as decimals without tolerance. A code such as `00` in a
-measure is a text and not the number 0, also when Cube calls the measure a number. When the gold SQL computes with
-floating-point numbers, set `decimals`. Cube hides a primary key; a dimension that is one needs `public: true` in the model
-before it can be mapped.
+Text is compared exactly: `"A "` is not `"A"`. Numbers are compared as decimals without tolerance. A code such as `00` that
+the gold SQL returns in a measure is a text and not the number 0, also when Cube calls the measure a number, unless the
+column has `decimals`. When only the model returns it, in a measure that Cube calls a number, it still counts as 0. When the
+gold SQL computes with floating-point numbers, set `decimals`. Cube hides a primary key; a dimension that is one needs
+`public: true` in the model before it can be mapped.
 
 ## What is checked
 

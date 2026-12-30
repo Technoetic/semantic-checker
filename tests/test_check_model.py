@@ -807,9 +807,10 @@ class PlanOfTheGoldSql(unittest.TestCase):
         """PostgreSQL reads 2026-03-02 AM, 2026-03-02 Mon and 2026-03-02 (AM) as the same day, and 14:30:60 as 14:31."""
         days = ("2026-03-02", "20260302", "2026-3-2", "2026/03/02", "02.03.2026", "3/2/2026")
         midnight, clock = ("T00:00:00.000", " 00:00", " 00:00:00"), ("T14:30:00.123", " 14:30", " 9:05:01.123456", " 23:59:59.1000000")
-        zones, bad = ("+09", "Z", "+09:00", "-0530"), (" AM", " Mon", " (AM)", "+09", " 14:30 PM", " 14:30:60", " 24:00", " 14:30:00.1234567", " 14", "-1", "*")
-        for kind, more, wrong in (("date", midnight, (*clock, *bad)), ("timestamp", (*midnight, *clock), (*bad, " 14:30+09")),
-                                  ("timestamptz", (*midnight, *clock, *(" 14:30" + zone for zone in zones)), bad)):
+        # The server writes a zone behind the clock, once with seconds: 1900-01-01 00:00:00+08:27:52. Which one it is, the form does not tell.
+        zones, bad = ("+09", "Z", "+09:00", "-0530", "+08:27:52"), (" AM", " Mon", " (AM)", "+09", "Z", " 14:30 PM", " 14:30:60", " 24:00", " 14:30:00.1234567", " 14", "-1", "*")
+        midnight, clock = ((*texts, *(texts[-1] + zone for zone in zones)) for texts in (midnight, clock[:-1]))
+        for kind, more, wrong in (("date", midnight, (*clock, *bad)), ("timestamp", (*midnight, *clock), bad), ("timestamptz", (*midnight, *clock), bad)):
             form = model_values._KINDS[kind].form
             for text in (day + end for day in days for end in ("", *more)):
                 self.assertIsNotNone(re.fullmatch(form, text), (kind, text))
