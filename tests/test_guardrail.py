@@ -401,10 +401,10 @@ class ConsoleTest(GuardrailCase):
         self.assertIn(f"NOT PROVEN  {NOTE}", text)
 
     def test_a_refused_scope_is_printed(self):
-        code, text = self.run_cli("commit", "--receipt", self.tmp / "commit.json", "--only", "v9")
+        code, text = self.run_cli("commit", "--receipt", self.tmp / "commit.json", "--only", "v-9")
         self.assertEqual(code, EXIT_FAIL)
         self.assertIn("reason=scope_unknown option=--only allowed=v1, v2, v3, v4", text)
-        self.assertNotIn("v9", text, "a typed value is not repeated")
+        self.assertNotIn("v-9", text, "a typed value is not repeated")  # the name of a temporary folder has no hyphen
 
 
 
