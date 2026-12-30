@@ -338,8 +338,8 @@ class Tally:
         self.first_failed: tuple[dict, list] | None = None        # the case and its canonical gold rows
         self.moved = False                                        # describe(): rows went into another period
 
-    def add(self, case: dict, gold: list[dict], cube: list[dict], left_out: int = 0, missing: bool = False) -> None:
-        """missing: the case asks for a value that the gold SQL knows and the model does not (model_values)."""
+    def add(self, case: dict, gold: list[dict], cube: list[dict], left_out: int = 0, missing: bool = False) -> bool:
+        """missing: the case asks for a value that the gold SQL knows and the model does not (model_values). Returns tells()."""
         entry, text = self.entry, dict.fromkeys(self.entry.key, "string")
         gold_index, repeated_gold = _index(gold, entry.key, text)
         cube_index, repeated_cube = _index(cube, entry.key, text)
@@ -361,13 +361,18 @@ class Tally:
             if key not in gold_index:
                 self.only_cube += self._alone(c)
         self._add_totals(gold, cube)
-        said = any(self._tells(column, row) for row in gold for column in entry.measures) if entry.measures else bool(gold)
+        said = self.tells(gold)
         if self._differences() != before:
             self.failed += 1
             self.lost += missing and said
             self.first_failed = self.first_failed or (case, gold)
         elif not said:
             self.empty_cases.append(self.cases)
+        return said
+
+    def tells(self, gold: list[dict]) -> bool:
+        """Whether these gold rows say something: one holds a value of a measure, or the file has no measure."""
+        return any(self._tells(column, row) for row in gold for column in self.entry.measures) if self.entry.measures else bool(gold)
 
     def _tells(self, column: str, row: dict) -> bool:
         """Whether a gold value can show a mistake: it holds something, and `decimals` can tell it from 0."""

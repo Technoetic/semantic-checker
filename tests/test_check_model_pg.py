@@ -302,8 +302,9 @@ class CheckModel(unittest.TestCase):
                 status, detail = checks["gold:01_on_hand_by_part"]
                 self.assertEqual((code, status, detail["cases"], detail["failed"], detail["values_that_the_model_lost"]), (1, "fail", 4, lost, lost), text)
                 self.assertEqual(self.result["next_safe_action"],
-                                 "gold:01_on_hand_by_part: the model leaves rows out or gives these values another form; compare the sql or "
-                                 "sql_table of the cube parts (parts.yml), the join parts.stock and the dimension part_overview.part_class with 01_on_hand_by_part.sql")
+                                 "gold:01_on_hand_by_part: the model leaves rows out or gives these values another form, or 01_on_hand_by_part.sql or its "
+                                 "filter in the mapping is wrong; compare the sql or sql_table of the cube parts (parts.yml), the join parts.stock and the "
+                                 "dimension part_overview.part_class with 01_on_hand_by_part.sql")
                 self.assertIn(f"the model has no row for {lost} of the values in sxc_demo.part.part_class, with which "
                               "01_on_hand_by_part.sql compares :part_class, and the file returns rows for them", text)
                 self.assertNotIn("raw", text + json.dumps(self.result))              # a value of a row
@@ -355,7 +356,7 @@ class CheckModel(unittest.TestCase):
         self.change("reports/01_on_hand_by_part.sql", "= :part_class", "LIKE :part_class")
         code, checks, text = self.run_stage("--config", str(self.config))
         self.assertEqual((code, self.result["status"], checks["gold:01_on_hand_by_part"][0], checks["model:cases"]),
-                         (1, "not_run", "pass", ("not_run", {"reason": "values_only_from_model", "message":
+                         (1, "not_run", "pass", ("not_run", {"reason": "values_not_known", "message":
                           "only the model could give the values of 01_on_hand_by_part (:part_class, 4 of 4 values of part_overview.part_class)"})), text)
         self.assertTrue(self.result["next_safe_action"].startswith("model:cases: write the values into cases"), text)
         self.change("cube-check.toml", "= \":part_class\" }\n", "= \":part_class\" }\ncases = [{ part_class = \"raw\" }]\n")
@@ -369,6 +370,59 @@ class CheckModel(unittest.TestCase):
         code, checks, text = self.run_stage("--config", str(self.config))
         self.assertEqual((code, checks["gold:01_on_hand_by_part"][0], checks["model:cases"][0]), (1, "pass", "not_run"), text)
         self.assertIn("could not be read", self.result["next_safe_action"])
+
+    def add_a_price_list(self, gold, lost="", cases=""):
+        """A third gold file and its cube: what each customer pays. Only one of them has a price of its own."""
+        self.setUp()
+        (self.root / "reports" / "03_prices.sql").write_text(gold, encoding="utf-8")
+        (self.root / "model" / "prices.yml").write_text(f"""cubes:
+  - name: prices
+    sql: >
+      SELECT c.id AS customer, l.part, coalesce(a.price, l.price) AS price, a.price AS agreed FROM price.customer AS c CROSS JOIN price.list AS l
+      LEFT JOIN price.agreed AS a ON a.customer = c.id AND a.part = l.part {lost}
+    dimensions:
+      - {{name: id, sql: "customer || part", type: string, primary_key: true}}
+      - {{name: customer, sql: customer, type: string}}
+      - {{name: part, sql: part, type: string}}
+    measures:
+      - {{name: price, sql: price, type: sum}}
+      - {{name: agreed, sql: agreed, type: count}}
+""", encoding="utf-8")
+        columns = 'n = "prices.agreed"' if "AS n" in gold else 'part = "prices.part", price = "prices.price"'
+        with self.config.open("a", encoding="utf-8") as file:
+            file.write(f'\n[gold.03_prices]\nmap = {{ {columns} }}\nfilter = {{ "prices.customer" = ":customer" }}\n{cases}\n')
+        code, checks, text = self.run_stage("--config", str(self.config))
+        return code, checks["gold:03_prices"][0], checks.get("model:cases", ("",))[0], text
+
+    def test_a_gold_file_with_an_answer_for_everybody_needs_cases(self):
+        """The table that it compares with the parameter knows only the customer with a price of its own, so nobody would ask for
+        another one that the model lost."""
+        admin = pgfixture._admin(self.fixture.name)
+        self.addCleanup(admin.close)
+        self.addCleanup(admin.run, "DROP SCHEMA IF EXISTS price CASCADE")
+        admin.run(f"""CREATE SCHEMA price; CREATE TABLE price.customer AS SELECT * FROM (VALUES ('own'), ('usual'), ('new')) AS v (id);
+            CREATE TABLE price.list AS SELECT * FROM (VALUES ('p1', 5), ('p2', 7)) AS v (part, price);
+            CREATE TABLE price.agreed AS SELECT 'own' AS customer, 'p1' AS part, 3 AS price;
+            GRANT USAGE ON SCHEMA price TO "{self.fixture.check}"; GRANT SELECT ON ALL TABLES IN SCHEMA price TO "{self.fixture.check}" """)
+        prices = ("SELECT l.part, coalesce(a.price, l.price) AS price FROM price.list AS l "
+                  "LEFT JOIN price.agreed AS a ON a.part = l.part AND a.customer = :customer")
+        usual = ("SELECT l.part, l.price FROM price.list AS l WHERE NOT EXISTS "
+                 "(SELECT 1 FROM price.agreed AS a WHERE a.part = l.part AND a.customer = :customer)")
+        lost, cases = "WHERE c.id <> 'usual'", 'cases = [{ customer = "own" }, { customer = "usual" }, { customer = "new" }]'
+        for gold, condition in ((prices, lost), (prices, "WHERE c.id = 'own'"), (prices, ""), (usual, "WHERE a.price IS NULL AND c.id <> 'usual'")):
+            with self.subTest(gold=gold, condition=condition):
+                code, prices_, known, text = self.add_a_price_list(gold, condition)
+                self.assertEqual((code, self.result["status"], prices_, known), (1, "not_run", "pass", "not_run"), text)
+                self.assertIn("the gold SQL returns rows or an error for a value that these columns do not have: 03_prices (:customer, compared with "
+                              "price.agreed.customer)", text)
+                self.assertIn("like a price list with a price for everybody else", self.result["next_safe_action"])
+        self.assertEqual(self.add_a_price_list(prices, "", cases)[:3], (0, "pass", ""))
+        self.assertEqual(self.add_a_price_list(prices, lost, cases)[:3], (1, "fail", ""))
+        # Nothing, 0 and a division by zero for everybody else are no answer.
+        for column in ("count(a.price) AS n", "count(*) / count(*) AS n"):
+            with self.subTest(column=column):
+                self.assertEqual(self.add_a_price_list(f"SELECT {column} FROM price.agreed AS a WHERE a.customer = :customer", "WHERE c.id = 'own'")[:3],
+                                 (0, "pass", ""))
 
     def test_both_sides_may_leave_a_value_out(self):
         self.lose("part_class <> 'raw'")

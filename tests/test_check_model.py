@@ -627,8 +627,8 @@ class NextSteps(unittest.TestCase):
     def test_rows_that_the_model_lost_are_told_first(self):
         """The cube can have the wrong table, a dimension the wrong column, and a join the wrong condition."""
         lost = {"values_that_the_model_lost": 1, "lost_rows": {"cube": "parts", "file": "p.yml", "member": "sales.class"}}
-        first = ("the model leaves rows out or gives these values another form; compare the sql or sql_table of the cube parts (p.yml){} and the "
-                 "dimension sales.class with a.sql")
+        first = ("the model leaves rows out or gives these values another form, or a.sql or its filter in the mapping is wrong; compare the sql "
+                 "or sql_table of the cube parts (p.yml){} and the dimension sales.class with a.sql")
         self.assertEqual(self.step("gold:a", "fail", failed=1, key_members=["parts.id"], **lost), first.format(""))
         self.assertEqual(self.step("gold:a", "fail", failed=1, joins=["orders.parts"], **lost), first.format(", the join orders.parts"))
         self.assertEqual(self.step("gold:a", "fail", failed=3, members=["parts.n"], **lost),
@@ -740,7 +740,15 @@ class NotProven(unittest.TestCase):
         self.assertEqual(lines(known=3), ["f (:c: 1 of 3 values of a.b)"])
         self.assertEqual(lines(missing=["secret"], lost=2, null="a.b"), ["f (:c: 1 of 2 in s.t.b that a.b does not show, NULL in a.b)"])
         self.assertEqual(lines(missing=["secret"], lost=2, more=True), ["f (:c: 1 of at least 2 in s.t.b that a.b does not show)"])
-        self.assertEqual(lines(known=3, sources=[]), [])                        # model:cases names the file
+        self.assertEqual((lines(known=3, sources=[]), lines(known=3, answered=True)), ([], []))        # model:cases names the file
+
+    def test_a_file_whose_values_nobody_knows(self):
+        source = model_values.Source("s.t", "(sxc_row.b)::text")
+        alone, others = (model_values.Values("c", "a.b", ["secret"], 3, "", sources, answered=True) for sources in ([], [source]))
+        first, second = ("only the model could give the values of f (:c, 1 of 3 values of a.b)",
+                         "the gold SQL returns rows or an error for a value that these columns do not have: g (:c, compared with s.t.b)")
+        self.assertEqual(model_report.values_not_known({"f": alone}), first)
+        self.assertEqual(model_report.values_not_known({"f": alone, "g": others}), f"{first}\n{second}")
 
 
 class PlanOfTheGoldSql(unittest.TestCase):
@@ -851,6 +859,45 @@ class PlanOfTheGoldSql(unittest.TestCase):
                 below = self.node("Sort", self.joined(kind, sides[0], self.node("Hash", sides[1], Output=sides[1]["Output"]), ""), Filter=text)
                 self.assertEqual(len(model_values.plan_sources(below)), int(known))
 
+    def test_a_subquery_that_another_node_runs_as_well(self):
+        """PostgreSQL prints it below the first of these nodes only, and with the names of that one."""
+        inside = {**self.node("Aggregate", self.scan("m", Filter="(p.class = $1)")), "Parent Relationship": "SubPlan", "Subplan Name": "SubPlan 1"}
+        first = self.node("Seq Scan", inside, Alias="p", Schema="s", Output=["p.id"], Filter="((SubPlan 1) > 0)", **{"Relation Name": "part"})
+        second = self.scan("q", Filter="((SubPlan 1) > 0)", Output=["q.id"])
+        found = {(("s", "part"), "sxc_row.class")}
+        self.assertEqual(model_values.plan_sources(first), found)
+        self.assertEqual(model_values.plan_sources(self.node("Append", first, {**second, "Filter": "((SubPlan 10) > 0)"})), found)
+        self.assertEqual(model_values.plan_sources(self.node("Append", first, second)), set())
+        # One that compares a column of its own table reads that table for every one of them.
+        own = {**inside, "Plans": [self.scan("m", Filter="(m.class = $1)")]}
+        self.assertEqual(model_values.plan_sources(self.node("Append", {**first, "Plans": [own]}, second)), found)
+
+    def test_a_comparison_that_is_computed_again_above_a_union(self):
+        """sum((class = :class)::int) over a view of two tables, one of which hands class = :class on as a column."""
+        text, found = "(a.class = $1)", {(("s", "part"), "sxc_row.class")}
+        for first, known in ((["a.class", text], False), ([text], True)):
+            parts = [self.scan("a", Filter="", Output=first), self.scan("b", Filter="", Output=["b.class", "false"][-len(first):])]
+            for above in (f"sum((({text}))::integer)", f"bool_or(({text}))"):
+                with self.subTest(first=first, above=above):
+                    self.assertEqual(model_values.plan_sources(self.node("Aggregate", self.node("Append", *parts), Output=[above])), found if known else set())
+        self.assertEqual(model_values.plan_sources(self.node("Aggregate", self.scan("a", Filter="", Output=["a.class", text]), Output=[f"bool_or(({text}))"])), found)
+
+    def test_a_condition_beside_a_subquery_that_names_another_column(self):
+        """SELECT (SELECT ... WHERE m.id = p.id) FROM part AS p WHERE p.class = :class"""
+        inside = {"Node Type": "Seq Scan", "Schema": "s", "Relation Name": "more", "Alias": "m", "Output": ["m.id", "p.name"], "Parent Relationship": "SubPlan"}
+        self.assertEqual(model_values.plan_sources(self.node("Seq Scan", inside, Alias="p", Schema="s", Filter="(p.class = $1)", **{"Relation Name": "part"})),
+                         {(("s", "part"), "sxc_row.class")})
+
+    def test_a_value_that_nobody_has(self):
+        def nobody(category, name="", labels=(), taken=()):
+            return model_values.nobody(category, name, list(labels), set(taken))
+        self.assertEqual((nobody("S"), nobody("S", taken=["sxc-nobody-10"])), (["sxc-nobody-10"], ["sxc-nobody-11"]))
+        self.assertEqual((nobody("N"), nobody("D"), nobody("T"), nobody("I")), (["-20010"], ["1000-01-10"], ["-20010 days"], ["203.0.113.10"]))
+        self.assertEqual((nobody("B"), nobody("B", taken=["true"]), nobody("B", taken=["true", "false"])), (["true"], ["false"], []))
+        self.assertEqual((nobody("E", "mood", ["ok", "bad"], ["ok"]), nobody("E", "mood", ["ok"], ["ok"])), (["bad"], []))
+        self.assertEqual((nobody("U", "uuid")[0][-2:], nobody("U", "json"), nobody("A", "_text")), ("10", None, None))
+        self.assertIsNone(nobody("S", taken=[f"sxc-nobody-{n}" for n in range(10, 99)]))
+
     def test_grouping_sets_empty_one_column_after_the_other(self):
         for text, output, known in (("(COALESCE(p.class, 'all'::text) = $1)", ["p.class"], True), ("(COALESCE(p.class, p.name) = $1)", ["p.class", "p.name"], False),
                                     ("(COALESCE((upper(p.class)), 'all'::text) = $1)", ["upper(p.class)"], False)):
@@ -859,12 +906,15 @@ class PlanOfTheGoldSql(unittest.TestCase):
                 self.assertEqual(len(model_values.plan_sources(plan)), int(known))
 
     def test_tables_whose_columns_have_other_names(self):
-        for text, names in (("FROM shop.part AS p (id, class)", ["part"]), ('from "a (b" p(id)', ['"a (b"']), ("FROM a, ONLY b AS c (x)", ["b"]),
-                            ("FROM (part p (id) JOIN tool USING (id))", ["part"]), ('LEFT JOIN "x"p("Y" , z) ON true', ['"x"']), ("FROM part * AS p (id)", ["part"]),
+        for text, names in (("FROM shop.part AS p (id, class)", ["part"]), ('from "a (b" p(id)', ["a (b"]), ("FROM a, ONLY b AS c (x)", ["b"]),
+                            ("FROM (part p (id) JOIN tool USING (id))", ["part"]), ('LEFT JOIN "x"p("Y" , z) ON true', ["x"]), ("FROM Part * AS p (id)", ["part"]),
+                            ("FROM ONLY (shop.part) AS p (id)", ["part"]), ("FROM only( part )p(id)", ["part"]), ("FROM db.shop . part p (id)", ["part"]),
+                            ("FROM part /* all */ AS p (id)", ["part"]), ("FROM part -- all\n p (id, class)", ["part"]), ("FROM part AS p /* new */ (id)", ["part"]),
+                            ("FROM only (SELECT 1) AS p (id)", []), ("FROM (SELECT id FROM part) AS p (id)", []),
                             ("FROM part WHERE (open)", []), ("JOIN part USING (id)", []), ("JOIN part ON (open)", []), ("FROM part AS p WHERE p.a IN (b, c)", []),
                             ("FROM unnest(a, b) AS part (x)", []), ("WITH part (a, b) AS (SELECT 1, 2)", []), ("FROM part AS p, f(a, b)", [])):
             with self.subTest(text=text):
-                self.assertEqual(model_values._RENAMED.findall(text), names)
+                self.assertEqual(model_values.renamed(text), set(names))
 
     def test_the_parameter_in_a_list_that_an_older_server_does_not_show(self):
         for text, asked in (("$1 IN (SELECT a", True), ("CAST($1 AS text) NOT IN ( select a", True), ("$1::text = ANY (SELECT a", True), ("(p.id, $1) IN (SELECT a, b", True),
@@ -948,7 +998,7 @@ class ForgottenParameter(unittest.TestCase):
         entry = resolved(MAP + body)
         run = object.__new__(stage_check_model.Run)
         run.cfg, run.members, run.conn, run.client, run.res = load(MAP), mc.Members(FACTS), None, None, Result("check-model")
-        run.facts, run.empty_joins, run.compared, run._place = {"joins": []}, {}, {}, lambda member: "a.yml:1"
+        run.facts, run.empty_joins, run.compared, run.values, run._place = {"joins": []}, {}, {}, {}, lambda member: "a.yml:1"
         statement = mock.Mock(own_parameters=gold_sql(sql, entry).own_parameters, parameters=[])
         statement.rows.side_effect = lambda *_: compare.GoldRows([{"item_id": "a", "on_hand": 1}])
         with mock.patch.object(compare, "ask_cube", return_value=[{"stock.item_id": "a", "stock.on_hand": cube_value}]):
@@ -1039,7 +1089,7 @@ class ChangedData(unittest.TestCase):
     def compare(self, second_answer):
         entry = resolved(MAP)
         run = object.__new__(stage_check_model.Run)
-        run.cfg, run.members, run.conn, run.client = load(MAP), mc.Members(FACTS), None, None
+        run.cfg, run.members, run.conn, run.client, run.values = load(MAP), mc.Members(FACTS), None, None, {}
         sql = mock.Mock(own_parameters=[], parameters=[])
         sql.rows.side_effect = [compare.GoldRows([{"item_id": "a", "on_hand": 1}, {"item_id": "b", "on_hand": 2}]),
                                 compare.GoldRows(second_answer)]

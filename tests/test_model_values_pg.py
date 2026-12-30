@@ -7,7 +7,7 @@ import pgfixture
 from semantic_crosscheck import db, model_compare, model_values
 
 SETUP = '''
-CREATE SCHEMA shop; CREATE SCHEMA closed; CREATE TYPE shop.mood AS ENUM ('ok', 'bad'); CREATE DOMAIN shop.code AS text;
+CREATE SCHEMA shop; CREATE SCHEMA closed; CREATE TYPE shop.mood AS ENUM ('ok', 'bad', 'odd'); CREATE DOMAIN shop.code AS text;
 CREATE TABLE shop."Item list" (id int, class text, "The ""class""" text, letters char(4), price numeric(8,2), open boolean, mood shop.mood,
                                code shop.code, day date, note json, tags text[]);
 INSERT INTO shop."Item list" VALUES (1, 'raw', 'r"\\s', 'A', 1.50, true, 'ok', 'a', '2026-01-01', '{}', '{x}'),
@@ -16,6 +16,13 @@ INSERT INTO shop."Item list" (id) VALUES (3);
 CREATE TABLE shop.class (code text, label text); INSERT INTO shop.class VALUES ('raw', 'Raw'), ('fine', 'Fine'), ('never', 'Never');
 CREATE VIEW shop.fine AS SELECT class AS kind, id FROM shop."Item list" WHERE class <> 'raw';
 CREATE VIEW shop.both AS SELECT class AS k FROM shop."Item list" UNION ALL SELECT code FROM shop.class;
+CREATE VIEW shop.flagged AS SELECT class AS k, id FROM shop."Item list" UNION ALL SELECT code, 0 FROM shop.class;
+CREATE TABLE shop.moved (id int, class text, was text) PARTITION BY RANGE (id);
+CREATE TABLE shop.moved_1 PARTITION OF shop.moved FOR VALUES FROM (0) TO (9); INSERT INTO shop.moved VALUES (1, 'raw', 'r'), (2, 'fine', 'f');
+CREATE VIEW shop.stale AS SELECT id, class FROM shop.moved;
+ALTER TABLE shop.moved RENAME class TO old_class; ALTER TABLE shop.moved RENAME was TO class;
+CREATE TABLE shop.more (id uuid, at interval, ip inet, n smallint, one boolean);
+INSERT INTO shop.more VALUES ('5c0de000-0000-4000-8000-000000000010', '1 day', '10.0.0.1', 7, true);
 CREATE TABLE shop.kind AS SELECT code, label FROM shop.class; CREATE TABLE shop.sort AS SELECT code, label FROM shop.class;
 CREATE VIEW shop.turned AS SELECT k.label FROM shop.kind AS k (label, code);
 CREATE FUNCTION shop.turned() RETURNS TABLE (label text) LANGUAGE sql STABLE AS 'SELECT s.label FROM shop.sort AS s (label, code)';
@@ -80,6 +87,10 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                  [CLASS, ("shop.class", "sxc_row.label")]),
                 ("SELECT i.id FROM ITEMS i LEFT JOIN shop.class c ON c.code = i.class WHERE coalesce(c.label, 'none') = :x",
                  [("shop.class", "COALESCE(sxc_row.label, 'none'::text)")]),
+                ("SELECT i.id, (SELECT sum(CASE WHEN i.open THEN s.day - i.day ELSE 0 END) FROM shop.orders s) AS n FROM ITEMS i WHERE i.class = :x", [CLASS]),
+                ("SELECT i.id FROM ITEMS i WHERE (SELECT count(*) FROM shop.orders s WHERE s.state <> i.letters AND i.class = :x) > 0", [CLASS]),
+                ("SELECT f.id FROM shop.flagged f WHERE (SELECT count(*) FROM shop.class s WHERE s.label <> f.k AND s.code = :x) > 0", [CODE]),
+                ("SELECT sum((class = :x)::int) AS n, bool_or(class = :x) AS b FROM ITEMS", [CLASS]),
                 ("SELECT coalesce(class, 'all') FROM ITEMS GROUP BY ROLLUP (class) HAVING coalesce(class, 'all') = :x",
                  [(ITEMS, "COALESCE(sxc_row.class, 'all'::text)")]),
                 ("SELECT id FROM ITEMS WHERE to_char(day, 'YYYY-MM') = :x",
@@ -109,7 +120,12 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                     "ON c.code = i.class WHERE coalesce(c.t, 'none') = :x",
                     "SELECT c.code FROM shop.class c LEFT JOIN LATERAL (SELECT c.label AS l WHERE c.code <> 'raw') AS n ON true WHERE coalesce(n.l, c.code) = :x",
                     "SELECT coalesce(class, code) FROM ITEMS GROUP BY GROUPING SETS ((class), (code)) HAVING coalesce(class, code) = :x",
+                    "SELECT f.id FROM shop.flagged f WHERE (SELECT count(*) FROM shop.class s WHERE s.label <> f.k AND f.k = :x) > 0",
+                    "SELECT sum((u.k = :x)::int) AS n, bool_or(u.hit) AS h FROM (SELECT class AS k, class = :x AS hit FROM ITEMS "
+                    "UNION ALL SELECT code, false FROM shop.class) AS u",
                     "SELECT c.label FROM shop.class AS c (label, code) WHERE c.label = :x",                  # the plan shows the new names
+                    "SELECT c.label FROM ONLY (shop.class) AS c (label, code) WHERE c.label = :x",
+                    "SELECT c.label FROM shop.class /* turned */ AS c (label, code) WHERE c.label = :x",
                     "SELECT label FROM shop.turned WHERE label = :x", "SELECT label FROM shop.turned() WHERE label = :x",
                     "SELECT class FROM shop.window WHERE class = :x", "SELECT class FROM shop.half WHERE secret = :x",      # no right
                     "SELECT class FROM shop.unguarded WHERE class = :x",               # the view shows rows that the table hides
@@ -132,6 +148,28 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                 self.assertEqual((values.known, values.places()), (len([v for v in given if v is not None]), f"{ITEMS}.{column}"))
                 self.assertEqual(values.null, "items.x" if None in given else values.places())             # one row has no value
         self.assertEqual(self.choose("SELECT id FROM ITEMS WHERE id = :x", ["1", "2", "3"]).null, "")
+
+    def test_a_value_that_nobody_has(self):
+        """The gold SQL is asked for it, so PostgreSQL has to take it, and no row may have it."""
+        for table, column, given, value in (
+                (ITEMS, "class", ["fine"], "sxc-nobody-10"), (ITEMS, "class", ["sxc-nobody-10"], "sxc-nobody-11"), (ITEMS, "letters", ["A"], "sxc-nobody-10"),
+                (ITEMS, "price", ["1.5"], "-20010"), (ITEMS, "code", ["a"], "sxc-nobody-10"), (ITEMS, "day", [], "1000-01-10"), (ITEMS, "mood", ["ok"], "odd"),
+                (ITEMS, "mood", ["ok", "odd"], None), (ITEMS, "open", [], None), ("shop.more", "one", [], "false"), ("shop.more", "n", [], "-20010"),
+                ("shop.more", "at", [], "-20010 days"), ("shop.more", "ip", [], "203.0.113.10"), ("shop.more", "id", [], "5c0de000-0000-4000-8000-000000000011")):
+            with self.subTest(column=column, given=given):
+                values = self.choose(f"SELECT count(*) FROM {table} WHERE {column} = :x", given)
+                self.assertEqual((len(values.sources), values.nobody), (1, [value] if value else []))
+                if value:
+                    self.assertEqual(self.conn.run(f"SELECT count(*) FROM {table} WHERE {column} = '{value}'"), [[0]])
+        self.assertEqual(self.choose("SELECT 1 WHERE CAST(:x AS json) IS NULL").sources, [])
+
+    def test_values_of_the_model_that_the_gold_sql_does_not_know(self):
+        """When it returns rows for one, it was read wrongly: a partition below a view shows the names of the day it was made."""
+        self.assertEqual(self.choose("SELECT id FROM ITEMS WHERE class = :x", ["fine", "gone", None]).strange, ["gone"])
+        self.assertEqual(self.choose("SELECT id FROM ITEMS WHERE price = :x", ["1.5", "9"]).strange, ["9"])
+        self.assertEqual(self.choose("SELECT i.id FROM ITEMS i JOIN shop.class c ON c.code = i.class WHERE i.class = :x", ["never", "gone"]).strange, ["gone"])
+        stale = self.choose("SELECT id FROM shop.stale WHERE class = :x", ["fine", "raw"])
+        self.assertEqual((stale.places(), sorted(stale.strange)), ("shop.moved.class", ["fine", "raw"]))
 
     def test_a_name_for_the_rows_without_a_value(self):
         """An outer join gives a row of NULLs that stands in no table."""

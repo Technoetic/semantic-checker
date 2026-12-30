@@ -15,9 +15,10 @@ NEXT = {
     "model:members": "compare the SQL of these members with the tables of the database",
     "model:values": "choose cases for which the gold SQL returns values and check the decimals of these columns, or set "
                     "allow_empty = true for the file",
-    "model:cases": "write the values into cases, because one that the model lost would go unseen: the plan of the gold SQL does "
-                   "not show for certain with which columns it compares the parameter by =, or the values of these columns could "
-                   "not be read (a missing right, row security, an error, statement_timeout_ms)",
+    "model:cases": "write the values into cases, because one that the model lost would go unseen. The plan of the gold SQL does "
+                   "not show for certain with which columns it compares the parameter by =; or the file returns rows also for a value "
+                   "that none of them has, like a price list with a price for everybody else or NOT EXISTS; or the values of these "
+                   "columns could not be read (a missing right, row security, an error, statement_timeout_ms)",
     "model:coverage": f"map a gold file in {DEFAULT_CONFIG} (check-model --init writes a draft)",
     "model:unchanged": "rerun while nobody edits the model or the gold files",
 }
@@ -90,8 +91,9 @@ def _lost_step(name: str, status: str, detail: dict) -> str:
     """The model lost all rows of a value; other cases can differ for a reason of their own."""
     lost = detail["lost_rows"]
     joins = f", the join {names(detail['joins'])}" if detail.get("joins") else ""
-    step = (f"the model leaves rows out or gives these values another form; compare the sql or sql_table of the cube "
-            f"{lost['cube']} ({lost['file']}){joins} and the dimension {lost['member']} with {name}.sql")
+    step = (f"the model leaves rows out or gives these values another form, or {name}.sql or its filter in the mapping is wrong; "
+            f"compare the sql or sql_table of the cube {lost['cube']} ({lost['file']}){joins} and the dimension {lost['member']} with "
+            f"{name}.sql")
     if detail["failed"] == detail["values_that_the_model_lost"]:
         return step
     return f"{step}; then {_gold_step(name, status, {key: value for key, value in detail.items() if key != 'lost_rows'})}"
@@ -206,16 +208,19 @@ def _agreed_on_little(run):
                f"decimals than it says, so a difference can hide there: {names(finer)}")
 
 
-def only_from_model(values: dict) -> str:
-    """The files for which nothing but the model could say what to ask for."""
-    return "only the model could give the values of " + names(
-        f"{name} (:{v.parameter}, {len(v.asked)} of {v.known} values of {v.member})" for name, v in values.items())
+def values_not_known(values: dict) -> str:
+    """The files for which nobody could say all that has to be asked: nothing but the model gave values, or the gold SQL
+    has an answer for others than those that its columns have."""
+    alone = [f"{name} (:{v.parameter}, {len(v.asked)} of {v.known} values of {v.member})" for name, v in values.items() if not v.sources]
+    others = [f"{name} (:{v.parameter}, compared with {v.places()})" for name, v in values.items() if v.sources]
+    return "\n".join([f"only the model could give the values of {names(alone)}"] * bool(alone)
+                     + [f"the gold SQL returns rows or an error for a value that these columns do not have: {names(others)}"] * bool(others))
 
 
 def _not_asked(run):
     """Per file without `cases`: the values of its parameter that nobody asked for."""
     for name, v in run.values.items():
-        if name not in run.compared or not v.sources:                # model:cases names it
+        if name not in run.compared or not v.complete():             # model:cases names it
             continue
         left = [f"{len(v.asked)} of {v.known} values of {v.member}"] if len(v.asked) < v.known else []
         left += [f"{len(v.missing)} of {'at least ' if v.more else ''}{v.lost} in {v.places()} that {v.member} does not show"

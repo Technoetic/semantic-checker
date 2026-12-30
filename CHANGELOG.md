@@ -19,7 +19,8 @@ the generated pipeline, and there is less to read and fewer commands. No new run
   rows multiplied by a join, a unit, another period. No `crosscheck.toml`, hierarchy or ontology is needed. The stage
   never writes to the database and never changes the model. `--init` drafts the mapping from names, `--structure-only`
   needs no mapping. The values of a parameter come from the model and from the column that the gold SQL compares it with,
-  so that a model that lost a whole class of rows, or reads another table, does not pass. [Guide](docs/check-model.md),
+  so that a model that lost a whole class of rows, or reads another table, does not pass. Where the gold SQL does not show
+  all of them, the run does not pass until `cases` names them. [Guide](docs/check-model.md),
   [example](examples/check-model/), command `/xc-check-model`.
 - **More kinds of measures.** `agg` also takes `avg`, `count_distinct`, `combine` (sums and differences of other
   measures) and `ratio` (with `scale`). New settings: `filter_not`, `filter_range`, `true` and `false` in `filter`,

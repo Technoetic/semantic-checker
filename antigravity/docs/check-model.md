@@ -91,15 +91,21 @@ a class fails, although it does not know the class any more, and so does a model
 
 This needs a comparison with `=` in the gold SQL, such as `part_class = :part_class` or
 `to_char(due_date, 'YYYY-MM') = :month`: a column, or an expression over one row of one table. The table can stand in a
-view or a subquery. `model:cases` ends as `NOT_RUN`, and the values have to be written into `cases`, when the gold SQL
+view or a subquery. And the gold SQL must have no answer for a value that nobody has; it runs once more with a made-up one,
+such as `sxc-nobody-10`, to find out. No row is no answer, and neither is a row with nothing but 0 and NULL in the mapped
+measures. `model:cases` ends as `NOT_RUN`, and the values have to be written into `cases`, when the gold SQL
 
+- has an answer for everybody: a price list with a general price for a customer without a price of their own, or a list of
+  what is missing with `NOT EXISTS`. No column that it compares with the parameter names these customers;
 - uses the parameter in another way as well: `LIKE`, `>=`, `lower(:part_class)`, or as one of the values of
   `IN (SELECT old_class ... UNION SELECT :part_class)`;
-- compares it with something that is no value of one row of a table any more: the result of an aggregate or a window
-  function, or a column of a subquery with `DISTINCT ON`, `LIMIT` or a window function;
-- compares it inside `FILTER`, `CASE` or `coalesce` with a column of a `UNION`, or behind a `LEFT JOIN` with a value that
-  the joined view or subquery computes;
-- contains a `VALUES` list, reads a foreign table or gives a table other column names (`FROM part AS p (id, class)`);
+- compares it with something that is no value of one row of a table any more: the result of an aggregate, a window function
+  or a function such as `generate_series`, or a column of a subquery with `DISTINCT ON`, `LIMIT` or a window function, or of
+  a `WITH` query that is read twice;
+- compares it inside `FILTER`, `CASE`, `coalesce` or a subquery of the `SELECT` list with a column of a `UNION` or of a
+  partitioned table, or behind a `LEFT JOIN` with a value that the joined view or subquery computes;
+- contains a `VALUES` list, reads a foreign table, or reads a table to which it gives other column names
+  (`FROM part AS p (id, class)`) or to which a view or an SQL function anywhere in the database gives other ones;
 
 and when the role cannot read all rows of the table, or not within `statement_timeout_ms`. A dimension with `max_rows`
 values or more ends as `ERROR`: raise `max_rows` or write the values into `cases`.
@@ -127,7 +133,7 @@ computes with floating-point numbers, set `decimals`. Cube hides a primary key; 
 | `model:join:<from>.<to>` | no row has more partners than `one_to_one`, `one_to_many` or `many_to_one` allows |
 | `gold:<file>` | the gold SQL and Cube return the same rows for every case |
 | `model:values` | every mapped measure had at least one gold value other than NULL and 0 that its `decimals` can tell from 0 |
-| `model:cases` | the gold SQL showed which values it can be asked for, for every parameter without `cases` (printed only when it did not) |
+| `model:cases` | the gold SQL showed all values that it has an answer for, for every parameter without `cases` (printed only when it did not) |
 | `model:coverage` | at least one gold file was compared |
 | `model:unchanged` | the model files and the gold files were the same before and after |
 

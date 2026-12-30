@@ -237,20 +237,28 @@ class Run:
             cases = self._cases(entry, sql)
         except errors as e:
             return {"side": "cube", "parameter_values": "failed", **model_compare.cube_error(self.client, e)}
+        values = self.values.get(entry.name)
         for number, (case, missing) in enumerate(cases, 1):
             query = model_compare.cube_query(self.cfg.label, entry, case, self.cfg.timezone, self.cfg.max_rows)
             try:
                 gold = gold_rows(case)
             except errors as e:
                 more = {"condition": "where"} if entry.where else {}
-                more |= {"value_from": self.values[entry.name].places()} if missing else {}
+                more |= {"value_from": values.places()} if missing else {}
                 return {"side": "gold", "case": number, **more, **model_facts.pg_error(e)}
             try:
                 cube = model_compare.ask_cube(self.client, query)
                 rows = model_compare.canonical_case(entry, self.members, gold, cube, tz)
             except errors as e:
                 return {"side": "cube", "case": number, **model_compare.cube_error(self.client, e)}
-            tally.add(case, *rows, len(gold.left_out), missing)
+            if tally.add(case, *rows, len(gold.left_out), missing) and values and case[values.parameter] in values.strange:
+                values.answered = True
+        for value in values.nobody if values else []:
+            try:
+                rows = model_compare.canonical_case(entry, self.members, gold_rows({values.parameter: value}), [], tz)
+                values.answered |= tally.tells(rows[0])
+            except errors as e:                                    # without rows there is nothing to divide by
+                values.answered |= model_facts.pg_error(e).get("sqlstate") != "22012"
         if tally.first_failed:
             case, before = tally.first_failed
             try:
@@ -302,9 +310,9 @@ class Run:
             self.res.add("model:values", "not_run", "", reason="no_values_compared", columns=empty[:50])
         else:
             self.res.add("model:values", "pass")
-        alone = {name: values for name, values in self.values.items() if name in self.compared and not values.sources}
-        if alone:
-            self.res.add("model:cases", "not_run", "", reason="values_only_from_model", message=model_report.only_from_model(alone))
+        unknown = {name: values for name, values in self.values.items() if name in self.compared and not values.complete()}
+        if unknown:
+            self.res.add("model:cases", "not_run", "", reason="values_not_known", message=model_report.values_not_known(unknown))
 
     def _check_unchanged(self) -> None:
         inputs = self.res.inputs["check_model"]

@@ -3,15 +3,20 @@
 The model alone cannot give them. A model that lost all rows of a class does not know the class any more, so nobody would
 ask for it, and the loss would pass. The table behind the model cannot give them either, because it may be the wrong one.
 The gold SQL itself says what it can be asked for: the plan that PostgreSQL makes for it shows every expression that it
-compares with the parameter. For a value that none of them has, every such comparison is false. So their values are
-complete, and those that the model lacks are asked as well. What the plan does not show like this counts as not known,
-and so does an expression that may hold other values than the plan says: the name of a column is certain only on a way
-from the table that hands its columns on as they are.
+compares with the parameter. Those of their values that the model lacks are asked as well. What the plan does not show like
+this counts as not known, and so does an expression that may hold other values than the plan says: the name of a column is
+certain only on a way from the table that hands its columns on as they are.
+
+For all values that none of these expressions has, every comparison is false, and the gold SQL returns the same. So it is
+run once for a value that nobody has (`nobody`). When it returns something for it, as a price list with a price for everybody
+else does, the values of the expressions are not all that it answers for, and they count as not known. The same follows
+when it returns something for a value of the model that they do not have (`strange`): then the plan was read wrongly.
 """
 
 import json
 import re
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from . import db
@@ -29,7 +34,7 @@ _ENDING = {"Limit", "Sort", "Incremental Sort", "Unique", "Gather", "Gather Merg
 # The sides of a join that can be a row of NULLs. Of every other kind, such as Full, both can.
 _FILLED = {"Inner": (), "Semi": (), "Right Semi": (), "Left": ("Inner",), "Anti": ("Inner",), "Right": ("Outer",), "Right Anti": ("Outer",)}
 _KEYS = {"Group Key", "Sort Key", "Presorted Key"}
-_NO_EXPRESSIONS = {"Plans", "Schema", "Relation Name", "Alias", "Index Name", "CTE Name", "Function Name"}
+_NO_EXPRESSIONS = {"Plans", "Schema", "Relation Name", "Alias", "Index Name", "CTE Name", "Function Name", "Subplan Name"}
 _PARAMETER = re.compile(r"\$1(?!\d)")
 _QUOTED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
 _CAST = re.compile(r'::(?:[\w.]|"x*")+(?: varying| precision| with(?:out)? time zone)?(?:\(\d+(?:,\d+)?\))?(?:\[\])*')
@@ -38,9 +43,11 @@ _ROW_NAME = re.compile(rf'(?<![\w$".])({_NAME})\.(?=[\w"])')
 _COLUMN = re.compile(rf'(?<![\w$".])sxc_row\.({_NAME})')
 _PLAIN = re.compile(rf"{_NAME}\.{_NAME}")
 # FROM part AS p (id, class): the plan shows the new names, and they can be those of other columns of the table.
-_RENAMED = re.compile(rf"""(?i)(?:\bfrom\b|\bjoin\b|,)[\s(]*(?:only\b[\s(]*)?(?:{_NAME}\s*\.\s*)?({_NAME})(?:[\s*]+|(?<="))(?:as\b\s*)?"""
+_TABLE = rf"(?:{_NAME}\s*\.\s*){{0,2}}({_NAME})"
+_RENAMED = re.compile(rf"""(?i)(?:\bfrom\b|\bjoin\b|,)[\s(]*(?:only\s*\(\s*{_TABLE}\s*\)|(?:only\b\s*)?{_TABLE})(?:[\s*]+|(?<=[")]))(?:as\b\s*)?"""
                       r"(?!(?:as|on|using|where|having|limit|offset|join|union|except|intersect|in|and|or|then|else|when)\b)"
                       rf"{_NAME}\s*\(\s*{_NAME}(?:\s*,\s*{_NAME})*\s*\)")
+_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
 # :class IN (SELECT ...): before version 17, PostgreSQL does not show this comparison.
 _IN_SELECT = re.compile(r"(?i)\$1(?!\d)(?:(?!\b(?:and|or|then|else|when|from|where|on|having|group|order|union)\b)[^,(])*"
                         r"\b(?:in|any|some|all)\s*\(\s*(?:select|with|values|table)\b")
@@ -65,15 +72,23 @@ UNION SELECT '', pg_get_viewdef(w.ev_class) FROM t JOIN pg_depend d ON d.refobji
 UNION SELECT '', pg_get_functiondef(f.oid) FROM pg_proc f JOIN pg_language l ON l.oid = f.prolang
 WHERE l.lanname = 'sql' AND f.proretset AND f.prokind = 'f' AND f.oid >= 16384"""
 # The values of an expression that are not among the known ones, compared by PostgreSQL in their own type and collation,
-# and first a NULL when a row has it. The second SELECT is the row of NULLs that an outer join gives. An aggregate or a
-# window function is an error inside VALUES.
-_OTHERS = """SELECT CAST(sxc_value AS text) FROM (
+# and first a NULL when a row has it. Below them the places of the `asked` values that the expression has. The second SELECT
+# is the row of NULLs that an outer join gives. An aggregate or a window function is an error inside VALUES.
+_OTHERS = """WITH sxc_values (sxc_value) AS MATERIALIZED (
     SELECT sxc_one.sxc_value FROM {table} AS sxc_row CROSS JOIN LATERAL (VALUES ({expression})) AS sxc_one (sxc_value)
     UNION
     SELECT sxc_one.sxc_value FROM (SELECT 1) AS sxc_none LEFT JOIN {table} AS sxc_row ON false
-    CROSS JOIN LATERAL (VALUES ({expression})) AS sxc_one (sxc_value) WHERE sxc_one.sxc_value IS NOT NULL
-    OFFSET 0) AS sxc_values
-WHERE sxc_value IS NULL OR sxc_value <> ALL (:known) ORDER BY 1 NULLS FIRST LIMIT {limit}"""
+    CROSS JOIN LATERAL (VALUES ({expression})) AS sxc_one (sxc_value) WHERE sxc_one.sxc_value IS NOT NULL)
+(SELECT CAST(sxc_value AS text), CAST(NULL AS integer) FROM sxc_values
+ WHERE sxc_value IS NULL OR sxc_value <> ALL (:known) ORDER BY 1 NULLS FIRST LIMIT {limit})
+UNION ALL SELECT NULL, unnest(array_positions(:asked, sxc_value)) FROM sxc_values"""
+# The type of the parameter of a prepared statement, and all of its values when it is an enumeration.
+_TYPE = """SELECT CAST(t.typcategory AS text), CAST(t.typname AS text),
+    ARRAY(SELECT CAST(e.enumlabel AS text) FROM pg_enum e WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder)
+FROM pg_prepared_statements s JOIN pg_type t ON t.oid = s.parameter_types[1] WHERE s.name = :name"""
+# How a value that nobody has is written, by the category of its type (text, number, date, interval, address) or its name.
+_NOBODY = {"S": "sxc-nobody-{}", "N": "-200{}", "D": "1000-01-{}", "T": "-200{} days", "I": "203.0.113.{}",
+           "uuid": "5c0de000-0000-4000-8000-0000000000{}"}
 
 
 @dataclass(frozen=True, order=True)
@@ -99,9 +114,16 @@ class Values:
     lost: int = 0                           # how many values the sources have and the model lacks
     more: bool = False                      # there are more of them than were read
     missing: list[str] = field(default_factory=list)      # those of them that are asked
+    strange: list[str] = field(default_factory=list)      # those of `asked` that no source has
+    nobody: list[str] = field(default_factory=list)       # one value that neither a source nor the model has
+    answered: bool = False                  # the gold SQL returned something for one of these two
 
     def places(self) -> str:
         return places(self.sources)
+
+    def complete(self) -> bool:
+        """Whether the gold SQL returns nothing for every value that is neither asked nor named as left out."""
+        return bool(self.sources) and not self.answered
 
 
 def places(sources) -> str:
@@ -227,6 +249,8 @@ def _can_be_empty(way: tuple) -> bool:
 def _certain(node: tuple, scan: tuple, expression: str, paths: list[tuple]) -> bool:
     """Whether an expression over one table, shown at the end of the path `node`, has no other values than those that it has
     over the rows of this table and over a row of NULLs. `scan` is the path to the table."""
+    if node[-1] is scan[-1]:
+        return True                                           # a scan compares the columns of its own row
     meet = sum(a is b for a, b in zip(scan, node)) - 1
     way = scan[meet:]                                         # from the last node that both paths share down to the table
     if any(step["Node Type"] not in _KEEPING for step in way[:-1]):
@@ -245,17 +269,36 @@ def _certain(node: tuple, scan: tuple, expression: str, paths: list[tuple]) -> b
     return not grouped or len(set(_COLUMN.findall(_masked(expression, "'")))) == 1
 
 
-def _texts(value, key: str = ""):
+def _texts(value, key: str = "", wanted: re.Pattern = _PARAMETER):
     """(property, text) for all expressions of a node that name the parameter, without those of the nodes below it."""
     if isinstance(value, dict):
         for name, item in value.items():
             if name not in _NO_EXPRESSIONS:
-                yield from _texts(item, name)
+                yield from _texts(item, name, wanted)
     elif isinstance(value, list):
         for item in value:
-            yield from _texts(item, key)
-    elif isinstance(value, str) and _PARAMETER.search(_masked(value)):
+            yield from _texts(item, key, wanted)
+    elif isinstance(value, str) and wanted.search(_masked(value)):
         yield key, value
+
+
+def _run_elsewhere(node: tuple, scan: tuple, paths: list[tuple]) -> bool:
+    """Whether another node runs the subquery in which `node` compares a column of the row outside. PostgreSQL prints such a
+    subquery only below the first of these nodes and with the names of that one: the parts of a union, partitions."""
+    for step in node[sum(a is b for a, b in zip(scan, node)):]:
+        if step.get("Parent Relationship") == "SubPlan":
+            name = re.compile(rf"\b{re.escape(step['Subplan Name'])}(?!\d)")
+            if any(all(path[-1] is not above for above in node) and any(_texts(path[-1], wanted=name)) for path in paths):
+                return True
+    return False
+
+
+def _maybe_computed_again(part: str, node: tuple, paths: list[tuple]) -> bool:
+    """Whether a union below `node` hands on both this text and a column of it. A node above the union can then compute the
+    same from the rows of all parts, and the plan shows it like the text that the first part has computed."""
+    columns = {part[slice(*found.span())] for found in _PLAIN.finditer(_masked(part, "'"))}
+    return any(columns.intersection(_parts(path[-1])[0].get("Output", [])) for path in paths
+               if path[-1]["Node Type"] in _UNIONS and len(path) > len(node) and path[len(node) - 1] is node[-1])
 
 
 def plan_sources(plan: dict) -> set[tuple[tuple[str, str], str]]:
@@ -276,28 +319,50 @@ def plan_sources(plan: dict) -> set[tuple[tuple[str, str], str]]:
                     continue
                 return set()
             for part in computed:
+                if f"({part})" in text and _maybe_computed_again(part, path, paths):
+                    return set()
                 text = text.replace(f"({part})", "NULL")
             expressions = compared(text)
             sources = [_over_one_table(expression, scans) for expression in expressions or []]
-            if expressions is None or None in sources or not all(_certain(path, *source, paths) for source in sources):
+            if expressions is None or None in sources or not all(
+                    _certain(path, *source, paths) and not _run_elsewhere(path, source[0], paths) for source in sources):
                 return set()
             found.update(((scan[-1]["Schema"], scan[-1]["Relation Name"]), expression) for scan, expression in sources)
     return found
 
 
 # ---- PostgreSQL ---------------------------------------------------------------------------------------------------
+@contextmanager
+def _prepared(conn, statement: str):
+    name, _, _ = conn.prepare_statement(statement, ())
+    try:
+        yield name.rstrip(bytes(1)).decode("ascii")
+    finally:
+        conn.close_prepared_statement(name)
+
+
+def renamed(text: str) -> set[str]:
+    """The tables to which a statement or the source of a view or function gives other column names."""
+    return {_plain_name(found[1] or found[2]) for shown in (text, _COMMENT.sub(" ", text)) for found in _RENAMED.finditer(shown)}
+
+
+def nobody(category: str, name: str, labels: list[str], taken: set[str]) -> list[str] | None:
+    """One value of a type that is none of the taken ones: empty when all of its values are taken, and None when it is not
+    known how a value of this type is written."""
+    if category in ("B", "E"):
+        return [label for label in labels or ("true", "false") if label not in taken][:1]
+    form = _NOBODY.get(category, _NOBODY.get(name))
+    return form and next(([value] for n in range(10, 29) if (value := form.format(n)) not in taken), None)
+
+
 def sources_of(conn, statement: str) -> list[Source]:
     """What a statement with one parameter compares it with; empty when that is not known. Needs a transaction."""
     if _IN_SELECT.search(statement):
         return []
     conn.run("SET LOCAL plan_cache_mode = force_generic_plan")               # so that the plan shows $1 and no value
     conn.run("SET LOCAL enable_partition_pruning = off")
-    name, _, _ = conn.prepare_statement(statement, ())
-    try:
-        plan = conn.run("EXPLAIN (VERBOSE, COSTS OFF, FORMAT JSON) "
-                        f"EXECUTE {name.rstrip(bytes(1)).decode('ascii')} (NULL)")[0][0]
-    finally:
-        conn.close_prepared_statement(name)
+    with _prepared(conn, statement) as name:
+        plan = conn.run(f"EXPLAIN (VERBOSE, COSTS OFF, FORMAT JSON) EXECUTE {name} (NULL)")[0][0]
     conn.run("SET LOCAL plan_cache_mode = auto")                             # a plan for each list of values: it can hash them
     plan = json.loads(plan) if isinstance(plan, str) else plan
     found = plan_sources(plan[0]["Plan"])
@@ -307,8 +372,7 @@ def sources_of(conn, statement: str) -> list[Source]:
     names = {"schemas": array_literal([schema for schema, _ in names]), "names": array_literal([table for _, table in names])}
     tables, readers = conn.run(_TABLES, **names), conn.run(_READERS, **names)
     called = {name for name, _ in readers}
-    if any(row_security for *_, row_security in tables) or any(
-            _plain_name(name) in called for text in [statement, *(text for _, text in readers)] for name in _RENAMED.findall(text)):
+    if any(row_security for *_, row_security in tables) or any(called & renamed(text) for text in [statement, *(text for _, text in readers)]):
         return []
     whole = {(schema, table): name for schema, table, name, _ in tables}
     sources = sorted({Source(whole[table], expression) for table, expression in found})
@@ -322,12 +386,21 @@ def choose(conn, cfg, statement: str, parameter: str, member: str, given: list) 
     try:
         with db.read_only(conn, cfg.statement_timeout_ms):
             sources = sources_of(conn, statement)
-            found = [[value for value, in conn.run(
-                _OTHERS.format(table=source.table, expression=source.expression, limit=int(cfg.max_rows)),
-                known=array_literal(known))] for source in sources]
+            if not sources:
+                return values
+            read = [conn.run(_OTHERS.format(table=source.table, expression=source.expression, limit=int(cfg.max_rows)),
+                             known=array_literal(known), asked=array_literal(values.asked)) for source in sources]
+            with _prepared(conn, statement) as name:
+                kind = conn.run(_TYPE, name=name)[0]
     except expected_errors():
         return values
+    found = [[value for value, place in rows if place is None] for rows in read]
     times = Counter(value for others in found for value in others if value is not None)
+    unknown = nobody(*kind, {*known, *times})
+    if unknown is None:
+        return values
+    had = {place for rows in read for _, place in rows}
+    values.nobody, values.strange = unknown, [value for place, value in enumerate(values.asked, 1) if place not in had]
     # First those that all sources have: a join of two tables gives rows for no others.
     common = sample([value for value, count in times.items() if count == len(sources)], cfg.max_cases)
     values.missing = common + sample([value for value, count in times.items() if count < len(sources)], cfg.max_cases - len(common))
