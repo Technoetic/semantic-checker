@@ -38,7 +38,7 @@ version = 1
 path = "model"              # folder of the Cube model, relative to this file
 gold = "reports"            # folder of the gold SQL files
 null_is_zero = true         # NULL and 0 of a measure are the same value
-ignore_zero_rows = true     # a row that only one side has is no difference when all its measures are 0 or NULL
+ignore_zero_rows = true     # a row that only one side has is no difference when all its measures are 0, NULL or an empty text
 
 [gold.01_on_hand_by_item]   # the name of the .sql file without .sql
 map    = { item_id = "items.item_id", on_hand = "stock.on_hand" }
@@ -85,16 +85,18 @@ cases    = [{ year = 2026 }]
 | `skip` | a reason; the file is deliberately not compared |
 
 Without `cases`, a file with exactly one parameter that is the whole value of one `filter` entry is compared for the
-values of this dimension: those that the model has, and those that only the gold SQL knows. PostgreSQL says which column
-the gold SQL compares with the parameter, and the stage reads the values of that column. So a model that lost all rows of
-a class fails, although it does not know the class any more, and so does a model that reads another table.
+values of this dimension (of any type but `time`): those that the model has, and those that only the gold SQL knows.
+PostgreSQL says which column the gold SQL compares with the parameter, and the stage reads the values of that column. So a
+model that lost all rows of a class fails, although it does not know the class any more, and so does a model that reads
+another table.
 
 This needs a comparison with `=` in the gold SQL, such as `part_class = :part_class` or
 `to_char(due_date, 'YYYY-MM') = :month`: a column, or an expression over one row of one table. The table can stand in a
 view or a subquery. And the gold SQL must have no answer for a value that nobody has; it runs once more with a made-up one,
 such as `sxc-nobody-10`, to find out. No row is no answer, and neither is a row with nothing but 0 and NULL in the mapped
 measures. 0.004 counts as an answer, whatever `decimals` says, and so does a text such as `00` or an empty one (the text `0`
-does not). `model:cases` ends as `NOT_RUN`, and the values have to be written into `cases`, when the gold SQL
+does not, nor does `0.00` in a measure that Cube calls a number). `model:cases` ends as `NOT_RUN`, and the values have to be
+written into `cases`, when the gold SQL
 
 - has an answer for everybody: a price list with a general price for a customer without a price of their own, or a list of
   what is missing with `NOT EXISTS`. No column that it compares with the parameter names these customers;
@@ -103,9 +105,13 @@ does not). `model:cases` ends as `NOT_RUN`, and the values have to be written in
 - shortens or rounds the parameter first, as in `CAST(:part_no AS varchar(6))`: `P-1001-B` then finds the row of `P-1001`,
   although no row has this number;
 - compares it in a type that drops or rounds a part of the values. A `date` drops the time: with `valid_on = :booked_at`,
-  `2026-03-02 14:30` finds the rows of 2 March. When the values of the model are plain days, nothing shows that the file
-  answers for a moment as well, so write `cases` if it is asked with one. A parameter of the type `money`, `interval` or
-  `time with time zone`, or of a domain, always needs `cases`;
+  `2026-03-02 14:30` finds the rows of 2 March, and so does `2026-03-02 AM`. So days and moments have to be written in
+  digits, such as `2026-03-02`, `20260302` or `2026-03-02 14:30:00`, with at most six decimals of a second. When the
+  values of the model are plain days, nothing shows that the file answers for a moment as well, so write `cases` if it is
+  asked with one. A parameter of the type `money`, `interval` or `time with time zone`, or of a domain, always needs
+  `cases`, and so does one of the type `double precision` beside a `real` column, or the other way round;
+- has it as a text in one place and as a number or a date in another, as in `SELECT CAST(:price AS text) ... WHERE price =
+  CAST(:price AS numeric)`: write the same type in both;
 - compares it with something that is no value of one row of a table any more: the result of an aggregate, a window function
   or a function such as `generate_series`, or a column of a subquery with `LIMIT`, or with `DISTINCT ON` or a window function
   that does not divide the rows by this column, or of a `WITH` query that is read twice or is `MATERIALIZED`;
@@ -121,6 +127,11 @@ values or more ends as `ERROR`: raise `max_rows` or write the values into `cases
 values, such as a share that divides by the number of rows of a class without rows: divide by `nullif(count(*), 0)`, in the
 file and in the measure of the model, or write the values into `cases`.
 
+Two things stay unseen here, and only `cases` help. A conversion that PostgreSQL makes by itself does not stand in the
+plan: when an SQL function or `JOIN ... USING` turns a number with decimals into `double precision` and the file compares
+its text, the stage asks for `2.50` although the file knows `2.5`. And two texts that the type takes for one value count
+as one: `EUR` with and without a blank behind it in a `char(4)` column, `1.5` and `1.50` in a number.
+
 A value in `cases` goes to the gold SQL. Cube gets it only through `filter` or `dates`: with `cases = [{ year = 2026 }]`
 alone, Cube counts all years. When a file differs, the output names the parameters that Cube did not get. Write a value as
 the model shows it: for a dimension `{CUBE}.opens_at::text`, Cube finds `09:30:00` and not `09:30`.
@@ -131,9 +142,10 @@ zone of the server is. A date that is no period start needs its granularity (`cu
 Cube returns a moment on the clock of `timezone`. For a column of type `timestamptz`, write the time zone into the gold
 SQL (`AT TIME ZONE`), because the server cuts the months in its own.
 
-Text is compared exactly: `"A "` is not `"A"`. Numbers are compared as decimals without tolerance. When the gold SQL
-computes with floating-point numbers, set `decimals`. Cube hides a primary key; a dimension that is one needs
-`public: true` in the model before it can be mapped.
+Text is compared exactly: `"A "` is not `"A"`. Numbers are compared as decimals without tolerance. A code such as `00` in a
+measure is a text and not the number 0, also when Cube calls the measure a number. When the gold SQL computes with
+floating-point numbers, set `decimals`. Cube hides a primary key; a dimension that is one needs `public: true` in the model
+before it can be mapped.
 
 ## What is checked
 

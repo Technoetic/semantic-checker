@@ -4,6 +4,7 @@ import datetime as dt
 import io
 import os
 import pathlib
+import re
 import shutil
 import sys
 import tempfile
@@ -328,6 +329,18 @@ class Values(unittest.TestCase):
         self.assertIn("null_is_zero", lines[1])
         self.assertEqual(self.tally(MAP + "null_is_zero = true\n", rows)[0].failed, 0)
 
+    def test_a_code_of_zeros_is_no_number(self):
+        """Cube calls a measure of type max a number, over a column of texts too. There 00 was read as 0, and 0 counts as nothing."""
+        for gold, cube, failed in (("00", "00", 0), ("00", None, 1), ("00", "0", 1), ("000", "00", 1), ("0E5", "0", 1),
+                                   ("00.00", None, 1), ("0E-5", None, 1), ("-00", None, 1), ("0", None, 0), ("0.00", None, 0), (0, "0.0", 0),
+                                   # what to_char makes of the number 0 with FM990.99, FM999.00, S9 and (without the blank) 9.0EEEE
+                                   ("0.", None, 0), (".00", "0", 0), ("+0", 0, 0), ("0.0e+00", "0", 0), ("12.50", 12.5, 0), ("01", "1", 0)):
+            with self.subTest(gold=gold, cube=cube):
+                total, lines = self.tally(MAP + "null_is_zero = true\n", ([("a", gold)], [("a", cube)]))
+                self.assertEqual((total.failed, "NULL on one side" in " ".join(lines)), (failed, False))
+        total, lines = self.tally(MAP, ([("a", "00"), ("b", "14")], [("b", "14")]))
+        self.assertEqual((total.only_gold, total.with_value, total.only_zero_rows()), (1, {"on_hand": 2}, False), lines)
+
     def test_null_beside_zero_is_told_from_the_first_row(self):
         """For a class without orders the gold SQL gives 0 and Cube gives NULL. Neither a cube nor a measure is wrong then."""
         for rows in (([("a", 0)], [("a", None)]), ([("a", None), ("b", 5)], [("a", "0.0"), ("b", 5)])):
@@ -353,13 +366,17 @@ class Values(unittest.TestCase):
         small, coarse = {"item_id": "a", "on_hand": "0.0045"}, MAP + "decimals = { on_hand = 2 }\n"
         self.assertEqual((lost([small], [], body=coarse), lost([small], [zero], body=coarse)), ((1, 1, 1), (0, 0, 0)))
         self.assertEqual([compare.Tally(resolved(coarse)).answers(rows) for rows in ([zero, small], [zero], [])], [True, False, False])
-        # A code of zeros and an empty text are values, also for `ignore_zero_rows`. An agreement on empty texts proves nothing.
-        texts = compare.Tally(resolved(MAP + "ignore_zero_rows = true\n"))
+        # A code of zeros and an empty text are answers. `ignore_zero_rows` leaves out a row of empty texts and none with a code, and
+        # nobody is told to set it where it is set. An agreement on empty texts proves nothing.
+        texts, strict = (compare.Tally(resolved(MAP + more)) for more in ("ignore_zero_rows = true\n", ""))
         code, empty = ({"item_id": "a", "on_hand": text} for text in ("00", ""))
         self.assertEqual([(texts.answers([row]), texts.tells([row])) for row in (code, empty, zero)], [(True, True), (True, False), (False, False)])
-        texts.add({}, [code], [])
-        texts.add({}, [zero], [])
-        self.assertEqual((texts.failed, texts.only_gold, texts.zero_only), (1, 1, 1))
+        for total, expected in ((texts, (1, 1, 1, False)), (strict, (2, 2, 1, False))):
+            total.add({}, [code], [])
+            total.add({}, [zero], [])
+            self.assertEqual((total.failed, total.only_gold, total.zero_only, total.only_zero_rows()), expected)
+            total.add({}, [empty], [])
+        self.assertEqual((texts.failed, texts.zero_only, strict.failed, strict.zero_only), (1, 2, 3, 1))
         only_rows = "[gold.a]\nmap = { item_id = 'stock.item_id' }\n"
         self.assertEqual((lost([{"item_id": "a"}], [], body=only_rows), lost([], [], body=only_rows)), ((1, 1, 1), (0, 0, 0)))
 
@@ -785,6 +802,23 @@ class PlanOfTheGoldSql(unittest.TestCase):
                      "((p.class = $1) OR (p.name ~~ $1))"):
             with self.subTest(text=text):
                 self.assertIsNone(model_values.compared(text))
+
+    def test_the_form_of_a_day_and_of_a_moment(self):
+        """PostgreSQL reads 2026-03-02 AM, 2026-03-02 Mon and 2026-03-02 (AM) as the same day, and 14:30:60 as 14:31."""
+        days = ("2026-03-02", "20260302", "2026-3-2", "2026/03/02", "02.03.2026", "3/2/2026")
+        midnight, clock = ("T00:00:00.000", " 00:00", " 00:00:00"), ("T14:30:00.123", " 14:30", " 9:05:01.123456", " 23:59:59.1000000")
+        zones, bad = ("+09", "Z", "+09:00", "-0530"), (" AM", " Mon", " (AM)", "+09", " 14:30 PM", " 14:30:60", " 24:00", " 14:30:00.1234567", " 14", "-1", "*")
+        for kind, more, wrong in (("date", midnight, (*clock, *bad)), ("timestamp", (*midnight, *clock), (*bad, " 14:30+09")),
+                                  ("timestamptz", (*midnight, *clock, *(" 14:30" + zone for zone in zones)), bad)):
+            form = model_values._KINDS[kind].form
+            for text in (day + end for day in days for end in ("", *more)):
+                self.assertIsNotNone(re.fullmatch(form, text), (kind, text))
+            for text in (*("2026-03-02" + end for end in wrong), "2026-03", "infinity", "today", "2026-03/02", " 2026-03-02", "2026-03-02\n", "March 2, 2026"):
+                self.assertIsNone(re.fullmatch(form, text), (kind, text))
+        form = model_values._KINDS["time"].form
+        for text, known in (("09:30", True), ("9:30:05.5", True), ("24:00", True), ("24:00:00", True), ("09:30:60", False), ("09:30 PM", False),
+                            ("2026-03-02 09:30", False), ("09:30+09", False), ("0930", False), ("09:30:00.1234567", False)):
+            self.assertEqual(bool(re.fullmatch(form, text)), known, text)
 
     def test_a_cast_that_can_give_two_values_the_same_form(self):
         """CAST(:part AS varchar(6)) finds P-1001 for P-1001-B too. No row has that value, so nobody would ask for it."""

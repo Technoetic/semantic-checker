@@ -190,6 +190,21 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                 ("SELECT id FROM ITEMS WHERE id = CAST(:x AS double precision)", ["1.00000001"], ["1.00000000000000000001"])):
             with self.subTest(sql=sql):
                 self.assertEqual((len(self.choose(sql, whole).sources), self.choose(sql, cut).sources if cut else []), (1, []))
+        # What PostgreSQL drops behind a day or rounds. The model that lost the afternoons knows 2026-01-01 AM alone.
+        for kind, table, column, texts in (("date", "ITEMS", "day", ("AM", "Thu", "(AM)", "*", "+0")), ("timestamp", "shop.more", "seen", ("AM", "10:00:60", "24:00")),
+                                           ("timestamptz", "shop.more", "seen", ("AM", "Thu", "10:00:00.1234567")), ("time", "shop.more", "clock", ("10:00:60",))):
+            sql = f"SELECT id FROM {table} WHERE {column} = CAST(:x AS {kind})"
+            for text in (text if kind == "time" else f"2026-01-01 {text}" for text in texts):
+                with self.subTest(kind=kind, text=text):
+                    self.assertEqual(self.conn.run(f"SELECT CAST('{text}' AS {kind}) IS NULL"), [[False]])          # PostgreSQL takes it
+                    self.assertEqual(self.choose(sql, [text]).sources, [])
+
+    def test_all_digits_of_a_value_are_read(self):
+        """A server can be set to show 0.1 + 0.2 as 0.3. The gold SQL finds nothing for 0.3, so a loss would go unseen."""
+        self.conn.run("SET extra_float_digits = 0")
+        double = "SELECT id FROM ITEMS WHERE id * CAST(0.1 AS double precision) + CAST(0.2 AS double precision) = CAST(:x AS double precision)"
+        self.assertEqual(self.choose(double, ["0.4", "0.5"]).missing, ["0.30000000000000004"])
+        self.assertEqual(self.conn.run("SHOW extra_float_digits"), [["0"]])
 
     def test_a_column_of_another_type_than_the_parameter(self):
         """The values of the model and those of the column are compared in the type of the column. As a date, the model's

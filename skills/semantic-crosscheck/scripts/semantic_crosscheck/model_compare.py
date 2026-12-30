@@ -270,6 +270,7 @@ def zone(name: str) -> _dt.tzinfo:
 
 
 LOCAL_TIME = "local time"      # Cube returns a time dimension in the time zone of the query, but a time measure in UTC
+_ZERO = re.compile(r"[-+]?0?(?:\.0*)?(?:e[-+]\d\d)?")       # how a number type and to_char write 0: 0, 0.00, .00, 0. and 0.0e+00
 
 
 def _kind(column: str, entry: GoldFile, members: Members, gold: list[dict]) -> str | None:
@@ -280,6 +281,9 @@ def _kind(column: str, entry: GoldFile, members: Members, gold: list[dict]) -> s
     values = [row[column] for row in gold if row[column] is not None]
     if any(isinstance(value, _dt.date) for value in values):
         return "time"
+    if column in entry.measures and any(isinstance(value, str) and canon.canon(value, "number") == "0" and not _ZERO.fullmatch(value)
+                                        for value in values):
+        return "string"             # 00, 00.00, 0E5: codes. Cube calls a measure of type max a number, over a column of texts too
     if member["type"] == "string" and any(not isinstance(value, str) for value in values):
         return None
     return member["type"] if member["type"] in canon.KINDS else None
@@ -308,7 +312,7 @@ def canonical_rows(rows: list[dict], names: dict, kinds: dict, entry: GoldFile, 
 
 # ---- the comparison -----------------------------------------------------------------------------------------------
 def _holds(value) -> bool:
-    """Whether a canonical value is something else than NULL and the number 0. A text such as 00 is a value: a code."""
+    """Whether a canonical value is something else than NULL and the number 0. A text such as 00 is a value: a code (_kind)."""
     return value not in (None, "0")
 
 
@@ -393,11 +397,13 @@ class Tally:
                 + sum(len(pairs) for pairs in self.differing.values()))
 
     def _alone(self, row: dict | None) -> bool:
-        """Whether a row that only one side has counts as a difference."""
-        if row is None or self._holds(row):
+        """Whether a row that only one side has counts as a difference. `ignore_zero_rows` leaves out one with empty texts as well:
+        a part without a note, for which a model of the notes has no row."""
+        ignored = self.entry.ignore_zero_rows
+        if row is None or self._holds({column: None if value == "" else value for column, value in row.items()} if ignored else row):
             return True
         self.zero_only += 1
-        return not self.entry.ignore_zero_rows
+        return not ignored
 
     def _pair(self, gold: dict, cube: dict) -> None:
         self.rows += 1
@@ -424,7 +430,7 @@ class Tally:
 
     def only_zero_rows(self) -> bool:
         """Whether the only differences are rows of zeros that one side does not have."""
-        return bool(self.zero_only) and self._differences() == self.zero_only
+        return not self.entry.ignore_zero_rows and bool(self.zero_only) and self._differences() == self.zero_only
 
     def only_null_and_zero(self) -> bool:
         """Whether the only differences are measures that are NULL on one side and 0 on the other."""

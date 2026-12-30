@@ -371,7 +371,7 @@ class CheckModel(unittest.TestCase):
         self.assertEqual((code, checks["gold:01_on_hand_by_part"][0], checks["model:cases"][0]), (1, "pass", "not_run"), text)
         self.assertIn("could not be read", self.result["next_safe_action"])
 
-    def add_a_price_list(self, gold, lost="", cases=""):
+    def add_a_price_list(self, gold, lost="", cases="", code="code"):
         """A third gold file and its cube: what each customer pays. Only one of them has a price of its own."""
         self.setUp()
         (self.root / "reports" / "03_prices.sql").write_text(gold, encoding="utf-8")
@@ -389,8 +389,10 @@ class CheckModel(unittest.TestCase):
       - {{name: price, sql: price, type: sum}}
       - {{name: agreed, sql: agreed, type: count}}
       - {{name: code, sql: "max({{CUBE}}.code)", type: string}}
+      - {{name: top, sql: code, type: max}}
 """, encoding="utf-8")
-        columns = 'n = "prices.agreed"' if "AS n" in gold else 'part = "prices.part", ' + ('code = "prices.code"' if "AS code" in gold else 'price = "prices.price"')
+        columns = ('part = "prices.part", ' if ".part, " in gold else "") + (
+            'n = "prices.agreed"' if "AS n" in gold else f'code = "prices.{code}"' if "AS code" in gold else 'price = "prices.price"')
         with self.config.open("a", encoding="utf-8") as file:
             file.write(f'\n[gold.03_prices]\nmap = {{ {columns} }}\nfilter = {{ "prices.customer" = ":customer" }}\n{cases}\n')
         code, checks, text = self.run_stage("--config", str(self.config))
@@ -426,6 +428,15 @@ class CheckModel(unittest.TestCase):
         self.assertEqual(self.add_a_price_list(codes, "", 'cases = [{ customer = "usual" }]')[:3], (0, "pass", ""))
         code, codes_, _, text = self.add_a_price_list(codes, lost, 'cases = [{ customer = "usual" }]\nignore_zero_rows = true')
         self.assertEqual((code, codes_, "only_zero_rows" in text), (1, "fail", False), text)
+        # Cube calls a measure of type max a number. The code is one all the same, and NULL is none, whatever null_is_zero says.
+        self.assertEqual(self.add_a_price_list(codes, lost, code="top")[:3], (1, "pass", "not_run"))
+        self.assertEqual(self.add_a_price_list(codes, "", 'cases = [{ customer = "usual" }]', "top")[:3], (0, "pass", ""))
+        one = "SELECT max(CASE WHEN a.price IS NULL THEN '00' ELSE '14' END) AS code FROM price.customer AS c LEFT JOIN price.agreed AS a ON a.customer = c.id WHERE c.id = :customer"
+        self.assertEqual(self.add_a_price_list(one, lost, "null_is_zero = true", "top")[:3], (1, "fail", ""))
+        # ignore_zero_rows leaves out a part without a note, for which the model has no row. For everybody else an empty text is an answer.
+        notes = codes.replace("'00'", "''") + " ORDER BY l.part"
+        self.assertEqual(self.add_a_price_list(notes, "WHERE a.price IS NOT NULL", 'cases = [{ customer = "own" }]\nignore_zero_rows = true')[:3], (0, "pass", ""))
+        self.assertEqual(self.add_a_price_list(notes, "WHERE a.price IS NOT NULL", "ignore_zero_rows = true")[:3], (1, "pass", "not_run"))
         # Nothing, 0 and a division by zero for everybody else are no answer.
         for column in ("count(a.price) AS n", "count(*) / count(*) AS n"):
             with self.subTest(column=column):

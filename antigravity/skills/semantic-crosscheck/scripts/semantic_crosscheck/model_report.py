@@ -17,7 +17,8 @@ NEXT = {
                     "allow_empty = true for the file",
     "model:cases": "write the values into cases, because one that the model lost would go unseen. The plan of the gold SQL does "
                    "not show for certain with which columns it compares the parameter by =; or the type of the parameter drops or rounds "
-                   "a part of the values, as a date does with a time; or the file returns rows, or fails, for a value that none of these "
+                   "a part of the values, as a date does with a time (days and moments have to be written in digits); or the file "
+                   "returns rows, or fails, for a value that none of these "
                    "columns has, like a price list with a price for everybody else or NOT EXISTS; or the values of these columns could "
                    "not be read (a missing right, row security, an error, statement_timeout_ms)",
     "model:coverage": f"map a gold file in {DEFAULT_CONFIG} (check-model --init writes a draft)",

@@ -96,11 +96,17 @@ class Kind:
     finds its rows, although no row has that value."""
     nobody: str = ""                                    # how a value that nobody has is written
     casts: str = "text|character varying"               # the casts after which two different values are still different
-    keeps: str = ""                                     # SQL: whether the type keeps all of sxc_text, when it can lose something
+    form: str = ""                                      # how a text looks that the type reads whole, when it reads others in part
+    keeps: str = ""                                     # SQL: whether the type keeps all of sxc_text, when its form does not tell
 
 
 _DIGITS = "CAST(sxc_text AS numeric) = CAST(CAST(CAST(sxc_text AS {}) AS text) AS numeric)"
 _MOMENT = "CAST(sxc_text AS {}) = CAST(sxc_text AS timestamptz)"
+# PostgreSQL drops more than a time behind a day without a word: 2026-03-02 AM, 2026-03-02 Mon and 2026-03-02 * are that day
+# for it. It makes 14:31 of 14:30:60 and the next day of 24:00, and it rounds the seventh digit of a second.
+_DAY = r"(?:\d{8}|\d{4}([-/.])\d\d?\1\d\d?|\d\d?([-/.])\d\d?\2\d{4})"
+_CLOCK = r"(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6}0*)?)?"
+_CLOCKS = {"date": r"00:00(?::00(?:\.0+)?)?", "timestamp": _CLOCK, "timestamptz": rf"{_CLOCK}(?:Z|[+-]\d\d(?::?\d\d)?)?"}
 # A type that is not named here counts as not known: money and a domain over numeric(8,2) round, and interval takes 30 days for
 # one month.
 _KINDS = {
@@ -108,8 +114,8 @@ _KINDS = {
     **dict.fromkeys(("int2", "int4"), Kind("-200{}", "text|character varying|numeric|double precision")),
     **dict.fromkeys(("int8", "numeric"), Kind("-200{}", "text|character varying|numeric")),
     **{name: Kind("-200{}", keeps=_DIGITS.format(name)) for name in ("float4", "float8")},
-    **{name: Kind("1000-01-{}", keeps=_MOMENT.format(name)) for name in ("date", "timestamp", "timestamptz")},
-    "time": Kind("23:59:58.7654{}", keeps=r"sxc_text ~ '^\s*\d\d?:\d\d(:\d\d(\.\d{1,6})?)?\s*$'"),
+    **{name: Kind("1000-01-{}", form=rf"{_DAY}(?:[T ]{clock})?", keeps=_MOMENT.format(name)) for name, clock in _CLOCKS.items()},
+    "time": Kind("23:59:58.7654{}", form=rf"{_CLOCK}|24:00(?::00)?"),
     "uuid": Kind("5c0de000-0000-4000-8000-0000000000{}"), "inet": Kind("203.0.113.{}"), "bool": Kind(), "enum": Kind()}
 
 
@@ -401,7 +407,10 @@ def sources_of(conn, statement: str, name: str, kind: str) -> list[Source]:
 
 
 def _shortened(conn, kinds: set[str], texts) -> bool:
-    """Whether one of these types drops or rounds a part of one of the texts."""
+    """Whether one of these types drops or rounds a part of one of the texts, or may do so."""
+    forms = [re.compile(_KINDS[kind].form) for kind in kinds if _KINDS[kind].form]
+    if not all(form.fullmatch(text) for form in forms for text in texts):
+        return True
     keeps = " AND ".join(f"({_KINDS[kind].keeps})" for kind in sorted(kinds) if _KINDS[kind].keeps)
     return bool(keeps and texts and conn.run(_SHORTER.format(keeps=keeps), known=array_literal(list(texts))))
 
@@ -412,6 +421,7 @@ def choose(conn, cfg, statement: str, parameter: str, member: str, given: list) 
     values = Values(parameter, member, sample(known, cfg.max_cases), len(known), member if None in given else "")
     try:
         with db.read_only(conn, cfg.statement_timeout_ms), _prepared(conn, statement) as name:
+            conn.run("SET LOCAL extra_float_digits = 1")                                     # a server can be set to show 0.1 + 0.2 as 0.3
             [[kind, labels]] = conn.run(_TYPE, name=name) or [["", []]]             # no row: the statement does not use $1
             sources = sources_of(conn, statement, name, kind) if kind in _KINDS else []
             kinds = {kind, *(conn.run(_TYPE_OF.format(table=source.table, expression=source.expression))[0][0] for source in sources)}
