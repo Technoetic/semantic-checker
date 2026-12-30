@@ -73,7 +73,8 @@ the generated pipeline, and there is less to read and fewer commands. No new run
     says how many characters have to go. PostgreSQL ends a name after 63 characters, and `verify` failed with HTTP 400
     or 500 and named a gold query that was right.
   - `cube` stops with exit 3 when a date is compared and the session shows dates in another style than ISO, with the
-    statement or the DSN option that changes it. A correct `min` or `max` over dates failed before.
+    statement or the DSN option that changes it. A correct `min` or `max` over dates failed before. `check-model` refuses
+    such a session too when it compares gold SQL.
   - A value of the wrong type in `crosscheck.toml` (`filter` as a list, `table` as a number) is refused with its table, its
     key and the type that the key needs. The message was the text of a Python error, without a place.
   - When one gold query alone lacks rows that Cube has, the next step begins with its gold SQL, where an inner `JOIN` is

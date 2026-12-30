@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import shutil
+import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -91,6 +92,24 @@ def runner_config(cfg: ModelConfig) -> SimpleNamespace:
         cube_dsn_env=lambda: cfg.dsn_env)
 
 
+def check_session(env_name: str, style: str, digits: str) -> None:
+    """StageError for a session whose texts do not hold the whole value. The stage compares texts, and it takes the constants of
+    the gold SQL from the text of a plan. With DateStyle = German, March 9 is read as September 3. With extra_float_digits = 0,
+    1.0 / 12 is a smaller number and puts 48 inches into the class of 3 feet, so that nobody asks for a lost class of 4 feet."""
+    wrong = []                                                     # (setting, its value, the value that it needs, what happens)
+    if not style.startswith("ISO"):
+        wrong.append(("DateStyle", style, f"ISO, {style.partition(', ')[2]}", "dates are read as other days"))
+    if int(digits) < 1:
+        wrong.append(("extra_float_digits", digits, "1", "floating-point numbers lose their last digits"))
+    if wrong:
+        now = " and ".join(f"{name} = {value}" for name, value, _, _ in wrong)
+        then = " and ".join(what for *_, what in wrong)
+        roles = " and ".join(f"ALTER ROLE ... SET {name} = '{needed}'" for name, _, needed, _ in wrong)
+        options = " ".join(f"-c {name}={needed.replace(' ', '')}" for name, _, needed, _ in wrong)
+        raise StageError(f"{env_name}: this session has {now}, so {then} here. Run {roles} for this role, or add "
+                         f"options={urllib.parse.quote(options)} to the parameters of the DSN", EXIT_ENV)
+
+
 class Run:
     """One run of the stage. check() fills `res`; the attributes below it are what the report of the coverage needs."""
 
@@ -144,6 +163,8 @@ class Run:
         zone = self.cfg.timezone
         if zone != "UTC" and not self.conn.run("SELECT 1 FROM pg_timezone_names WHERE name = :zone", zone=zone):
             refuse(f"{self.cfg.label} [model] timezone", f"PostgreSQL knows no time zone {zone}")
+        if not self.structure_only:                                # the structure needs no value
+            check_session(self.cfg.dsn_env, db.scalar(self.conn, "SHOW DateStyle"), db.scalar(self.conn, "SHOW extra_float_digits"))
 
     def _check_compiled(self) -> None:
         cfg, res, facts = self.cfg, self.res, self.facts

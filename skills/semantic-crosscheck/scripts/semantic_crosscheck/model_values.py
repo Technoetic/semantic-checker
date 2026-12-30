@@ -425,12 +425,9 @@ def choose(conn, cfg, statement: str, parameter: str, member: str, given: list) 
             [[kind, labels]] = conn.run(_TYPE, name=name) or [["", []]]             # no row: the statement does not use $1
             sources = sources_of(conn, statement, name, kind) if kind in _KINDS else []
             kinds = {kind, *(conn.run(_TYPE_OF.format(table=source.table, expression=source.expression))[0][0] for source in sources)}
-            floats = kinds & {"float4", "float8"}
-            # The text of a value would not find its own row: 0.1 as double precision is not equal to 0.1 as real, and with
-            # extra_float_digits below 1 a server shows 0.1 + 0.2 as 0.3. It is no help to set that here, because the gold SQL
-            # runs without it: where it compares the text of such a number, it knows 0.3.
-            if (not sources or not kinds <= _KINDS.keys() or len(floats) > 1 or _shortened(conn, kinds, known)
-                    or floats and int(conn.run("SHOW extra_float_digits")[0][0]) < 1):
+            # 0.1 as double precision is not equal to 0.1 as real, so the text of a value would not find its own row. A session that
+            # writes a value without all of its digits was refused before (check_session in stage_check_model.py).
+            if not sources or not kinds <= _KINDS.keys() or {"float4", "float8"} <= kinds or _shortened(conn, kinds, known):
                 return values
             read = [conn.run(_OTHERS.format(table=source.table, expression=source.expression, limit=int(cfg.max_rows)),
                              known=array_literal(known), asked=array_literal(values.asked)) for source in sources]

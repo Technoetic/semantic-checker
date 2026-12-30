@@ -199,21 +199,22 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                     self.assertEqual(self.conn.run(f"SELECT CAST('{text}' AS {kind}) IS NULL"), [[False]])          # PostgreSQL takes it
                     self.assertEqual(self.choose(sql, [text]).sources, [])
 
-    def test_a_server_that_shows_fewer_digits(self):
-        """With extra_float_digits = 0 it shows 0.1 + 0.2 as 0.3. The gold SQL finds no row for the number 0.3, so a loss would go
-        unseen. Where it compares the text of the number, 0.3 is what it knows and what it has to be asked for."""
-        number, exact = "id * CAST(0.1 AS double precision) + CAST(0.2 AS double precision)", "0.30000000000000004"
-        for left, kind, unit, short in ((number, "double precision", "", None), (f"CAST({number} AS text) || ' mm'", "text", " mm", "0.3"),
-                                        (f"CAST(CAST({number} AS text) AS double precision)", "double precision", "", None),
-                                        (f"CAST({number} AS numeric)", "numeric", "", "0.3")):
+    def test_a_number_with_all_its_digits(self):
+        """0.1 + 0.2 is 0.30000000000000004 as a text, and the gold SQL finds its row for this text only. The constant 1.0 / 12 needs
+        all of its digits too, or 12 inches are less than a foot. The stage refuses a session that shows fewer digits."""
+        number, feet = "id * CAST(0.1 AS double precision) + CAST(0.2 AS double precision)", "floor(id * 12 * CAST(1.0 / 12 AS double precision))"
+        for left, kind, given, missing in (
+                (number, "double precision", ["0.4", "0.5"], "0.30000000000000004"),
+                (f"CAST({number} AS text) || ' mm'", "text", ["0.4 mm", "0.5 mm"], "0.30000000000000004 mm"),
+                (f"CAST(CAST({number} AS text) AS double precision)", "double precision", ["0.4", "0.5"], "0.30000000000000004"),
+                (f"CAST({number} AS numeric)", "numeric", ["0.4", "0.5"], "0.3"), (f"CAST({feet} AS integer)", "integer", ["2", "3"], "1")):
             sql = f"SELECT id FROM ITEMS WHERE {left} = CAST(:x AS {kind})"
-            for digits in (1, 3, 0):
+            for digits in (1, 3):
                 with self.subTest(sql=sql, digits=digits):
                     self.conn.run(f"SET extra_float_digits = {digits}")
-                    values, shown = self.choose(sql, ["0.4" + unit, "0.5" + unit]), exact if digits and kind != "numeric" else short
-                    self.assertEqual((values.missing, len(values.sources)), ([shown + unit], 1) if shown else ([], 0))
-                    for value in values.missing:
-                        self.assertEqual(self.conn.run(sql.replace("ITEMS", ITEMS).replace(":x", f"'{value}'")), [[1]])        # the row of 0.1 + 0.2
+                    values = self.choose(sql, given)
+                    self.assertEqual((values.missing, len(values.sources)), ([missing], 1))
+                    self.assertEqual(self.conn.run(sql.replace("ITEMS", ITEMS).replace(":x", f"'{missing}'")), [[1]])
 
     def test_the_zone_that_the_server_writes_behind_a_clock(self):
         """date_trunc makes a moment of a day. Its text ends with the zone of the server, which a date drops, and that loses nothing.

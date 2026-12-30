@@ -9,7 +9,10 @@ You need:
 - a folder with the model (`.yml`, `.yaml`, `.js`; Jinja inside YAML works, Python files do not),
 - PostgreSQL 13 or later and a role that may read the tables, named by `SXC_PG_DSN` (tested with 17),
 - Node.js 22 or later and the Cube adapter (`sxc.py cube-install`, once),
-- for the comparison: a folder with gold SQL, one `SELECT` per file with `:name` parameters.
+- for the comparison: a folder with gold SQL, one `SELECT` per file with `:name` parameters, and a session that writes dates
+  in the ISO style (`DateStyle`) and floating-point numbers with all their digits (`extra_float_digits` 1 or more).
+  PostgreSQL does both unless somebody changed it. In another session the stage stops with exit code 3 and names the
+  statement that helps, because it compares texts.
 
 **Check only models that you trust.** The JavaScript of the model runs on your computer with your rights, as it does in
 Cube: it can read your files and the database connection of this run. Let `SXC_PG_DSN` name a role that may only read.
@@ -106,12 +109,13 @@ written into `cases`, when the gold SQL
   although no row has this number;
 - compares it in a type that drops or rounds a part of the values. A `date` drops the time: with `valid_on = :booked_at`,
   `2026-03-02 14:30` finds the rows of 2 March, and so does `2026-03-02 AM`. So days and moments have to be written in
-  digits, such as `2026-03-02`, `20260302` or `2026-03-02 14:30:00`, with at most six decimals of a second. When the
-  values of the model are plain days, or moments at midnight only, nothing shows that the file answers for other moments
-  as well, so write `cases` if it is asked with one. A parameter of the type `money`, `interval` or `time with time zone`,
-  or of a domain, always needs `cases`, and so does one of the type `double precision` beside a `real` column, or the other
-  way round. On a server that shows fewer digits than such a number has (`extra_float_digits` below 1; the default is 1),
-  every comparison of these two types needs `cases`;
+  digits with a year of four, such as `2026-03-02`, `20260302` or `2026-03-02 14:30:00`, with at most six decimals of a
+  second; `260302` and `infinity` need `cases`. When the values of the model are plain days, or moments at midnight only,
+  nothing shows that the file answers for other moments as well, so write `cases` if it is asked with one. A `timestamp`
+  drops the zone in the same way: `14:30+01:00` finds the rows of `14:30+09:00`, and nothing shows it when all moments of
+  the model have the zone of the server. A parameter of the type `money`, `interval` or `time with time zone`, or of a
+  domain, always needs `cases`, and so does one of the type `double precision` beside a `real` column, or the other way
+  round;
 - has it as a text in one place and as a number or a date in another, as in `SELECT CAST(:price AS text) ... WHERE price =
   CAST(:price AS numeric)`: write the same type in both;
 - compares it with something that is no value of one row of a table any more: the result of an aggregate, a window function

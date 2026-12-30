@@ -534,6 +534,14 @@ cube(`orders`, {""")
         status, detail = checks["gold:01_on_hand_by_part"]
         self.assertEqual((code, status, detail["side"], detail["sqlstate"]), (1, "error", "gold", "42703"), text)
 
+    def test_a_session_that_writes_numbers_without_their_last_digits(self):
+        plain = os.environ["SXC_PG_DSN"]
+        self.addCleanup(os.environ.__setitem__, "SXC_PG_DSN", plain)
+        os.environ["SXC_PG_DSN"] = f"{plain}?options=-c%20extra_float_digits%3D0"
+        for more, expected in ((), 3), (("--structure-only",), 0):
+            code, checks, text = self.run_stage("--config", str(self.config), *more)
+            self.assertEqual((code, "extra_float_digits = 0" in text, "gold:01_on_hand_by_part" in checks), (expected, expected == 3, False), text)
+
     def test_the_stage_does_not_write_to_the_database(self):
         self.change("reports/02_firm_open_by_month.sql", "count(DISTINCT part_id)",
                     "(SELECT count(*) FROM pg_catalog.set_config('transaction_read_only', 'off', true)) + count(DISTINCT part_id)")
