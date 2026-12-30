@@ -5,6 +5,21 @@ ROBOT(ROBOT is an OBO Tool, https://github.com/ontodev/robot, BSD
 제공하지 않는다. 이 문서는 `sxc.py robot` 진단 단계가 ROBOT을 어떻게
 쓰는지, 무엇을 보장하고 무엇을 보장하지 않는지를 적는다.
 
+## 실행하기 (Running it)
+
+```text
+python skills/semantic-crosscheck/scripts/sxc.py robot --config crosscheck.toml --other-config crosscheck-alt.toml
+```
+
+- `--other-config FILE`: 비교할 두 번째 설정 파일이다. 반드시 준다.
+- `--profile auto|EL|QL|RL|DL`: `robot:profile`이 검사할 OWL 2 프로파일이다. 기본값은 `auto`다.
+- `--verify-queries FILE|DIR`: `robot:verify`가 실행할 SPARQL 규칙이다.
+- `--extract-method BOT|TOP|STAR`: `robot:extract`를 켠다. `--verify-extract`는 추출한 모듈까지 검사한다.
+- `--report-fail-on ERROR|WARN|INFO|none`: `robot:report`를 켜고 실패로 볼 기준 레벨을 정한다.
+- `--out DIR`: 출력 폴더다. 기본값은 설정 파일 옆의 `.sxc`이고, 결과는 `<out>/robot/result.json`이다.
+- `--universe ID`: 설정의 `[universes.<id>]` 선택 하나로 실행한다.
+- `--quiet`: 요약 한 줄만 출력한다.
+
 ## 왜 필요한가
 
 `reason` 단계는 하나의 설정 파일에서 만든 계층끼리 비교한다. `robot`
@@ -34,7 +49,10 @@ SPARQL 규칙 검사도 수행한다.
 - `robot:extract` — `--extract-method BOT|TOP|STAR`를 주면 만든
   온톨로지의 클래스와 정의 클래스를 seed로 `robot extract` SLME
   모듈을 추출한다(0.54.0부터). 모듈이 비어 있지 않게 써지면 pass다.
-  모듈의 entailment가 전체 온톨로지와 같은지는 해석하지 않는다.
+  모듈의 entailment가 전체 온톨로지와 같은지는 이 검사가 해석하지 않는다.
+  `--verify-extract`를 함께 주면(0.55.0부터) 전체 온톨로지와 모듈을 각각
+  분류해, seed에 관한 추론 결과가 빠지거나 없던 공리가 생기지 않았는지
+  `robot:extract_entailments`로 확인한다.
   MIREOT는 lower/upper term 쌍이 필요해 감싸지 않는다.
 - `robot:report` — `--report-fail-on ERROR|WARN|INFO|none`을 주면
   `robot report` OBO QC 쿼리를 실행한다(0.54.0부터). TSV를 파싱해

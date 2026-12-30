@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "semantic-crosscheck",
   "displayName": "Semantic Crosscheck",
-  "version": "0.67.0",
-  "description": "Cross-layer verification for an ontology plus semantic layer on PostgreSQL 17: a hierarchy closure, SQL and SHACL data rules, OWL reasoning with HermiT and a Cube data model, generated from one crosscheck.toml and checked against each other and against hand-written gold SQL.",
+  "version": "0.68.0",
+  "description": "Checks that your SQL reports and your Cube model give the same answer for the same metric, on your real data. It compares a Cube model that you already have with your own SQL, or generates a hierarchy closure, SQL and SHACL data rules, an OWL ontology and a Cube model from one configuration and compares them with each other. PostgreSQL 17.",
   "suggestedPrompts": [
     "Use semantic-crosscheck to run the synthetic demo end to end.",
     "Use semantic-crosscheck to verify my crosscheck.toml against PostgreSQL and explain what is not proven.",

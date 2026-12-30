@@ -40,6 +40,7 @@ from pathlib import Path
 from . import config, console, cube_run, evidence as kinds, metric_evidence, origin, provenance, runtime_provenance, shapes
 from .result import Result, inputs_fingerprint
 from .result_contract import ResultContractError, decode_result, invalid_result, validate_result
+from . import astra_spec
 
 MAX_IDS = 50
 PIPELINE = ("doctor", "demo", "build", "reason", "cube", "verify")
@@ -56,11 +57,6 @@ ASSUMPTION_CODES = (
     "view_security_definer", "zero_row_authored_checks",
 )
 _ASSUMPTION_SET = frozenset(ASSUMPTION_CODES)
-FINDING_ENUMS = (
-    "drop_edge", "add_edge", "edge_flag", "ext_drop", "ext_add", "ext_project", "rename",
-    "flag_mismatch", "kind_relabel", "source_text", "link_target", "range", "drop_stage",
-    "used_off", "used_on", "root", "cone", "dominator", "count_mismatch",
-)
 CHECKS = (
     ("meta_audit:T1_names", ("flag_mismatch", "rename", "kind_relabel")),
     ("meta_audit:T2_dependencies", ("drop_edge", "add_edge", "edge_flag", "ext_drop", "ext_add", "ext_project")),
@@ -71,7 +67,9 @@ STALE_WHY = {
     "newer": "{stage} ran before the latest {dep} run finished",
     "stale_dependency": "{stage} depends on {dep}, which is stale",
     "no_timestamp": "{stage} or {dep} has no readable run time, so {stage} cannot be shown to be current",
+    "universe_changed": "{stage} ran {names}, and this report did not",
     "inputs_changed": "{stage} ran with a different {dep} than the current files",
+    "stopped": "{stage} stopped before it finished, see {stage}/result.json",
     "data_revision_missing": "{stage} has no stable evidence for the configured data revision",
     "data_revision_changed": "{stage} checked a different data revision",
     "data_revision_unavailable": "{stage} cannot be bound to a readable current data revision",
@@ -186,18 +184,35 @@ def _read_results(out: Path) -> dict:
         path = out / stage / "result.json"
         if not path.is_file():
             continue
-        raw = _plain_read(path)
-        try:
-            if raw is None:
-                raise ResultContractError()
-            r = decode_result(raw.decode("utf-8"), expected_stage=stage)
-        except (UnicodeDecodeError, ValueError, ResultContractError):
-            r = None
-        if not isinstance(r, dict):
+        r = _valid_result(path, stage)
+        if r is None:
             r = invalid_result()
             r["next_safe_action"] = f"rerun `sxc.py {stage}`: its result.json could not be read"
         results[stage] = r
     return results
+
+
+def _valid_result(path: Path, stage: str) -> dict | None:
+    raw = _plain_read(path)
+    try:
+        r = decode_result(raw.decode("utf-8"), expected_stage=stage) if raw is not None else None
+    except (UnicodeDecodeError, ValueError, ResultContractError):
+        return None
+    return r if isinstance(r, dict) else None
+
+
+def _report_inputs(out: Path) -> dict | None:
+    """What the run of report recorded as its inputs, None when its result cannot be read."""
+    made = _valid_result(out / "report" / "result.json", "report") or {}
+    return made.get("inputs") if isinstance(made.get("inputs"), dict) else None
+
+
+def _doctor_asked_for(out: Path) -> bool:
+    """Whether report ran with --require-doctor. The result of the stage report says so (its check stage:doctor is required),
+    and only a valid one counts: report.json, which the audit examines, is never asked."""
+    r = _valid_result(out / "report" / "result.json", "report")
+    found = next((c for c in _checks(r or {}) if c.get("id") == "stage:doctor"), {})
+    return isinstance(found.get("detail"), dict) and found["detail"].get("required") is True
 
 
 def _when(text):
@@ -207,9 +222,9 @@ def _when(text):
         return None
 
 
-def _required(cfg) -> list[str]:
+def _required(cfg, doctor_asked_for: bool) -> list[str]:
     reason = cfg is None or bool(cfg.ontology.hierarchy) or len(shapes.only_in_sql(cfg)) < len(cfg.shapes)
-    need_doc = cfg is not None and getattr(cfg.verify, "doctor_observation", "disclose") == "require"
+    need_doc = doctor_asked_for or (cfg is not None and getattr(cfg.verify, "doctor_observation", "disclose") == "require")
     required = [s for s in PIPELINE if s in ALWAYS_REQUIRED or (s == "reason" and reason) or (s == "doctor" and need_doc)]
     if cfg is not None and cfg.semantic_preflight is not None:
         required.append("semantic_preflight")
@@ -231,6 +246,22 @@ def _cube_runtime_staleness(r: dict, current: dict):
     return None if recorded == current else "cube_runtime_changed"
 
 
+def _stopped(r: dict) -> bool:
+    """Whether the stage stopped: sxc.py then records one check `stage` and no inputs, which says nothing about the files."""
+    return not r.get("inputs") and any(c.get("id") == "stage" and c.get("status") == "error" for c in _checks(r))
+
+
+def _stop_step(stage: str, r: dict) -> str:
+    """What to do about a stage that stopped. Ctrl+C and an unexpected error leave no message in its result that says it."""
+    detail = next((c.get("detail") or {} for c in _checks(r) if c.get("id") == "stage"), {})
+    if detail.get("reason") == "interrupted":
+        return f"{stage} was interrupted before it finished: rerun {stage}"
+    if "exception" in detail:
+        return f"{stage} ended with an unexpected error ({detail['exception']}): rerun {stage} with SXC_DEBUG=1 to see where"
+    hint = r.get("next_safe_action") or f"correct that, then rerun {stage}"
+    return f"{stage} stopped, and {stage}/result.json says why: {hint.replace('this stage', stage)}"
+
+
 def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_runtime: dict, current_cube: dict,
                required: list[str], origin_stale: dict) -> dict:
     stale = {}
@@ -242,7 +273,12 @@ def _staleness(results: dict, current_inputs: dict, current_prov: dict, current_
             expected_keys = DOCTOR_INPUTS if stage == "doctor" and stage in required else INPUTS.get(stage, ())
             changed = [k for k in expected_keys if recorded.get(k) != current_inputs.get(k)]
             if changed:
-                stale[stage] = {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"}
+                stale[stage] = ({"after": "its own stop", "why": "stopped"} if _stopped(results[stage])
+                                else {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"})
+                continue
+            other = astra_spec.other_universe(recorded, current_inputs) if stage in INPUTS else None
+            if other:
+                stale[stage] = other
                 continue
         if stage == "cube":
             why = _cube_runtime_staleness(results[stage], current_cube)
@@ -341,6 +377,13 @@ def _evidence(results: dict, counted: dict, required: list[str], stale: dict) ->
     return kinds.summarise(included, excluded, _checks(verify), recorded)
 
 
+def _after_doctor(stages: dict) -> str:
+    """The last stage of the pipeline whose result is newer than that of doctor, or ""."""
+    times = {s: _when(stages[s].get("finished_at")) for s in PIPELINE if s in stages}
+    own = times.pop("doctor", None)
+    return next((s for s in reversed(PIPELINE) if own and times.get(s) and times[s] > own), "")
+
+
 def _next_action(results: dict, counted: dict, required: list[str], stale: dict) -> str:
     if not results:
         after_doc = [r for r in required if r != "doctor"]
@@ -348,6 +391,8 @@ def _next_action(results: dict, counted: dict, required: list[str], stale: dict)
     todo = [s for s in _order(required) if (s in required and s not in results) or (s in stale and counted.get(s) is not None)]
     for stage in _order(required):
         if stage in todo:
+            if stale.get(stage, {}).get("why") == "stopped":
+                return _stop_step(stage, results[stage])
             stale_todo = [s for s in todo if s in results]
             missing = [s for s in todo if s not in results]
             if stale_todo and missing:
@@ -358,8 +403,11 @@ def _next_action(results: dict, counted: dict, required: list[str], stale: dict)
             return f"run the stages that have not run yet ({', '.join(missing)}), in this order, then rerun report"
         status = counted.get(stage)
         if status not in (None, "pass"):
+            if stage == "doctor" and _after_doctor(results):
+                return (f"fix doctor first ({status}): its result is older than the result of {_after_doctor(results)}, so rerun "
+                        "`sxc.py doctor` with the same --config, --out and --require, then rerun report")
             hint = results[stage].get("next_safe_action") or f"fix its failing checks and rerun `sxc.py {stage}`"
-            return f"fix {stage} first ({status}): {hint}"
+            return f"fix {stage} first ({status}): {hint.replace('this stage', stage)}"
     return ("every required stage ran after the stages it depends on and passed; rerun the pipeline after changing "
             "crosscheck.toml or the source data")
 
@@ -496,8 +544,8 @@ def _active_assumptions(summary: dict, results: dict, cfg) -> list[str]:
 
 def _derive(cfg, out: Path, view: dict) -> dict:
     results = _read_results(out)
-    fingerprint = inputs_fingerprint(cfg)
-    required = _required(cfg)
+    fingerprint = astra_spec.with_selection(inputs_fingerprint(cfg), cfg)
+    required = _required(cfg, _doctor_asked_for(out))
     try:
         current_prov = provenance.current_probe(cfg)
     except provenance.RevisionError as problem:
@@ -534,6 +582,7 @@ def _derive(cfg, out: Path, view: dict) -> dict:
     if current_runtime.get("binding") != "unbound":
         not_proven.append(runtime_provenance.BOUND_NOTE)
     not_proven.extend(origin.notes(results, found, stale, say_not_contacted=repeated))
+    not_proven.extend(astra_spec.selection_note(cfg))
     if getattr(cfg, "data_rules", None) is not None:
         not_proven.append(DATA_RULES_NOTE)
     if "reason" not in required:
@@ -541,7 +590,7 @@ def _derive(cfg, out: Path, view: dict) -> dict:
         not_proven.extend(n for n in shapes.only_in_sql_notes(cfg) if n not in named)
     for stage in _order(required):
         if stage not in results:
-            if stage == "doctor":
+            if stage == "doctor" and stage not in required:
                 not_proven.append("stage doctor was not run, so the check role's privileges (read-only on the "
                                   "source tables) and the optional components were not verified")
             continue
@@ -555,7 +604,8 @@ def _derive(cfg, out: Path, view: dict) -> dict:
         "missing_required": missing_required, "stale": [{"stage": s, **info} for s, info in stale.items()],
         "not_proven": not_proven, "trusted_sql": _trusted(cfg), "provenance": current_prov,
         "runtime_evidence": current_runtime,
-        "next_safe_action": origin.next_action(stale, _next_action(results, counted, required, stale)),
+        "next_safe_action": origin.next_action(stale, astra_spec.next_action(
+            stale, results, _next_action(results, counted, required, stale))),
     }
     if found["contact"] != "not_recorded":
         derived["origin"] = origin.summary(results, found)
@@ -583,7 +633,7 @@ def _derive(cfg, out: Path, view: dict) -> dict:
                                         "disallowed": disallowed, "passed": not disallowed}
         if disallowed:
             derived["status"] = _worst(derived["status"], "fail")
-            if not any(s.get("status") not in ("pass", None) for s in stages.values()):
+            if overall == "pass":       # as report: another stage that did not pass keeps its own next step
                 derived["next_safe_action"] = (
                     f"resolve disallowed assumptions ({', '.join(disallowed)}) or explicitly allow them with "
                     "--permitted-assumptions, then rerun report")
@@ -676,8 +726,10 @@ def _render_md(summary: dict, generated_at: str, config_name: str) -> str:
     if "origin" in summary:
         lines += ["", origin.markdown(summary["origin"])]
     lines += ["", "## Next safe actions", ""]
+    left_out = {"doctor"} if (summary["stages"].get("doctor", {}).get("counted_as") not in (None, "pass")
+                              and _after_doctor(summary["stages"])) else set()
     actions = [f"{stage}: {s['next_safe_action']}" for stage, s in summary["stages"].items()
-               if s["next_safe_action"]]
+               if s["next_safe_action"] and stage not in left_out]
     actions.append(f"report: {summary['next_safe_action']}")
     lines += [f"- {_md(a)}" for a in actions]
     lines += ["", "## Trusted code", "", TRUSTED_NOTE, ""]
@@ -702,28 +754,6 @@ def _ref_kind(ref: str, cfg) -> tuple[str, str]:
             return "range", ref
         return "other", ref
     return "other", ref
-
-
-def _existing_ref(ref: str, cfg) -> bool:
-    if not isinstance(ref, str) or not ref.strip():
-        return False
-    checks = (
-        (r"^gold\[\d+\]\s+\S+", lambda: True),
-        (r"^shapes\[\d+\]\s+\S+", lambda: True),
-        (r"^measures\.[a-z_][a-z0-9_]*$", lambda m=None: True),
-    )
-    if any(re.match(p, ref) for p, _ in checks):
-        m = re.match(r"^(measures|hierarchies|entities|verify)\.([a-z_][a-z0-9_]*)", ref)
-        if m and m.group(1) == "measures":
-            return m.group(2) in cfg.measures
-        if m and m.group(1) == "hierarchies":
-            return m.group(2) in cfg.hierarchies
-        if m and m.group(1) == "entities":
-            return m.group(2) in cfg.entities
-        if m and m.group(1) == "verify":
-            return True
-        return True
-    return False
 
 
 def _failing_diff(derived_stages: dict, view_stages: dict) -> dict:
@@ -779,6 +809,14 @@ def audit(cfg, out: Path) -> Result:
             res.add(cid, "not_run", "", reason="view_missing")
         res.not_proven.append("report-audit: report.json is missing, unreadable or not strict JSON; "
                               "nothing was audited")
+        return res
+    res.not_proven.append("report-audit: a pass says that the report repeats the stored results of the stages. Whether those "
+                          "results are right was not looked at.")
+    made = _report_inputs(out)
+    if made is not None and astra_spec.other_universe(made, astra_spec.with_selection({}, cfg)):
+        for cid, _enums in CHECKS:
+            res.add(cid, "not_run", "", reason="other_universe")
+        res.next_safe_action = f"report ran {astra_spec.ran(made)}: rerun report-audit {astra_spec.ran(made)} too"
         return res
     derived = _derive(cfg, out, view)
     dsum = derived["summary"]
@@ -930,8 +968,8 @@ def audit(cfg, out: Path) -> Result:
         rec = r.get("inputs") if isinstance(r.get("inputs"), dict) else {}
         if rec.get("config_sha256") and rec["config_sha256"] != fp.get("config_sha256"):
             add(t3, "source_text", f"{stage}.config")
-        if rec.get("gold_sha256") and rec["gold_sha256"] != fp.get("gold_sha256"):
-            add(t3, "source_text", f"{stage}.gold")
+        if "gold_sha256" in INPUTS.get(stage, ()) and rec.get("gold_sha256") and rec["gold_sha256"] != fp.get("gold_sha256"):
+            add(t3, "source_text", f"{stage}.gold")     # report judges only verify by the text of the gold SQL
     for stage in derived_stages:
         if stage not in view_stages:
             add(t3, "drop_stage", stage)
@@ -1015,8 +1053,9 @@ def audit(cfg, out: Path) -> Result:
         detail["finding_ids"] = sorted(items)[:MAX_IDS]
         res.add(check_id, "fail" if items else "pass", "", **detail)
     if any(findings[cid] for cid, _ in CHECKS):
-        res.next_safe_action = ("rerun report from the current stage results or inspect the reported view files; "
-                               "report-audit found tampered or stale report view data")
+        res.next_safe_action = ("rerun report from the current stage results, with no other option than --require-doctor and "
+                               "--permitted-assumptions, then rerun report-audit, or inspect the reported view files; report-audit "
+                               "found report view data that is stale, was changed or was added by another option")
     return res
 
 

@@ -161,6 +161,43 @@ class CounterexampleTest(unittest.TestCase):
             self.assertTrue(result.not_proven)
             self.assertFalse((path / 'counterexample/fixture.json').exists())
 
+    def agree(self, reference, candidate, **changes):
+        """The result of a search in which the two queries agree on every example."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            args = self.args(path, **changes)
+            Path(args.reference_sql).write_text(reference, encoding='utf-8')
+            Path(args.candidate_sql).write_text(candidate, encoding='utf-8')
+            with patch.object(ce.db, 'connect', return_value=SimpleNamespace(close=lambda: None)), \
+                    patch.object(ce, 'evaluate', return_value={'equal': True}):
+                result = ce.run(None, args, path)
+        self.assertEqual((result.status, result.checks[0].detail['reason']), ('not_run', 'no_disagreement_in_bounded_search'))
+        return result.checks[0].detail, result.next_safe_action
+
+    def test_a_table_that_was_read_and_had_no_row_is_named(self):
+        """`qty_open` against `qty_open * 2` agreed 64 times, because the default scenario has no order."""
+        for strategy in ('rows', 'structured'):
+            for scenario in (None, 'nulls'):
+                with self.subTest(strategy=strategy, scenario=scenario):
+                    detail, step = self.agree('SELECT part_id, qty_open AS q FROM sales_order',
+                                              'WITH stock AS (SELECT * FROM sales_order) SELECT part_id, qty_open * 2 AS q FROM stock',
+                                              scenario=scenario, shrink_strategy=strategy)
+                    self.assertEqual((detail['examples'], detail['empty_tables']), (2, 'sales_order'))
+                    self.assertEqual(step, 'sales_order had no row in any example of the scenario nulls, so nothing that the queries '
+                                           'read from there was compared: rerun with --scenario duplicate_join or --scenario '
+                                           'date_boundary or --scenario function_boundary.')
+        detail, step = self.agree('SELECT 1 AS n FROM bom_line', 'SELECT 1 AS n FROM sales_order JOIN part ON true')
+        self.assertEqual(detail['empty_tables'], 'bom_line, sales_order')
+        self.assertTrue(step.endswith('compared: rerun with --scenario function_boundary.'), step)
+
+    def test_a_search_whose_tables_had_rows_keeps_its_text(self):
+        for sql, scenario in (('SELECT 1 AS n FROM stock', 'nulls'), ('SELECT 1 AS n', 'nulls'),
+                              ('SELECT 1 AS n FROM sales_order', 'duplicate_join'), ('SELECT 1 AS n FROM bom_line', 'function_boundary')):
+            with self.subTest(sql=sql):
+                detail, step = self.agree(sql, sql, scenario=scenario)
+                self.assertNotIn('empty_tables', detail)
+                self.assertEqual(step, 'Review the supported synthetic scenarios and trusted SQL, or increase the bounded search budget.')
+
     def test_query_errors_are_errors_and_never_counterexamples_or_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp); args = self.args(path)

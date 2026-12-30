@@ -19,6 +19,7 @@ from typing import Any
 
 from . import result_contract, shacl_check, shapes, sql_anti_cheat
 from .result import inputs_fingerprint
+from . import astra_spec
 
 SCHEMA_VERSION = 1
 MAX_RESULT_BYTES = 4 * 1024 * 1024
@@ -118,7 +119,7 @@ def _check_causal_timestamps(docs: dict[str, dict[str, Any]]) -> list[str]:
 
 def _check_input_fingerprints(cfg: Any, docs: dict[str, dict[str, Any]]) -> list[str]:
     mismatches: list[str] = []
-    live_fp = inputs_fingerprint(cfg) if cfg is not None else None
+    live_fp = astra_spec.with_selection(inputs_fingerprint(cfg), cfg) if cfg is not None else None
     fingerprints: dict[str, dict[str, Any]] = {}
     for stage in sorted(docs):
         inp = docs[stage].get("inputs")
@@ -128,6 +129,8 @@ def _check_input_fingerprints(cfg: Any, docs: dict[str, dict[str, Any]]) -> list
             continue
         fingerprints[stage] = {k: inp[k] for k in _FINGERPRINT_KEYS if k in inp}
         if live_fp is not None:
+            if astra_spec.other_universe(inp, live_fp):
+                mismatches.append(f"live_fingerprint_mismatch:universe:{stage}")
             for key in ("config_sha256", "engine_sha256"):
                 if key in live_fp and inp.get(key) != live_fp[key]:
                     mismatches.append(f"live_fingerprint_mismatch:{key}:{stage}")
@@ -141,6 +144,8 @@ def _check_input_fingerprints(cfg: Any, docs: dict[str, dict[str, Any]]) -> list
         anchor_stage = stages[0]
         anchor = fingerprints[anchor_stage]
         for stage in stages[1:]:
+            if astra_spec.other_universe(docs[stage]["inputs"], docs[anchor_stage]["inputs"]):
+                mismatches.append(f"fingerprint_mismatch:universe:{anchor_stage}!={stage}")
             for key in _FINGERPRINT_KEYS:
                 if key in anchor and key in fingerprints[stage] and anchor[key] != fingerprints[stage][key]:
                     mismatches.append(f"fingerprint_mismatch:{key}:{anchor_stage}!={stage}")

@@ -18,12 +18,13 @@ import shutil
 import tempfile
 import unittest
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import compare, console, cube_run, next_step, report, stage_verify
+from semantic_crosscheck import compare, config, console, cube_run, next_step, report, stage_verify
 from semantic_crosscheck.result import Result
 from test_report_evidence import recorded, run_report, write_pipeline, write_stage
 from test_verify_evidence import VerifyRun
@@ -179,6 +180,67 @@ class NextStepTest(VerifyRun):
         text = self.step(on_hand=(sum, ("MAIN", "SUB", "CONSIGN")))
         self.assertTrue(text.startswith("measures.on_hand: "), text)
         self.assertIn("filter (none)", text)
+
+    # -- Cube returned no value at all: a filter that selects nothing
+    def test_a_filter_that_selects_nothing_comes_first(self):
+        """`filter_normalized = { location_id = ["MIAN", "SBU"] }`: the filter stood last, behind four right settings."""
+        self.assertEqual(self.step(on_hand=(sum, ("MIAN",))),
+                         "measures.on_hand: column on_hand differs in q03_stock, and Cube returned no value for on_hand in any row, "
+                         "as when a filter selects nothing. Compare measures.on_hand.filter_normalized (location_id) first, then "
+                         "its entity (entities.stock), column (qty), agg (sum) and by (part_id), with the gold SQL of q03_stock, "
+                         "correct the wrong side, then rerun build, cube and verify")
+        self.cfg.measures["firm_open_dated"].filter = {"status": ["FRIM"]}
+        text = self.step(firm_dated=(sum, "open", ("FRIM",)))
+        self.assertNotIn("FRIM", text)
+        self.assertTrue(text.startswith("measures.firm_open_dated: Cube lacks rows in q05_firm_window, and Cube returned no value for "
+                                        "firm_open in any row, as when a filter selects nothing. Compare "
+                                        "measures.firm_open_dated.filter (status) first, then its entity"), text)
+        self.assertIn("date_column (due_date), then the timeDimensions of gold[4], with the gold SQL", text)
+
+    def test_every_kind_of_filter_can_be_the_one(self):
+        m = self.cfg.measures["on_hand"]
+        m.filter, m.filter_not, m.filter_range = {"part_id": ["x"]}, {"location_id": ["y"]}, {"qty": {"min_inclusive": Decimal(7777)}}
+        text = self.step(on_hand=(sum, ("MIAN",)))
+        self.assertIn("Compare measures.on_hand.filter (part_id), measures.on_hand.filter_normalized (location_id), "
+                      "measures.on_hand.filter_not (location_id) and measures.on_hand.filter_range (qty) first, then its entity", text)
+        self.assertNotIn("7777", text)
+
+    def test_a_filter_is_not_blamed_when_something_else_shows(self):
+        old = "either measures.on_hand or the gold SQL is wrong. Compare its entity (entities.stock)"
+        self.assertIn(old, self.step(on_hand=(sum, ("SUB",))), "the filter selects some rows")
+        self.v3({"additive:m_on_hand.value:part.part_class": self.LOST})
+        self.assertIn(old, self.step(on_hand=(sum, ("MIAN",))), "V3 found rows of the measure that join no part")
+        self.v3({})
+        self.cfg.measures["on_hand"].filter_normalized = {}
+        self.assertIn(old, self.step(on_hand=(sum, ("MIAN",))), "there is no filter")
+
+    def test_no_value_on_either_side_is_no_difference(self):
+        found, tried = {}, {}
+        g = self.gold_of("q03_stock")
+        for gold, cube in ((0, None), (0, None)):
+            next_step.count_values(found, g, compare.compare_rows(
+                g, [dict(part_id=A, part_class="x", on_hand=gold, consigned=2)],
+                [dict(part_id=A, part_class="x", on_hand=cube, consigned=None)]))
+        next_step.unanswered(tried, self.cfg, found)
+        self.assertEqual(tried, {"q03_stock": {"no_value": ["consigned"]}}, "the gold SQL has no value of on_hand either")
+
+    def test_the_filters_of_a_composed_measure_are_those_of_its_parts(self):
+        q03 = self.gold_of("q03_stock")
+        q03.cube_query["measures"], q03.map = ["m_made.value"], {"part_id": "part.part_id", "on_hand": "m_made.value"}
+        silent = lambda _cube, _window: [{"part.part_id": p, "part.part_class": c, "m_made.value": None, "m_on_hand.value": 7,
+                                          "m_consigned.value": 7, "m_firm_open.value": 7} for p, c in CLASSES.items()]
+        q03.zero_if_null = ["on_hand"]
+        for kind, settings, named in (
+                ("combine", {"terms": {"on_hand": Decimal(1), "consigned": Decimal(1)}},
+                 "Compare measures.on_hand.filter_normalized (location_id) and measures.consigned.filter_normalized (location_id) "
+                 "first, then its agg (combine) and terms (on_hand = 1, consigned = 1), with the gold SQL"),
+                ("ratio", {"numerator": "on_hand", "denominator": "consigned"},     # without a numerator it would be 0
+                 "Compare measures.consigned.filter_normalized (location_id) first, then its agg (ratio)")):
+            self.made(kind, **settings)
+            self.cfg.gold = [q03]
+            text = self.step(rows=silent)
+            self.assertTrue(text.startswith("measures.made: column on_hand differs in q03_stock, and Cube returned no value"), text)
+            self.assertIn(named, text)
 
     def test_a_measure_other_queries_confirm_is_not_named(self):
         """firm_open and firm_open_dated have one definition: q05 confirms it, so of firm_open only the join is left."""
@@ -515,13 +577,58 @@ class NextStepTest(VerifyRun):
         self.cfg.measures["firm_open"].closure_join = "ancestor"
         self.assertIn("check the members, filters and parameters of gold[1] q02_where_used", self.step(status="error"))
 
+    def unjoined(self, members):
+        found = next_step.unjoined(self.cfg, members)
+        return found and (found[0].name, *found[1:])
+
+    def made(self, agg, **settings):
+        """A measure `made` of other measures, in the query of q03_stock, which reads the entity part, and in that of
+        q02_where_used, which reads the closure."""
+        self.cfg.measures["made"] = config.Measure(name="made", agg=agg, **settings)
+        config.check_measures(self.cfg)
+
+    def test_a_measure_made_of_others_names_the_part_that_has_the_setting(self):
+        """A combine or ratio has no date_column and no node of its own: a step that asks for one there is refused."""
+        dated = self.cfg.measures["firm_open_dated"]
+        self.cfg.measures["all_open_dated"] = replace(dated, name="all_open_dated")
+        self.made("combine", terms={"firm_open_dated": 1, "all_open_dated": -1})
+        q03 = self.gold_of("q03_stock")
+        q03.map["made"] = "m_made.value"
+        q03.cube_query["measures"] = ["m_on_hand.value", "m_made.value"]
+        self.refusing("q03_stock")
+        self.assertEqual(self.step(status="error"),
+                         "Cube rejected the query of v1:q03_stock (HTTP 400): measures.made is made of measures.firm_open_dated, which "
+                         "has a date_column, and such a measure is never joined to entities.part. Use a measure without date_column in "
+                         "this query (gold[2] q03_stock), then rerun build, cube and verify")
+        for m in (self.cfg.measures["firm_open"], self.cfg.measures["on_hand"]):
+            m.node = "stock"
+        self.made("combine", terms={"on_hand": 1, "firm_open": -1})
+        q03.cube_query["measures"], q03.map["on_hand"] = ["m_made.value"], "m_made.value"
+        self.assertEqual(self.step(status="error"),
+                         "Cube rejected the query of v1:q03_stock (HTTP 400): measures.made has no node that joins it to "
+                         "entities.part. Add node to measures.on_hand or take its member out of gold[2] q03_stock, then rerun build, "
+                         "cube and verify")
+
+    def test_a_quotient_is_not_told_to_join_the_closure(self):
+        """closure_join is refused for it, so the step must not ask for one."""
+        self.cfg.measures["on_hand"].closure_join = self.cfg.measures["firm_open"].closure_join = ""
+        self.made("ratio", numerator="on_hand", denominator="firm_open")
+        q02 = self.gold_of("q02_where_used")
+        q02.cube_query["measures"] = ["m_made.value" if m == "m_firm_open.value" else m for m in q02.cube_query["measures"]]
+        q02.map["firm_open"] = "m_made.value"
+        self.refusing("q02_where_used")
+        self.assertEqual(self.step(status="error"),
+                         "Cube rejected the query of v1:q02_where_used (HTTP 400): measures.made has agg = \"ratio\", whose values of "
+                         "several keys do not add up, so it is never joined to hierarchies.has_component. Take its member out of "
+                         "gold[1] q02_where_used, or ask there for sum and count measures, then rerun build, cube and verify")
+
     def test_a_measure_joins_an_entity_only_through_node(self):
         members = {"part.part_id", "m_on_hand.value"}
-        self.assertIsNone(next_step.unjoined(self.cfg, members))
-        self.assertIsNone(next_step.unjoined(self.cfg, {"m_firm_open_dated.key", "m_firm_open_dated.value"}))
+        self.assertIsNone(self.unjoined(members))
+        self.assertIsNone(self.unjoined({"m_firm_open_dated.key", "m_firm_open_dated.value"}))
         for node in (None, "stock"):
             self.cfg.measures["on_hand"].node = node
-            self.assertEqual(next_step.unjoined(self.cfg, members), ("measures.on_hand", "node", "entities.part"))
+            self.assertEqual(self.unjoined(members), ("on_hand", "node", "entities.part"))
 
     def refusing(self, *gold_ids, status=400):
         """Cube answers the queries of these gold queries with HTTP 400, or another status."""
@@ -545,13 +652,24 @@ class NextStepTest(VerifyRun):
                 self.assertEqual(self.step(status="error"), start + "measures.on_hand has no node that joins it to entities.part. Add "
                                                                     "node to measures.on_hand" + end)
 
+    def test_a_measure_made_of_others_names_the_part_whose_node_is_another_entity(self):
+        for m in (self.cfg.measures["firm_open"], self.cfg.measures["on_hand"]):
+            m.node, m.node_defaulted = "stock", False
+        self.made("combine", terms={"on_hand": 1, "firm_open": -1})
+        q03 = self.gold_of("q03_stock")
+        q03.cube_query["measures"], q03.map["on_hand"] = ["m_made.value"], "m_made.value"
+        self.refusing("q03_stock")
+        self.assertEqual(self.step(status="error"),
+                         "Cube rejected the query of v1:q03_stock (HTTP 400): node of measures.on_hand is stock, so measures.made is "
+                         "not joined to entities.part. Correct node and by (part_id) of measures.on_hand or take the member of "
+                         "measures.made out of gold[2] q03_stock, then rerun build, cube and verify")
+
     def test_a_measure_with_a_date_column_is_joined_to_nothing(self):
         """The step was 'Add node', which changes nothing for such a measure, so it came again after it was followed."""
         for node in ("part", None):
             self.cfg.measures["firm_open_dated"].node = node
             for cube, other in (("part.part_class", "entities.part"), (f"{CLOSURE}.ancestor", "hierarchies.has_component")):
-                self.assertEqual(next_step.unjoined(self.cfg, {cube, "m_firm_open_dated.value"}),
-                                 ("measures.firm_open_dated", "date_column", other))
+                self.assertEqual(self.unjoined({cube, "m_firm_open_dated.value"}), ("firm_open_dated", "date_column", other))
         g = self.gold_of("q03_stock")
         g.cube_query["measures"], g.map["consigned"] = ["m_on_hand.value", "m_firm_open_dated.value"], "m_firm_open_dated.value"
         self.refusing("q03_stock")
@@ -601,7 +719,9 @@ class NextStepTest(VerifyRun):
             with self.subTest(list(answers)):
                 self.v3(answers)
                 text = self.step(on_hand=(lambda found: None, ("MAIN", "SUB")))
-                self.assertTrue(text.startswith("measures.on_hand: column on_hand differs in q03_stock; either"), text)
+                self.assertTrue(text.startswith("measures.on_hand: column on_hand differs in q03_stock"), text)
+                self.assertEqual("; either" in text, bool(answers), "only V3 tells a wrong by from a filter that selects nothing")
+                self.assertIn("by (location_id)", text)
                 self.assertNotIn("entities.part.key", text)
 
     def test_one_wrong_gold_query_over_measures_of_two_tables_does_not_blame_the_key(self):
@@ -646,6 +766,168 @@ class NextStepTest(VerifyRun):
         self.assertNotIn("entities.part.key", self.step(key_found=False), "other rows find their part")
         self.assertTrue(self.step(on_hand=(max, ("MAIN", "SUB"))).startswith("measures.on_hand: "))
 
+    def test_a_measure_made_of_others_looks_the_key_up_by_the_columns_of_its_parts(self):
+        """A ratio and a combine have no `by`: the step said "measures.made.by ()". Their parts are in the list themselves."""
+        lost = {"additive:m_on_hand": self.LOST, "additive:m_firm_open": self.LOST}
+        self.cfg.measures["firm_open_again"] = replace(self.cfg.measures["firm_open_dated"], name="firm_open_again")
+        self.v3(lost)
+        plain = self.verify(only=["v3"]).next_safe_action
+        self.assertIn("measures.firm_open.by (part_id), measures.on_hand.by (part_id)", plain)
+        for agg, settings in (("ratio", {"numerator": "on_hand", "denominator": "firm_open"}),
+                              ("combine", {"terms": {"on_hand": 1, "firm_open": -1}}),
+                              ("combine", {"terms": {"firm_open_dated": 1, "firm_open_again": -1}})):
+            with self.subTest(settings):
+                shutil.rmtree(self.out)
+                self.made(agg, **settings)
+                self.v3(lost)
+                self.assertEqual(self.verify(only=["v3"]).next_safe_action, plain)
+
+    def test_a_ratio_is_no_second_column_that_looks_a_key_up(self):
+        """Two gold queries with wrong SQL over one table. Its two measures have one column that looks for the key, and their
+        ratio has no other one, so the key of the parts is not shown to be wrong."""
+        self.cfg.gold, self.cfg.shapes, self.cfg.ontology = [self.gold_of("q03_stock")], [], type(self.cfg.ontology)()
+        self.cfg.hierarchies.clear()
+        for name in ("firm_open", "firm_open_dated"):
+            del self.cfg.measures[name]
+        q03, rows = self.cfg.gold[0], self.gold_rows
+        self.cfg.gold.append(replace(q03, id="q03_again", map=dict(q03.map)))
+        self.bindings["q03_again"] = self.bindings["q03_stock"]
+        self.gold_rows = lambda gid, params: rows("q03_stock", params)
+        self.v3({})
+        plain = self.step(key_found=False)
+        self.assertNotIn("entities.part.key", plain)
+        shutil.rmtree(self.out)
+        self.made("ratio", numerator="on_hand", denominator="consigned")
+        for gold in self.cfg.gold:
+            gold.map["consigned"] = "m_made.value"
+            gold.cube_query["measures"] = ["m_on_hand.value", "m_made.value"]
+        real = Side.rows
+        with mock.patch.object(Side, "rows", lambda *a: [{**row, "m_made.value": None} for row in real(*a)]):
+            self.assertNotIn("entities.part.key", self.step(key_found=False))
+
+    def over_two_tables(self, first: str, second: str):
+        """Two gold queries over the part table with one measure each, and no hierarchy. `made` is the ratio of on_hand and
+        firm_open, measures of two tables, so it looks for the key by a column of each. Here its value is any number that
+        depends on both."""
+        self.cfg.shapes, self.cfg.ontology = [], type(self.cfg.ontology)()
+        self.cfg.hierarchies.clear()
+        for name in ("consigned", "firm_open_dated"):
+            del self.cfg.measures[name]
+        self.cfg.measures["on_hand"].closure_join = self.cfg.measures["firm_open"].closure_join = ""
+        self.made("ratio", numerator="on_hand", denominator="firm_open")
+        value = {"on_hand": lambda side, p: side.stocked(p, side.on_hand), "firm_open": lambda side, p: side.ordered(p, side.firm)}
+        value["made"] = lambda side, p: 100 * (value["on_hand"](side, p) or 0) + (value["firm_open"](side, p) or 0)
+        q03 = self.gold_of("q03_stock")
+        self.cfg.gold = [replace(q03, id=f"only_{name}", zero_if_null=[], map={"part_id": "part.part_id", name: f"m_{name}.value"},
+                                 cube_query={**q03.cube_query, "dimensions": ["part.part_id"], "measures": [f"m_{name}.value"]})
+                         for name in (first, second)]
+        self.bindings = {g.id: [("values", {"part_class": "assembly"})] for g in self.cfg.gold}
+        self.gold_rows = lambda gid, params: [{"part_id": p, gid[5:]: value[gid[5:]](Side(), p)} for p in (B, C)]
+        real = Side.rows
+        patched = mock.patch.object(Side, "rows", lambda side, *a: [
+            {**row, "m_made.value": value["made"](side, row["part.part_id"]) if side.key_found else None} for row in real(side, *a)])
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.v3({})
+
+    def test_a_measure_and_a_ratio_over_two_tables_share_a_column_that_looks_the_key_up(self):
+        """measures.on_hand adds up a wrong column, so its values and those of the ratio over it all differ. The ratio looks for
+        the key by a second column as well, and the step blamed the key, `by` and the table of firm_open, which were right."""
+        self.over_two_tables("on_hand", "made")
+        text = self.step(on_hand=(lambda found: sum(found) + 1, ("MAIN", "SUB")))
+        self.assertEqual(text, "measures.on_hand: columns on_hand and made differ in only_on_hand and only_made; either measures.on_hand "
+                               "or the gold SQL is wrong. Compare its entity (entities.stock), column (qty), agg (sum), by (part_id), "
+                               "node (entities.part, key part_id) and filter_normalized (location_id) with the gold SQL of only_on_hand "
+                               "first, correct the wrong side, then rerun build, cube and verify")
+
+    def test_two_measures_of_two_tables_share_no_column_that_looks_the_key_up(self):
+        """The neighbour: no single measure explains it, so the key comes first, also when their ratio is asked for as well."""
+        self.over_two_tables("on_hand", "firm_open")
+        text = self.step(key_found=False)
+        self.assertTrue(text.startswith("entities.part.key: columns on_hand and firm_open differ in only_on_hand and only_firm_open, and "
+                                        "nothing that Cube looks up by this key agrees. "), text)
+
+    # -- a key that a single measure looks up
+    def one_measure(self):
+        """The stock query with one measure, the only one that is joined to the part table, and no hierarchy."""
+        q03, rows = self.gold_of("q03_stock"), self.gold_rows
+        self.cfg.gold, self.cfg.shapes = [q03], []
+        self.cfg.ontology = type(self.cfg.ontology)(class_column=self.cfg.ontology.class_column)   # for the additive check
+        self.cfg.hierarchies.clear()
+        for name in ("consigned", "firm_open", "firm_open_dated"):
+            del self.cfg.measures[name]
+        del q03.map["consigned"]
+        q03.zero_if_null.remove("consigned")
+        q03.cube_query["measures"] = ["m_on_hand.value"]
+        self.gold_rows = lambda gid, params: [{c: v for c, v in r.items() if c != "consigned"} for r in rows("q03_stock", params)]
+
+    def test_a_key_that_a_single_measure_looks_up_stands_after_by(self):
+        """build passes, because the wrong column is unique as well, and every setting that the step named was right."""
+        self.one_measure()
+        wanted = ("measures.on_hand: column on_hand differs in q03_stock; either measures.on_hand or the gold SQL is wrong. Compare "
+                  "its entity (entities.stock), column (qty), agg (sum), by (part_id), node (entities.part, key part_id) and "
+                  "filter_normalized (location_id) with the gold SQL of q03_stock first, correct the wrong side, then rerun build, "
+                  "cube and verify")
+        for answers in ({}, {"additive:m_on_hand": self.LOST}):
+            with self.subTest(answers):
+                self.v3(answers)
+                self.assertEqual(self.step(key_found=False), wanted)
+
+    def test_a_key_that_finds_a_row_is_not_listed(self):
+        self.one_measure()
+        self.assertNotIn("node (", self.step(on_hand=(max, ("MAIN", "SUB"))), "two parts have one entry each, so they agree")
+        more = {"on_hand": (lambda found: sum(found) + 1, ("MAIN", "SUB"))}
+        self.assertIn("node (", self.step(**more), "every value differs, and nothing shows that the key is found")
+        self.v3({"additive:m_on_hand": self.ALL_FOUND})
+        self.assertNotIn("node (", self.step(**more), "the V3 check found the parts by this key")
+
+    def test_a_measure_that_another_query_confirms_by_its_own_key_leaves_the_node(self):
+        """The query without the part table shows that entity, column, agg, by and filters are right."""
+        self.one_measure()
+        run = self._run_binding
+        listed = [{"part_id": p, "on_hand": Side().stocked(p, Side().on_hand)} for p in (B, C, D, E)]
+        self.cfg.gold.append(replace(self.gold_of("q03_stock"), id="stock_by_part", params={}, zero_if_null=[],
+                                     map={"part_id": "m_on_hand.key", "on_hand": "m_on_hand.value"},
+                                     cube_query={"dimensions": ["m_on_hand.key"], "measures": ["m_on_hand.value"]}))
+        self.bindings["stock_by_part"] = [("all", {})]
+        self._run_binding = lambda conn, client, cfg, g, params, cache=None, types=None: (
+            compare.compare_rows(g, listed, listed, types) if g.id == "stock_by_part"
+            else run(conn, client, cfg, g, params, cache, types))
+        text = self.step(key_found=False)
+        self.assertEqual(self.named(text), {"measures.on_hand", "entities.part"})
+        self.assertIn("Other gold queries confirm the rest of the entry: compare its node (entities.part, key part_id) with the gold "
+                      "SQL of q03_stock first", text)
+
+    # -- rows that one gold query lacks
+    def test_an_inner_join_in_the_gold_sql_comes_before_the_node_table(self):
+        """LEFT JOIN written as JOIN: the part without stock is gone, and the step sent the reader to a correct entity."""
+        rows = self.gold_rows
+        self.gold_rows = lambda gid, params: [r for r in rows(gid, params) if gid != "q03_stock" or r["part_id"] != G]
+        self.assertEqual(self.step(),
+                         "gold[2] q03_stock: Cube has extra rows, as when an inner JOIN or a condition in the gold SQL removes rows. "
+                         "Look for one first, then compare the filters of gold[2] and entities.part, its table (sxc_demo.part) and key "
+                         "(part_id), with the gold SQL, correct the wrong side, then rerun build, cube and verify")
+
+    def test_a_node_table_with_too_many_rows_in_two_gold_queries_comes_first(self):
+        q03, rows = self.gold_of("q03_stock"), self.gold_rows
+        more = {**CLASSES, "SECRET-H": "raw"}
+        self.assertEqual(self.named(self.step(classes=more)), {"gold[2]", "entities.part"}, "one gold query shows it: both are named")
+        self.gold_rows = lambda gid, params: rows("q03_stock" if gid == "q03_again" else gid, params)
+        self.cfg.gold.append(replace(q03, id="q03_again", map=dict(q03.map)))
+        self.bindings["q03_again"] = self.BINDINGS["q03_stock"]
+        text = self.step(classes=more)
+        self.assertTrue(text.startswith("entities.part: Cube has extra rows in q03_stock and q03_again; either entities.part or the "
+                                        "gold SQL is wrong. Compare its table (sxc_demo.part) and key (part_id)"), text)
+
+    def test_missing_rows_or_a_column_that_differs_as_well_leave_the_entity_first(self):
+        old = {p: c for p, c in CLASSES.items() if p != G}
+        self.assertTrue(self.step(classes=old).startswith("entities.part: Cube lacks rows in q03_stock; either"))
+        rows = self.gold_rows
+        self.gold_rows = lambda gid, params: [{**r, "part_class": "x"} if gid == "q03_stock" else r for r in rows(gid, params)
+                                              if gid != "q03_stock" or r["part_id"] != G]
+        self.cfg.gold = [self.gold_of("q03_stock")]
+        self.assertTrue(self.step().startswith("entities.part: Cube has extra rows and column part_class differs in q03_stock; either"))
+
     def test_the_key_leaves_another_mistake_visible(self):
         text = self.step(key_found=False, edges=[(p, c, 1) for p, c, _q in EDGES])
         self.assertTrue(text.startswith("entities.part.key: "), text)
@@ -665,8 +947,7 @@ class NextStepTest(VerifyRun):
                          "measures.on_hand: Cube rejected the query of v1:q03_stock (HTTP 400) and also "
                          "v3:additive:m_on_hand.value:part.part_class, a check of this measure without gold SQL. Check its column "
                          "(qty), agg (sum), by (part_id) and filters first, then the members, filters and parameters of gold[2] "
-                         "q03_stock, and whether names in it are long (Cube joins two of them, and PostgreSQL cuts the result "
-                         "after 63 characters), then rerun build, cube and verify")
+                         "q03_stock, then rerun build, cube and verify")
 
     def test_a_measure_without_an_additive_check_is_known_by_its_pairs(self):
         """min and max do not add up, so only the pairs with the other measures can show that Cube refuses one of them."""
@@ -687,20 +968,7 @@ class NextStepTest(VerifyRun):
                 self.v3(answers)
                 self.assertEqual(self.step(status="error"),
                                  "Cube rejected the query of v1:q03_stock (HTTP 400): check the members, filters and parameters of "
-                                 "gold[2] q03_stock, and whether names in it are long (Cube joins two of them, and PostgreSQL cuts "
-                                 "the result after 63 characters), then rerun verify")
-
-    def test_long_names_are_a_cause_only_of_the_statuses_they_lead_to(self):
-        """47 + 8 characters of a measure and its hierarchy: build and cube passed, and the step named a correct gold query."""
-        run = self._run_binding
-        for status, named in ((400, True), (500, True), (403, False), (502, False)):
-            with self.subTest(status):
-                self._run_binding = run
-                self.refusing("q03_stock", status=status)
-                text = self.step(status="error")
-                self.assertTrue(text.startswith(f"Cube rejected the query of v1:q03_stock (HTTP {status}): check the members, "
-                                                "filters and parameters of gold[2] q03_stock"), text)
-                self.assertEqual("names in it are long" in text, named, text)
+                                 "gold[2] q03_stock, then rerun verify")
 
     # -- what must stay as it was
     def test_a_passing_run_tries_nothing(self):

@@ -1,6 +1,6 @@
 ---
 name: xc-contracts
-description: "Pin crosscheck.toml and gold SQL specifications with SHA-256 digests and fail closed on silent drift Arguments: --snapshot FILE [--force] | --check FILE | --move FILE --gold-id ID --to-sql PATH [--config crosscheck.toml] [--out DIR] [--quiet]"
+description: "Pin crosscheck.toml and the gold SQL with SHA-256 digests and stop on silent changes Arguments: --snapshot FILE [--force] | --check FILE | --move FILE --gold-id ID --to-sql PATH [--config crosscheck.toml] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 

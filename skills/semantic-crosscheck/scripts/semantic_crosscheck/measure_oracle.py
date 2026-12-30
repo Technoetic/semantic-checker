@@ -5,6 +5,7 @@ configured measure's filters or import a model/query/SQL generator. A single
 Cube measure query is authored separately in the spec. No input values, SQL,
 paths, credentials, or exception messages enter its receipt.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -15,10 +16,10 @@ import re
 import stat
 import sys
 
-from . import config, cube_run, db, ident, population_scope
+from . import config, cube_run, db, ident, population_scope, procutil
 from .cube_client import CubeRowLimitError
 from .exact_numeric import NumericLimit, exact_sum
-from .result import EXIT_CONFIG, Result, StageError, discard_own_verdict, inputs_fingerprint
+from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError, discard_own_verdict, inputs_fingerprint
 from .result_contract import decode_result
 
 STAGE = 'measure_oracle'
@@ -46,8 +47,8 @@ _CUBE_KIND = {'integer': 'number', 'numeric': 'number', 'text': 'string', 'boole
 
 class NotRun(ValueError):
     """An unsupported input or exhausted bound; never a partial comparison."""
-    def __init__(self, reason):
-        self.reason = reason
+    def __init__(self, reason, place=''):
+        self.reason, self.place = reason, place
         super().__init__('measure-oracle: ' + reason)
 
 
@@ -541,6 +542,16 @@ def _model_files(out):
     return [Path(out) / 'cube' / 'result.json', Path(out) / 'cube' / 'model.json', *files]
 
 
+def _refuse_kind(cfg, spec):
+    """A specification adds up or counts one column of its entity, its predicate reads the same table, and its time_window has
+    the days of UTC."""
+    cube, _, member = spec['cube_query']['measures'][0].partition('.')
+    measure = cfg.measures.get(cube.removeprefix('m_')) if cube.startswith('m_') and member == 'value' else None
+    if measure is not None and (measure.parts or measure.agg in ('avg', 'count_distinct') or measure.joined or measure.factor or measure.divisor
+                                or (measure.zone and 'time_window' in spec)):
+        raise NotRun('unsupported_measure_kind', 'measures.' + measure.name)
+
+
 def _prerequisite(cfg, spec, out, captured):
     try:
         paths = _model_files(out)
@@ -656,6 +667,23 @@ def _source(cfg, spec):
         conn.close()
 
 
+@contextmanager
+def _serve(cfg, run_dir):
+    """cube_run.serve, but its refusal names what is missing. stops.py takes an environment error without a next step for
+    one of the database, and the database has just answered."""
+    try:
+        with cube_run.serve(cfg, run_dir) as client:
+            yield client
+    except StageError as exc:
+        if cube_run.install_state(cube_run.cube_home(cfg.cube.version)) != 'ok':       # the text names the command
+            setattr(exc, 'next_action', 'then rerun measure-oracle')
+        elif not procutil.which('node'):
+            setattr(exc, 'next_action', 'install it, then rerun measure-oracle')
+        else:                                      # the lines of the adapter do not enter the receipt
+            raise StageError('Cube did not start: `sxc.py cube` shows why', EXIT_ENV) from None
+        raise
+
+
 def run(cfg, args, out: Path) -> Result:
     """Run the optional diagnostic. The normal CLI writes this Result atomically."""
     source_path = getattr(args, 'spec', None)
@@ -683,6 +711,7 @@ def run(cfg, args, out: Path) -> Result:
             raise _Invalid('configuration_changed')
         captured.extend((selected, cfg_source))
         captured.extend(_Captured.read(path, MODEL_LIMIT) for path in protected[1:])
+        _refuse_kind(current_cfg, spec)
         model_paths, group_type = _prerequisite(current_cfg, spec, out, captured)
         res.inputs['measure_oracle'] = {'spec_sha256': spec['spec_sha256'],
                                         'config_sha256': hashlib.sha256(cfg_source.raw).hexdigest()}
@@ -699,7 +728,7 @@ def run(cfg, args, out: Path) -> Result:
                          'null_foreign_keys', 'orphan_related_rows'):
                 detail[name] = answer[name]
         # End the raw database snapshot before starting/waiting for Cube.
-        with cube_run.serve(current_cfg, Path(out) / 'cube') as client:
+        with _serve(current_cfg, Path(out) / 'cube') as client:
             try:
                 cube_rows = client.load(dict(query, limit=MAX_GROUPS + 1) if grouped else query)
                 if grouped:
@@ -756,9 +785,14 @@ def run(cfg, args, out: Path) -> Result:
                 res.not_proven.append('The scalar Cube answer does not show how often each fact contributed.')
         res.add('measure_oracle', 'pass' if equal else 'fail', **detail)
     except NotRun as exc:
-        res.add('measure_oracle', 'not_run', reason=exc.reason)
+        res.add('measure_oracle', 'not_run', exc.place, reason=exc.reason)
+        if exc.reason == 'unsupported_measure_kind':
+            res.next_safe_action = (f'A specification adds up or counts the rows of one table by days in UTC. Compare {exc.place} '
+                                    'with a gold query in verify instead.')
     except _Invalid as exc:
         res.add('measure_oracle', 'error', reason=exc.reason)
+        if exc.reason in ('cube_required', 'stale_cube'):
+            res.next_safe_action = 'run `sxc.py cube` with the same --config and --out, then rerun measure-oracle'
     except StageError as exc:
         res.add('measure_oracle', 'error', reason='invalid_spec' if not captured else 'execution_failed')
         res._stopped_by = exc

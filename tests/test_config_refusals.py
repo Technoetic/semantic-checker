@@ -26,6 +26,9 @@ GONE = object()
 SECRET = "postgresql://app:SECRET@host/db"
 SECOND = {"edge": "line", "node": "part", "parent": "parent_id", "child": "child_id", "quantity": "qty"}
 DATED = {"entity": "stock", "column": "qty", "agg": "sum", "by": "part_id", "date_column": "counted_on"}
+NET = {"agg": "combine", "terms": {"on_hand": 1, "received": -1}}
+RECEIVED = {"entity": "line", "column": "qty", "agg": "sum", "by": "child_id"}
+SHARE = {"agg": "ratio", "numerator": "on_hand", "denominator": "received"}
 LINEAGE = {"ddl": "views.sql", "base_tables": ["app.part"]}
 PINNED = {"spec": "challenge.toml", "sha256": "ab"}
 ROW = {"part_id": "P1", "on_hand": 1}
@@ -52,6 +55,35 @@ BASE = {
 def case(**changes) -> dict:
     """A [[gold.expect]] entry of the gold query of BASE."""
     return {"gold.0.expect": [{k: v for k, v in {"source": "captured", "rows": [ROW], **changes}.items() if v is not GONE}]}
+
+
+NO_NAME = "invalid identifier: '{}' (use ^[a-z_][a-z0-9_]*$)"
+COLUMN_VIEW = ("Columns are named in lower case with letters, digits and underscores: make a view that gives the column such a name (or "
+               "holds the calculated value) and name the view as the table of the entity")
+TABLE_VIEW = ("Schemas and tables are named in lower case with letters, digits and underscores: make a view with such a name, in a "
+              "schema with such a name, and name the view as the table of the entity")
+CLAIM = {"id": "c1", "claim": "a text",
+         "evidence": [{"id": "e1", "doi": "10.1000/x", "source": "paper", "quote": {"exact": "a text", "location": "p. 1"}}]}
+COMPLETE = {     # what BASE leaves out: the optional tables and keys
+    **case(source="authored", spec="count them", partial=True, params={"p": 1}),
+    "gold.0.params": {"p": {"strata": ["top"], "hierarchy": "has"}}, "gold.0.zero_if_null": ["on_hand"], "gold.0.decision": "calc.one",
+    "source": {"dsn_env": "SXC_PG_DSN", "schemas": ["app"], "output_schema": "out", "statement_timeout_ms": 5000,
+               "data_fingerprint": "disclose", "runtime_evidence": False},
+    "entities.part.allow_empty": False, "hierarchies.has.max_depth": 5, "hierarchies.has.on_cycle": "error",
+    "shapes.0.severity": "warning", "shapes.0.fk_ddl": "review_only", "shapes.1.max_inclusive": 9.5,
+    "measures.on_hand.filter": {"place": ["MAIN"]}, "measures.on_hand.filter_normalized": {"part_id": ["P1"]},
+    "measures.on_hand.closure_join": "descendant", "ontology.iri": "https://example.org/parts#",
+    "ontology.defined.1": {"name": "Pair", "kind": "contains_class", "class": "raw"},
+    "cube": {"version": config.CUBE_VERSION, "port": 4000, "dsn_env": "SXC_PG_DSN"},
+    "verify": {"sweep_k": 5, "seed": 1, "mutation_operators": ["default"], "accepted_gaps": ["measures.on_hand"]},
+    "census": {"exclude": ["build"]}, "challenge": {**PINNED, "sha256": "a" * 64}, "pairs": {"bind": True},
+    "data_rules": {"file": "rules.toml", "views": True}, "semantic_preflight": {"contract": "c.json", "plan": "p.json"},
+    "claims": {"sources": [{"id": "paper", "file": "paper.txt", "sha256": "a" * 64}],
+               "editions": [{"claim": "c1", "edition": 1, "source": "paper"}]},
+    "prior_insights": [CLAIM], "findings": [{**CLAIM, "id": "f1", "status": "active"}],
+    "decisions": {"calc": {"options": {"one": {"overrides": {"hierarchies.has.max_depth": 6}}, "two": {"excluded": "no"}}}},
+    "universes": {"u": {"decisions": {"calc": "one"}}, "w": {"derived_from": "u", "decisions": {"calc": "one"}}},
+}
 
 
 CASES = (
@@ -83,9 +115,36 @@ CASES = (
     ("source.schemas", {"source.schemas": []}, "list the source schemas"),
     ("source.output_schema", {"source.output_schema": "app"}, "the output schema must differ from the source schemas"),
     ("entities.part", {"entities.part.key": []}, "key is required"),
+    ("entities.part", {"entities.part.table": "app.Part"}, "invalid identifier: 'Part' (use ^[a-z_][a-z0-9_]*$)"),
     ("entities.part", {"entities.part.table": "other.part"}, "table schema 'other' is not listed in source.schemas"),
-    ("entities.part.table", {"entities.part.table": "part"}, 'write the schema and the table, "schema.table"'),
     ("hierarchies.has", {"hierarchies.has.edge": "lines"}, "unknown entity 'lines'"),
+    # lookup of [entities.<name>], and the measures that read one
+    ("entities.stock.lookup", {"entities.stock.lookup": "part_id"}, 'must be a table, such as lookup = { customer = "customer_id" }'),
+    ("entities.stock.lookup.maker", {"entities.stock.lookup": {"maker": "part_id"}},
+     'no entity is called maker: write maker = { entity = "<the entity>", by = "<the column>" }'),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": 5}}, "must be the column that holds the key"),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": {"entity": "maker", "by": "part_id"}}},
+     "entity must be the name of an entry of [entities]"),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": {"entity": "part", "only_row": False}}}, "only_row can only be true"),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": {"entity": "part", "by": "part_id", "only_row": True}}},
+     "needs either by, the column that holds the key of entities.part, or only_row = true"),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": {"entity": "part", "by": 5}}}, "by must be a string or a list of strings"),
+    ("entities.stock.lookup.line", {"entities.stock.lookup": {"line": "part_id"}},
+     "by names 1 column(s), and the key of entities.line has 2 (parent_id, child_id): name one for each of them, in this order"),
+    ("entities.stock.lookup.up", {"entities.stock.lookup": {"up": {"entity": "part", "by": "top.kind"}, "top": {"entity": "part", "by": "up.kind"}}},
+     "up -> top -> up is a circle"),
+    ("measures.on_hand", {"measures.on_hand.column": "part.weight"},
+     'entities.stock has no lookup part. Add it to entities.stock, such as lookup = { part = "<the column that holds its key>" }'),
+    ("measures.on_hand", {"entities.stock.lookup": {"part": "part_id"}, "measures.on_hand.by": "part.maker.city"},
+     'a name has one lookup and one column. Add a lookup maker to entities.stock that goes on from part (by = "part.<column>")'),
+    ("measures.on_hand", {"entities.stock.lookup": {"part": "part_id"}, "measures.on_hand.filter": {"part": {"kind": ["raw"]}}},
+     'filter: a name with a dot needs quotes in TOML. Write filter = { "part.kind" = [...] }'),
+    ("entities.stock.lookup." + "p" * 40, {"entities.stock.lookup": {"p" * 40: {"entity": "part", "by": "part_id"}},
+                                           "measures.on_hand.column": "p" * 40 + "." + "c" * 22},
+     "which has 64 characters, and PostgreSQL ends a name after 63: give the lookup a shorter name"),
+    ("entities.stock.lookup.part", {"entities.stock.lookup": {"part": "part_id"}, "measures.on_hand.column": "part.kind",
+                                    "measures.on_hand.by": "part__kind"},
+     "measures.on_hand reads part.kind as part__kind, and that is the name of part__kind too: give the lookup another name"),
     # [cube] and [verify]
     ("cube.version", {"cube.version": "1.0.0"}, "this release pins Cube"),
     ("verify.mutant_observation", {"verify.mutant_observation": "some"}, 'use "first" or "all"'),
@@ -109,6 +168,7 @@ CASES = (
     ("hierarchies.has", {"hierarchies.has.child": "parent_id"}, "parent and child are the same column 'parent_id'"),
     ("hierarchies.has", {"hierarchies.has.node": "line"}, "the node entity needs a single-column key"),
     ("hierarchies.has", {"hierarchies.has.on_cycle": "skip"}, "on_cycle must be error or report"),
+    ("hierarchies.has.quantity", {"hierarchies.has.quantity": "1"}, "leave the key out when every line counts as 1"),
     ("shapes[1] known_child", {"shapes.1.id": "known_child"}, "duplicate shape id"),
     ("shapes[1] positive", {"shapes.1.path": GONE}, "min_exclusive needs path"),
     ("shapes[0] known_child", {"shapes.0.path": GONE}, "class needs path"),
@@ -123,12 +183,52 @@ CASES = (
     ("measures.on_hand", {"measures.on_hand.filter": {"place": ["MAIN"]},
                           "measures.on_hand.filter_normalized": {"place": ["MAIN"]}},
      "a column cannot be in both filter and filter_normalized"),
-    ("measures.on_hand", {"measures.on_hand.agg": "avg"}, "agg must be one of ('sum', 'count', 'min', 'max')"),
+    ("measures.on_hand", {"measures.on_hand.agg": "median"},
+     "agg must be one of sum, count, min, max, avg, count_distinct, combine, ratio"),
     ("measures.on_hand", {"measures.on_hand.closure_join": "middle"}, "closure_join must be '', ancestor or descendant"),
     ("measures.on_hand", {"measures.on_hand": {**DATED, "closure_join": "ancestor"}},
      "a dated (row-level) measure cannot be joined to the closure"),
     ("measures.on_hand", {"measures.on_hand.closure_join": "ancestor", "hierarchies.second": SECOND},
      "closure_join needs exactly one hierarchy"),
+    ("measures.on_hand", {"measures.on_hand.filter_not": ["MAIN"]}, "filter_not must be a table of columns"),
+    ("measures.on_hand", {"measures.on_hand.filter": {"place": [True, "MAIN"]}}, "true and false stand alone"),
+    ("measures.on_hand", {"measures.on_hand.filter_not": {"place": ["a\\b"]}}, "value 1 holds a backslash"),
+    ("measures.on_hand", {"measures.on_hand.filter": {"place": ["MAIN"]}, "measures.on_hand.filter_not": {"place": ["SUB"]}},
+     "a column in filter_not cannot be in filter or filter_normalized as well"),
+    ("measures.on_hand", {"measures.on_hand.filter_range": 5}, "filter_range must be a table of columns"),
+    ("measures.on_hand.filter_range.qty", {"measures.on_hand.filter_range": {"qty": {}}}, "at least one bound"),
+    ("measures.on_hand.filter_range.qty.min_inclusive", {"measures.on_hand.filter_range": {"qty": {"min_inclusive": "much"}}},
+     'a bound is a number, a number as text such as "0.50" or a day'),
+    ("measures.on_hand.filter_range.qty", {"measures.on_hand.filter_range": {"qty": {"min_inclusive": 1,
+                                                                                     "max_inclusive": "2026-01-31"}}},
+     "one bound is a number and the other one a day"),
+    ("measures.on_hand.filter_range.qty", {"measures.on_hand.filter_range": {"qty": {"min_exclusive": 1, "max_inclusive": 1}}},
+     "no value lies between these bounds"),
+    ("measures.on_hand.filter_range.qty", {"measures.on_hand.filter_range": {"qty": {"max_inclusive": "9999-12-31"}}},
+     "no day comes after 9999-12-31: leave this bound out"),
+    ("measures.on_hand", {"measures.on_hand.timezone": "Asia/Seoul"}, "timezone says whose days date_column has"),
+    ("measures.on_hand.timezone", {"measures.on_hand": {**DATED, "timezone": "Seoul"}}, "such as Asia/Seoul"),
+    ("measures.on_hand", {"measures.on_hand.agg": "avg", "measures.on_hand.closure_join": "ancestor"},
+     "an agg of avg does not add up"),
+    ("measures.on_hand", {"measures.on_hand.scale": 100}, 'scale is only for agg = "ratio"'),
+    ("measures.on_hand", {"measures.on_hand.factor": 60}, 'factor must name a column with numbers, such as "unit.minutes". For a fixed number '
+                                                          'add a measure with agg = "combine" and one term, such as terms = { on_hand = 60 }'),
+    ("measures.on_hand", {"measures.on_hand.agg": "count", "measures.on_hand.divisor": "pack"},
+     'divisor is only for agg = "sum" or "avg", and this measure has agg = "count": remove divisor, or choose one of the two'),
+    # measures made of other measures
+    ("measures.net", {"measures.received": RECEIVED, "measures.net": {**NET, "by": "part_id"}},
+     "a combine measure takes by from the measures that it names"),
+    ("measures.net", {"measures.net": {"agg": "combine", "terms": {"on_hand": 1}}}, "terms needs at least two measures"),
+    ("measures.net.terms.received", {"measures.received": RECEIVED, "measures.net": {**NET, "terms": {"on_hand": 1, "received": 0}}},
+     "must be a number other than 0"),
+    ("measures.net", {"measures.net": NET}, "terms.received must name an entry of [measures]"),
+    ("measures.share", {"measures.received": {**RECEIVED, "agg": "max"}, "measures.share": SHARE},
+     'denominator names received with agg = "max", and a ratio measure can be made only of sum, count, combine measures'),
+    ("measures.share", {"measures.share": {**SHARE, "denominator": "on_hand"}}, "are the same measure"),
+    ("measures.net", {"measures.received": {**RECEIVED, "date_column": "due"}, "measures.net": NET},
+     "its measures (on_hand, received) must agree in date_column: give all of them a date_column or none"),
+    ("measures.net", {"measures.received": RECEIVED, "measures.net": NET, "hierarchies.second": SECOND},
+     "count by columns of different names: set node in all of them"),
     # [ontology]
     ("ontology.hierarchy", {"ontology.hierarchy": "other"}, "unknown hierarchy 'other'"),
     ("ontology.iri", {"ontology.iri": "parts"}, "iri must be an http(s) IRI ending with # or /"),
@@ -146,8 +246,15 @@ CASES = (
     ("gold[0] stock", {"gold.0.zero_if_null": ["on_order"]}, "column 'on_order' is not in map"),
     ("gold[0] stock", {"gold.0.map.on_hand": "on_hand"}, "bad Cube member 'on_hand' (use cube.member)"),
     ("gold[0] stock", {"gold.0.cube_query.measures": []}, "map must cover exactly the cube_query dimensions and measures"),
-    ("gold[0] stock", {"gold.0.cube_query.timeDimensions": [{"dimension": "m_on_hand.ts", "granularity": "day"}]},
-     "timeDimensions with granularity are not supported"),
+    ("gold[0] stock", {"gold.0.cube_query.timeDimensions": [{"dimension": "m_on_hand.ts", "granularity": "hour"}]},
+     "granularity must be one of day, week, month, quarter, year"),
+    ("gold[0] stock", {"measures.on_hand": {**DATED, "timezone": "Asia/Seoul"}, "gold.0.cube_query.timezone": "Asia/Seoul"},
+     "cube_query.timezone and the timezone of measures.on_hand would both move the days"),
+    ("gold[0] stock", {"gold.0.decimals": 2}, "decimals must be a table of gold columns"),
+    ("gold[0] stock", {"gold.0.decimals": {"part_id": 2}}, "decimals 'part_id': name a column of map that is not in key"),
+    ("gold[0] stock", {"measures.on_hand.agg": "avg"},
+     "on_hand shows measures.on_hand, the result of a division, whose last digits depend on how it is written. Say how many "
+     "decimals the gold SQL rounds to, for example decimals = { on_hand = 2 }"),
     ("gold[0] stock params.p", {"gold.0.params": {"p": {}}}, "give exactly one of strata, values_of, values"),
     ("gold[0] stock params.p", {"gold.0.params": {"p": {"strata": ["bottom"]}}}, "unknown stratum 'bottom' (one of "),
     ("gold[0] stock params.p", {"gold.0.params": {"p": {"strata": ["top"], "hierarchy": "other"}}},
@@ -192,9 +299,11 @@ CASES = (
     ("gold[0] stock expect[0]", case(rows=[ROW, ROW]), "rows[0] and rows[1] have the same key"),
 )
 # helper functions of config.py whose every refusal must have a case above
-WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_id", "_known_keys", "_named_tables", "_table_array", "_decimal",
+WHOLE = ("_int", "_env_name", "_credentials", "_top_level", "_id", "_name", "_known_keys", "_named_tables", "_table_array", "_decimal",
          "_relative_file", "_census", "_claims_sources", "_challenge", "_pairs", "_data_rules", "entity", "hierarchy", "_member",
-         "_expect_cases", "_expect_rows", "_accepted_gaps")
+         "_expect_cases", "_expect_rows", "_accepted_gaps", "_filter_values", "_bound", "_filter_range", "_factor", "_zone",
+         "_lookups", "_lookup", "_column", "_unquoted", "_shown_names",
+         "_measure", "check_measures", "_parts", "_gold_periods", "_gold_decimals")
 
 
 def toml(value) -> str:
@@ -276,19 +385,80 @@ class RefusalTest(unittest.TestCase):
         left = [line for line, function in refusals().items() if function in WHOLE and line not in reached]
         self.assertEqual(len(left), 2, f"refusals of config.py without a case here: lines {left}")
 
-    def test_a_table_is_written_with_its_schema_and_nothing_else(self):
-        for table in ("", "part", "db.app.part", "app.part."):
-            with self.subTest(table):
-                self.assertTrue(self.refused({"entities.part.table": table}).startswith("crosscheck.toml [entities.part.table]: "))
-        self.assertIn("invalid identifier", self.refused({"entities.part.table": "app.Part"}))
-        self.assertEqual(self.load({"entities.part.table": "app.part2"}).entities["part"].table, "app.part2")
+    def test_an_unknown_agg_comes_before_the_keys_that_it_lacks(self):
+        """agg decides which keys an entry needs, so with agg = "median" alone the list of missing keys said nothing."""
+        known = "agg must be one of sum, count, min, max, avg, count_distinct, combine, ratio"
+        for entry, text in (({"agg": "median"}, known), ({"agg": "", "column": "qty"}, known),
+                            ({"agg": "median", "colour": 1}, "unknown configuration key colour (allowed: entity, column, agg, by, "),
+                            ({"column": "qty"}, "missing required key(s): entity, agg, by"),
+                            ({"agg": "sum"}, "missing required key(s): entity, column, by"),
+                            ({"agg": "ratio"}, "missing required key(s): numerator, denominator")):
+            with self.subTest(entry=entry):
+                said = self.refused({"measures.on_hand": entry})
+                self.assertTrue(said.startswith(f"crosscheck.toml [measures.on_hand]: {text}"), said)
+
+    def test_a_name_is_refused_with_its_entry(self):
+        """Every name that goes into SQL: the message used to give the name alone. A schema, table or column that has another
+        name in the database gets the way out over a view. A view does not help with the name of an entry, of a parameter or
+        of a column that the gold SQL returns, nor with the schema that build makes."""
+        bad = "Part No"
+        for place, changes in (
+                ("source.schemas", {"source.schemas": ["app", bad]}), ("entities.part", {"entities.part.table": f"app.{bad}"}),
+                ("entities.part", {"entities.part.table": f"{bad}.part"})):
+            with self.subTest(place=place, changes=str(changes)):
+                self.assertEqual(self.refused(changes), f"crosscheck.toml [{place}]: {NO_NAME.format(bad)}. {TABLE_VIEW}")
+        for place, changes in (
+                ("entities.part", {"entities.part.key": [bad]}), ("hierarchies.has", {"hierarchies.has.parent": bad}),
+                ("hierarchies.has", {"hierarchies.has.child": bad}), ("shapes[1] positive", {"shapes.1.path": bad}),
+                ("measures.on_hand", {"measures.on_hand.column": bad}), ("measures.on_hand", {"measures.on_hand.by": bad}),
+                ("measures.on_hand", {"measures.on_hand.date_column": bad}),
+                ("measures.on_hand.filter", {"measures.on_hand.filter": {bad: ["x"]}}),
+                ("measures.on_hand.filter_range", {"measures.on_hand.filter_range": {bad: {"min_inclusive": 0}}}),
+                ("ontology.class_column", {"ontology.class_column": bad}),
+                ("gold[0] stock params.p", {"gold.0.params": {"p": {"values_of": f"part.{bad}"}}})):
+            with self.subTest(place=place, changes=str(changes)):
+                self.assertEqual(self.refused(changes), f"crosscheck.toml [{place}]: {NO_NAME.format(bad)}. {COLUMN_VIEW}")
+        for place, changes in (
+                ("source.output_schema", {"source.output_schema": bad}), (f"measures.{bad}", {f"measures.{bad}": {}}),
+                (f"entities.{bad}", {f"entities.{bad}": {}}), (f"hierarchies.{bad}", {f"hierarchies.{bad}": {}}),
+                ("measures.net.terms", {"measures.net": {"agg": "combine", "terms": {bad: 1, "on_hand": 1}}}),
+                ("gold[0] stock", {"gold.0.map": {bad: "part.part_id", "on_hand": "m_on_hand.value"}}),
+                ("gold[0] stock", {"gold.0.params": {bad: {"values": [1]}}}), ("gold[0] stock", {"gold.0.param_sets": [{bad: 1}]})):
+            with self.subTest(place=place, changes=str(changes)):
+                self.assertEqual(self.refused(changes), f"crosscheck.toml [{place}]: {NO_NAME.format(bad)}")
+
+    def test_a_calculated_value_gets_the_way_out_and_an_empty_name_does_not(self):
+        for value in ("outputQuantity", "number * 2", "수량"):
+            with self.subTest(value=value):
+                self.assertEqual(self.refused({"measures.on_hand.column": value}),
+                                 f"crosscheck.toml [measures.on_hand]: {NO_NAME.format(value)}. {COLUMN_VIEW}")
+        self.assertEqual(self.refused({"measures.on_hand.column": ""}), f"crosscheck.toml [measures.on_hand]: {NO_NAME.format('')}")
+        self.assertEqual(self.refused({"hierarchies.has.quantity": "qty * 2"}),
+                         "crosscheck.toml [hierarchies.has.quantity]: must be the name of a column (lower-case letters, digits and _); "
+                         "leave the key out when every line counts as 1. If the column has another name, make a view that gives the "
+                         "column such a name (or holds the calculated value) and name the view as the table of the entity")
+
+    def test_a_bound_that_is_no_value(self):
+        """A day that no calendar has is refused like a word is, and the message names the measure, the column and the bound."""
+        def bounds(value) -> dict:
+            return {"measures.on_hand.filter_range": {"qty": {"max_inclusive": value}}}
+
+        for value in ("much", "2026-02-30", "2026-13-01", "2026-2-3", "inf", "", True, [1]):
+            with self.subTest(value=value):
+                self.assertEqual(self.refused(bounds(value)),
+                                 "crosscheck.toml [measures.on_hand.filter_range.qty.max_inclusive]: a bound is a number, a number "
+                                 'as text such as "0.50" or a day such as "2026-01-31"')
+        for value in ("2026-02-28", "2028-02-29", "0.50", "-3", 5, 0.5):
+            with self.subTest(value=value):
+                bound = self.load(bounds(value)).measures["on_hand"].filter_range["qty"]["max_inclusive"]
+                self.assertEqual(str(bound), str(value))
 
     # -- keys
     KEYS = {   # table -> (path in BASE, a misspelled key, some of its allowed keys, its required keys)
         "source": ("source", "schema", "dsn_env, owner_dsn_env, schemas", ()),
         "entities.part": ("entities.part", "keys", "table, key", ("table", "key")),
         "hierarchies.has": ("hierarchies.has", "max_depht", "edge, node, parent, child, quantity, max_depth",
-                            ("edge", "node", "parent", "child", "quantity")),
+                            ("edge", "node", "parent", "child")),
         "shapes[1]": ("shapes.1", "minimum", "id, target, path, class, min_exclusive", ("id", "target")),
         "measures.on_hand": ("measures.on_hand", "where", "entity, column, agg, by, filter", ("entity", "column", "agg", "by")),
         "cube": ("cube", "model_dir", "version, port, dsn_env", ()),
@@ -326,6 +496,119 @@ class RefusalTest(unittest.TestCase):
                 self.assertIn("[verify]: unknown configuration key (allowed: ", text)
                 self.assertTrue(text.endswith(")"), text)
                 self.assertNotIn("secret9", text)
+
+    # -- types: the key is told with what it must hold. The value is not repeated, it can be anything
+    WRONG = {"a string": (5, True, ["SECRET"], {"SECRET": 1}), "a string of the form schema.table": (5, ["SECRET"], "", "part", "a.b.c", "app.part."),
+             "a list of strings": (5, True, "SECRET", [5], [["SECRET"]]),
+             "a table of lists": (5, True, "SECRET", ["SECRET"]), "a table of strings": (5, True, "SECRET", ["SECRET"], {"raw": 5}),
+             "a string or a list of strings": (5, True, [5], [["SECRET"]], {"SECRET": 1}), "a list": (5, True),
+             "a number": (["SECRET"], {"SECRET": 1}),    # what CASES has for true and for a string stays
+             "a table": (5, True, "SECRET", ["SECRET"]), "a list of tables": (5, True, "SECRET", ["SECRET"], {"SECRET": 1})}
+    HOLDS = (   # the place, the path in BASE, and what each key there must hold
+        ("source", "source", {"output_schema": "a string"}),
+        ("entities.part", "entities.part", {"table": "a string of the form schema.table", "key": "a list of strings"}),
+        ("hierarchies.has", "hierarchies.has", dict.fromkeys(("edge", "node", "parent", "child"), "a string")),
+        ("shapes[0] known_child", "shapes.0", dict.fromkeys(("target", "path", "class"), "a string")),
+        ("shapes[0]", "shapes.0", {"id": "a string"}),
+        ("shapes[1] positive", "shapes.1", dict.fromkeys(("min_exclusive", "min_inclusive", "max_inclusive"), "a number")),
+        ("measures.on_hand", "measures.on_hand", {**dict.fromkeys(("entity", "column", "by", "date_column", "node"), "a string"),
+                                                  **dict.fromkeys(("filter", "filter_normalized"), "a table of lists")}),
+        ("ontology", "ontology", {"hierarchy": "a string", "class_column": "a string", "classes": "a table of strings",
+                                  "no_children": "a list of strings", "defined": "a list of tables"}),
+        ("ontology.defined[0]", "ontology.defined.0", {"name": "a string"}),
+        ("gold[0] stock", "gold.0", {"sql": "a string", "key": "a string or a list of strings", "cube_query": "a table",
+                                     "map": "a table of strings", "zero_if_null": "a list of strings", "params": "a table",
+                                     "param_sets": "a list of tables"}),
+        ("gold[0]", "gold.0", {"id": "a string"}),
+        ("gold[0] stock cube_query", "gold.0.cube_query", {"dimensions": "a list of strings", "measures": "a list of strings",
+                                                           "timeDimensions": "a list of tables"}),
+        ("gold[0] stock params.p", "gold.0.params.p", {"strata": "a list of strings", "values_of": "a string", "values": "a list"}),
+    )
+
+    def test_a_wrong_type_is_told_with_its_key_and_what_the_key_must_hold(self):
+        for place, path, keys in self.HOLDS:
+            for key, kind in keys.items():
+                for value in self.WRONG[kind]:
+                    with self.subTest(place=place, key=key, value=value):
+                        self.assertEqual(self.refused({f"{path}.{key}": value}), f"crosscheck.toml [{place}]: {key} must be {kind}")
+        for place, changes, text in (
+                ("source", {"source.schemas": ["app", 5]}, "schemas must be a list of strings"),
+                ("ontology.defined[0]", {"ontology.defined.0": {"name": "Pair", "kind": "contains_class", "class": ["SECRET"]}},
+                 "class must be a string"),
+                ("gold[0] stock params.p", {"gold.0.params.p": {"strata": ["top"], "hierarchy": ["SECRET"]}}, "hierarchy must be a string"),
+                ("universes.u", {"decisions": {"calc": {"options": {"one": {}}}}, "universes": {"u": {"decisions": {"calc": ["SECRET"]}}}},
+                 "decisions must be a table of strings"),
+                ("gold[0] stock cube_query.timeDimensions[0]", {"gold.0.cube_query.timeDimensions": [{"dimension": 5}]},
+                 "dimension must be a string")):
+            with self.subTest(place=place, text=text):
+                self.assertEqual(self.refused(changes), f"crosscheck.toml [{place}]: {text}")
+
+    def test_a_key_that_is_text_instead_of_a_list_is_told_at_its_entity(self):
+        """The name was read letter by letter, and the message sent the reader to the hierarchy or the shape."""
+        for changes in ({"entities.part.key": "part_id"}, {"entities.part.key": "Part-Id"},
+                        {"hierarchies": {}, "ontology": {}, "entities.part.key": "part_id"}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.refused(changes), "crosscheck.toml [entities.part]: key must be a list of strings")
+
+    def test_what_was_loaded_before_is_still_loaded(self):
+        for changes in ({"entities.stock.key": "place"}, {"entities.part.key": "k"}, {"entities.part.key": {"part_id": 1}},
+                        {"gold.0.key": ["part_id"]}, {"shapes.0.sql_violation": 5}, {"measures.on_hand.date_column": False},
+                        {"measures.on_hand.node": 0}, {"measures.on_hand.filter": {"place": ["MAIN", 5]}}, {"ontology": 0},
+                        {"ontology.class_column": []}, {"ontology.classes": [["raw", "Raw"], ["made", "Made"]]},
+                        {"ontology.no_children": ""}, {"ontology.defined": ""}, {"ontology.defined.0.class": 5},
+                        {"gold.0.params": 0}, {"gold.0.params": {"p": {"values": "abc"}}}, {"gold.0.param_sets": ""},
+                        {"gold.0.params": {"p": {"values": [1], "hierarchy": 5}}}, {"gold.0.cube_query.filters": "none"}):
+            with self.subTest(changes=changes):
+                self.load(changes)
+        self.assertEqual(self.load({"entities.stock.key": "place"}).entities["stock"].key, ["p", "l", "a", "c", "e"])
+
+    def test_a_right_type_with_a_wrong_text_keeps_its_message(self):
+        for changes, text in (
+                ({"measures.on_hand.column": "On Hand"},
+                 f"crosscheck.toml [measures.on_hand]: {NO_NAME.format('On Hand')}. {COLUMN_VIEW}"),
+                ({"entities.part.key": ["Part"]}, f"crosscheck.toml [entities.part]: {NO_NAME.format('Part')}. {COLUMN_VIEW}"),
+                ({"entities.Part": {"table": 5, "key": 5}}, f"crosscheck.toml [entities.Part]: {NO_NAME.format('Part')}"),
+                ({"measures.on_hand.filter": {"place": "MAIN"}},
+                 "crosscheck.toml [measures.on_hand]: filter 'place' needs a non-empty list of values"),
+                ({"hierarchies.has.node": "line"}, "crosscheck.toml [hierarchies.has]: the node entity needs a single-column key"),
+                ({"gold.0.key": "on_order"}, "crosscheck.toml [gold[0] stock]: column 'on_order' is not in map")):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.refused(changes), text)
+
+    # -- the file of --config-new and --blast-radius (config.load_other)
+    def told(self, raw: dict) -> str:
+        other = self.path.with_name("other.toml")
+        other.write_text("".join(f"{json.dumps(key)} = {toml(value)}\n" for key, value in raw.items()), encoding="utf-8")
+        try:
+            config.load_other(other, "--config-new", "impact")
+        except StageError as refusal:
+            return f"{refusal}\n{refusal.next_action}"
+        return ""
+
+    def test_a_second_file_shows_no_value_and_no_unusual_name_wherever_they_stand(self):
+        """Each value of a complete file becomes an address with a password, or a number. Each name becomes the address, or too long."""
+        base, refused = changed(COMPLETE), 0
+        self.assertEqual(self.told(base), "")
+        for (*parents, key), _value in config._walk(base):
+            for new, is_name in ((SECRET, False), (739155, False), (SECRET, True), ("secret" * 12, True)):
+                raw = table = copy.deepcopy(base)
+                for part in parents:
+                    table = table[part]
+                if not is_name:
+                    table[key] = new
+                elif isinstance(key, str):
+                    table[new] = table.pop(key)
+                with self.subTest(place=(*parents, key), new=new, is_name=is_name):
+                    said = self.told(raw)
+                    refused += bool(said)
+                    self.assertNotRegex(said, "(?i)secret|739155|crosscheck.toml")
+                    self.assertRegex(said, r"\A(--config-new other\.toml.*\ncorrect .*--config-new other\.toml, then rerun impact)?\Z")
+        self.assertGreater(refused, 500)
+
+    def test_a_second_file_names_a_place_that_an_override_is_named_after(self):
+        self.assertEqual(self.told(changed({**COMPLETE, "hierarchies.has.max_depth": 99})),
+                         "--config-new other.toml [hierarchies.has.max_depth]: must be an integer 1..64\n"
+                         "correct [hierarchies.has.max_depth] of --config-new other.toml, then rerun impact")
 
     # -- outside the file
     def test_refusals_of_a_loaded_configuration(self):

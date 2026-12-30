@@ -253,7 +253,7 @@ def evaluate_history() -> Result:
         observed = {}
     engine = ''
     try:
-        engine = provenance.engine_fingerprint()
+        engine = provenance.engine_fingerprint('knowledge_evolution')
     except Exception:
         observed = {}
     contracts = (
@@ -293,7 +293,7 @@ def evaluate():
         pass  # Controlled errors below; never publish exception messages or paths.
     engine = ''
     try:
-        engine = provenance.engine_fingerprint()
+        engine = provenance.engine_fingerprint('knowledge_evolution')
     except Exception:
         observed = {}  # No engine binding means no checkpoint can claim success.
     for tid, source, case, operational in _ORACLE:

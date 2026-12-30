@@ -1,6 +1,6 @@
 """v0.63.0 Track 1 tests: SQLWitness saturation/pool, ParSEval branch coverage,
-SQLution order/set-op classification, LensAudit identifiability, detectability floor,
-open-set failure attribution, and stratified falsification matrix with clean-input FPR.
+SQLution order/set-op classification, LensAudit identifiability, and stratified
+falsification matrix with clean-input FPR.
 
 Pure Python, zero database/network/external tools, never skipped.
 """
@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pgfixture  # noqa: F401
 import sxc
-from semantic_crosscheck import config, cube_run, epistemic_audit, report, self_audit, sql_refutation
+from semantic_crosscheck import config, cube_run, report, self_audit, sql_refutation
 from semantic_crosscheck.result import EXIT_CONFIG, Result, inputs_fingerprint
 
 BASE_CONFIG = """version = 1
@@ -250,33 +250,6 @@ class IdentifiabilityAndStratifiedAuditTest(unittest.TestCase):
             report.run(cfg, args_default, out)
             summary_def = json.loads((out / "report.json").read_text(encoding="utf-8"))
             self.assertNotIn("epistemic_audit", summary_def)
-
-    def test_detectability_floor_and_open_set_failure_classification(self):
-        self.assertEqual(epistemic_audit.detectability_floor_check(0.02, 0.1)["status"], "below_detectability_floor")
-        self.assertEqual(epistemic_audit.detectability_floor_check(0.5, 0.1)["status"], "detectable")
-        self.assertEqual(epistemic_audit.detectability_floor_check(float("nan"), 0.1)["status"], "invalid_input")
-        self.assertEqual(epistemic_audit.detectability_floor_check(0.5, 0.0)["status"], "invalid_input")
-
-        self.assertEqual(len(epistemic_audit.FAILURE_AXES), 4)
-        self.assertIn("out_of_taxonomy", epistemic_audit.OPEN_SET_FAILURE_AXES)
-        classified = epistemic_audit.open_set_failure_classify(
-            [
-                {"status": "fail", "reason": "value_mismatch", "confidence": 0.95},
-                {"status": "error", "reason": "timeout", "confidence": 0.99},
-                {"status": "not_run", "reason": "stale", "confidence": 0.95},
-                {"status": "fail", "reason": "SECRET_NOVEL_DEFECT", "confidence": 0.95},
-                {"status": "fail", "reason": "value_mismatch", "confidence": 0.30},
-            ],
-            known_reasons={"value_mismatch", "timeout"},
-            min_confidence=0.80,
-        )
-        self.assertEqual(classified["status"], "out_of_taxonomy_present")
-        self.assertEqual(classified["counts"]["substantive_disagreement"], 1)
-        self.assertEqual(classified["counts"]["parse_or_execution_error"], 1)
-        self.assertEqual(classified["counts"]["procedure_omission"], 1)
-        self.assertEqual(classified["out_of_taxonomy_count"], 2)
-        self.assertEqual(classified["conformal_abstained_count"], 1)
-        self.assertNotIn("SECRET_NOVEL_DEFECT", json.dumps(classified))
 
     def test_stratified_falsification_suite_and_cli(self):
         # Existing 8-control suite stays backward-compatible

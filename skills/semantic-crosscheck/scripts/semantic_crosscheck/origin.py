@@ -40,7 +40,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from . import db, ident, naming
+from . import db, ident, marks, naming, periods
 from .result import Result, StageError
 
 DATA_STAGES = ("build", "reason", "cube", "verify")
@@ -92,7 +92,8 @@ _BELOW_SQL = """WITH RECURSIVE below(top, oid) AS (
       AND d.refclassid = CAST('pg_catalog.pg_class' AS regclass)
 )
 SELECT DISTINCT top::int8, coalesce(pg_catalog.pg_partition_root(oid)::oid, oid)::int8 FROM below WHERE oid <> top"""
-_VIEWS_SQL = """SELECT c.relname::text, pg_catalog.pg_get_viewdef(c.oid) FROM pg_catalog.pg_class c
+_VIEWS_SQL = """SELECT c.relname::text, pg_catalog.pg_get_viewdef(c.oid),
+       coalesce(pg_catalog.obj_description(c.oid, 'pg_class'), '') FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = :schema AND c.relkind = 'v'
   AND (c.relname = ANY(CAST(:names AS text[])) OR (:rules = 'yes' AND c.relname ~ '^(v_rule_|v_rules_subjects$)'))"""
@@ -203,12 +204,17 @@ def _renamed(toks: list, i: int) -> bool:
 
 
 class _Text:
-    """One SQL text of the configuration: a gold query or a sql_violation predicate."""
+    """One SQL text of the configuration: a gold query or a sql_violation predicate. A predicate has no parameters: the `:2`
+    and the `:n` of `t.codes[1:2]` and `t.codes[1:n]` are ends of an array slice."""
 
-    def __init__(self, label: str, sql: str, statement: str):
+    def __init__(self, label: str, sql: str, statement: str, predicate: bool = False):
         toks = tokens(sql)
-        self.label, self.statement = label, db.without_comments(statement)
+        self.label, self.predicate = label, predicate
+        self.statement = statement if predicate else db.without_comments(statement)
         self.words = {text for kind, text in toks if kind in ("word", "quoted")}
+        if predicate:                                  # `:n` is a name then, except behind another colon: `::n` is a cast
+            self.words |= {text[1:].translate(_FOLD) for i, (kind, text) in enumerate(toks)
+                           if kind == "param" and text[0] == ":" and toks[i - 1:i] != [("symbol", ":")]}
         self.pairs = {(toks[i][1], toks[i + 2][1]) for i in range(len(toks) - 2) if toks[i + 1] == ("symbol", ".")
                       and toks[i][0] in ("word", "quoted") and toks[i + 2][0] in ("word", "quoted")}
         self.star = names_no_column(toks)
@@ -216,13 +222,15 @@ class _Text:
         self.rows = set()                              # how many values the ROW(...) of the plan hold
 
     def explain(self, conn) -> None:
-        """Relations in the plan of the statement. A text of several statements is refused by prepare(), as verify
-        refuses it; one that PostgreSQL cannot explain is left to the names in it."""
+        """Relations in the plan of the statement. A text of several statements is refused when it is prepared, as verify
+        refuses it; one that PostgreSQL cannot explain is left to the names in it. A predicate is sent as it stands, as
+        build sends it: conn.prepare() would look for parameters in it."""
         from pg8000.native import to_statement
 
         def ask():
-            conn.prepare(self.statement).close()
-            return conn.run("EXPLAIN (GENERIC_PLAN, VERBOSE, FORMAT JSON) " + to_statement(self.statement)[0])
+            sql = self.statement if self.predicate else to_statement(self.statement)[0]
+            conn.close_prepared_statement(conn.prepare_statement(sql, ())[0])
+            return conn.run("EXPLAIN (GENERIC_PLAN, VERBOSE, FORMAT JSON) " + sql)
         answer = _attempt(conn, ask)
         if answer is None:
             return
@@ -265,7 +273,7 @@ def _texts(cfg, gold: bool) -> list[_Text]:
         if shape.sql_violation:
             target = ident.qualified(cfg.entities[shape.target].table)
             out.append(_Text(f"shapes.{shape.id}", shape.sql_violation,
-                             f"SELECT 1 FROM {target} AS t WHERE (\n{shape.sql_violation}\n)"))
+                             f"SELECT 1 FROM {target} AS t WHERE (\n{shape.sql_violation}\n)", predicate=True))
     for g in cfg.gold if gold else ():
         sql = g.sql_path(cfg).read_text(encoding="utf-8-sig")
         out.append(_Text(f"gold.{g.id}", sql, sql))
@@ -274,19 +282,28 @@ def _texts(cfg, gold: bool) -> list[_Text]:
 
 # ---- what the configuration names -------------------------------------------------------------------
 def configured_columns(cfg) -> dict[str, set]:
-    """{entity: columns} that the configuration itself names."""
+    """{entity: columns} that the configuration itself names. A column that is looked up counts where it stands: a factor that
+    changes in another table changes the values of the measure."""
     used = {name: set(entity.key) for name, entity in cfg.entities.items()}
+
+    def add(entity: str, columns):
+        for held, column in (cfg.held(entity, c) for c in columns):
+            used[held.name].add(column)
     cubes = {naming.cube_entity(name): name for name in cfg.entities}
     for h in cfg.hierarchies.values():
-        used[h.edge] |= {h.parent, h.child, h.quantity}
+        used[h.edge] |= {h.parent, h.child, h.quantity} - {""}
         cubes.update({naming.cube_ancestor(h.name): h.node, naming.cube_descendant(h.name): h.node})
         if h.name == cfg.ontology.hierarchy and cfg.ontology.class_column:
             used[h.node].add(cfg.ontology.class_column)
     for shape in cfg.shapes:
         used[shape.target] |= {shape.path} - {""}
     for m in cfg.measures.values():
-        used[m.entity] |= ({m.column, m.by, m.date_column} | set(m.filter) | set(m.filter_normalized)) - {""}
-    members = [m for g in cfg.gold for m in [*g.map.values(), *_strings(g.cube_query)]]
+        for table_measure in m.sources:
+            add(table_measure.entity, table_measure.columns)
+    for name, entity in cfg.entities.items():             # build counts what each lookup finds, also one that no measure reads
+        for lookup in entity.lookup.values():
+            add(name, lookup.by)
+    members = [m for g in cfg.gold for m in [*periods.members(g.map).values(), *_strings(g.cube_query)]]
     members += [p.values_of for g in cfg.gold for p in g.params.values()]
     for cube, _, column in (m.partition(".") for m in members):
         if cube in cubes and column:
@@ -379,7 +396,8 @@ def _has_rule_views(cfg) -> bool:
 
 def _generated(conn, cfg, salt: list) -> dict:
     """Digests of the closure tables and generated view definitions that exist. The cycles tables are left out: they
-    hold examples for people and no stage reads them."""
+    hold examples for people and no stage reads them. A view whose name starts like that of a data rule view counts only
+    with the comment of build (marks.kind_of): somebody else's view in the output schema makes no result stale."""
     schema, found = cfg.source.output_schema, {}
     tables = {ident.split(naming.closure_table(cfg, h))[1]: h for h in cfg.hierarchies}
     present = {r[2]: r[0] for r in conn.run(_RELATIONS_SQL, names=list(tables)) if r[1] == schema} if tables else {}
@@ -392,7 +410,9 @@ def _generated(conn, cfg, salt: list) -> dict:
     views = {ident.split(naming.shape_view(cfg, s.id))[1]: f"view:shape:{s.id}" for s in cfg.shapes}
     rules = "yes" if _has_rule_views(cfg) else "no"
     conn.run("SET LOCAL search_path = pg_catalog")          # definitions are written with full names, whoever asks
-    for view, definition in sorted(conn.run(_VIEWS_SQL, schema=schema, names=list(views), rules=rules)):
+    for view, definition, comment in sorted(conn.run(_VIEWS_SQL, schema=schema, names=list(views), rules=rules)):
+        if view not in views and marks.kind_of(cfg, marks.Existing(view, marks.VIEW, view, comment)) != marks.RULE:
+            continue
         label = views.get(view) or ("view:rules_subjects" if view == "v_rules_subjects" else f"view:rule:{view[7:]}")
         found[label] = {"sha256": _digest(salt, view, definition)}
     conn.run("SET LOCAL search_path TO DEFAULT")

@@ -114,6 +114,17 @@ class MetricReportTest(VerifyRun):
         _, rows, _ = self.publish(result, stages=("doctor", "demo", "build", "reason"))
         self.assertEqual({r["reason"] for r in rows.values()}, {"prerequisite_missing"})
 
+    def test_no_matched_row_alone_earns_no_authored_credit(self):
+        """`matched_rows` = 0 is the only change: the facet row still claims a comparison with values."""
+        for matched, basis in ((0, "not_run"), (1, "authored_comparison")):
+            with self.subTest(matched_rows=matched):
+                result = self.verify()
+                for check in result.checks:
+                    if check.id.startswith(("v1:q03_stock", "v2:q03_stock:")):
+                        check.detail["matched_rows"] = matched
+                _, rows, _ = self.publish(result)
+                self.assertEqual(rows["m_on_hand.value"]["basis"], basis)
+
     def test_generated_declarations_and_a_standalone_total_do_not_exercise_a_join(self):
         self.gold_file("q03_stock", "SELECT * FROM sxc_out.v_rule_stock")
         self.rows["q03_stock"] = "error"

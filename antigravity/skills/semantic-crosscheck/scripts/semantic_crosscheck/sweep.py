@@ -5,7 +5,8 @@
   values          stratum `values`, one binding per configured value
   values_of       stratum `values`, every distinct non-null value of entity.column (in value order)
   strata          hierarchy strata: k = ceil(sweep_k / number of strata) node ids per stratum, in the
-                  deterministic order md5(id || seed), id ('deep': deepest subtree first)
+                  deterministic order md5(id || seed), id ('deep': deepest subtree first), and the size of each
+                  stratum, so that verify can say how much of it was compared
 
 Node ids are the node-entity keys plus the edge endpoints; edges with a NULL endpoint are ignored, as in the
 closure. The subtree depth that orders `deep` comes from the closure table when it exists, otherwise from a
@@ -43,6 +44,14 @@ def md5_order(column: str) -> str:
 _ORDER = md5_order("f.id")
 
 
+class Bindings(list):
+    """[(stratum, params)] sampled from a hierarchy, with the number of node ids of each stratum in sizes."""
+
+    def __init__(self, sizes: dict[str, int]):
+        super().__init__()
+        self.sizes = sizes
+
+
 def _unique(names: list) -> list:
     return list(dict.fromkeys(names))
 
@@ -64,7 +73,7 @@ def per_stratum(cfg, gold) -> int:
 
 
 def bindings(conn, cfg, gold) -> list[tuple[str, dict | None]]:
-    """[(stratum, params)] in the deterministic order; (stratum, None) for an empty stratum."""
+    """[(stratum, params)] in the deterministic order; (stratum, None) for an empty stratum. Bindings for strata."""
     if gold.param_sets:
         return [("param_sets", dict(ps)) for ps in gold.param_sets]
     if not gold.params:
@@ -87,23 +96,25 @@ def _values_of(conn, cfg, gold, p) -> list:
     return [r[0] for r in rows or []]
 
 
-def _strata(conn, cfg, gold, p) -> list:
+def _strata(conn, cfg, gold, p) -> Bindings:
     h = cfg.hierarchy(p.hierarchy, f"gold {gold.id} params.{p.name}")
     strata = _unique(p.strata)
     has_closure = bool(db.scalar(conn, "SELECT to_regclass(:t) IS NOT NULL", t=naming.closure_table(cfg, h.name)))
     rows = conn.run(strata_sql(cfg, h, strata, has_closure), seed=str(cfg.verify.seed), k=per_stratum(cfg, gold),
                     max_depth=h.max_depth)
     picked: dict[str, list] = {s: [] for s in strata}
-    for pos, node_id in rows or []:
+    out = Bindings({})
+    for pos, node_id, size in rows or []:
         picked[strata[pos]].append(node_id)
-    out = []
+        out.sizes[strata[pos]] = size
     for s in strata:
         out.extend([(s, {p.name: v}) for v in picked[s]] or [(s, None)])
     return out
 
 
 def strata_sql(cfg, h, strata: list[str], has_closure: bool) -> str:
-    """One statement returning (position of the stratum, node id), at most :k ids per stratum, in sample order."""
+    """One statement returning (position of the stratum, node id, size of the stratum), at most :k ids per stratum, in
+    sample order."""
     ref = f"hierarchies.{h.name}"
     edge, node = cfg.entity(h.edge, ref), cfg.entity(h.node, ref)
     p, c, key = ident.quote(h.parent), ident.quote(h.child), ident.quote(node.key[0])
@@ -132,9 +143,11 @@ def strata_sql(cfg, h, strata: list[str], has_closure: bool) -> str:
     parts = []
     for pos, s in enumerate(strata):
         if s == "deep":
-            parts.append(f"SELECT {pos} AS pos, f.id, row_number() OVER (ORDER BY d.height DESC NULLS LAST, {_ORDER}) AS rn"
+            parts.append(f"SELECT {pos} AS pos, f.id, count(*) OVER () AS size,"
+                         f" row_number() OVER (ORDER BY d.height DESC NULLS LAST, {_ORDER}) AS rn"
                          f" FROM f LEFT JOIN d ON d.id = f.id WHERE {PREDICATES[s]}")
         else:
-            parts.append(f"SELECT {pos} AS pos, f.id, row_number() OVER (ORDER BY {_ORDER}) AS rn FROM f WHERE {PREDICATES[s]}")
+            parts.append(f"SELECT {pos} AS pos, f.id, count(*) OVER () AS size,"
+                         f" row_number() OVER (ORDER BY {_ORDER}) AS rn FROM f WHERE {PREDICATES[s]}")
     return (("WITH RECURSIVE " if recursive else "WITH ") + ",\n".join(ctes)
-            + "\nSELECT pos, id FROM (\n" + "\nUNION ALL\n".join(parts) + "\n) s WHERE rn <= :k ORDER BY pos, rn")
+            + "\nSELECT pos, id, size FROM (\n" + "\nUNION ALL\n".join(parts) + "\n) s WHERE rn <= :k ORDER BY pos, rn")

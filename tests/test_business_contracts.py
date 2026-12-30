@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/semantic-crosscheck/scripts'))
 from semantic_crosscheck import business_contracts
-from semantic_crosscheck.config import Gold, Measure
+from semantic_crosscheck.config import Gold, Measure, Part
 from semantic_crosscheck.result import StageError
 
 
@@ -83,6 +83,42 @@ class BusinessContractsTests(unittest.TestCase):
         ):
             with self.subTest(mutation=mutation):
                 self.assertEqual(self.run_case(mutation).status, 'fail')
+
+    def reason(self, measure, zone='', **context):
+        """What the contract check says about a contract of `share` (sales divided by orders, days of `zone`) or of `sales`."""
+        cfg, contract, _plan = fixtures()
+        cfg.measures = {name: Measure(name, 'sales_order', 'amount', 'sum', 'part_id', date_column='sold_at', timezone=zone)
+                        for name in ('sales', 'orders', 'returns')}
+        cfg.measures['share'] = Measure('share', agg='ratio', numerator='sales', denominator='orders', parts=[
+            Part(role, 1, cfg.measures[name]) for role, name in (('numerator', 'sales'), ('denominator', 'orders'))])
+        member, metric = f'm_{measure}.value', contract['metrics'][0]
+        cfg.gold[0].cube_query['measures'], cfg.gold[0].map['amount'] = [member], member
+        metric['binding'].update(measure=measure, cube_member=member)
+        metric['context'].update(aggregation=cfg.measures[measure].agg, **context)
+        return business_contracts._contract_reason(cfg, metric)
+
+    def test_the_denominator_of_a_ratio(self):
+        """The name of another measure contradicts the configuration. An identifier that is no measure is a word of the business."""
+        for name, found in (('orders', 'declarations_match'), ('all_orders', 'declarations_match'), ('returns', 'denominator_mismatch'),
+                            ('sales', 'denominator_mismatch'), ('not_applicable', 'denominator_mismatch')):
+            with self.subTest(name):
+                self.assertEqual(self.reason('share', denominator=name), found)
+        self.assertEqual(self.reason('sales', denominator='returns'), 'declarations_match')
+
+    def test_the_time_zone_of_a_measure(self):
+        """A region with another clock contradicts the configuration, and so does UTC. ROK is another name of Asia/Seoul, Tokyo has
+        its clock, and `factory`, which is the name of a time zone too, and `est` are words of the business."""
+        for zone, right, wrong in (('Asia/Seoul', ('asia_seoul', 'rok', 'asia_tokyo', 'korean_time', 'factory'),
+                                    ('utc', 'etc_utc', 'asia_shanghai', 'america_port_au_prince', 'not_applicable')),
+                                   ('America/New_York', ('america_new_york', 'us_eastern', 'est'), ('america_chicago', 'utc')),
+                                   ('Europe/Berlin', ('europe_berlin', 'europe_paris', 'cet'), ('europe_london', 'etc_gmt_1')),
+                                   ('Etc/GMT-9', ('etc_gmt_9', 'asia_seoul'), ('etc_gmt_8',)), ('UTC', ('utc', 'etc_utc'), ('europe_london',))):
+            for name in (*right, *wrong):
+                for measure in ('sales', 'share'):
+                    with self.subTest(zone=zone, name=name, measure=measure):
+                        self.assertEqual(self.reason(measure, zone, denominator='orders', timezone=name),
+                                         'timezone_mismatch' if name in wrong else 'declarations_match')
+        self.assertEqual(self.reason('sales', timezone='asia_seoul'), 'declarations_match')    # nothing here says that the days are UTC days
 
     def test_candidate_unknown_and_ambiguous_selection_need_clarification(self):
         for mutation in (

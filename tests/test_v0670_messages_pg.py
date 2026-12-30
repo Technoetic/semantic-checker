@@ -44,7 +44,7 @@ class MeasureTypeTest(DatabaseCase):
     database = "measure_types"
     COLUMNS = ("item text, item_varchar varchar(40), item_char char(40), item_domain sxc_demo.item_no, small smallint, no integer, "
                "big bigint, share numeric(12, 3), amount sxc_demo.amount, note text, day date, at timestamptz, doc json, "
-               "grade sxc_demo.grade, colour sxc_demo.colour")
+               "grade sxc_demo.grade, colour sxc_demo.colour, flag boolean, made timestamp")
     GOOD = [("count", "note", "item"), ("count", "doc", "item"), ("count", "grade", "item"),
             *((agg, column, "item") for agg in ("min", "max") for column in ("day", "at", "note", "item_varchar", "share", "grade")),
             *(("sum", column, "item") for column in ("small", "no", "big", "share", "amount")),
@@ -59,11 +59,12 @@ class MeasureTypeTest(DatabaseCase):
                    "CREATE TYPE grade AS ENUM ('a', 'b')", "CREATE TYPE colour AS ENUM ('red', 'blue')",
                    f"CREATE TABLE typed ({cls.COLUMNS}, PRIMARY KEY (item, no))",
                    "INSERT INTO typed SELECT part_id, part_id, part_id, part_id, 1, 1, 1, 1.5, 2, 'n', '2026-01-01', now(), '{}', "
-                   "'a', 'red' FROM part",
+                   "'a', 'red', true, '2026-01-01' FROM part",
                    f"CREATE TABLE typed_parts ({cls.COLUMNS}) PARTITION BY LIST (small)",
                    "CREATE TABLE typed_parts_1 PARTITION OF typed_parts FOR VALUES IN (1)",
                    "INSERT INTO typed_parts SELECT * FROM typed",
                    "CREATE VIEW typed_view AS SELECT * FROM typed",
+                   "CREATE VIEW typed_zero AS SELECT item, no / 1 AS no, 1 / 0 AS note, share FROM typed",
                    "CREATE TABLE numbered (id integer PRIMARY KEY)", "INSERT INTO numbered VALUES (1)",
                    "CREATE TABLE graded (grade grade PRIMARY KEY)", "INSERT INTO graded VALUES ('a'), ('b')",
                    "CREATE VIEW part_numbered AS SELECT row_number() OVER ()::int AS row_no, p.* FROM part p",
@@ -95,6 +96,70 @@ class MeasureTypeTest(DatabaseCase):
                 self.assertEqual(self.asked(self.measures(*self.GOOD, relation=relation)), "")
         code, console, _result = self.build(cfg=self.config_file(self.measures(*self.GOOD)))
         self.assertEqual(code, EXIT_PASS, console)
+
+    VALUES = ('item = ["x", "it\'s :odd"], item_varchar = ["x"], item_char = ["x"], item_domain = ["x"], small = ["1"], no = ["5"], '
+              'big = [5], share = ["1.5"], amount = ["2"], day = ["2026-01-01"], at = ["2026-01-01 10:00+09"], made = ["2026-01-01"], '
+              'grade = ["a"], flag = [true]')
+
+    def filtered(self, *settings, relation: str = "typed") -> str:
+        """The message that build stops with for a measure over the typed table with these lines, or ""."""
+        conn = db.connect("SXC_PG_DSN")
+        try:
+            node_keys.check_filters(conn, config.load(self.config_file(self.measures(("sum", "share", "item", *settings), relation=relation))))
+        except StageError as e:
+            self.assertEqual(e.exit_code, EXIT_CONFIG)
+            return str(e)
+        finally:
+            conn.close()
+        return ""
+
+    def test_every_filter_that_postgresql_takes_passes(self):
+        for relation in ("typed", "typed_parts", "typed_view"):
+            for line in (f"filter = {{ {self.VALUES} }}", f"filter_not = {{ {self.VALUES} }}",
+                         'filter_normalized = { item = ["X"], item_varchar = ["X"], item_char = ["X"], item_domain = ["X"] }',
+                         "filter_range = { small = { min_inclusive = 1 }, share = { min_exclusive = 0.5 }, amount = { max_inclusive = 9 }, "
+                         "day = { min_inclusive = 2026-01-01 }, at = { max_inclusive = 2026-01-31 }, made = { min_exclusive = 2026-01-01 } }"):
+                with self.subTest(line.split(" ")[0], relation=relation):
+                    self.assertEqual(self.filtered(line, relation=relation), "")
+        self.assertEqual(self.filtered('date_column = "at"', 'timezone = "Asia/Seoul"',
+                                       "filter_range = { at = { min_inclusive = 2026-01-01 } }"), "")
+        code, console, _result = self.build(cfg=self.config_file(self.measures(("sum", "share", "item", f"filter = {{ {self.VALUES} }}"))))
+        self.assertEqual(code, EXIT_PASS, console)
+
+    def test_a_filter_value_that_postgresql_refuses_is_named_with_the_type(self):
+        for setting, column, value, kind in (
+                ("filter", "no", '[">= 5"]', "integer"), ("filter_not", "no", '["5", "five"]', "integer"),
+                ("filter", "small", '["40000"]', "smallint"), ("filter", "share", '["1,5"]', "numeric(12,3)"),
+                ("filter", "amount", '["much"]', "sxc_demo.amount"), ("filter", "day", '["2026-13-01"]', "date"),
+                ("filter", "at", '["soon"]', "timestamp with time zone"), ("filter", "grade", '["c"]', "sxc_demo.grade"),
+                ("filter_not", "flag", '["maybe"]', "boolean"), ("filter_range", "no", "{ min_inclusive = 2026-01-01 }", "integer")):
+            with self.subTest(setting=setting, column=column):
+                good = 'big = { min_inclusive = 1 }' if setting == "filter_range" else 'item = ["x"]'
+                self.assertEqual(self.filtered(f"{setting} = {{ {good}, {column} = {value} }}"),
+                                 f"crosscheck.toml [measures.typed_0.{setting}]: {column} of sxc_demo.typed has the type {kind}, which "
+                                 "does not take a value given here. Write values of that type")
+
+    def test_other_errors_of_a_filter_are_left_to_the_checks_that_read_rows(self):
+        self.assertEqual(self.filtered('filter = { note = ["5"] }', relation="typed_zero"), "")       # 22012, whatever the filter is
+        self.assertEqual(self.filtered('filter = { note = [5] }', relation="typed_zero"), "")
+
+    def test_a_filter_value_of_another_type_is_named_with_the_type(self):
+        """PostgreSQL has no = for text and integer. build and cube passed, and verify had an HTTP 400 that did not name the filter."""
+        for setting, column, value, kind in (
+                ("filter", "item", "[5]", "text"), ("filter", "item_varchar", "[5]", "character varying(40)"), ("filter", "item_char", "[5]", "character(40)"),
+                ("filter", "item_domain", "[5]", "sxc_demo.item_no"), ("filter", "grade", "[1]", "sxc_demo.grade"), ("filter", "flag", "[1]", "boolean"),
+                ("filter", "day", "[20260101]", "date"), ("filter_not", "no", "[true]", "integer"), ("filter_not", "note", "[5]", "text"),
+                ("filter_range", "day", "{ min_inclusive = 1 }", "date"), ("filter_range", "note", '{ max_exclusive = "1" }', "text")):
+            with self.subTest(setting=setting, column=column):
+                good = "big = { min_inclusive = 1 }" if setting == "filter_range" else 'share = ["1.5"]'
+                self.assertEqual(self.filtered(f"{setting} = {{ {good}, {column} = {value} }}"),
+                                 f"crosscheck.toml [measures.typed_0.{setting}]: {column} of sxc_demo.typed has the type {kind}, which "
+                                 "PostgreSQL cannot compare with a value given here. Write values of that type (text in quotes), or cast the "
+                                 "column in a view")
+        self.assertEqual(self.filtered('filter_normalized = { item = ["X"], no = ["5"] }'),
+                         "crosscheck.toml [measures.typed_0.filter_normalized]: no of sxc_demo.typed has the type integer, and only text has capital "
+                         "letters and blanks. Use filter for this column")
+        self.assertEqual(self.filtered("filter = { no = [5], small = [1], share = [1], amount = [2], big = [5] }"), "")
 
     def test_keys_of_other_types_and_measures_without_a_join_pass(self):
         nodes = ('[entities.numbered]\ntable = "sxc_demo.numbered"\nkey = ["id"]\n\n'
@@ -151,6 +216,8 @@ class MeasureTypeTest(DatabaseCase):
         part = '[entities.part]\ntable = "sxc_demo.part"\nkey = ["part_id"]\n'
         titled = part.replace("entities.part", "entities.titled") + "\n"
         for change, wanted, *other in (
+                (self.measures(("sum", "share", "item", 'filter = { no = [">= 5"] }')),
+                 "[measures.typed_0.filter]: no of sxc_demo.typed has the type integer, which does not take a value given here. "),
                 (self.measures(("sum", "note", "item")), "[measures.typed_0.column]: PostgreSQL has no sum for note, whose type"),
                 ((part, part.replace("sxc_demo.part", "sxc_demo.part_numbered").replace("part_id", "row_no")),
                  "[entities.part.key]: PostgreSQL cannot compare row_no (integer) with by of any measure joined to this entity, "

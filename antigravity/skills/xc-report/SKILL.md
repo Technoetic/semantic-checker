@@ -1,6 +1,6 @@
 ---
 name: xc-report
-description: "Summarise every stage result into report.md and report.json, with failed checks, missing or stale stages, not_proven items and the overall exit code Arguments: [--config crosscheck.toml] [--out DIR] [--require-doctor] [--permitted-assumptions LIST] [--epistemic-audit] [--spec-lock FILE] [--quiet]"
+description: "Write the verdict over all stages, with failed checks, stale results and what is not proven Arguments: [--config crosscheck.toml] [--out DIR] [--require-doctor] [--permitted-assumptions LIST] [--epistemic-audit] [--spec-lock FILE] [--quiet]"
 disable-model-invocation: true
 ---
 
@@ -54,6 +54,11 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" report --config
   `cube` after `build`; `verify` after `build` and `cube`. A stage that depends on a stale one is stale
   too. A cube result whose `cube:meta` recorded another Cube version or SQL planner than this plugin pins
   (`why=cube_runtime_changed`), or neither (`why=cube_runtime_missing`), is stale as well.
+- **Another universe** (since v0.68.0): a result counts only for the `--universe ID` that its stage ran with, because
+  the options of a universe give other values under the same `crosscheck.toml`. Give `report` and `report-audit` the
+  same `--universe ID` as the stages, or none when they had none; other results are stale (`why=universe_changed`).
+  With the option, a NOT PROVEN line says that `crosscheck.toml` without it was not judged: do not report such a pass
+  as a pass of the configuration itself.
 - **Changed since the check** (since v0.67.0): `build`, `reason`, `cube` and `verify` record the database, the
   source data and the generated tables, views and files they worked on (`origin`). A stage for which one of them
   differs now is stale. `why` gives the reason and `names` the entries, files or variable it is about; see
@@ -65,7 +70,8 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" report --config
 - **Optional** stages (`doctor`, `demo`): a present result that passed, failed or errored is mirrored, so a
   failing doctor or demo still fails the report; one that is `not_run` is only listed as not proven. A result
   of an earlier version or of another `crosscheck.toml` counts like a current one unless `doctor` is required,
-  so run `doctor` again after an update. Without a doctor result the report notes that the check role's privileges were not verified (pass `--require-doctor` or set `[verify] doctor_observation = "require"` to require a current passing `doctor` result).
+  so run `doctor` again after an update. Since v0.68.0 the `next:` line says so when a `doctor` result that did not pass is
+  older than that of a later stage, instead of repeating its advice. Without a doctor result the report notes that the check role's privileges were not verified (pass `--require-doctor` or set `[verify] doctor_observation = "require"` to require a current passing `doctor` result).
 - **Assumption allowlist (opt-in, since v0.36.0):** pass `--permitted-assumptions <csv|none>` to check the
   active closed-enum trust assumptions derived from structured stage receipts (for example
   `unbound_data_revision`, `unbound_runtime_evidence`, `doctor_not_run`, `collation_version_mismatch`,
@@ -86,7 +92,9 @@ python "<PLUGIN_ROOT>/skills/semantic-crosscheck/scripts/sxc.py" report --config
   `challenge:summary`) from a `challenge/result.json`. Default outputs without these options are unchanged.
 - **Meta-Audit (since v0.62.0):** `sxc.py report-audit --config crosscheck.toml --out .sxc` independently
   re-derives the report view from trusted stage results (T1-T4) and fails on any closed finding enum. It reads
-  the database again when `report` did.
+  the database again when `report` did. Run it after a `report` without other options than `--require-doctor` and
+  `--permitted-assumptions`: it takes the lines of the others for changes
+  ([limits](../../docs/report-meta-audit.md)).
 - **Contract lock gate (opt-in, since v0.52.0):** pass `--spec-lock FILE` to verify `--config` and
   gold SQL against a specification lock produced by `sxc.py contracts --snapshot FILE` before granting
   `PASS` (`contracts:lock`). Any specification drift or lock integrity failure fails the report (exit 1).
@@ -109,7 +117,7 @@ stages it depends on and passed.
    `v2:` the gold query that noticed the difference, which can be right (`report.md` says `see`, not `fix`).
    List each `WARN` line too (also under `## Warnings` in `report.md`): rows violate a rule with
    `severity = "warning"`, which passes and changes neither the verdict nor the exit code.
-3. List every missing or stale stage, and every not proven item as written (empty strata, equivalent
+3. List every missing or stale stage, and every not proven item as written (empty or sampled strata, equivalent
    mutants, shapes compared only in SQL, sampled pair tests, components that are not installed). Do not
    call those parts verified.
 4. Name the gold SQL files and `sql_violation` predicates as trusted SQL: they are the reference the
@@ -121,9 +129,10 @@ stages it depends on and passed.
    (`authored`) or an independent recomputation (`recomputed`). Never call a mutant "killed by generated checks
    only" (`generated_only`) a gold detection: only `detection = authored` means a gold item failed against it. If
    the lines say "not judged" or "observation not recorded", say so; do not fill in numbers. Say how many gold queries
-   have authored expected rows: only those rows, compared by [/xc-expect](../xc-expect/SKILL.md), can show a mistake that the gold
-   SQL shares with `crosscheck.toml`. Name the rules without independent evidence and ask the user whether they are
-   strict enough, because no check can tell. The lines change no verdict.
+   have authored expected rows. A mistake that the gold SQL shares with `crosscheck.toml` passes every stage of the
+   pipeline: those rows, compared by [/xc-expect](../xc-expect/SKILL.md), can show it, and for one SUM or COUNT
+   [/xc-measure-oracle](../xc-measure-oracle/SKILL.md) can. Name the rules without independent evidence and ask the user whether
+   they are strict enough, because no check can tell. The lines change no verdict.
 6. Use counts and ids only. Never paste row values (keys, names, quantities) into the report, a
    message, an issue or a commit.
 
@@ -151,9 +160,16 @@ stages it depends on and passed.
   wrote to.
 - Editing `crosscheck.toml` or a gold SQL file after a run makes the stages that read it stale
   (`why=inputs_changed`): every result records a fingerprint of those files, taken before the stage ran.
-- Engine/probe changes also invalidate dependent evidence. Without a configured data-revision probe the report
-  still says that the data revision is unbound: the content is compared at the start and the end of every stage, not
-  within one snapshot shared by PostgreSQL and Cube.
+- `why=stopped` (since v0.68.0): the last run of that stage stopped before its checks. It does not mean that a file
+  changed. The stage's `result.json` holds the message, and the `next:` line repeats what the stage said to do. After
+  Ctrl+C or an unexpected error there is no such message, and the line only says how to run that stage again.
+- Exit code 3 (since v0.68.0): the connection to the database was lost while `report` compared the results with it, and no
+  report was written. Check the server, then rerun `report`.
+- An update of the plugin does the same (`after` "verification engine") when it changes a file that the pipeline uses:
+  [what counts](../semantic-crosscheck/references/config.md#what-the-engine-fingerprint-covers).
+- A changed data revision or runtime does it too, when a probe for it is configured. Without a data-revision probe the
+  report still says that the data revision is unbound: the content is compared at the start and the end of every stage,
+  not within one snapshot shared by PostgreSQL and Cube.
 
 ## Explicit business-contract evidence (v0.21.0)
 

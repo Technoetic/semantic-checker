@@ -15,7 +15,7 @@ can regress queries with a distance filter, e.g.
 and recommend moving the distance filter outside a materialized CTE or
 pinning `hnsw.iterative_scan = off` explicitly.
 
-## What the stage does
+## Running it
 
 `pgvector-defaults` is an opt-in diagnostic outside the report gates.
 It never connects to a database.
@@ -76,7 +76,9 @@ python skills/semantic-crosscheck/scripts/sxc.py pgvector-defaults \
 Checks: `pgvector:hnsw_iterative_scan`, `pgvector:ivfflat_probes`, and optionally
 `pgvector:distance_filter`, `pgvector:tail_recall`, and `pgvector:boundary_invariants`.
 A missing or unknown fixture value (or an all-vacuous recall fixture) is `not_run`,
-never a pass. `--config` is rejected.
+never a pass. `--config` is rejected. The output is `<out>/pgvector_defaults/result.json`
+(`--out DIR`) with counts, classifications, rounded statistics and line numbers only;
+`--quiet` prints only the summary line.
 
 ## Limits
 

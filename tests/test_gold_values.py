@@ -7,6 +7,8 @@ gold comparisons held no value on either side. A 0 that Cube returns is a value 
 NULL that zero_if_null turned into 0 is not. A run whose every gold comparison had zero rows is not_run as well
 (no_rows_compared), also when no measure is involved. verify.accepted_gaps accepts a measure like any other gap and
 leaves a not_proven line. A measure no gold query reads, and a run narrowed by --only or --gold, stay as they were.
+A configuration with measures and nothing else (no gold query, shape, hierarchy or rule view) is not_run as well
+(no_gold_queries): Cube was compared only with SQL made from the same entries, and a wrong column passed every stage.
 
 These tests run verify without a database or Cube (see test_verify_evidence.VerifyRun). test_evidence_pg runs the same
 situations against Cube, because the difference between NULL and 0 is Cube's answer.
@@ -19,12 +21,13 @@ import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pgfixture
 import sxc
 import test_verify_evidence as unit
-from semantic_crosscheck import challenge_contract, compare, config, evidence, report, stage_verify
-from semantic_crosscheck.result import EXIT_FAIL
+from semantic_crosscheck import challenge_contract, compare, config, evidence, report, stage_cube, stage_verify
+from semantic_crosscheck.result import EXIT_FAIL, Result
 from test_report_evidence import ORDER, STAGE_CHECKS, recorded, write_stage
 
 CLEAN = {"measures": 4, "gold_queries": 5}
@@ -239,6 +242,70 @@ class NotJudgedTest(GoldValuesRun):
     def test_without_a_gold_query_that_ran_there_is_no_such_check(self):
         self.cfg.gold = []
         self.assertIsNone(self.check(self.verify()))
+
+
+class MeasuresAloneTest(GoldValuesRun):
+    """Since 0.68.0 build passes a configuration with measures alone, so without a gold query a wrong column passed `report`."""
+
+    NEXT = ("crosscheck.toml has no [[gold]] entry, so Cube was compared only with SQL made from the same file, which does not "
+            "show a wrong column or filter of {refs}: add a [[gold]] query that reads {it} (references/config.md), or list {it} in "
+            "verify.accepted_gaps; then rerun build, cube and verify")
+
+    def setUp(self):
+        super().setUp()
+        self.had = {name: getattr(self.cfg, name) for name in ("gold", "shapes")} | {"hierarchies": dict(self.cfg.hierarchies)}
+        self.cfg.gold, self.cfg.shapes, self.cfg.ontology = [], [], type(self.cfg.ontology)()
+        self.cfg.hierarchies.clear()
+        for m in self.cfg.measures.values():
+            m.closure_join = ""
+
+    def verify(self, **options):
+        shutil.rmtree(self.out, ignore_errors=True)
+        return super().verify(**options)
+
+    def test_the_run_does_not_pass_and_names_the_measures(self):
+        res, names = self.verify(), ", ".join(f"measures.{m}" for m in self.cfg.measures)
+        self.assertEqual(self.outcome(res), ("not_run", "measures.firm_open",
+                                             {"reason": "no_gold_queries", "empty": names, "measures": 0, "gold_queries": 0}))
+        self.assertEqual({c.status for c in res.checks if c.id != "gold_values"}, {"pass"}, "every comparison still passes")
+        self.assertEqual((res.status, res.exit_code()), ("not_run", EXIT_FAIL))
+        self.assertEqual(res.next_safe_action, self.NEXT.format(refs=names, it="them"))
+
+    def test_measures_that_are_accepted_are_left_out(self):
+        self.cfg.verify.accepted_gaps = ["measures.firm_open", "m_firm_open_dated.value", "measures.on_hand"]
+        res = self.verify()
+        self.assertEqual((self.outcome(res)[1], self.outcome(res)[2]["empty"]), ("measures.consigned", "measures.consigned"))
+        self.assertEqual(res.next_safe_action, self.NEXT.format(refs="measures.consigned", it="it"))
+        self.cfg.verify.accepted_gaps = [f"measures.{m}" for m in self.cfg.measures]
+        res = self.verify()
+        self.assertEqual((self.check(res), res.status), (None, "pass"))
+        self.assertEqual(len([n for n in res.not_proven if "accepted by verify.accepted_gaps, so this is not proven" in n]), 4)
+
+    def test_a_configuration_that_build_makes_something_for_passes_as_before(self):
+        for change in ({"shapes": self.had["shapes"]}, {"hierarchies": self.had["hierarchies"]},
+                       {"data_rules": SimpleNamespace(views=True)}):
+            with self.subTest(list(change)):
+                with mock.patch.multiple(self.cfg, **change):
+                    res = self.verify()
+                self.assertEqual((self.check(res), res.status), (None, "pass"))
+
+    def test_a_narrowed_run_and_one_with_a_gold_query_are_as_before(self):
+        self.assertIsNone(self.check(self.verify(only=["v1", "v2", "v3"])))
+        self.cfg.gold = [g for g in self.had["gold"] if g.id == "q05_firm_window"]
+        res = self.verify()
+        self.assertEqual((self.outcome(res), res.status), (("pass", "", {"measures": 1, "gold_queries": 1}), "pass"))
+
+    def test_the_cube_stage_says_what_is_missing(self):
+        """It said "run `sxc.py verify` to compare the gold queries with Cube", also where there are none."""
+        res = Result("cube")
+        res.add("cube:meta", "pass", "")
+        self.assertEqual(stage_cube._next_action(res, self.cfg, set(), self.out),
+                         "add a [[gold]] query (references/config.md) and rerun build and cube, or run `sxc.py verify` without one: "
+                         "it then compares Cube only with SQL made from the same crosscheck.toml, which does not show a wrong column "
+                         "or filter")
+        self.cfg.gold = self.had["gold"]
+        self.assertEqual(stage_cube._next_action(res, self.cfg, set(), self.out),
+                         "run `sxc.py verify` to compare the gold queries with Cube")
 
 
 class NoRowsTest(GoldValuesRun):

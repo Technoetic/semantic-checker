@@ -117,7 +117,7 @@ class RefusedOptionTest(StopCase):
                                                f"rerun {stage}")
 
     def test_help_offers_universe_only_where_a_configuration_is_loaded(self):
-        without = {*REFUSE_CONFIG, "okf", "measure-oracle", "semantic-preflight"}
+        without = {*REFUSE_CONFIG, "okf", "measure-oracle", "semantic-preflight", "check-model"}
         for stage in sxc.STAGES:
             with self.subTest(stage=stage):
                 self.assertEqual("--universe" in stops._own(command(stage)), stage not in without)

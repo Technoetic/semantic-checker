@@ -1,6 +1,6 @@
 """Documents against the command line, the runtime minimums and the configuration limits.
 
-Why: the README, the command documents and the references are what a new user copies from. An option the parser
+Why: the README, the stage pages and the references are what a new user copies from. An option the parser
 does not know, an option nobody documents, a minimum version that differs from the one the code enforces, or a
 configuration limit that the loader does not apply all send the user into an error the documents did not predict.
 These tests read the documents and compare them with sxc.parser(), the version constants (doctor, cube_run,
@@ -18,21 +18,22 @@ from pathlib import Path
 import pgfixture
 
 import sxc
-from semantic_crosscheck import config, cube_client, cube_install, cube_run, db, doctor, shape_q
+from semantic_crosscheck import config, cube_client, cube_install, cube_run, db, doctor, shape_q, stage_check_model, stops
 from semantic_crosscheck.result import EXIT_CONFIG, StageError
 
 ROOT = pgfixture.ROOT
 README = ROOT / "README.md"
-CLI_REFERENCE = ROOT / "docs" / "reference" / "cli.md"   # the README's stage section, a document of its own since v0.27.0
+CLI_REFERENCE = ROOT / "docs" / "reference" / "cli.md"
+# Sections of the README until v0.67.0, documents of their own since then.
+PAGES = [ROOT / "docs" / f"{name}.md" for name in ("install", "quick-start", "concepts", "data-versions", "limits",
+                                                   "troubleshooting", "security-model", "evidence")]
+INSTALL, LIMITS = PAGES[0], PAGES[4]
 COMMANDS = ROOT / "commands"
 WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
 SKILL_DIR = ROOT / "skills" / "semantic-crosscheck"
 CONFIG_MD = SKILL_DIR / "references" / "config.md"
-COMMAND_DOC = {"semantic-preflight": "xc-preflight.md", "boundary-schema": "xc-boundary-schema.md", "doctor": "xc-doctor.md", "demo": "xc-demo.md", "build": "xc-build.md", "reason": "xc-reason.md",
-               "cube": "xc-cube.md", "verify": "xc-verify.md", "report": "xc-report.md", "cube-install": "xc-install.md",
-               "counterexample": "xc-counterexample.md", "cube-replay": "xc-cube-replay.md",
-               "tlp": "xc-tlp.md", "shacl-corpus": "xc-shacl-corpus.md", "expect": "xc-expect.md", "shacl-repair": "xc-shacl-repair.md", "grain": "xc-grain.md", "okf": "xc-okf.md", "knowledge-evolution": "xc-knowledge-evolution.md",
-               "data-rules": "xc-data-rules.md"}
+STAGE_PAGE = {stage: ROOT / stops.document(stage) for stage in sxc.STAGES}   # the command of a stage, or its page below docs/
+COMMAND_DOC = {stage: page for stage, page in STAGE_PAGE.items() if page.parent == COMMANDS}
 OPTION = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")   # digits too: --w3c-suite
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 TOML_SECTION = {"[source]": "source", "[hierarchies.<name>]": "hierarchies.h", "[cube]": "cube", "[verify]": "verify"}
@@ -46,10 +47,15 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def stage_pages() -> list[Path]:
+    """Every page that describes a stage: the commands, and the page below docs/ of each stage without one."""
+    return sorted({*COMMANDS.glob("*.md"), *(ROOT / "docs" / "stages").glob("*.md"), *STAGE_PAGE.values()})
+
+
 def documents() -> list[Path]:
-    return [README, ROOT / "SECURITY.md", ROOT / "THIRD_PARTY.md", ROOT / "CHANGELOG.md", ROOT / "docs" / "design.md",
+    return [README, *PAGES, ROOT / "SECURITY.md", ROOT / "THIRD_PARTY.md", ROOT / "CHANGELOG.md", ROOT / "docs" / "design.md",
             *sorted((ROOT / "docs" / "reference").glob("*.md")), *sorted((ROOT / "docs" / "releases").glob("v*.md")), SKILL_DIR / "SKILL.md", *sorted((SKILL_DIR / "references").glob("*.md")),
-            *sorted(COMMANDS.glob("*.md"))]
+            *stage_pages()]
 
 
 def stage_parsers() -> dict:
@@ -117,27 +123,27 @@ def with_value(section: str, key: str, value: str) -> str:
 
 
 class OptionsTest(unittest.TestCase):
-    def test_every_stage_option_is_documented_in_its_command(self):
-        for stage, name in COMMAND_DOC.items():
-            text = read(COMMANDS / name)
+    def test_every_stage_option_is_documented_on_its_page(self):
+        self.assertEqual(set(STAGE_PAGE), set(stage_parsers()))
+        for stage, page in STAGE_PAGE.items():
+            text = read(page)
             for option in stage_options(stage):
                 with self.subTest(stage=stage, option=option):
-                    self.assertIn(option, text)
+                    self.assertRegex(text, rf"{re.escape(option)}(?![\w-])")
 
     def test_argument_hints_name_real_options(self):
-        for stage, name in COMMAND_DOC.items():
-            hinted = set(OPTION.findall(argument_hint(COMMANDS / name)))
+        for stage, page in COMMAND_DOC.items():
+            hinted = set(OPTION.findall(argument_hint(page)))
             with self.subTest(stage=stage):
                 self.assertTrue(hinted)
                 self.assertLessEqual(hinted, stage_options(stage))
 
-    def test_readme_documents_the_common_options_and_the_reference_every_stage(self):
-        text = read(README)
+    def test_the_reference_documents_the_common_options_and_every_stage(self):
+        self.assertIn("](docs/reference/cli.md)", read(README))
+        reference = read(CLI_REFERENCE)
         for option in ("--config", "--out", "--quiet", "--version"):
             with self.subTest(option=option):
-                self.assertIn(option, text)
-        self.assertIn("](docs/reference/cli.md)", text)
-        reference = read(CLI_REFERENCE)
+                self.assertIn(option, reference)
         for stage in stage_parsers():
             with self.subTest(stage=stage):
                 self.assertIn(f"| `{stage}` |", reference)
@@ -166,15 +172,17 @@ class VersionTest(unittest.TestCase):
         self.assertRegex(read(WORKFLOW), rf"node-version: '{cube_run.MIN_NODE}'")
 
     def test_java_python_and_postgresql_minimums(self):
-        for doc, major in self.mentions(r"Java (\d+) (?:or later|이상)"):
+        for doc, (before, major) in self.mentions(r"(?s)(.{0,60})Java (\d+) (?:or later|이상)"):
             with self.subTest(document=doc, runtime="java"):
-                self.assertEqual(int(major), doctor.MIN_JAVA)
+                if "Jena" not in before:             # an optional engine with a minimum of its own
+                    self.assertEqual(int(major), doctor.MIN_JAVA)
         for doc, minor in self.mentions(r"Python 3\.(\d+) (?:or (?:later|newer)|이상)"):
             with self.subTest(document=doc, runtime="python"):
                 self.assertEqual((3, int(minor)), doctor.MIN_PYTHON)
-        for doc, major in self.mentions(r"PostgreSQL (\d+) (?:or later|이상)"):
-            with self.subTest(document=doc, runtime="postgresql"):
-                self.assertEqual(int(major) * 10000, db.MIN_SERVER_VERSION)
+        minimum = {"": db.MIN_SERVER_VERSION, "`check-model` needs ": stage_check_model.OLDEST_SERVER}
+        for doc, (stage, major) in self.mentions(r"(`check-model` needs |)PostgreSQL (\d+) (?:or later|이상)"):
+            with self.subTest(document=doc, stage=stage, runtime="postgresql"):
+                self.assertEqual(int(major) * 10000, minimum[stage])
         self.assertIn(f"'3.{doctor.MIN_PYTHON[1]}'", read(WORKFLOW))
 
     def test_glibc_minimums(self):
@@ -184,7 +192,7 @@ class VersionTest(unittest.TestCase):
         for doc, version in found:
             with self.subTest(document=doc):
                 self.assertIn(version, allowed)
-        for path in (README, COMMANDS / "xc-install.md", ROOT / "THIRD_PARTY.md"):
+        for path in (INSTALL, COMMANDS / "xc-install.md", ROOT / "THIRD_PARTY.md"):
             text = read(path)
             for version in allowed:
                 with self.subTest(document=path.name, glibc=version):
@@ -206,13 +214,13 @@ class VersionTest(unittest.TestCase):
         self.assertIn(config.CUBE_VERSION, read(note))
         cap = f"{shape_q.PAIR_KEY_CAP:,}"
         limit = f"{cube_client.DEFAULT_LIMIT:,}"
-        for path in (README, ROOT / "docs" / "design.md", COMMANDS / "xc-verify.md"):
+        for path in (LIMITS, ROOT / "docs" / "design.md", COMMANDS / "xc-verify.md"):
             with self.subTest(document=path.name):
                 self.assertIn(cap, read(path))
         for doc, n in self.mentions(r"(?<![\w/,])(\d[\d,]*) keys"):
             with self.subTest(document=doc, number=n):
                 self.assertIn(n.replace(",", ""), (str(shape_q.PAIR_KEY_CAP),))
-        self.assertIn(limit, read(README))
+        self.assertIn(limit, read(LIMITS))
         self.assertIn(limit, read(SKILL_DIR / "references" / "pitfalls.md"))
 
 
@@ -260,7 +268,7 @@ class ConfigLimitTest(unittest.TestCase):
 class EnvironmentTest(unittest.TestCase):
     def test_environment_variables_are_documented_and_used(self):
         source = "\n".join(read(p) for p in (SKILL_DIR / "scripts").rglob("*.py"))
-        for path in (README, CONFIG_MD):
+        for path in (INSTALL, CONFIG_MD):
             table = [line for line in read(path).split("\n") if line.startswith("| `")]
             for name in ENV_VARS:
                 with self.subTest(document=path.name, variable=name):

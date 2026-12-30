@@ -59,10 +59,10 @@ class AlteredConstantV0610Test(unittest.TestCase):
         with self.assertRaises(Exception):
             mutation_fixtures.generate_altered("unknown_kind", 7, 0)
 
-    def _hardcoded_config(self, tmp: str) -> Path:
+    def _config_with_the_limit_in_gold(self, tmp: str) -> Path:
         root = _copy_demo(tmp)
         q03 = root / "gold" / "q03_stock.sql"
-        q03.write_text(q03.read_text(encoding="utf-8") + "\n-- hardcoded boundary probe\nAND s.qty >= 0\n",
+        q03.write_text(q03.read_text(encoding="utf-8") + "\n-- the limit of the rule, written again\nAND s.qty >= 0\n",
                        encoding="utf-8")
         cfg_path = root / "crosscheck.toml"
         text = cfg_path.read_text(encoding="utf-8").replace(
@@ -74,7 +74,7 @@ class AlteredConstantV0610Test(unittest.TestCase):
         cfg_path.write_text(text, encoding="utf-8")
         return cfg_path
 
-    def test_constants_extracted_and_hardcoded_gold_detected(self):
+    def test_constants_are_extracted_and_found_in_gold_sql(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = config.load(DEMO / "crosscheck.toml")
             constants = constant_sensitivity.extract_constants(cfg)
@@ -87,41 +87,35 @@ class AlteredConstantV0610Test(unittest.TestCase):
             payload = json.dumps(plan)
             self.assertNotIn("0.0", payload.replace('"value_digest"', ""))  # raw values are not written, only digests
         with tempfile.TemporaryDirectory() as tmp:
-            cfg_path = self._hardcoded_config(tmp)
+            cfg_path = self._config_with_the_limit_in_gold(tmp)
             cfg = config.load(cfg_path)
             out = Path(tmp) / "out"
             res = constant_sensitivity.run_constant_sensitivity(cfg, SimpleNamespace(cases=4), out)
             by_id = {c.id: c for c in res.checks}
-            self.assertEqual(by_id["constant_sensitivity:plan"].status, "pass")
-            hardcoded = [cid for cid in by_id if cid.startswith("alter:hardcoded_constant:")]
-            self.assertTrue(hardcoded)
-            self.assertTrue(any("stock_nonnegative" in cid for cid in hardcoded))
-            self.assertEqual(by_id[hardcoded[0]].status, "fail")
-            inert = [cid for cid in by_id if cid.startswith("alter:inert_expectation:")]
-            self.assertEqual(inert, ["alter:inert_expectation:q03_stock"])
-            self.assertTrue(any("inert_expectation" in line for line in res.not_proven))
+            # until v0.67.0 a failure: but a gold query that states the limit itself is what an independent query does
+            self.assertEqual({cid: c.status for cid, c in by_id.items()},
+                             {"alter:in_gold:stock_nonnegative.min_inclusive": "pass", "constant_sensitivity:plan": "pass"})
+            self.assertTrue(any("stock_nonnegative min_inclusive (q03_stock) also stand(s) in gold SQL" in line for line in res.not_proven))
             self.assertTrue((out / "constant_sensitivity" / "plan.json").is_file())
             payload = json.dumps(res.to_dict())
             self.assertNotIn("qty >= 0", payload)
 
-    def test_sensitive_gold_passes(self):
+    def test_without_a_constant_in_gold_sql_nothing_was_looked_at(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = config.load(DEMO / "crosscheck.toml")
             res = constant_sensitivity.run_constant_sensitivity(cfg, SimpleNamespace(cases=4), Path(tmp))
-            self.assertEqual(res.status, "pass", [(c.id, c.status) for c in res.checks])
-            self.assertTrue(all(not c.id.startswith("alter:hardcoded_constant:") for c in res.checks))
+            self.assertEqual([(c.id, c.status) for c in res.checks], [("constant_sensitivity:plan", "not_run")])
+            self.assertTrue((Path(tmp) / "constant_sensitivity" / "plan.json").is_file())
 
-    def test_classify_sql_recognises_placeholder_and_column_expression(self):
+    def test_a_placeholder_or_another_column_is_not_the_constant(self):
         constant = {"kind": "shape_bound_shift", "value": "10", "mutated": "11", "column_ref": "bom_line.qty_per"}
-        self.assertEqual(constant_sensitivity.classify_sql("SELECT 1 FROM t WHERE qty_per > 10", constant),
-                         "hardcoded_constant")
-        self.assertEqual(constant_sensitivity.classify_sql("SELECT 1 FROM t WHERE qty_per > $1", constant), "sensitive")
-        self.assertEqual(constant_sensitivity.classify_sql("SELECT 1 FROM t WHERE qty_per > other_col", constant),
-                         "sensitive")
-        self.assertEqual(constant_sensitivity.classify_sql("SELECT 1 FROM t WHERE other_col > 10", constant),
-                         "sensitive")
         flip = {"kind": "inequality_flip", "value": "0", "mutated": "0", "column_ref": "bom_line.qty_per"}
-        self.assertEqual(constant_sensitivity.classify_sql("SELECT 1 FROM t WHERE qty_per > 0", flip), "sensitive")
+        for condition, entry, found in (("qty_per > 10", constant, True), ("qty_per > $1", constant, False),
+                                        ("qty_per > other_col", constant, False), ("other_col > 10", constant, False),
+                                        ("qty_per > 0", flip, True)):
+            with self.subTest(condition=condition):
+                toks = constant_sensitivity._values(f"SELECT 1 FROM t WHERE {condition}")
+                self.assertEqual(constant_sensitivity.in_gold(toks, entry), found)
 
     def test_cli_options(self):
         args = sxc.parser().parse_args(["constant-sensitivity", "--config", "c.toml", "--cases", "8"])

@@ -23,7 +23,7 @@ from decimal import Decimal
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from . import sql_anti_cheat
+from . import config, sql_anti_cheat
 
 SCHEMA_VERSION = 1
 FORMAT = "sxc-contracts-lock/v1"
@@ -188,7 +188,7 @@ def _collect_source_and_verify_policies(cfg: Any, out: dict[str, str]) -> None:
             ddl_text = _read_sql_file_text(cfg.base_dir() / ddl_file, "gold lineage DDL")
             lineage_copy["ddl_sha256"] = normalize_sql_digest(ddl_text)
         lineage_payload = _scalar_token(lineage_copy)
-    out["policy:verify"] = _sha256_json({
+    verify_policy = {
         "sweep_k": ver.sweep_k,
         "seed": ver.seed,
         "mutation_operators": _scalar_token(ver.mutation_operators),
@@ -199,12 +199,19 @@ def _collect_source_and_verify_policies(cfg: Any, out: dict[str, str]) -> None:
         "owl_max_individuals": ver.owl_max_individuals,
         "pair_key_budget": ver.pair_key_budget,
         "shacl_pairs": bool(ver.shacl_pairs),
-        "existence_witness": bool(ver.existence_witness),
+        # False stands for the default, as in every lock from the time when the default was false (before v0.68.0),
+        # so that a lock whose configuration does not name the setting stays valid.
+        "existence_witness": False if ver.existence_witness else "off",
         "accepted_gaps": _scalar_token(ver.accepted_gaps),
         "gold_observation": ver.gold_observation,
         "doctor_observation": ver.doctor_observation,
         "gold_lineage": lineage_payload,
-    })
+    }
+    # Limits that came later, only where they differ from the default, for the same reason.
+    for name, default in {**config.CLOSURE_LIMITS, "hermit_timeout_s": config.Verify.hermit_timeout_s}.items():
+        if getattr(ver, name, default) != default:
+            verify_policy[name] = getattr(ver, name)
+    out["policy:verify"] = _sha256_json(verify_policy)
 
     dr = getattr(cfg, "data_rules", None)
     if dr is not None:
@@ -231,6 +238,8 @@ def _collect_entity_declarations(cfg: Any, out: dict[str, str]) -> None:
         declared = {"table": ent.table, "key": list(ent.key)}
         if ent.allow_empty:                 # only when set, so a lock written before the setting existed stays valid
             declared["allow_empty"] = True
+        if ent.lookup:
+            declared["lookup"] = {found.name: config.declared(found) for found in ent.lookup.values()}
         out[f"entity:{name}"] = _sha256_json(declared)
 
 
@@ -245,6 +254,7 @@ def _collect_hierarchy_declarations(cfg: Any, out: dict[str, str]) -> None:
             "quantity": h.quantity,
             "max_depth": h.max_depth,
             "on_cycle": h.on_cycle,
+            **({"allow_empty": True} if h.allow_empty else {}),      # only when set, as for an entity
         })
 
 
@@ -276,6 +286,7 @@ def _collect_measure_and_ontology(cfg: Any, out: dict[str, str]) -> None:
             "date_column": m.date_column,
             "closure_join": m.closure_join,
             "node": m.node,
+            **m.extras,                     # only when set, so a lock written before the settings existed stays valid
         })
     ont = getattr(cfg, "ontology", None)
     if ont is not None and getattr(ont, "hierarchy", ""):
@@ -343,6 +354,7 @@ def _collect_gold_declarations(cfg: Any, out: dict[str, str], gold_paths: dict[s
             "param_sets": _scalar_token(gold.param_sets),
             "pair_domain": _scalar_token(getattr(gold, "pair_domain", None)),
             "expect_digests": expect_digests,
+            **({"decimals": _scalar_token(gold.decimals)} if gold.decimals else {}),
         })
         gold_paths[gold.id] = rel_sql
 

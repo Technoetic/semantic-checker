@@ -59,18 +59,16 @@ from .result_contract import ResultContractError, validate_result
 
 GUARDRAIL_COMMIT_FORMAT = "sxc-guardrail-commit/v1"
 GUARDRAIL_RECEIPT_FORMAT = "sxc-guardrail-receipt/v1"
-TOLERANCE_BASES = ("exact", "bounded_error", "threshold")
 ERROR_VERDICTS = ("within_self_drift", "exceeds_self_drift", "undetermined_no_baseline", "invalid_input")
 GUARDRAIL_STAGES = ("build", "reason", "cube", "verify")
 EXECUTED = ("pass", "fail")   # an error or a not_run check reached no verdict: its rule was not executed
-COMMITTED_FIELDS = {"config_sha256": "configuration", "engine_sha256": "plugin version", "gold_sha256": "gold SQL",
-                    "rules_sha256": "rules", "safeguard_spec_sha256": "safeguard rules"}
+COMMITTED_FIELDS = {"config_sha256": "configuration", "engine_sha256": "verification engine",
+                    "gold_sha256": "gold SQL", "rules_sha256": "rules", "safeguard_spec_sha256": "safeguard rules"}
 STAGE_INPUTS = ("config_sha256", "engine_sha256", "gold_sha256")   # those that stage results record by the same name
 BOUND_BY_RULES = {"revision_query_sha256": "data revision query",  # files under rules_sha256 that stage results record
                   "data_rules_sha256": "data rules"}
 SAFEGUARD_NOTE = ("guardrail: this receipt proves that the committed safeguard rules were executed on the recorded "
                   "results; it does not prove their effectiveness or the legitimacy of the safeguard policy")
-CLOSE_VARIANT_TEMPLATE = ("approximate pass: a close variant within tolerance can also pass; equivalence is not proven")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SCOPE_NAME = re.compile(r"[A-Za-z0-9_]{1,63}")
 _EXACT = Context(prec=2000, Emin=MIN_EMIN, Emax=MAX_EMAX)   # keeps every digit of numbers in the range of a double
@@ -290,6 +288,8 @@ def run_error_report(cfg, args, out) -> Result:
     worst = report["worst_case"]
     drift = report["self_drift"]
     res.inputs = {"error_report": {"spec_sha256": hashlib.sha256(raw).hexdigest()}}
+    res.not_proven.append("error-report: the numbers of the file were taken as they are. A pass says that they differ no more "
+                          "than repeated runs of one calculation do, not that one of the two sides is right.")
     res.add("error_report:worst_case", "pass", "", **worst,
             tolerance_basis="bounded_error",
             tolerance_kind="self_drift_p99_5" if drift else "none",
@@ -307,25 +307,6 @@ def run_error_report(cfg, args, out) -> Result:
     if verdict == "exceeds_self_drift":
         res.not_proven.append("error_report: worst-case L-inf error exceeds the self-drift baseline")
     return res
-
-
-# ---- tolerance basis (close variant) --------------------------------------------------------------
-
-
-def tolerance_detail(basis: str, kind: str, value=None) -> dict:
-    """Structured tolerance detail for a passing check; exact passes carry no close-variant flag."""
-    if basis not in TOLERANCE_BASES:
-        raise ValueError("unknown tolerance basis")
-    if basis == "exact":
-        return {"tolerance_basis": "exact"}
-    return {"tolerance_basis": basis, "tolerance_kind": kind,
-            "tolerance_value": round(float(value), 6) if isinstance(value, (int, float)) and not isinstance(value, bool) else value,
-            "close_variant_possible": True}
-
-
-def close_variant_line(check_id: str, detail: dict) -> str:
-    return (f"{CLOSE_VARIANT_TEMPLATE} (check {check_id}, tolerance_basis={detail.get('tolerance_basis')}, "
-            f"tolerance={detail.get('tolerance_kind')}={detail.get('tolerance_value')})")
 
 
 # ---- guardrail receipts ---------------------------------------------------------------------------
@@ -488,8 +469,8 @@ def _changed(commit: dict, current: dict) -> list[str]:
 def _run_problem(cfg, commit: dict, recorded: dict) -> dict:
     """{} when the recorded results are the run that the commitment describes, else the reason and what differs.
 
-    Results that are missing or reached no verdict, that other files or another plugin version produced, or that a run
-    of another scope wrote, prove nothing about the committed rules: each of them fails the receipt. _changed() found
+    Results that are missing or reached no verdict, that other files or another engine produced, or that a run of
+    another scope wrote, prove nothing about the committed rules: each of them fails the receipt. _changed() found
     the current files equal to the committed ones, so the recorded inputs are compared with the current files. As in
     report, a stage answers only for the files it depends on: an edited gold query asks for verify, not for build."""
     from .report import INPUTS, required_stages
@@ -610,6 +591,8 @@ def run_guardrail_commit(cfg, args, out) -> Result:
     res.add("guardrail:commit", "pass", "", commitment=commit["commitment"],
             **{name: commit[name] for name in COMMITTED_FIELDS},
             scope_entries=sum(len(v) for v in commit["scope"].values()))
+    res.not_proven.append("guardrail: a commitment only writes down the inputs and the scope of a later run. No check ran, and "
+                          "the file does not show when it was written.")
     return res
 
 

@@ -165,9 +165,12 @@ class SweepStrataTest(unittest.TestCase):
         for g in golds:
             want = expected_bindings(self.cfg, g, self.fx.data)
             self.assertEqual(recursive[g.id], want, f"{g.id} without the closure table")
-            self.assertEqual(sweep.bindings(self.conn, self.cfg, g), want, f"{g.id} with the closure table")
-            k = sweep.per_stratum(self.cfg, g)
-            for s in g.params[next(iter(g.params))].strata:
+            again = sweep.bindings(self.conn, self.cfg, g)
+            self.assertEqual(again, want, f"{g.id} with the closure table")
+            k, strata = sweep.per_stratum(self.cfg, g), g.params[next(iter(g.params))].strata
+            sizes = {s: len(classify(self.fx.data)[s]) for s in strata}
+            self.assertEqual((recursive[g.id].sizes, again.sizes), (sizes, sizes), g.id)
+            for s in strata:
                 n = sum(1 for st, p in want if st == s and p is not None)
                 self.assertEqual(n, min(k, len(classify(self.fx.data)[s])), s)
 
@@ -276,8 +279,15 @@ class VerifyStageTest(unittest.TestCase):
         self.assertEqual([c.id for c in res.checks], want)
         self.assertEqual(res.status, "not_run", "--only left v4 out, so the run is not a pass")
         self.assertIn("without them", res.next_safe_action)
-        self.assertEqual(res.not_proven, [])
+        sizes = {s: len(ids) for s, ids in classify(self.fx.data).items()}
+        self.assertEqual(res.not_proven, [
+            "v2:q01_explosion: compared 8 of {top} values in top, 8 of {mid} in mid, 8 of {deep} in deep, 8 of {leaf_parent} in "
+            "leaf_parent, 8 of {empty} in empty; a larger verify.sweep_k compares more".format(**sizes),
+            "v2:q02_where_used: compared 10 of {shared} values in shared, 10 of {mid} in mid, 10 of {leaf} in leaf, 10 of {top} "
+            "in top; a larger verify.sweep_k compares more".format(**sizes)])
         v2 = {c.id: c.detail for c in res.checks if c.id.startswith("v2:")}
+        self.assertEqual({cid: d["stratum_size"] for cid, d in v2.items() if "stratum_size" in d},
+                         {f"v2:{g}:{s}": sizes[s] for g in ("q01_explosion", "q02_where_used") for s in V2_STRATA[g]})
         self.assertEqual(v2["v2:q01_explosion:top"]["bindings"], 8)
         self.assertEqual(v2["v2:q02_where_used:shared"]["bindings"], 10)
         self.assertEqual(v2["v2:q01_explosion:empty"]["empty_bindings"], 8, "roots without children: both sides empty")

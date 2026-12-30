@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import pgfixture  # puts the plugin scripts on sys.path
-from semantic_crosscheck import stage_verify
+from semantic_crosscheck import report, stage_verify
 from semantic_crosscheck.result import Result
 from test_compare_unit import demo_cfg, demo_model
 
@@ -417,15 +417,18 @@ class OracleNextActionTest(unittest.TestCase):
                 ("unsupported_key_type_or_collation",
                  "hierarchies.has_component: the independent recomputation compares parent (parent_id) and child (child_id) of "
                  "sxc_demo.bom_line only when both have the same type, one of smallint, integer, bigint, numeric, text, varchar, "
-                 "uuid, boolean, date, timestamp and timestamptz, with a deterministic collation (not char(n), not a domain). "
-                 "Cast both, and the columns compared with them (the key of entities.part, by of its measures), to one such type "
-                 "in views, use the views as the tables of the entities and read them in the gold SQL too, then rerun build, "
-                 "cube and verify"),
+                 "char(n), uuid, boolean, date, timestamp and timestamptz, with a deterministic collation (a domain counts as the "
+                 "type under it). Cast both, and the columns compared with them (the key of entities.part, by of its measures), to "
+                 "one such type in views, use the views as the tables of the entities and read them in the gold SQL too, then rerun "
+                 "build, reason, cube and verify"),
+                ("unsupported_key",
+                 "hierarchies.has_component: parent (parent_id) or child (child_id) of sxc_demo.bom_line holds NaN or an infinity, "
+                 "which is no key; correct these lines, then rerun build, reason, cube and verify"),
                 ("unsupported_quantity",
                  "hierarchies.has_component: quantity (qty_per) of sxc_demo.bom_line is real or double precision, or holds NaN or "
                  "an infinity, so the closure has no exact quantity to compare; cast it to numeric in a view, correct NaN and "
                  "infinite values, use the view as the table of entities.bom_line and read it in the gold SQL too, then rerun "
-                 "build, cube and verify")):
+                 "build, reason, cube and verify")):
             result = Result("verify")
             result.add("v3:closure_oracle:has_component", "not_run", "hierarchies.has_component", reason=reason)
             with self.subTest(reason):
@@ -438,12 +441,25 @@ class OracleNextActionTest(unittest.TestCase):
                  "v3:closure_oracle:has_component did not run (closure_not_passed): make its prerequisite pass (for a closure: "
                  "build until closure:<h> passes, then cube), then rerun verify"),
                 ({"reason": "budget_exceeded", "limit": "max_nodes"},
-                 "v3:closure_oracle:has_component exceeded the independent oracle limit max_nodes: use a smaller hierarchy or "
-                 "review closure_oracle.Limits before raising the bound; no partial closure was certified")):
+                 "v3:closure_oracle:has_component compared nothing, because the hierarchy is above the limit max_nodes: raise "
+                 "verify.closure_max_nodes in crosscheck.toml, then rerun build, reason, cube and verify")):
             result = Result("verify")
             result.add("v3:closure_oracle:has_component", "not_run", "hierarchies.has_component", **detail)
             with self.subTest(detail["reason"]):
                 self.assertEqual(stage_verify._next_action(result, cfg), wanted)
+
+    def test_reason_is_named_only_when_report_asks_for_it(self):
+        cfg = demo_cfg()
+        for ontology, shapes, wanted in ((True, True, "build, reason, cube and verify"), (True, False, "build, reason, cube and verify"),
+                                         (False, True, "build, reason, cube and verify"), (False, False, "build, cube and verify")):
+            changed = dataclasses.replace(cfg, shapes=cfg.shapes if shapes else [],
+                                          ontology=cfg.ontology if ontology else dataclasses.replace(cfg.ontology, hierarchy=""))
+            self.assertEqual("reason" in report.required_stages(changed), "reason" in wanted)
+            for reason in stage_verify.ORACLE_REASONS:
+                result = Result("verify")
+                result.add("v3:closure_oracle:has_component", "not_run", "hierarchies.has_component", reason=reason, limit="max_nodes")
+                with self.subTest(reason, ontology=ontology, shapes=shapes):
+                    self.assertTrue(stage_verify._next_action(result, changed).endswith(f", then rerun {wanted}"))
 
     def test_budget_action_identifies_the_exhausted_oracle_limit(self):
         self.assertIn("max_raw_rows", self.action("not_run", reason="budget_exceeded", limit="max_raw_rows"))

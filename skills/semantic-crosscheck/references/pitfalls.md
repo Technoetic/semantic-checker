@@ -1,17 +1,17 @@
 # Pitfalls behind common failures
 
-Since 0.10.0, `keys_not_answered` means requested pair-test keys were absent from the together or an
-alone response; do not treat missing rows as NULL-valued answers or use an incomplete sample's requested size for
-D95. `shacl:meta:generated` checks the generated shape graph against only the available shacl-shacl syntax subset:
+`keys_not_answered` means that Cube left requested pair-test keys out of the together or an alone
+response, and that not all of them are keys without a row in the measure; do not treat missing rows as NULL-valued
+answers or use an incomplete sample's requested size for D95. `shacl:meta:generated` checks the generated shape graph against only the available shacl-shacl syntax subset:
 correct syntax does not establish the intended rule. `tlp --oracle norec` compares bounded predicate counts only;
 it is not full result-set equivalence and its replay must use the same oracle.
-Standalone measure queries can legitimately omit keys with no fact rows. Requested-key comparisons conservatively
-leave these sparse cases `not_run` too: independent existence evidence is required to distinguish legitimate absence
-from an incomplete response, and substituting NULL would hide that uncertainty. Since 0.11.0,
-`verify.existence_witness = true` supplies that evidence as a separate check, `v3w:pair_witness:<member>+<member>`,
-read with the measure's own `where_sql`; it leaves `keys_not_answered` as it is and shares the configuration's
-filters, so a wrong filter in `crosscheck.toml` stays invisible to it. It reads only the keys an alone answer left
-out: a key an alone answer holds without a qualifying row (a measure cube that dropped a filter) is not witnessed.
+A measure that is queried alone rightly omits keys with no fact rows, and an answer that lost rows looks the same.
+Since 0.68.0 `verify` therefore reads in PostgreSQL whether such a key has a row
+(`v3w:pair_witness:<member>+<member>`, with the measure's own `where_sql`), and a key without one whose together
+value is empty counts as compared ([config.md](config.md#items-without-a-row-in-a-measure)). The reads share the
+configuration's filters, so a wrong filter in `crosscheck.toml` stays invisible to them. They cover only the keys
+that an alone answer left out: a key that it holds without a qualifying row (a measure cube that dropped a filter)
+is not witnessed; `v3:total` and the gold queries have to show it.
 
 Each layer has traps that make two correct-looking formulations disagree. The harness already avoids
 the ones listed here; this page explains them so a failing check can be traced to its cause, and so the
@@ -33,7 +33,7 @@ gold SQL and `crosscheck.toml` avoid them too.
   every key in chunks of 2,000 keys plus the NULL key group, each chunk as small as the sample; every
   Cube query reads its own snapshot, shared with no other query. Every key up to the budget is read in
   one statement under `source.statement_timeout_ms` (a timeout is an `error`) and held in memory, and a
-  chunked test whose Cube answers leave out keys it asked for is `not_run` (`keys_not_answered`).
+  chunked test whose Cube answers leave out keys that have a row is `not_run` (`keys_not_answered`).
 - **A malformed answer is not an empty answer.** The client accepts a `/load` answer only in Cube's load
   envelope, a JSON object whose `data` is a list of row objects, and a gold query's rows must hold every
   mapped member (Cube answers each requested dimension and measure, NULL included). Any other HTTP 2xx
@@ -129,17 +129,24 @@ gold SQL and `crosscheck.toml` avoid them too.
   (model compile errors keep their text), and results keep only the SQLSTATE or HTTP status.
   `SXC_CUBE_DEBUG=1` shows the full text, locally.
 - **Cube reads timestamps to the millisecond.** Time values are compared at millisecond resolution
-  (truncated, as Cube's PostgreSQL type parser does); finer differences cannot be checked through Cube.
+  (truncated, as Cube's PostgreSQL type parser does); finer differences cannot be checked through Cube. It also ends the
+  last day of a `dateRange` at 23:59:59.999, so a row stamped `23:59:59.999999` on that day is left out and a correct
+  gold query fails. A `date` column and a measure with `timezone` count it: set `timezone` (`"UTC"` for days in UTC) for a
+  `timestamp with time zone`, and name a view with the column cast to `date` for a `timestamp` without one.
 - **min and max keep their column's kind.** A min or max over a text column is compared as text
   (`'007'` is not `'7'`) and over a date or timestamp column as time; sums and counts as numbers. This
   holds for the gold queries and, since v0.67.0, for the totals of V3.
-- **Dates arrive as text, and a `DateStyle` that is not ISO changes it.** When the database or the role sets
-  `DateStyle` to `German`, `SQL` or `Postgres`, correct data can fail, for example a min or max over a `date` or
-  `timestamp` column, or a gold query with such a column as its key (`matched_rows=0`). The next step then names
-  entries that are correct. PostgreSQL is installed with an ISO style; `SHOW DateStyle` tells. Add
-  `?options=-c%20DateStyle%3DISO` to the DSN (`SXC_PG_DSN`, and the one of `cube.dsn_env` if you use it): it holds for
-  the stages and for Cube. Day and month then have the order of the server's configuration file, so write dates in
-  gold SQL as `'2026-09-03'`, or name the order in the option too (`-c%20DateStyle%3DISO%2CDMY`).
+- **Dates arrive as text, and only the ISO style is read right.** With `DateStyle` set to `German` for the database or
+  the role, March 9 arrives as `09.03.2026`, which pg8000 and Cube read as September 3. Since 0.68.0 `cube` stops with
+  exit 3 when a gold query or a check of `verify` compares a date and the session shows dates in another style than ISO
+  (`German`, `SQL`, `Postgres`); before, correct data could fail, for example a min or max over such a column, or a gold
+  query with such a column as its key (`matched_rows=0`). `check-model` stops in every such session when it compares gold
+  SQL, and also with `extra_float_digits` below 1, because PostgreSQL then leaves out the last digits of floating-point
+  numbers. The message names both ways out: `ALTER ROLE ... SET
+  DateStyle`, or `options=-c%20DateStyle%3DISO%2CDMY` among the parameters of the DSN (`SXC_PG_DSN`, and the one of
+  `cube.dsn_env` if you use it). Name the order of day and month as well: an option without it takes the order of the
+  server's configuration file. PostgreSQL is installed with an ISO style; `SHOW DateStyle` tells. In gold SQL write
+  dates as `'2026-09-03'`, which every order reads alike.
 
 ## PostgreSQL 17
 
@@ -172,6 +179,18 @@ gold SQL and `crosscheck.toml` avoid them too.
   column that a view reads and `DROP TABLE` on its table, and CASCADE would drop the view. After a build this
   concerns every source column that a `v_shape_<id>` or `v_rule_<id>` view reads: run `sxc.py build
   --clean=views` before such a migration, then build again. Closure tables are copies and hold nothing.
+- **`char(n)` keys compare without their trailing blanks.** In a `char(3)` column `'A'` and `'A '` are one key, in a
+  `text` or `varchar` column they are two. A program that reads the values sees three characters, `'A  '`, so `verify`
+  refused such keys in a hierarchy until 0.67.0. Since 0.68.0 it reads them through a cast to `text`, which removes the
+  blanks, and a domain compares like the type under it. `parent` and `child` need the same type: a `char(3)` next to a
+  `text` is refused (`unsupported_key_type_or_collation`), and so are `citext` and floating-point keys. The way out is a
+  view that casts both columns to the type of the node key. When the node key has a refused type itself, it needs such a
+  view as well: cast all three to `text`, for `citext` in one spelling (`lower(nr::text)`), and read the views in the gold
+  SQL too. `doctor` and `build` name the columns and their types in a `WARN` line. Give the node key the type of `parent`
+  and `child` too, for `char(n)` with the same `n`: PostgreSQL finds the `varchar(8)` key `'A'` for a `char(8)` line, but
+  `reason` compares the values as a program reads them, and the line is a `shacl_only` violation of a shape with `class`.
+  Let the gold SQL return a `char(n)` key as it is: Cube returns it with the blanks, `nr::text` has none, and `v1` fails
+  with a missing and an extra row for each such key.
 - **Prefer PostgreSQL 17 built-in `C.UTF-8` collation for deterministic text order.** OS `libc` and
   external ICU collations can drift across operating-system upgrades and break index or sort order, and
   nondeterministic ICU collations are refused by `data-rules`. For new dedicated databases or view casts,
@@ -254,7 +273,7 @@ gold SQL and `crosscheck.toml` avoid them too.
   member type. In a `string` column `'1.10'` and `'1.1'` are different values (and different keys), so a
   gold query that formats a number differently from the source fails. Cast in the gold SQL rather than
   relying on a numeric reading. `number` columns compare exact decimals (`2.50` equals `2.5`); there is
-  no tolerance.
+  no tolerance, except in a column for which the gold query names `decimals`.
 - **Measures over `real` and `double precision` columns can fail on correct data.** Cube can return another last digit
   than PostgreSQL (`120.33333333333331` for `120.33333333333333`), and a sum of such values depends on the order of
   addition, so the sum of the groups can differ from the total. Since v0.67.0 the `next:` line of `verify` names the
@@ -265,6 +284,23 @@ gold SQL and `crosscheck.toml` avoid them too.
   gold value are cut off before the comparison and two timestamps within one millisecond count as equal. A date
   equals its midnight, an aware timestamp is converted to UTC, and Cube's output is read as UTC (which is how the
   generated time members render).
+- **The ratio of the sums is not the average of the ratios.** Two products with a margin of 50 % of 10 and 10 % of 1,000
+  have 10.4 % together, not 30 %. A `ratio` or `avg` measure gives the first number for every class and for the total, so a
+  gold query by class divides the sums (`sum(profit) / sum(revenue)`) and never averages values that are quotients
+  already. A distinct count cannot be added up either: a customer of two products is one customer.
+- **An average leaves NULL out, a sum divided by `count(*)` does not.** `avg(price)` divides by the rows that have a
+  price. When a missing price means 0, say so in a view; when a row without a price should not count, write
+  `count(price)` in the gold SQL.
+- **A day depends on the time zone.** A `timestamp with time zone` is a moment. 2026-02-01 00:30 in Seoul is still
+  31 January in UTC, so nine hours of orders move to another day, and at the end of a month to another month. Set
+  `timezone` next to `date_column` and write the same zone into the gold SQL:
+  `(ordered_at AT TIME ZONE 'Asia/Seoul')::date`. `ordered_at::date` alone uses the time zone of the session, which can
+  differ between two connections. A `date` column has no time zone and needs none.
+- **Rounding hides differences and makes some.** PostgreSQL gives `1::numeric / 3` as many decimals as the inputs
+  suggest, so two right ways to write a quotient end in other digits. Round the column in the gold SQL and name the
+  same number under `decimals`; do not round the parts before they are added or divided. Fewer decimals hide more:
+  with `decimals = { margin_pct = 0 }` a margin of 12.4 agrees with 12. A sum over `real` or `double precision` depends on
+  the order of the rows; cast the column to `numeric` in a view instead of allowing decimals.
 
 ## Data rules
 

@@ -435,6 +435,37 @@ class ZeroRowTest(VerifyRun):
         self.assertNotIn("v2:q05_firm_window:param_sets", res.evidence["zero_row_checks"], "a mixed stratum")
 
 
+class SampledStratumTest(VerifyRun):
+    """V2 compares at most ceil(verify.sweep_k / number of strata) values of a stratum. A pass said nothing about the rest
+    of them: the line and the size in the detail do."""
+
+    def v2(self, **strata) -> tuple[list, dict]:
+        """The lines and the details of V2 for q01_explosion with (sampled values, size) for every stratum."""
+        found = sweep.Bindings({s: size for s, (_n, size) in strata.items() if size})
+        for s, (n, _size) in strata.items():
+            found.extend([(s, {"root": f"{s}-{i}"}) for i in range(n)] or [(s, None)])
+        self.bindings["q01_explosion"] = found
+        res = self.verify(only=["v2"])
+        return self.lines(res, "v2:"), {c.id[3:]: c.detail for c in res.checks if c.id.startswith("v2:")}
+
+    def test_a_stratum_with_more_values_than_were_compared_is_disclosed(self):
+        lines, details = self.v2(top=(2, 3), mid=(2, 2), deep=(2, 75))
+        self.assertEqual(lines, ["v2:q01_explosion: compared 2 of 3 values in top, 2 of 75 in deep; a larger verify.sweep_k "
+                                 "compares more"])
+        self.assertEqual([details[f"q01_explosion:{s}"]["stratum_size"] for s in ("top", "mid", "deep")], [3, 2, 75])
+        self.rows["q01_explosion"] = lambda p: "error" if p["root"] == "top-1" else []
+        lines, _details = self.v2(top=(2, 3))
+        self.assertEqual(lines, ["v2:q01_explosion: compared 1 of 3 values in top; a larger verify.sweep_k compares more"],
+                         "a binding with an error is no comparison")
+
+    def test_a_stratum_that_was_compared_in_full_gives_no_line(self):
+        lines, details = self.v2(top=(2, 2), mid=(1, 1), deep=(0, 0))
+        self.assertEqual(lines, ["v2:q01_explosion:deep: empty stratum (no node id qualifies)"])
+        self.assertEqual(details["q01_explosion:deep"], {"bindings": 0, "empty_stratum": True})
+        for cid in ("q03_stock:values", "q04_depth_histogram:all", "q05_firm_window:param_sets"):
+            self.assertNotIn("stratum_size", details[cid], cid)
+
+
 class EvidenceObjectTest(VerifyRun):
     def test_evidence_only_in_verify_results(self):
         build = Result("build")
@@ -802,7 +833,7 @@ class AttributionHelpersTest(unittest.TestCase):
         for op in ("measure_filter_drop", "measure_normalization_drop"):
             self.assertEqual(evidence.remedy(op, "on_hand"), FILTER_REMEDY.format(m="measures.on_hand"), op)
         self.assertEqual(evidence.remedy("dated_shift_one_day", "firm_open_dated"),
-                         "add a parameter set whose date range starts or ends on a date with rows of "
+                         "add a parameter set whose date range ends on a date with rows of "
                          "measures.firm_open_dated")
         for op in ("closure_depth_shift", "closure_path_count_one", "closure_qty_single_path", "closure_join_swap",
                    "closure_end_swap", "not_an_operator"):

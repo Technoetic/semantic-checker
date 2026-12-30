@@ -12,11 +12,12 @@
 - Environment for the child: only the OS and locale variables in INHERITED_ENV_ALLOWLIST (minus any configured DSN
   variable name and any value holding a postgres:// or postgresql:// URL; CUBEJS_*, PG*, SXC_* and NODE_OPTIONS are
   never inherited), plus the connection parsed from the Cube DSN variable (with its application_name and options), a
-  random per-run API secret, development mode and telemetry off,
+  random per-run API secret, development mode and telemetry off, one thread to compile the model (THREADS_ENV),
   the Tesseract SQL planner, TLS settings from the DSN's sslmode, and a statement timeout of cube.query_timeout_s, so
-  a query the client gave up on also stops in PostgreSQL instead of running on and holding Cube's queue. The timeout is set twice because Cube's Postgres driver runs `SET statement_timeout` from
-  CUBEJS_DB_QUERY_TIMEOUT (default 10 minutes, also its queue's execution timeout) on every connection, overriding the
-  PGOPTIONS default; PGOPTIONS also makes every Cube session read-only.
+  a query the client gave up on also stops in PostgreSQL instead of running on and holding Cube's queue. The timeout is
+  set twice because Cube's Postgres driver runs `SET statement_timeout` from CUBEJS_DB_QUERY_TIMEOUT (default 10
+  minutes, also its queue's execution timeout) on every connection, overriding the PGOPTIONS default; PGOPTIONS also
+  makes every Cube session read-only.
 - The SQL planner is pinned: Cube 1.8.47 reads CUBEJS_TESSERACT_SQL_PLANNER (default true, Tesseract; false selects the
   legacy planner, which Cube says it will remove), and the runner sets it to true itself, so neither Cube's implicit
   default nor an inherited value decides which planner serves a result. serve() records the planner it started the
@@ -58,6 +59,8 @@ CHUNK = 1 << 20
 _DSN_VALUE = re.compile(r"postgres(?:ql)?://", re.IGNORECASE)
 SQL_PLANNER_VAR = "CUBEJS_TESSERACT_SQL_PLANNER"
 PLANNER_ENV = {SQL_PLANNER_VAR: "true"}     # fixed in every Cube child; inherited CUBEJS_* values are dropped
+# Without it Cube starts a thread for each model file, up to the number of processors less one, and each takes about 90 MB.
+THREADS_ENV = {"CUBEJS_TRANSPILATION_WORKER_THREADS_COUNT": "1"}
 _PLANNERS = {"true": "tesseract", "false": "legacy"}
 _STATE_HINT = {
     "missing": "the Cube adapter is not installed ({where}): run `sxc.py cube-install`",
@@ -304,11 +307,16 @@ def _inherited(name: str, value: str, dropped: set) -> bool:
     return not _DSN_VALUE.search(value)
 
 
+def inherited_env(cfg) -> dict:
+    """What a child that runs model code gets from this process: the allowlist, without any connection string."""
+    dropped = {n.upper() for n in (cfg.cube_dsn_env(), cfg.source.dsn_env, cfg.source.owner_dsn_env)}
+    return {k: v for k, v in os.environ.items() if _inherited(k, v, dropped)}
+
+
 def child_env(cfg, port: int, secret: str) -> dict:
     env_name = cfg.cube_dsn_env()
     p = db.dsn_from_env(env_name, "Cube connection")
-    dropped = {n.upper() for n in (env_name, cfg.source.dsn_env, cfg.source.owner_dsn_env)}
-    env = {k: v for k, v in os.environ.items() if _inherited(k, v, dropped)}
+    env = inherited_env(cfg)
     timeout_s = int(cfg.cube.query_timeout_s)
     env.update({
         "CUBEJS_DB_TYPE": "postgres",
@@ -322,6 +330,7 @@ def child_env(cfg, port: int, secret: str) -> dict:
         "CUBEJS_LOG_LEVEL": "error",
         "CUBEJS_DB_QUERY_TIMEOUT": str(timeout_s),
         **PLANNER_ENV,
+        **THREADS_ENV,
         # after the DSN's own options: of two settings with one name PostgreSQL takes the last
         "PGOPTIONS": f"{p['options']} -c default_transaction_read_only=on -c statement_timeout={timeout_s * 1000}".strip(),
         "SXC_PORT": str(port),
@@ -357,13 +366,22 @@ def _log_label(log_path: Path | None) -> str:
     return f"; see {Path(log_path).parent.name}/{Path(log_path).name}" if log_path else ""
 
 
-@contextlib.contextmanager
-def serve(cfg, run_dir: Path, log_path: Path | None = None):
-    """Start the adapter with run_dir as working directory (model in run_dir/model); yield a CubeClient."""
-    home = cube_home(cfg.cube.version)
+def require_installed(version: str) -> Path:
+    """The adapter's folder, or a StageError that says how to install it."""
+    home = cube_home(version)
     state = install_state(home)
     if state != "ok":
         raise StageError(_STATE_HINT[state].format(where=home_label()), EXIT_ENV)
+    return home
+
+
+@contextlib.contextmanager
+def serve(cfg, run_dir: Path, log_path: Path | None = None, *, entry: Path | None = None, extra_env: dict | None = None):
+    """Start the adapter with run_dir as working directory (model in run_dir/model); yield a CubeClient.
+
+    entry: a script that starts the installed server.js itself (own-model.cjs of check-model), called with `serve` and
+    the adapter's folder. extra_env: further variables of the child. Without both the generated model is served as ever."""
+    home = require_installed(cfg.cube.version)
     node = procutil.which("node")
     if not node:
         raise StageError(f"node (Node.js >= {MIN_NODE}) is not on PATH", EXIT_ENV)
@@ -373,8 +391,9 @@ def serve(cfg, run_dir: Path, log_path: Path | None = None):
     if log_path is not None:
         trim_partial_trailing_line(log_path, create=True)
     secret = secrets.token_hex(32)
-    env = child_env(cfg, int(cfg.cube.port), secret)
-    proc = subprocess.Popen([node, str(home / "server.js")], cwd=str(run_dir), env=env, stdin=subprocess.PIPE,
+    env = {**child_env(cfg, int(cfg.cube.port), secret), **(extra_env or {})}
+    command = [node, str(home / "server.js")] if entry is None else [node, str(entry), "serve", str(home)]
+    proc = subprocess.Popen(command, cwd=str(run_dir), env=env, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     lines: collections.deque = collections.deque(maxlen=200)
     ready = {"port": None}

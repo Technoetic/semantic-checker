@@ -126,6 +126,10 @@ class PartialBuildAndHints(unittest.TestCase):
         self.assertEqual(stage_build.next_action(self.cfg, res),
                          "this run left uses_part out (--hierarchy): rerun build without --hierarchy before reason, "
                          "cube and verify, so every closure is current")
+        self.cfg.ontology.hierarchy, self.cfg.shapes = "", []       # reason has nothing to compare, and report does not ask for it
+        self.assertEqual(stage_build.next_action(self.cfg, res),
+                         "this run left uses_part out (--hierarchy): rerun build without --hierarchy before cube and verify, so "
+                         "every closure is current")
         full = Result("build")
         stage_build.exclude_hierarchies(self.cfg, list(self.cfg.hierarchies.values()), full)
         self.assertEqual(full.checks, [])
@@ -154,12 +158,14 @@ class PartialBuildAndHints(unittest.TestCase):
             return stage_build.next_action(self.cfg, res)
         for kind in ("sql", "class+sql", "class+bound+sql"):
             with self.subTest(kind):
-                for words in ("the sql_violation of [shapes[1] s] names", "USAGE on the schema and SELECT on every such table",
-                              "does not own the view that an earlier build made", ", then rerun build"):
+                for words in ("the sql_violation of [shapes[1] s] names", "USAGE on the schema, SELECT on every such table",
+                              "and EXECUTE on the function", "when another role owns the view, let that role drop it, then rerun build",
+                              "does not own the view that an earlier build made"):
                     self.assertIn(words, action(kind))
                 self.assertNotIn("sxc.py doctor", action(kind))
         for kind in ("class", "bound", "class+bound"):
             self.assertIn("run `sxc.py doctor --config crosscheck.toml` to see which privilege", action(kind), kind)
+            self.assertNotIn("EXECUTE", action(kind), "these rules call no function")
         for code in ("42P01", "57014", "40P01", "2BP01"):
             self.assertEqual(action("sql", code), action("class", code), "no other error changes")
         self.assertIn("in the rule file", action("sql", check_id="rule_view:s"), "a data rule has its own file")

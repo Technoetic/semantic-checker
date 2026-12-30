@@ -26,6 +26,7 @@ import stat
 import tempfile
 from pathlib import Path
 
+from . import astra_spec
 from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 SOURCE_FORMAT = "sxc-source-id/v1"
@@ -58,13 +59,15 @@ def _valid_sha(value) -> bool:
 def source_id_from_inputs(inputs: dict, extra: dict | None = None) -> str:
     keys = ("config_sha256", "gold_sha256", "engine_sha256", "revision_query_sha256")
     payload = {k: str(inputs.get(k, "")) for k in keys}
+    if inputs.get("universe"):               # only with --universe: an id without one stays the id of earlier versions
+        payload["universe"] = {k: inputs["universe"][k] for k in ("selection_sha256", "delta_sha256")}
     if extra:
         payload["extra"] = extra
     return _sha_text(payload)
 
 
 def source_id(cfg, extra: dict | None = None) -> str:
-    return source_id_from_inputs(inputs_fingerprint(cfg), extra)
+    return source_id_from_inputs(astra_spec.with_selection(inputs_fingerprint(cfg), cfg), extra)
 
 
 def _pair_enabled(cfg) -> bool:
@@ -171,8 +174,10 @@ def require_pairs(cfg, out, stage: str, extra: dict | None = None) -> None:
         if doc is None or doc.get("stage") != pred:
             raise StageError(f"pair {name}: pair_source_invalid", EXIT_CONFIG)
         if doc.get("source_id") != expected:
-            raise StageError(f"pair {name}: source_id mismatch ({expected[:12]} != {doc['source_id'][:12]})",
-                             EXIT_CONFIG)
+            refused = StageError(f"pair {name}: source_id mismatch ({expected[:12]} != {doc['source_id'][:12]})", EXIT_CONFIG)
+            setattr(refused, "next_action", f"{pred} ran with another configuration, gold SQL, verification engine or --universe: "
+                                            f"run `sxc.py {pred}` with the --config and --universe of this run, then rerun {stage}")
+            raise refused
 
 
 def _artifact_present(out: Path, stage: str) -> bool:
@@ -249,6 +254,8 @@ def run_pairs(cfg, args, out) -> Result:
         res.not_proven.append("pairs: [pairs] bind = true is not configured; no paired artifact source_id was checked")
         res.inputs = {"pairs": {"bind": False}}
         return res
+    res.not_proven.append("pairs: a pass says that the stages ran with the same configuration, gold SQL and verification engine and "
+                          "that their files did not change since. It does not say that their results are right.")
     info = check_pairs(cfg, out)
     res.inputs = {"pairs": {"bind": True}}
     if info["mismatched"] or info["invalid"]:

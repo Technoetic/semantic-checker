@@ -14,9 +14,9 @@ their agreement does not prove the SQL implements them. A plan period does not
 bind SQL parameters or verify SQL date filtering.** A matching pair of documents
 may share the same mistake.
 
-## Run the synthetic example
+## Running it
 
-From the repository root:
+The synthetic example, from the repository root:
 
 ```text
 python skills/semantic-crosscheck/scripts/sxc.py semantic-preflight --config examples/semantic-preflight/crosscheck.toml --contract examples/semantic-preflight/contract.json --plan examples/semantic-preflight/plan.json --out .sxc-semantic-preflight
@@ -37,7 +37,7 @@ nor executed by this diagnostic; the example does not certify that SQL.
 `--config`, `--contract` and `--plan` must each be supplied exactly once. There is
 no implicit configuration fallback. Optional `--out DIR` selects the result root,
 `--quiet` prints only the summary, and `--reject-semi-additive` (since v0.32.0)
-fails contracts declaring `period_kind = "as_of"` with `sum` or `count`
+fails contracts declaring `period_kind = "as_of"` with `sum`, `count` or `combine`
 aggregation (`semi_additive_stock_conflict`). Pass each argument as a separate argv
 element. Argument abbreviation, unknown flags, duplicate flags and malformed
 arguments are rejected without output writes, including flags before the command.
@@ -47,10 +47,10 @@ arguments are rejected without output writes, including flags before the command
 Each contract check records a closed `summarizability` enum derived from
 `(period_kind, context.aggregation)` following [Mazón, Lechtenbörger & Trujillo (DKE 2009)](https://doi.org/10.1016/j.datak.2009.07.010):
 
-- `additive_flow`: `range` with `sum` or `count`
-- `semi_additive_stock`: `as_of` with `sum` or `count` (additive within one snapshot, not across time; adds an explicit `not_proven` note by default and fails when `--reject-semi-additive` is supplied; note that `report`'s `[semantic_preflight]` sidecar recomputation uses default mode and fails closed if handed a `--reject-semi-additive` artifact)
+- `additive_flow`: `range` with `sum`, `count` or (since 0.68.0) `combine`
+- `semi_additive_stock`: `as_of` with `sum`, `count` or `combine` (additive within one snapshot, not across time; adds an explicit `not_proven` note by default and fails when `--reject-semi-additive` is supplied; note that `report`'s `[semantic_preflight]` sidecar recomputation uses default mode and fails closed if handed a `--reject-semi-additive` artifact)
 - `distributive_extremum`: any `period_kind` with `min` or `max`
-- `atemporal_additive`: `none` with `sum` or `count`
+- `atemporal_additive`: `none` with `sum`, `count` or `combine`
 - `non_additive_or_custom`: any other aggregation (adds a `not_proven` note that re-aggregation requires numerator/denominator decomposition)
 
 ## Contract version 1
@@ -81,12 +81,12 @@ Every context field is a nonempty public identifier with the same grammar as
 | Context field | Comparison and limitation |
 |---|---|
 | `unit` | Authored unit identifier; no conversion or SQL unit inference |
-| `grain` | Must equal the configured measure's `by` column |
+| `grain` | Must equal the configured measure's `by` column. A `combine` or `ratio` has that of its parts; when they differ, or when `by` is a column of a lookup, the contract is `not_run` (`unsupported_measure_kind`) |
 | `population` | Authored population identifier; filters are not derived from its text |
 | `aggregation` | Must equal the configured measure's `agg` |
-| `denominator` | Authored denominator identifier; ratio or denominator SQL is not proved |
+| `denominator` | Authored denominator identifier; ratio or denominator SQL is not proved. For a `ratio` measure `not_applicable` and the name of another measure than its `denominator` fail (`denominator_mismatch`); any other identifier is taken as it is |
 | `time_basis` | Authored time identifier; no association with configured date/SQL semantics is inferred |
-| `timezone` | Authored timezone identifier; no timezone conversion or runtime check |
+| `timezone` | Authored timezone identifier; no timezone conversion or runtime check. For a measure with a `timezone` `not_applicable`, `utc` and the identifier of a region (`asia_seoul` for `Asia/Seoul`) fail when their clock is not that of the measure (`timezone_mismatch`); any other identifier is taken as it is |
 
 Label and alias lookup applies Unicode NFC normalization, surrounding-whitespace
 trimming and casefolding. Different metrics may share a normalized term; that
@@ -186,9 +186,6 @@ current matching successful evidence in addition to the ordinary required
 `build`/`reason`/`cube`/`verify` stages. It cannot replace them or override a
 non-pass. See [binding and freshness](contract-report.md). Its explicit
 `not_proven` disclosures remain material.
-Adding the new Python engine code changes the existing engine fingerprint, so
-rerun operational stages after upgrading; the unchanged default stage order
-does not preserve old execution evidence as current.
 
 ## Existing references reused for this application
 

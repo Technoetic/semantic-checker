@@ -20,7 +20,7 @@ REGISTRY_STAGES = {*report.PIPELINE, "report", "semantic-preflight",
                    "constant-sensitivity", "report-audit", "challenge", "signature", "pairs"}
 # Module-level import closure of the expected side of each recomputed row (the module itself left out).
 RECOMPUTED_CLOSURES = {
-    "closure_oracle": {"canon", "compare", "constraints", "cube_client", "db", "ident", "naming", "result",
+    "closure_oracle": {"canon", "compare", "console", "constraints", "cube_client", "db", "ident", "naming", "periods", "result",
                        "result_contract"},
 }
 # Tokens of the rendered table whose check is created by a later phase; the catalogue row comes with the check.
@@ -129,7 +129,7 @@ class RegistryRules(unittest.TestCase):
         (13, "impact", "impact:config", "structural"),
         (13, "error-report", "error_report:verdict", "structural"),
         (13, "guardrail", "guardrail:receipt", "structural"),
-        (13, "constant-sensitivity", "alter:hardcoded_constant:shape.x", "structural"),
+        (13, "constant-sensitivity", "alter:in_gold:shape.x", "structural"),
     )
 
     def test_every_rule_row(self):

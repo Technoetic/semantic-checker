@@ -25,6 +25,10 @@ class _Invalid(Exception):
     pass
 
 
+class _Linked(_Invalid):
+    """The path, or a folder on the way to it, is a link."""
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         raise _Invalid(message)   # it quotes what was typed: only stops.refused reads it
@@ -67,7 +71,7 @@ def _inspect(path, *, directory=False, missing=False):
         is_dir = item != path or directory
         if linked:
             if not is_dir or not _darwin_alias(item, meta):
-                raise _Invalid()
+                raise _Linked()
         elif is_dir:
             if not stat.S_ISDIR(meta.st_mode):
                 raise _Invalid()
@@ -141,7 +145,7 @@ def _protect(inputs, out):
             raise _Invalid()
 
 
-def _decode(raw):
+def _decode(raw, depth_limit=DEPTH_LIMIT):
     def pairs(items):
         result = {}
         for key, value in items:
@@ -156,7 +160,7 @@ def _decode(raw):
     while stack:
         value, depth = stack.pop()
         count += 1
-        if count > NODE_LIMIT or depth > DEPTH_LIMIT:
+        if count > NODE_LIMIT or depth > depth_limit:
             raise _Invalid()
         if isinstance(value, dict):
             count += len(value)  # keys also consume the budget

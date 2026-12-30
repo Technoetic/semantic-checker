@@ -23,6 +23,17 @@ from . import (
 from .result import EXIT_CONFIG, Result, StageError
 
 _REVISIT_FILE_LIMIT = 16 * 1024 * 1024
+# What a pass of the checks that compare stored results or files does not show; the other checks say it where they run.
+NOT_SHOWN = (
+    (("seam_assembly",), "self-audit: the seam check compares the stored stage results with each other and with the "
+                         "configuration. It does not say that their checks passed."),
+    (("revisit_diff",), "self-audit: the revisit comparison shows what changed between two files. A mistake that both hold is "
+                        "not found."),
+    (("ddl_equivalence",), "self-audit: the two ways to create the tables were compared without a database, for a part of the "
+                           "PostgreSQL syntax."),
+    (("control_balance", "representation_provenance", "query_provenance", "sql_refutation", "epistemic_contracts"),
+     "self-audit: the numbers and statements of the file were taken as they are. No query ran and nothing was measured again."),
+)
 
 
 def _same_path(left: Path, right: Path) -> bool:
@@ -396,4 +407,6 @@ def run(cfg, args, out) -> Result:
             ep_detail = {k: v for k, v in ep_res.items() if k != "status"}
             res.add("self_audit:epistemic_contracts", ep_st, "", audit_status=ep_st, **ep_detail)
 
+    judged = {c.id.removeprefix("self_audit:") for c in res.checks if c.status != "error"}   # a refused file proves nothing
+    res.not_proven.extend(note for names, note in NOT_SHOWN if judged.intersection(names))
     return res

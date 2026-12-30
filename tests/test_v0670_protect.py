@@ -500,8 +500,15 @@ class DoctorConnectTest(DsnCase):
         _code, _console, result = self.stage("doctor", dsn)
         check = next(c for c in result["checks"] if c["id"] == "connect")
         self.assertEqual((check["detail"]["reason"], check["detail"]["sqlstate"]), ("rejected", "28P01"))
-        self.assertIn("the server refused the connection (SQLSTATE 28P01)", result["next_safe_action"])
+        self.assertIn("the server refused the connection (SQLSTATE 28P01: the role or its password was refused)", result["next_safe_action"])
         self.assertIn("DatabaseError, SQLSTATE 28P01", self.stage("build", dsn)[1])
+
+    def test_a_refusal_says_what_a_common_code_means(self):
+        for code, said in (("3D000", "3D000: the database does not exist"), ("53300", "53300"),
+                           ("28000", "28000: the role does not exist or may not connect this way")):
+            with self.subTest(code):
+                self.assertIn(f"the server refused the connection (SQLSTATE {said}): correct the role, ",
+                              doctor.connect_hint("SXC_PG_DSN", "rejected", {"sqlstate": code}, None))
 
 
 class FilterValueTest(unittest.TestCase):
@@ -734,6 +741,27 @@ class CleanTest(unittest.TestCase):
         for words in ("ALTER COLUMN TYPE", "DROP COLUMN", "build --clean"):
             self.assertIn(words, res._note_lines[0])
 
+    def test_views_that_no_entry_makes_are_not_promised_again(self):
+        """The views of a configuration that had shapes still hold the tables. The line said that the next build creates them
+        again, which no build without shapes and rule views does; a hierarchy makes tables only."""
+        cfg, said = config.load(DEMO), []
+        for change in (lambda: None, cfg.shapes.clear, cfg.hierarchies.clear,
+                       lambda: setattr(cfg, "data_rules", SimpleNamespace(views=False)),
+                       lambda: setattr(cfg, "data_rules", SimpleNamespace(views=True))):
+            change()
+            res = Result("build")
+            stage_build.note_dependencies(cfg, res, 3, 2)
+            said += res._note_lines
+        own, *others, rules = said
+        self.assertEqual(own, "NOTE  sxc_out: 3 view(s) now depend on 2 source table(s), so PostgreSQL refuses ALTER COLUMN TYPE, "
+                              "DROP COLUMN and DROP TABLE on what they read. Run `sxc.py build --clean=views` before such a "
+                              "change; the next build creates the views again")
+        self.assertEqual(rules, own)
+        self.assertEqual(others, ["NOTE  sxc_out: 3 view(s) of an earlier or another configuration depend on 2 source table(s), so "
+                                  "PostgreSQL refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on what they read. No entry of "
+                                  "this configuration makes them again: when nobody needs them, run `sxc.py build --clean=views` as "
+                                  "the role that owns them"] * 3)
+
 
 class ModelFolderTest(unittest.TestCase):
     """The cube stage replaces the files in cube/model that an earlier run wrote, and stops before it changes anything when
@@ -756,6 +784,7 @@ class ModelFolderTest(unittest.TestCase):
         listed = [{"name": name} for name in stage_cube.public_members(model)]
         client = SimpleNamespace(meta=lambda: {"cubes": [{"dimensions": listed}]}, runtime={})
         with (mock.patch.object(stage_cube, "generate", return_value=(model, [])), mock.patch.dict(os.environ),
+              mock.patch.object(stage_cube.measure_checks, "run"),          # reads the database, like generate
               mock.patch.object(cube_run, "serve", return_value=contextlib.nullcontext(client))):
             os.environ.pop("SXC_PG_DSN", None)
             code, console = console_of(["cube", "--config", str(DEMO), "--out", str(self.out)])

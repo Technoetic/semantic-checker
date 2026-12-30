@@ -235,7 +235,7 @@ class Evaluator:
             wanted.append((rule.entity, rule.value, "number"))
         elif rule.kind == "stored_metric":
             wanted.append((rule.entity, rule.stored, "number"))
-        elif rule.kind == "same_signature":
+        elif rule.kind == "same_signature" and h.quantity:
             wanted.append((h.edge, h.quantity, "number"))
         elif rule.kind == "text_quantity":
             wanted += [(rule.entity, rule.quantity, "number"), (h.node, rule.text, "text")]
@@ -271,8 +271,8 @@ class Evaluator:
 
     def _null_edge_quantity(self) -> bool:
         h = self.h
-        return any(row[h.parent] is not None and row[h.child] is not None and row[h.quantity] is None
-                   for row in self._rows(h.edge))
+        return bool(h.quantity) and any(row[h.parent] is not None and row[h.child] is not None
+                                        and row[h.quantity] is None for row in self._rows(h.edge))
 
     def _too_long(self, column: str, limit: int) -> bool:
         return any(row[column] is not None and len(row[column]) > limit for row in self._rows(self.h.node))
@@ -706,13 +706,14 @@ def _far_from_mode(v, mode, ratio: Decimal) -> bool:
 
 
 def _line_sums(rows, parent: str, child: str, quantity: str) -> dict:
-    """(parent, child) -> the sum of the quantities of that pair's lines, over the edges."""
+    """(parent, child) -> the sum of the quantities of that pair's lines, over the edges; without a quantity column the
+    number of these lines."""
     sums: dict = {}
     for row in rows:
         p, c = row[parent], row[child]
         if p is None or c is None:
             continue
-        q = row[quantity]
+        q = row[quantity] if quantity else 1
         sums[(p, c)] = sums[(p, c)] + q if (p, c) in sums else q
     return sums
 

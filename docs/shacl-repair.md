@@ -6,6 +6,8 @@ with literal authored expectations, checks explicit target retention and hard
 immutability, and counts edits with optional zero soft costs. It does not find a
 repair, mutate data, or change ordinary verification stages.
 
+## Running it
+
 ```console
 python skills/semantic-crosscheck/scripts/sxc.py shacl-repair --spec examples/shacl-repair/valid.json --out artifacts/repair-valid
 python skills/semantic-crosscheck/scripts/sxc.py shacl-repair --spec examples/shacl-repair/target-deletion.json --out artifacts/repair-evasion
@@ -16,6 +18,9 @@ The second removes the target class assertion: its after report is correctly
 empty, but retention fails and the command exits 1. The examples contain invented
 identities and values. Install `requirements/reason.txt` to provide pySHACL and
 RDFLib; no database, Java, operational config or new dependency is required.
+`--spec FILE` is required, `--timeout-ms` (default 30000) is the deadline of the whole
+run, `--out DIR` names the output directory and `--quiet` prints only the summary
+line. `--config` is rejected.
 
 The stage API is `run(None, args, out: Path) -> Result('shacl_repair')`, with
 `args.spec` and `args.timeout_ms` (default 30000; integer 1 through 600000).

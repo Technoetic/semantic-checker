@@ -9,12 +9,14 @@ from importlib import metadata
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
-from . import db
+from . import db, engine_files, shapes
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 
 DATA_STAGES = ('build', 'reason', 'cube', 'verify')
+_VERSION = re.compile(rb'^VERSION = "[^"\r\n]*"', re.M)   # in __init__.py: the number of a release decides no verdict
 UNBOUND_NOTE = ('data revision is unbound: no owner-maintained revision was checked; separate database sessions '
                 'and cached gold answers are not proven to observe one data version')
 BOUND_NOTE = ('data revision binding relies on the owner advancing a non-reused revision atomically with every '
@@ -52,14 +54,8 @@ def revision_query_fingerprint(cfg) -> str:
     return hashlib.sha256(_query_bytes(cfg)).hexdigest() if configured(cfg) else ''
 
 
-def _engine_files():
-    package = Path(__file__).resolve().parent
-    scripts = package.parent
-    adapter = scripts.parent / 'adapters' / 'cube'
-    return ([('python/' + path.name, path) for path in sorted(package.glob('*.py'))]
-            + [('scripts/sxc.py', scripts / 'sxc.py')]
-            + [('cube/' + name, adapter / name) for name in
-               ('server.js', 'package.json', 'package-lock.json', 'native-sha256.json')])
+def _engine_files(module=None):
+    return list(engine_files.files(Path(__file__).resolve().parents[2], module).items())
 
 
 def _dependency_versions():
@@ -72,13 +68,18 @@ def _dependency_versions():
     return versions
 
 
-def engine_fingerprint() -> str:
-    """Hash bounded runtime sources, adapter inputs and dependency metadata, using logical labels only."""
-    digest = hashlib.sha256(b'sxc-engine-v1\0')
+def engine_fingerprint(module: str | None = None) -> str:
+    """SHA-256 of the files that can change the outcome of the pipeline (engine_files) and of the versions of the Python
+    packages, using logical labels only. With `module`: of the files of the optional stage which that module runs.
+    The version number of the plugin is left out, so an update that touches none of these files keeps stored results."""
+    digest = hashlib.sha256(b'sxc-engine-v2\0')
     try:
-        for label, path in _engine_files():
+        for label, path in _engine_files(module):
+            raw = path.read_bytes()
+            if label == 'python/__init__.py':
+                raw = _VERSION.sub(b'VERSION = ""', raw)
             digest.update(label.encode('utf-8') + b'\0')
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
+            digest.update(hashlib.sha256(raw).digest())
         digest.update(json.dumps(_dependency_versions(), sort_keys=True, separators=(',', ':')).encode('utf-8'))
     except Exception:
         raise StageError('verification engine fingerprint could not be read; repair the installation and rerun', EXIT_ENV) from None
@@ -178,7 +179,7 @@ def finish(cfg, res: Result, start: dict) -> Result:
         res.not_proven.append(BOUND_NOTE)
     if not res.provenance.get('stable'):
         res.next_safe_action = ('the data revision could not be held stable: do not reuse these comparisons or cached '
-                                'answers; rerun build, reason, cube and verify on one stable owner-versioned dataset')
+                                f'answers; rerun {shapes.rerun_stages(cfg)} on one stable owner-versioned dataset')
     return res
 
 

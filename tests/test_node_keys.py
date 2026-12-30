@@ -22,7 +22,7 @@ import pgfixture
 import sxc
 from semantic_crosscheck import config, spanner_cg, stage_build
 from semantic_crosscheck.config import Entity, Measure
-from semantic_crosscheck.result import EXIT_CONFIG, EXIT_FAIL, EXIT_PASS, Result
+from semantic_crosscheck.result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, EXIT_PASS, Result
 
 PART = '[entities.part]\ntable = "sxc_demo.part"\nkey = ["part_id"]\n'
 ON_HAND = '[measures.on_hand]\nentity = "stock"\ncolumn = "qty"\nagg = "sum"\nby = "part_id"\n'
@@ -88,16 +88,13 @@ class NodeKeyWordsTest(unittest.TestCase):
             self.assertTrue(text.endswith("then rerun build"), text)
             self.assertLessEqual(text.count(". "), 1, text)              # at most two sentences
 
-    def test_a_changed_measure_column_makes_build_run_again(self):
-        """impact lists the stages a change concerns: build looks up the columns and asks for the aggregate over them."""
-        for setting, value, build in (("by", "location_id", True), ("column", "part_id", True), ("node", "stock", True),
-                                      ("agg", "max", True), ("closure_join", "descendant", False)):
+    def test_impact_names_the_node_key_check_for_a_changed_node(self):
+        """Which stages have to run again is report's rule (tests/test_optional_stages.py); the check ids are impact's."""
+        for setting, value in (("by", "location_id"), ("column", "part_id"), ("node", "stock"), ("agg", "max")):
             with self.subTest(setting=setting):
                 new = copy.deepcopy(self.cfg)
                 setattr(new.measures["on_hand"], setting, value)
                 report = spanner_cg.impact_report(self.cfg, new)
-                self.assertEqual("build" in report["must_rerun_stages"], build)
-                self.assertEqual("build" in report["reusable_stages"], not build)
                 self.assertEqual("node_key:" in report["check_id_prefixes"], setting == "node")
         new = copy.deepcopy(self.cfg)
         new.entities["part"].key = ["name"]
@@ -247,14 +244,32 @@ class NodeKeyOnPostgresTest(unittest.TestCase):
         code, said, result = self.build(change, extra=("--hierarchy", "has_component"))
         self.assertEqual((code, self.found(result, "node_key:part")["status"]), (EXIT_FAIL, "fail"), said)
 
-    def test_a_configuration_with_nothing_to_build_stays_not_run(self):
-        """One passing key check must not turn a build without shapes and hierarchies into a pass."""
-        head = self.text[:self.text.index("[hierarchies.has_component]")]
-        measure = (ON_HAND + 'node = "part"\n')
-        code, said, result = self.build(text=head + measure)
+    def test_measures_alone_make_a_build_and_entities_alone_do_not(self):
+        """Without a shape, a hierarchy and a measure nothing is checked. With a measure build asks for its columns, for rows and
+        for the key of its node, and leaves the database as it is: the output schema of these files does not exist, and the
+        check role could not create it."""
+        head = self.text[:self.text.index("[hierarchies.has_component]")].replace('"sxc_out"', '"sxc_missing"')
+        self.assertIn('output_schema = "sxc_missing"', head)
+        measure = ON_HAND + 'node = "part"\n'
+        code, said, result = self.build(text=head)
         self.assertEqual((code, result["checks"]), (EXIT_FAIL, []), said)
+        code, said, result = self.build(text=head + measure)
+        self.assertEqual((code, {c["id"]: c["status"] for c in result["checks"]}),
+                         (EXIT_PASS, {"source:rows": "pass", "node_key:part": "pass"}), said)
+        self.assertIn("NOT PROVEN  nothing was made in the database", said)
+        a = pgfixture._admin(self.database)
+        try:
+            self.assertEqual(a.run("SELECT count(*) FROM pg_namespace WHERE nspname = 'sxc_missing'"), [[0]])
+        finally:
+            a.close()
+        code, said, result = self.build(text=head.replace("sxc_demo.part\"", "sxc_demo.part_revision\"") + measure)
+        self.assertEqual((code, self.found(result, "node_key:part")["status"]), (EXIT_FAIL, "fail"), said)
         code, said, _result = self.build(text=head + measure.replace('by = "part_id"', 'by = "item"'))
         self.assertEqual(code, EXIT_CONFIG, said)
+        shape = '[[shapes]]\nid = "qty_positive"\ntarget = "stock"\npath = "qty"\nmin_inclusive = 0\n'
+        code, said, _result = self.build(text=head + shape + measure)       # the neighbour: a shape needs the output schema
+        self.assertEqual(code, EXIT_ENV, said)
+        self.assertIn("CREATE SCHEMA sxc_missing AUTHORIZATION", said)
 
 
 if __name__ == "__main__":

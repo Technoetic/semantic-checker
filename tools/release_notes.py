@@ -25,11 +25,34 @@ else:
 
 REPO = package.REPO_URL
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
-DEFINITION_RE = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)", re.M)
-HTML_RE = re.compile(r"<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*[\"']?([^\"'\s>]+)", re.I)
-SRCSET_RE = re.compile(r"<(?:img|source)\b[^>]*?\bsrcset\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\"'\s>]+))", re.I)
-CANDIDATE_RE = re.compile(r"(?:^|,)\s*([^\s,]+)")
-BARE_RE = re.compile(r"https?://[^\s<>\"'\[\]()]+[^\s<>\"'\[\]().,;:!?*_~]")
+# [label]: target "title", also in a quote or a list item and with the target on the next line. [^1]: is a footnote, and a
+# line that goes on with other words is text.
+DEFINITION_RE = re.compile(r"^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*[ \t]*\[(?!\^[^\s\]]+\])[^\]\n]+\]:"
+                           r"(?:[ \t]*\n(?:[ \t]*>)*)?[ \t]*<?((?<=<)[^<>\n]+|(?<!<)[^\s<]\S*)>?(?=[ \t]*$|[ \t]+[\"'(])", re.M)
+TAG_RE = re.compile(r"<(?:a|img|video|audio|source|track)(?=[\s/])(?:[^>\"']|\"[^\"]*\"|'[^']*')*", re.I)
+ATTRIBUTE_RE = re.compile(r"\s(href|src|poster|srcset)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\"'\s>]+))|\"[^\"]*\"|'[^']*'", re.I)
+CANDIDATE_RE = re.compile(r"(?:^|,)\s*([^\s,]+)")     # one picture of a srcset
+WHOLE_RE = re.compile(r"\s*(\S(?:.*\S)?)\s*", re.S)
+_PART = r"[^\s<>\"'\[\]()]"
+BARE_RE = re.compile(rf"https?://(?:{_PART}|\((?:{_PART}|\({_PART}*\))*\))+(?<![.,;:!?*_~])")     # with balanced parentheses
+CONTAINER_RE = re.compile(r" {0,3}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|\[\^[^\s\]]+\]:)")     # a list item or a footnote
+
+
+def _without_indented_code(text: str) -> str:
+    """The text with indented code blanked out; positions stay the same. Such a block starts after an empty line, with four
+    blanks or a tab. Below a list item or a footnote an indented line is part of its text and stays."""
+    lines, fence, container, paragraph = text.split("\n"), None, False, False
+    for index, line in enumerate(lines):
+        if fence is not None:
+            fence = None if package._closes_fence(line, fence) else fence
+        elif not line.strip():
+            paragraph = False
+        elif re.match(r" {4}| {0,3}\t", line) and not container and not paragraph:
+            lines[index] = " " * len(line)
+        else:
+            container = bool(CONTAINER_RE.match(line)) or container and (paragraph or line.startswith(("  ", "\t")))
+            paragraph, fence = True, package._fence_marker(line)
+    return "\n".join(lines)
 
 
 def _prose(text: str) -> str:
@@ -44,13 +67,17 @@ def _prose(text: str) -> str:
 
 def destinations(text: str) -> list[tuple[int, int]]:
     """Where the targets of links and images stand: inline, reference definitions and HTML, but not in code."""
+    text = _without_indented_code(text)
     prose = _prose(text)
     found = set(package.link_destinations(text))
-    for pattern in (DEFINITION_RE, HTML_RE):
-        found.update(match.span(1) for match in pattern.finditer(prose))
-    for tag in SRCSET_RE.finditer(prose):
-        start = tag.start(tag.lastindex or 0)
-        found.update((start + match.start(1), start + match.end(1)) for match in CANDIDATE_RE.finditer(tag[tag.lastindex or 0]))
+    found.update(match.span(1) for match in DEFINITION_RE.finditer(prose))
+    for tag in TAG_RE.finditer(prose):
+        for attribute in ATTRIBUTE_RE.finditer(tag[0]):
+            if attribute[1]:             # not only a quoted value of another attribute
+                value = attribute.lastindex or 0
+                start = tag.start() + attribute.start(value)
+                targets = CANDIDATE_RE if attribute[1].lower() == "srcset" else WHOLE_RE
+                found.update((start + match.start(1), start + match.end(1)) for match in targets.finditer(attribute[value]))
     return sorted(found)
 
 
@@ -92,8 +119,10 @@ def read(repo: Path, tag: str, commit: str) -> str:
 
 def links(text: str) -> list[str]:
     """Every http(s) address the page links to, without its #fragment, once and in order."""
-    prose = _prose(text)
-    spans = [*destinations(text), *(match.span() for match in BARE_RE.finditer(prose))]
+    spans, prose = destinations(text), _prose(_without_indented_code(text))
+    for start, end in spans:     # found already: not a second time without its last letters
+        prose = prose[:start] + " " * (end - start) + prose[end:]
+    spans += [match.span() for match in BARE_RE.finditer(prose)]
     urls = [text[start:end].partition("#")[0] for start, end in sorted(spans)]
     return list(dict.fromkeys(url for url in urls if url.startswith(("https://", "http://"))))
 

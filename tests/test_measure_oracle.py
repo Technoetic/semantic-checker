@@ -1,7 +1,10 @@
 """Independent raw-row measure expectations; Cube is the external boundary."""
+import contextlib
 import importlib
+import io
 import json
 import os
+import shutil
 from contextlib import contextmanager
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -11,8 +14,9 @@ import unittest
 from unittest.mock import patch
 
 import pgfixture  # noqa: F401
+import sxc
 from semantic_crosscheck import config
-from semantic_crosscheck.result import Result, inputs_fingerprint
+from semantic_crosscheck.result import EXIT_ENV, Result, StageError, inputs_fingerprint
 
 try:
     oracle = importlib.import_module('semantic_crosscheck.measure_oracle')
@@ -212,6 +216,82 @@ class MeasureOracleTest(unittest.TestCase):
         result = oracle.run(self.cfg, args, self.directory)
         self.assertEqual(result.status, 'error')
         self.assertNotIn('DO-NOT-LEAK', json.dumps(result.to_dict()))
+
+    def test_a_missing_failed_or_older_cube_result_is_named(self):
+        """The next step was to review the predicate and the query, which were right, and a rerun ended in the same error."""
+        step = 'run `sxc.py cube` with the same --config and --out, then rerun measure-oracle'
+        stage = self.directory / 'cube'
+
+        def failed():
+            receipt = Result('cube', inputs=inputs_fingerprint(self.cfg))
+            receipt.add('cube:model', 'fail')
+            receipt.write(self.directory)
+
+        def ran_with_another_file():
+            receipt = Result('cube', inputs={**inputs_fingerprint(self.cfg), 'config_sha256': '0' * 64})
+            receipt.add('cube:model', 'pass')
+            receipt.add('cube:meta', 'pass')
+            receipt.write(self.directory)
+        cases = {'no cube folder': (lambda: shutil.rmtree(stage), 'cube_required'),
+                 'no model folder': (lambda: shutil.rmtree(stage / 'model'), 'cube_required'),
+                 'no result': (lambda: (stage / 'result.json').unlink(), 'cube_required'),
+                 'cube failed': (failed, 'cube_required'), 'an older configuration': (ran_with_another_file, 'stale_cube')}
+        for case, (change, reason) in cases.items():
+            with self.subTest(case=case):
+                install_cube(self.cfg, self.directory)
+                change()
+                result = oracle.run(self.cfg, SimpleNamespace(spec=str(self.spec())), self.directory)
+                self.assertEqual((result.status, result.checks[0].detail['reason'], result.next_safe_action), ('error', reason, step))
+        install_cube(self.cfg, self.directory)
+        query = {'measures': ['m_orders.other']}                  # a mistake of the specification: cube cannot repair it
+        result = oracle.run(self.cfg, SimpleNamespace(spec=str(self.spec(document(cube_query=query)))), self.directory)
+        self.assertEqual(result.checks[0].detail['reason'], 'cube_member_missing')
+        self.assertIn('Review the independent raw predicate and Cube query', result.next_safe_action)
+        answer = {'value': Decimal(13), 'source_rows': 1, 'qualifying_rows': 1, 'non_null_values': 1}
+        for value, status in (('13', 'pass'), ('14', 'fail')):
+            @contextmanager
+            def serve(cfg, run_dir):
+                yield SimpleNamespace(load=lambda query: [{'m_orders.value': value}])
+            with patch.object(oracle, '_source', return_value=answer), patch.object(oracle.cube_run, 'serve', side_effect=serve):
+                result = oracle.run(self.cfg, SimpleNamespace(spec=str(self.spec())), self.directory)
+            self.assertEqual(result.status, status)
+            self.assertIn('Review the independent raw predicate and Cube query', result.next_safe_action)
+
+    def stopped(self, answered=True, **environment):
+        """The next step on the console of a run that ends before the comparison; `answered`: the table was read."""
+        install_cube(self.cfg, self.directory)
+        answer = {'value': Decimal(13), 'source_rows': 1, 'qualifying_rows': 1, 'non_null_values': 1}
+        text, source = io.StringIO(), patch.object(oracle, '_source', return_value=answer)
+        with patch.dict(os.environ, environment), contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
+            for name in {'SXC_PG_DSN'} - set(environment):
+                os.environ.pop(name, None)
+            with source if answered else contextlib.nullcontext():
+                code = sxc.main(['measure-oracle', '--config', str(self.config_path), '--spec', str(self.spec()),
+                                 '--out', str(self.directory)])
+        self.assertEqual(code, 2, text.getvalue())
+        self.assertIn('ERROR   measure_oracle  reason=execution_failed', text.getvalue())
+        return text.getvalue().partition('next: ')[2]
+
+    def test_a_missing_part_of_cube_is_named_and_not_the_database(self):
+        """Without a Cube installation the stage said that the database of SXC_PG_DSN could not be used."""
+        nowhere = {'SXC_CUBE_HOME': str(self.directory / 'nowhere'), 'SXC_PG_DSN': 'postgresql://x@127.0.0.1:1/x'}
+        self.assertIn('the Cube adapter is not installed (SXC_CUBE_HOME): run `sxc.py cube-install`. Then rerun measure-oracle',
+                      self.stopped(**nowhere))
+        with patch.object(oracle.cube_run, 'install_state', return_value='ok'):
+            with patch.object(oracle.procutil, 'which', return_value=None):
+                self.assertRegex(self.stopped(**nowhere), r'^node \(Node\.js >= \S+\) is not on PATH\. Install it, then rerun')
+            crashed = StageError('Cube adapter exited during startup (code 1): SXC_ERROR DO-NOT-LEAK', EXIT_ENV)
+            with patch.object(oracle.cube_run, 'serve', side_effect=crashed), \
+                    patch.object(oracle.procutil, 'which', return_value='node'):
+                shown = self.stopped(**nowhere)
+        self.assertIn('Cube did not start: `sxc.py cube` shows why. ', shown)
+        self.assertNotIn('DO-NOT-LEAK', shown + (self.directory / 'measure_oracle' / 'result.json').read_text(encoding='utf-8'))
+
+    def test_the_database_is_still_named_when_it_is_the_cause(self):
+        nowhere = str(self.directory / 'nowhere')
+        self.assertIn('SXC_PG_DSN is not set. Set it to the connection string', self.stopped(answered=False, SXC_CUBE_HOME=nowhere))
+        self.assertIn('SXC_PG_DSN: its database could not be used. ',
+                      self.stopped(answered=False, SXC_CUBE_HOME=nowhere, SXC_PG_DSN='postgresql://x@127.0.0.1:1/x'))
 
     def test_config_object_changes_cannot_authorize_different_raw_relation(self):
         args = SimpleNamespace(spec=str(self.spec()))

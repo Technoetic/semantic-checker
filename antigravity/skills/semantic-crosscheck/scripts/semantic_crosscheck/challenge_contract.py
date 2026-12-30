@@ -11,6 +11,8 @@ only and writes ``challenge/challenge.json`` and its dependency manifest.
 ``sxc.py challenge verify`` (default) treats stage results and reports as
 untrusted and emits ``challenge:sources``, ``challenge:statement``,
 ``challenge:assumptions``, ``challenge:dependencies`` and ``challenge:manifest``.
+The check ids are derived again from the configuration, never taken from
+``challenge.json``: a document that holds another list is named as outdated.
 ``sxc.py challenge manifest`` re-snapshots the observed dependency manifest and
 reports added/removed/changed counts.
 
@@ -27,11 +29,12 @@ import tomllib
 from pathlib import Path
 
 from . import config as config_mod
-from . import signature
+from . import astra_spec, console, node_keys, shapes, signature
 from .result import EXIT_CONFIG, Result, StageError, inputs_fingerprint
 
 CHALLENGE_FORMAT = "sxc-challenge/v1"
 CHALLENGE_LIMIT = 1024 * 1024
+LEFT_OUT = ("excluded_by_only", "excluded_by_option")   # of --only and of build --hierarchy; --gold leaves out a v1:<id>
 DEPENDENCY_NAMES = ("postgres", "cube", "node", "java", "hermit", "pyshacl", "owlrl", "jena", "elk", "oxigraph",
                     "shacl", "purrdf", "pg8000", "pglast", "z3")
 _PIN_FILES = ("requirements/core.txt", "requirements/reason.txt", "requirements/witness.txt",
@@ -43,6 +46,13 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 def _err(msg: str, ref: str = "challenge"):
     raise StageError(f"crosscheck.toml [{ref}]: {msg}", EXIT_CONFIG)
+
+
+def _refused(msg: str, place: str = ""):
+    """A mistake in the file that [challenge] spec names; crosscheck.toml holds only its path and its hash."""
+    error = StageError(f"the file of [challenge] spec is refused{place and ' at ' + place}: {msg}", EXIT_CONFIG)
+    setattr(error, "next_action", "correct it and write its new SHA-256 into [challenge] sha256, then rerun the stage")
+    raise error
 
 
 def _canonical(value) -> bytes:
@@ -74,73 +84,73 @@ def parse_challenge(raw: bytes, cfg=None) -> dict:
     try:
         doc = tomllib.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        _err("challenge.toml is malformed TOML")
+        _refused("it is no valid TOML")
     if not isinstance(doc, dict) or set(doc) - {"schema_version", "allowed_assumptions", "dependencies", "statement"}:
-        _err("challenge.toml has an unknown top-level key (allowed: schema_version, allowed_assumptions, "
-             "dependencies, statement)")
+        _refused("it has an unknown top-level key (allowed: schema_version, allowed_assumptions, "
+                 "dependencies, statement)")
     if doc.get("schema_version") != 1 or isinstance(doc.get("schema_version"), bool):
-        _err("challenge.toml schema_version must be 1")
+        _refused("schema_version must be 1")
     from .report import ASSUMPTION_CODES
     allowed = doc.get("allowed_assumptions", [])
     if not isinstance(allowed, list) or any(not isinstance(a, str) for a in allowed) or len(set(allowed)) != len(allowed):
-        _err("challenge allowed_assumptions must be a list of distinct assumption codes")
+        _refused("allowed_assumptions must be a list of distinct assumption codes")
     unknown = [a for a in allowed if a not in ASSUMPTION_CODES]
     if unknown:
-        _err("challenge allowed_assumptions names an unknown assumption code")
+        _refused("allowed_assumptions names an unknown assumption code")
     deps = doc.get("dependencies", [])
     if not isinstance(deps, list):
-        _err("challenge dependencies must be an array of tables ([[dependencies]])")
+        _refused("dependencies must be an array of tables ([[dependencies]])")
     parsed_deps, seen = [], set()
     for i, item in enumerate(deps):
-        ref = f"challenge.dependencies[{i}]"
+        ref = f"dependencies[{i}]"
         if not isinstance(item, dict) or set(item) - {"name", "version", "sha256"} or "name" not in item:
-            _err("needs name and optional version, sha256", ref)
+            _refused("needs name and optional version, sha256", ref)
         name = item["name"]
         if not isinstance(name, str) or name not in DEPENDENCY_NAMES or name in seen:
-            _err("name must be a unique dependency from the closed list", ref)
+            _refused("name must be a unique dependency from the closed list", ref)
         seen.add(name)
         version = item.get("version", "")
         pin = item.get("sha256", "")
         if not isinstance(version, str) or not isinstance(pin, str):
-            _err("version and sha256 must be strings", ref)
+            _refused("version and sha256 must be strings", ref)
         if pin and not _SHA256.fullmatch(pin):
-            _err("sha256 must be 64 lowercase hexadecimal digits", ref)
+            _refused("sha256 must be 64 lowercase hexadecimal digits", ref)
         parsed_deps.append({"name": name, "version": version, "sha256": pin})
     statement = doc.get("statement", {})
     if not isinstance(statement, dict) or set(statement) - {"gold"}:
-        _err("challenge statement must be a [statement] table with [[statement.gold]] entries")
+        _refused("statement must be a [statement] table with [[statement.gold]] entries")
     gold_entries = statement.get("gold", [])
     if not isinstance(gold_entries, list):
-        _err("challenge statement.gold must be an array of tables")
+        _refused("statement.gold must be an array of tables")
     parsed_gold, seen_ids = [], set()
     gold_ids = {g.id for g in cfg.gold} if cfg is not None else set()
     for i, item in enumerate(gold_entries):
-        ref = f"challenge.statement.gold[{i}]"
+        ref = f"statement.gold[{i}]"
         if not isinstance(item, dict) or set(item) - {"id", "key", "columns", "member_map"} or not {"id", "key", "columns"} <= set(item):
-            _err("needs id, key and columns (and optional member_map)", ref)
+            _refused("needs id, key and columns (and optional member_map)", ref)
         gid = item["id"]
         if not isinstance(gid, str) or gid in seen_ids or (gold_ids and gid not in gold_ids):
-            _err("id must name a unique configured gold id", ref)
+            _refused("id must name a unique configured gold id", ref)
         seen_ids.add(gid)
         key = item["key"]
         if not isinstance(key, list) or not key or any(not isinstance(k, str) for k in key):
-            _err("key must be a non-empty list of column names", ref)
+            _refused("key must be a non-empty list of column names", ref)
         cols = item["columns"]
         if not isinstance(cols, list) or not cols:
-            _err("columns must be a non-empty list", ref)
+            _refused("columns must be a non-empty list", ref)
         norm_cols = []
         for col in cols:
             if not isinstance(col, dict) or set(col) != {"name", "type", "nullable"}:
-                _err("each column needs exactly name, type and nullable", ref)
+                _refused("each column needs exactly name, type and nullable", ref)
             if not isinstance(col["name"], str) or not col["name"].strip() or not isinstance(col["type"], str):
-                _err("column name and type must be strings", ref)
+                _refused("column name and type must be strings", ref)
             if type(col["nullable"]) is not bool:
-                _err("column nullable must be a boolean", ref)
+                _refused("column nullable must be a boolean", ref)
             norm_cols.append({"name": col["name"], "type": col["type"], "nullable": col["nullable"]})
         member_map = item.get("member_map", {})
         if not isinstance(member_map, dict) or any(not isinstance(k, str) or not isinstance(v, str)
                                                    for k, v in member_map.items()):
-            _err("member_map must map gold columns to Cube members", ref)
+            _refused("member_map must map gold columns to Cube members", ref)
         parsed_gold.append({"id": gid, "key": list(key), "columns": norm_cols, "member_map": dict(member_map)})
     return {"schema_version": 1, "allowed_assumptions": list(allowed), "dependencies": parsed_deps,
             "statement": {"gold": parsed_gold}}
@@ -252,6 +262,15 @@ def manifest_diff(stored: list, current: list) -> dict:
             "added_ids": added[:10], "removed_ids": removed[:10], "changed_ids": changed[:10]}
 
 
+def _reason_checks(cfg, shape) -> list[str]:
+    """The checks that `reason` writes for a shape. A rule in SQL (sql_violation) has no SHACL form: `build` alone
+    evaluates it, as shape:<id>, which the statement requires of every shape. With verify.shacl_pairs, `reason` compares
+    such a rule too when it has the form t.a > t.b."""
+    if not shapes.no_shacl_reason(shape):
+        return [f"shacl:{shape.id}"]
+    return [f"shacl:pair:{shape.id}"] if cfg.verify.shacl_pairs and shapes.pair_form(shape) else []
+
+
 def expected_statement(cfg) -> dict:
     """Config-derived expected check ids and allowed prefixes (never read from artifacts)."""
     required = {}
@@ -261,11 +280,14 @@ def expected_statement(cfg) -> dict:
         required.setdefault("build", []).append(f"closure:{h}")
     for sh in sorted(cfg.shapes, key=lambda s: s.id):
         required.setdefault("build", []).append(f"shape:{sh.id}")
-        required.setdefault("reason", []).append(f"shacl:{sh.id}")
+        for cid in _reason_checks(cfg, sh):
+            required.setdefault("reason", []).append(cid)
     prefixes = ["v2:", "v3:", "v3w:", "v4:", "scope:", "gold_evidence:", "gold_lineage:", "stage:", "node_key:",
                 "data_revision:", "runtime_evidence:", "cube:", "owl:", "v5:", "closure_apply:", "closure:",
                 "shape:", "shacl:", "rule_view:", "rule_subjects:", "reason:", "challenge:", "signature:",
                 "pair:", "guardrail:", "impact:", "census:", "meta_audit:", "source:", "gold_values"]
+    if node_keys.has_checks(cfg):            # only then, so the digest of an earlier challenge stays what it is
+        prefixes += [node_keys.LOOKUP, node_keys.FACTOR]
     return {"required": {k: sorted(set(v)) for k, v in sorted(required.items())}, "allowed_prefixes": prefixes}
 
 
@@ -328,6 +350,8 @@ def statement_check(cfg, spec: dict, stored: dict | None, out: Path, snapshot: d
             cid = check.get("id")
             if not isinstance(cid, str):
                 continue
+            if (check.get("detail") or {}).get("reason") in LEFT_OUT:
+                missing.append(f"{stage}/{cid}")
             in_required = cid in set(required.get(stage, []))
             if not in_required and not cid.startswith(prefixes):
                 unknown.append(f"{stage}/{cid}")
@@ -394,6 +418,40 @@ def dependencies_check(cfg, spec: dict, out: Path) -> dict:
             "unused": len(unused), "unused_ids": unused[:10]}
 
 
+def _next_action(problems: list, statement: dict, assumptions: dict, dependencies: dict, manifest: str, universe: str) -> str:
+    """What to do about the first check that did not pass; the names come from the configuration and the code. `universe` is
+    the step for results of another --universe."""
+    again = "then rerun `sxc.py challenge verify`"
+    if "challenge_document_missing" in problems:
+        return f"run `sxc.py challenge build` first, {again}"
+    if set(problems) & {"stage_config_mismatch", "stage_gold_mismatch"}:
+        return f"some stage results were made with another configuration or other gold SQL: rerun these stages, {again}"
+    if "stage_universe_mismatch" in problems:
+        return universe
+    if problems:
+        return ("the challenge document does not belong to the present configuration or gold SQL, or holds another list of "
+                f"expected checks: read the change, run `sxc.py challenge build`, {again}")
+    if statement["missing_ids"]:
+        return (f"these checks were left out or are not in the stage results: {console.listed(statement['missing_ids'])}. Run "
+                f"their stages without --only, --gold and --hierarchy, {again}")
+    if statement["unknown_ids"]:
+        return f"these checks do not belong to this configuration: {console.listed(statement['unknown_ids'])}"
+    if statement["gold_signature_mismatch_ids"]:
+        return ("[[statement.gold]] differs from the catalog snapshot for "
+                f"{console.listed(statement['gold_signature_mismatch_ids'])}: correct one of the two, {again}")
+    if assumptions.get("reason"):
+        return ("run `sxc.py report --permitted-assumptions LIST`: only then report.json holds the active assumptions, "
+                f"{again}")
+    if assumptions["disallowed"]:
+        return f"allowed_assumptions does not hold {console.listed(assumptions['disallowed_ids'])}: remove the cause or allow it, {again}"
+    names = [*dependencies["not_allowed_ids"], *dependencies["mismatch_ids"]]
+    if names:
+        return f"[[dependencies]] of the challenge file does not allow {console.listed(names)} as it was found: correct it, {again}"
+    if manifest != "pass":
+        return f"the dependency manifest is missing or differs: read the change, run `sxc.py challenge manifest`, {again}"
+    return ""
+
+
 def prepare_run(args, out):
     return None
 
@@ -407,7 +465,7 @@ def run_challenge(cfg, args, out) -> Result:
         fingerprint = inputs_fingerprint(cfg)
         snapshot = None
         catalog = getattr(args, "catalog", None)
-        if catalog and Path(catalog).is_file():
+        if catalog is not None:                      # a name without a file stops here
             snapshot = signature.validate_snapshot(signature._strict_json(
                 signature._read_bounded(Path(catalog), "catalog snapshot"), "catalog snapshot"))
         doc = challenge_document(cfg, raw_spec, spec, out)
@@ -440,14 +498,19 @@ def run_challenge(cfg, args, out) -> Result:
         res.add("challenge:manifest", "pass" if written else "error", "challenge",
                 entries=len(manifest["dependencies"]), added=0, removed=0, changed=0,
                 **({} if written else {"reason": "manifest_unwritable"}))
+        res.not_proven.append("challenge: manifest wrote down the versions that it found now and compared them with "
+                              "nothing; `sxc.py challenge verify` does that")
         return res
     # verify (default)
-    fingerprint = inputs_fingerprint(cfg)
+    fingerprint = astra_spec.with_selection(inputs_fingerprint(cfg), cfg)
     stored = _strict_doc(out / "challenge" / "challenge.json")
+    expected = expected_statement(cfg)
     sources_problems = []
     if stored is None:
         sources_problems.append("challenge_document_missing")
     else:
+        if stored.get("expected") != expected:   # after an update that derives other checks, or a change by hand
+            sources_problems.append("expected_checks_changed")
         if stored.get("format") != CHALLENGE_FORMAT or stored.get("schema_version") != 1:
             sources_problems.append("challenge_document_invalid")
         if stored.get("challenge_sha256") != cfg.challenge.sha256:
@@ -459,10 +522,14 @@ def run_challenge(cfg, args, out) -> Result:
         if stored.get("statement_sha256") != _sha({k: v for k, v in stored.items() if k != "statement_sha256"}):
             sources_problems.append("statement_digest_mismatch")
     results = _read_results(cfg, out)
+    others = {}                       # the stages that ran with another --universe than this one
     for stage, doc in results.items():
         recorded = doc.get("inputs") if isinstance(doc.get("inputs"), dict) else {}
         if recorded.get("config_sha256") and recorded["config_sha256"] != fingerprint["config_sha256"]:
             sources_problems.append("stage_config_mismatch")
+        elif recorded.get("config_sha256") and astra_spec.other_universe(recorded, fingerprint):
+            sources_problems.append("stage_universe_mismatch")
+            others[stage] = astra_spec.other_universe(recorded, fingerprint)
         if stage == "verify" and recorded.get("gold_sha256") and recorded["gold_sha256"] != fingerprint["gold_sha256"]:
             sources_problems.append("stage_gold_mismatch")
     res.inputs = {"challenge": {"action": "verify", "challenge_sha256": _sha_bytes(raw_spec),
@@ -474,21 +541,24 @@ def run_challenge(cfg, args, out) -> Result:
             problems=sorted(set(sources_problems))[:10])
     snapshot = None
     catalog = getattr(args, "catalog", None)
-    if catalog and Path(catalog).is_file():
+    if catalog is not None:
         snapshot = signature.validate_snapshot(signature._strict_json(
             signature._read_bounded(Path(catalog), "catalog snapshot"), "catalog snapshot"))
-    st = statement_check(cfg, spec, stored, out, snapshot=snapshot, results_override=results or None)
+    st = statement_check(cfg, spec, {"expected": expected}, out, snapshot=snapshot, results_override=results or None)
+    details = [sources_problems, dict(st)]
     if st["gold_signature_checked"] == 0 and spec.get("statement", {}).get("gold"):
         res.not_proven.append("challenge: no catalog snapshot was supplied; gold elaborated signatures in "
                               "statement.gold were not compared")
     res.add("challenge:statement", st.pop("status"), "challenge", **st)
     a = assumptions_check(cfg, spec, out)
     res.add("challenge:assumptions", a.pop("status"), "challenge", **a)
+    details.append(a)
     if "reason" in a:
         res.not_proven.append("challenge: report assumption policy is unavailable; allowed assumptions were not "
                               "checked against an observed report")
     d = dependencies_check(cfg, spec, out)
     res.add("challenge:dependencies", d.pop("status"), "challenge", **d)
+    details.append(d)
     stored_manifest = _strict_doc(out / "challenge" / "challenge.manifest.json")
     if stored_manifest is None or not isinstance(stored_manifest.get("dependencies"), list):
         res.add("challenge:manifest", "not_run", "challenge", reason="manifest_missing")
@@ -498,6 +568,11 @@ def run_challenge(cfg, args, out) -> Result:
         diff = manifest_diff(stored_manifest["dependencies"], observed_dependencies(cfg, out))
         res.add("challenge:manifest", "pass" if not (diff["added"] or diff["removed"] or diff["changed"]) else "fail",
                 "challenge", **diff)
+    res.not_proven.append("challenge:statement: looks whether every expected check is in the stage results, not whether it "
+                          "passed; `sxc.py report` says that, and whether the results are up to date")
+    verify = "`sxc.py challenge verify`"
+    res.next_safe_action = _next_action(*details, res.checks[-1].status, astra_spec.next_action(
+        others, results, f"some stage results were made with another --universe: rerun these stages, then rerun {verify}", verify))
     return res
 
 
@@ -527,8 +602,10 @@ def report_challenge_check(path: Path) -> dict:
 
 
 def verify_statement_check(cfg, spec: dict, verify_doc: dict) -> dict:
-    """Verify-stage challenge:statement check: gold v1/scope ids and declared statement.gold vs config."""
+    """Verify-stage challenge:statement check: gold v1 ids and declared statement.gold vs config. What --only left out is
+    not_run in the same result already."""
     expected = expected_statement(cfg)
+    verify_doc = {**verify_doc, "checks": [c for c in verify_doc["checks"] if not c["id"].startswith("scope:")]}
     st = statement_check(cfg, spec, {"expected": {"required": {"verify": expected["required"].get("verify", [])},
                                                  "allowed_prefixes": expected["allowed_prefixes"]}},
                          Path("."), snapshot=None, results_override={"verify": verify_doc})

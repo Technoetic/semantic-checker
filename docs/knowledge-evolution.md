@@ -4,15 +4,20 @@ The standalone `knowledge-evolution` diagnostic exercises source binding and
 existing report staleness through a fixed reviewed synthetic fixture. Available since **v0.15.0**. This is a harness check, with no measured
 semantic coverage, business truth, engine verification or production data evidence.
 
+## Running it
+
 ```text
 python skills/semantic-crosscheck/scripts/sxc.py knowledge-evolution --out .sxc-evolution --quiet
 ```
 
-The only options are `--out`, `--quiet` and `--help`. `--config` is rejected;
+The options are `--out`, `--quiet`, `--help` and, since v0.62.0, `--history`, which replays the `withdraw_spec` and
+`supersede_spec` operations of the history provenance; without it the five checkpoints below run. `--config` is rejected;
 configuration in the working directory is ignored. There is no external fixture
 path, SQL, DSN, engine selector or model input. No dependency installation occurs.
 Output is `<out>/knowledge_evolution/result.json`, a diagnostic result containing
 fixed IDs, closed states, actual contract counts and fixture/engine hashes.
+
+## The five checkpoints
 
 | Checkpoint | Fixed operation | Source | Retained expectation case | Required operational counted status |
 |---|---|---|---|---|

@@ -86,8 +86,8 @@ def run(args, out):
     schema = spec.schema if spec else ce.SCHEMA
     profile_path = getattr(args, 'constraints', None)
     profile = constraints.load(profile_path, schema) if profile_path is not None else None
-    reference, reference_sha = ce._read_sql(args.reference_sql)
-    candidate, candidate_sha = ce._read_sql(args.candidate_sql)
+    reference, reference_sha = ce.fixture_sql('--reference-sql', args.reference_sql, schema)
+    candidate, candidate_sha = ce.fixture_sql('--candidate-sql', args.candidate_sql, schema)
     digests = {'reference': reference_sha, 'candidate': candidate_sha}
     replay = _load_replay(args.replay, scenario, seed, digests, profile, spec, strategy, schema) if args.replay else None
     directory = Path(out) / 'counterexample'
@@ -95,7 +95,7 @@ def run(args, out):
     artifact = directory / 'fixture.json'
     artifact.unlink(missing_ok=True)
     result = Result('counterexample')
-    result.not_proven.append('Trusted SQL can explicitly read real relations; synthetic CTEs are not a SQL sandbox.')
+    result.not_proven.append(ce.NO_SANDBOX)
     result.not_proven.append('Only declared finite domains, row bounds and integrity rules are searched; SQL query conditions are not encoded in Z3. No SQL equivalence is proved.')
     if spec is not None or profile is not None:
         result.not_proven.append('Declared text uses exact equality and C collation; unsupported types, collation and arbitrary PostgreSQL DDL are outside this scope.')
@@ -114,7 +114,7 @@ def run(args, out):
     if generation:
         result.not_proven.append('Constraint witness generation is bounded; an exhausted, unsatisfiable or interrupted domain is not a general absence proof.')
     checked = attempted = invalid = 0
-    conn = None
+    conn, filled = None, set()
     def evaluate(tables):
         if spec is None:
             return ce.evaluate(conn, tables, reference, candidate, timeout, profile)
@@ -135,6 +135,7 @@ def run(args, out):
                 conn = ce.db.connect(args.dsn_env)
             answer = evaluate(tables)
             checked += 1
+            filled.update(table for table, rows in tables.items() if rows)
             if not answer['equal']:
                 found = index, tables
                 break
@@ -146,6 +147,8 @@ def run(args, out):
             result.not_proven.append('No disagreement found proves neither equivalence nor correctness on other inputs.')
             result.next_safe_action = (witness.INSTALL if generation and generation.reason == 'solver_unavailable' else
                                        'Review the supported domain, exact SQL and resource bounds.')
+            if checked and not replay and spec is None:
+                ce.note_empty_tables(result, scenario, seed, filled, reference, candidate)
             return result
         index, tables = found
         original = replay['original_tables'] if replay else tables

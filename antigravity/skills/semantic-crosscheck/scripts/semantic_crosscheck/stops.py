@@ -3,8 +3,10 @@
 The optional stages keep fixed reason codes, because an error text can quote what was typed (a password behind a mistyped
 option) or what a local file holds. The words of the engine itself are no such values: the options of the stage, the
 tables of crosscheck.toml, the environment variables, and an error text that stands literally in the code. This module
-names the place with those words only. What was typed and what a file holds is not repeated; the one exception is the
-entry of crosscheck.toml that a configuration error names, which every other stage prints too.
+names the place with those words only. What was typed and what a file holds is not repeated, with three exceptions: the
+entry of crosscheck.toml that a configuration error names, which every other stage prints too, the name and the keys of a
+second configuration file (config.load_other), and the tables in a query of counterexample that its search does not have
+(fixture_relations).
 """
 
 import argparse
@@ -14,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import FunctionType
 
+from . import db
 from .config import TABLES
 from .console import expand
 from .result import EXIT_ENV, StageError
@@ -25,6 +28,9 @@ SHARED = (*FROM_CONFIG, "--out", "--quiet")
 PATHS = {"FILE", "DIR", "PATH", "OLD_TOML", "SNAPSHOT.json"}   # the metavars of options that take a path
 NOT_READ = {"--out", "--export", "--snapshot", "--write-lock", "--receipt", "--decisions-md", "--home",   # written to,
             "--to-sql"}                                                       # or looked for beside crosscheck.toml
+PAGES = {"cube-install": "commands/xc-install.md", "challenge": "docs/challenge-contract.md",   # the pages that are not
+         "signature": "docs/challenge-contract.md", "report-audit": "docs/report-meta-audit.md",   # named like the stage
+         "pairs": "docs/pair-source-binding.md"}
 _OPTION = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 _TABLE = re.compile(r"\[[a-z_]+(?:\.[a-z_]+)*\]")
 _VARIABLE = re.compile(r"\bSXC_[A-Z0-9_]+")
@@ -40,9 +46,9 @@ class Stop:
 
 
 def document(stage: str) -> str:
-    """The document that describes the stage, relative to the plugin."""
-    return next((name for name in (f"commands/xc-{stage}.md", f"docs/{stage}.md") if (ROOT / name).is_file()),
-                "docs/reference/cli.md")
+    """The page that describes the stage, relative to the plugin: its command, or its page below docs/."""
+    names = (PAGES.get(stage, ""), f"commands/xc-{stage}.md", f"docs/{stage}.md", f"docs/stages/{stage}.md")
+    return next((name for name in names if name and (ROOT / name).is_file()), "docs/reference/cli.md")
 
 
 def command(cli, stage: str):
@@ -190,6 +196,30 @@ def _database(stage: str, args, command, cfg, *, only_unset: bool = False) -> St
                 f"that the role may log in, then rerun {stage}", names)
 
 
+def run(stage: str, args, work, *given):
+    """work(*given), the work of a stage. When a connection to its database ended meanwhile, that is the stop, also where the
+    stage caught the error and went on: what it says without its database proves nothing."""
+    db.LOST.clear()
+    result, variable = None, ""
+    try:
+        result = work(*given)
+    except Exception as e:
+        variable = getattr(e, "connection_of", "")
+        if not (db.LOST or variable):
+            raise
+    variable = db.LOST[0] if db.LOST else variable
+    if not variable:
+        return result
+    name = shown_variable(variable) if hasattr(args, "dsn_env") else variable
+    lost = StageError(f"The connection to the database of {name} was lost while the stage ran", EXIT_ENV)
+    lost.detail = {"reason": "connection_lost"}
+    lost.names = {"variable": name} if name == variable else {"option": "--dsn-env"}
+    lost.next_action = f"check the server, then rerun {stage}"
+    if any(c.detail.get("reason") == "owned_schema_cleanup_failed" for c in getattr(result, "checks", ())):   # cube-replay
+        lost.next_action += "; the schemas sxc_replay_... of this run can still be in that database"
+    raise lost
+
+
 def _no_universe(stage: str, args, cfg) -> Stop | None:
     """The stop for an id after --universe that the loaded configuration does not have."""
     if cfg is None or not getattr(args, "universe", None) or args.universe in cfg.universes:
@@ -210,6 +240,9 @@ def stopped(stage: str, args, cause: BaseException, command, *, takes_config: bo
     unknown = _no_universe(stage, args, cfg)
     if unknown is not None:
         return unknown
+    told = getattr(cause, "next_action", "")
+    if told:   # a refusal that names place and next step itself
+        return Stop(f"{text}. {told[0].upper()}{told[1:]}", getattr(cause, "names", {}))
     entry, words = _ENTRY.match(text), _own_words(cause)
     if entry:   # cfg is None: the file did not load, so doctor stops at the same error, and it prints the text
         why = words or ("doctor with the same --config prints why" if cfg is None else f"see {document(stage)}")

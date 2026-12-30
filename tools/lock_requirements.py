@@ -9,9 +9,13 @@ later. CI installs from the lock files with `pip install --require-hashes`; the 
     python tools/lock_requirements.py update              after a change in requirements/<name>.txt
     python tools/lock_requirements.py update --upgrade    also moves the indirect packages to their newest versions
 
+`check` compares the direct packages, the versions, the form and the `# via` lines: a package that such a line names must be
+there, and every other one must come from a direct package. A package that stands in several lock files has the same hashes in
+all of them. A wrong hash in all of them, and a missing package that no line names, stop `pip install --require-hashes`, not
+this check.
+
 `update` needs uv in the version below (`python -m pip install uv==<version>`), because another version may write the
-files differently. Exit codes: 0 no difference, 1 differences, 2 uv is missing or failed. `check` compares versions; that
-the hashes and the indirect packages are right is proven when CI installs from the lock files.
+files differently. Exit codes: 0 the files agree, 1 they do not, 2 a file cannot be read, or uv is missing or failed.
 """
 from __future__ import annotations
 
@@ -33,6 +37,7 @@ UPDATE = "python tools/lock_requirements.py update"
 _PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9.!+_-]*)\s*(?:;\s*(.+))?")
 _HASH = re.compile(r" {4}--hash=sha256:([0-9a-f]{64})")
 _VIA = re.compile(r" {4}# (?:via(?: (.+))?|  (.+))")
+_PARENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")    # in a `# via` line, before extras and markers
 
 
 class LockError(Exception):
@@ -50,20 +55,35 @@ class Locked:
     def direct(self) -> bool:
         return any(source.startswith("-r ") for source in self.via)
 
+    @property
+    def parents(self) -> set[str]:
+        """The packages that bring this one in."""
+        return {_name(match[0]) for match in map(_PARENT.match, self.via) if match}
+
 
 def _name(raw: str) -> str:
     return re.sub(r"[-_.]+", "-", raw).lower()
 
 
+def _lines(path: Path) -> list[str]:
+    try:
+        return path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:     # its text can name the local folder
+        raise LockError(f"requirements/{path.name}: cannot be read ({type(exc).__name__}).") from None
+
+
 def read_plain(path: Path) -> dict[str, str]:
     """Package -> version of a requirements/<name>.txt, with the files it includes."""
     found: dict[str, str] = {}
-    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for number, raw in enumerate(_lines(path), 1):
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
         if line.startswith("-r "):
-            found.update(read_plain(path.parent / line[3:].strip()))
+            included = path.parent / line[3:].strip()
+            if not included.is_file():
+                raise LockError(f"requirements/{path.name}: line {number} includes {included.name}, and there is no such file.")
+            found.update(read_plain(included))
             continue
         pin = _PIN.fullmatch(line)
         if pin is None:
@@ -76,7 +96,7 @@ def read_lock(path: Path) -> dict[str, Locked]:
     """Package -> entry of a lock file; every other kind of line (an index, an address, an option) is refused."""
     found: dict[str, Locked] = {}
     entry: Locked | None = None
-    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for number, raw in enumerate(_lines(path), 1):
         line = raw.removesuffix("\\").rstrip()
         if not line or (line.startswith("#") and entry is None):
             continue
@@ -110,6 +130,14 @@ def _compare(plain: Path, lock: Path) -> tuple[list[str], dict[str, Locked]]:
             lines.append(f"{where}: {name} is there as a direct package, but {source} does not name it.")
         if not entry.hashes:
             lines.append(f"{where}: {name} has no SHA-256.")
+    needed = {parent for entry in locked.values() for parent in entry.parents} - set(locked)     # they are missing
+    for parent in sorted(needed - set(wanted)):
+        children = ", ".join(sorted(name for name, entry in locked.items() if parent in entry.parents))
+        lines.append(f"{where}: {parent} is missing, although `# via` names it for {children}.")
+    needed |= {name for name, entry in locked.items() if entry.direct}
+    while more := {name for name, entry in locked.items() if name not in needed and entry.parents & needed}:
+        needed |= more
+    lines += [f"{where}: {name} is there, but no direct package brings it in (`# via`)." for name in sorted(set(locked) - needed)]
     return lines, locked
 
 
@@ -121,6 +149,7 @@ def check(root: Path) -> list[str]:
         raise LockError("requirements/: there is no requirement file.")
     lines: list[str] = []
     versions: dict[str, dict[tuple[str, str], str]] = {}
+    hashes: dict[tuple[str, str], dict[frozenset[str], str]] = {}
     for path in plain:
         lock = folder / (path.stem + SUFFIX)
         if not lock.is_file():
@@ -130,10 +159,14 @@ def check(root: Path) -> list[str]:
         lines += found
         for name, entry in locked.items():
             versions.setdefault(name, {}).setdefault((entry.version, entry.marker), lock.name)
+            hashes.setdefault((name, entry.version), {}).setdefault(frozenset(entry.hashes), lock.name)
     for name, seen in sorted(versions.items()):
         if len(seen) > 1:
             lines.append(f"requirements/: {name} differs between the lock files: " + ", ".join(
                 f"{version}{' ; ' + marker if marker else ''} in {file}" for (version, marker), file in sorted(seen.items())) + ".")
+    for (name, version), seen in sorted(hashes.items()):
+        if len(seen) > 1:
+            lines.append(f"requirements/: {name} {version} has other hashes in {' than in '.join(sorted(seen.values()))}.")
     for lock in sorted(folder.glob("*" + SUFFIX)):
         if not (folder / (lock.name.removesuffix(SUFFIX) + ".txt")).is_file():
             lines.append(f"requirements/{lock.name}: there is no requirement file for it. Delete the lock file.")
@@ -188,9 +221,8 @@ def main(argv: list[str] | None = None) -> int:
     for line in lines:
         print(line)
     print(f"lock files: {len(lines)} difference(s). Run `{UPDATE}`. For a package that only the lock files name, add "
-          "`--upgrade`." if lines else
-          "lock files: the versions match requirements/*.txt and each other. That the hashes are right and no indirect "
-          "package is missing is proven by the installation in CI.")
+          "`--upgrade`." if lines
+          else "lock files: direct packages, versions, form and `# via` lines agree (pip compares the hashes with the files)")
     return 1 if lines else 0
 
 

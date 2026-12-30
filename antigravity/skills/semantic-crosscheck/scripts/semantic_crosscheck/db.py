@@ -87,6 +87,36 @@ class NoPassword(Exception):
     """The server asks for a password and neither the DSN nor PGPASSWORD has one."""
 
 
+LOST: list[str] = []         # the variables whose connection ended while a stage used it: stops.run() empties and reads it
+_CALLS = ("run", "prepare_statement", "execute_named", "close_prepared_statement", "close")   # those that reach the server
+
+
+def _ended(e: Exception) -> bool:
+    """Whether the server or the network ended the connection. pg8000 calls that "network error", or lets the OSError of
+    the socket through; its other errors without a SQLSTATE are about the call."""
+    return isinstance(e, OSError) or (type(e).__name__ == "InterfaceError" and e.args == ("network error",))
+
+
+def _watch(conn, env_name: str) -> None:
+    """Note in LOST that this connection ended. The error goes on as it is, with the variable on it, and a stage may catch
+    it. Where only closing fails, the stage has had all its answers: that is no entry in LOST."""
+    def watched(name, call):
+        def noted(*args, **kwargs):
+            try:
+                return call(*args, **kwargs)
+            except Exception as e:
+                if _ended(e):
+                    setattr(e, "connection_of", env_name)
+                    if name != "close":
+                        LOST.append(env_name)
+                raise
+        return noted
+
+    for name in _CALLS:
+        if hasattr(conn, name):
+            setattr(conn, name, watched(name, getattr(conn, name)))
+
+
 def _decode(part: str | None) -> str | None:
     if part is None:
         return None
@@ -273,13 +303,30 @@ def redact(dsn: str) -> str:
     return f"{parts['scheme']}://{user}{host}{port}{parts['path']}{_shown(parts['database'], ' ')}"
 
 
+# What the most common codes mean, in fixed words: the text of the server can quote a value.
+SQLSTATE_WORDS = {
+    "3D000": "the database does not exist",
+    "28000": "the role does not exist or may not connect this way",
+    "28P01": "the role or its password was refused",
+    "42P01": "a table in the SQL does not exist or is missing from its FROM",
+    "42703": "a column in the SQL does not exist",
+    "42804": "two types in the SQL do not fit",
+    "42501": "the role lacks a right",
+}
+
+
+def in_words(code: str) -> str:
+    """An SQLSTATE with its meaning; any other text, and a code without words here, as it is."""
+    return f"{code}: {SQLSTATE_WORDS[code]}" if code in SQLSTATE_WORDS else code
+
+
 def _failure(e: Exception, password: str | None) -> tuple[str, Exception]:
     """What a failed connection attempt says, and the cause to chain; never the text of the exception."""
     # pg8000 1.31.5 has no message of its own for SCRAM without a password: it decodes None (AttributeError)
     if password is None and (isinstance(e, AttributeError) or "no password" in str(e)):
         return "the server asks for a password, and there is none in the DSN or in PGPASSWORD", NoPassword()
     state = e.args[0].get("C") if e.args and isinstance(e.args[0], dict) else None
-    return type(e).__name__ + (f", SQLSTATE {state}" if state else ""), e
+    return type(e).__name__ + (f", SQLSTATE {in_words(state)}" if state else ""), e
 
 
 def _limit_reads(conn, seconds: float) -> None:
@@ -312,6 +359,7 @@ def connect(env_name: str, require_pg17: bool = True):
         raise StageError(f"cannot connect to {redact(dsn)} ({env_name}): {why}", EXIT_ENV) from cause
     setattr(conn, "opened_by_connect", True)
     _limit_reads(conn, CONNECT_TIMEOUT_S)
+    _watch(conn, env_name)
     if "application_name" not in kwargs:
         conn.run(f"SET application_name = '{APPLICATION_NAME}'")
     if require_pg17:

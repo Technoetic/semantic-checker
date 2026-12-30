@@ -1,6 +1,6 @@
 ---
 name: xc-reason
-description: "Cross-check the SHACL shapes (pySHACL) against the SQL violation views and the OWL ontology (HermiT) against the SQL closure and class definitions Arguments: [--config crosscheck.toml] [--only shacl,owl] [--synthetic-witnesses] [--explain-inconsistency] [--explain-max-axioms 128] [--explain-max-checks 64] [--explain-timeout-ms 10000] [--explain-max-explanations 1] [--explain-max-search-nodes 256] [--shacl-gold] [--elk] [--oops] [--astrea] [--jena] [--jena-home DIR] [--owlrl] [--out DIR] [--quiet]"
+description: "Compare the SQL results with SHACL validation (pySHACL) and OWL reasoning (HermiT) Arguments: [--config crosscheck.toml] [--only shacl,owl] [--synthetic-witnesses] [--explain-inconsistency] [--explain-max-axioms 128] [--explain-max-checks 64] [--explain-timeout-ms 10000] [--explain-max-explanations 1] [--explain-max-search-nodes 256] [--shacl-gold] [--elk] [--oops] [--astrea] [--jena] [--jena-home DIR] [--owlrl] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 
@@ -164,9 +164,15 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
   reporting a result.
 - Exit code 2: no build result, or `build/shapes.ttl` no longer matches the shapes in `crosscheck.toml`
   (rerun build first). Exit code 3: a missing package or Java for a part that runs (the message names it
-  and offers `--only` for the other part), or no connection. Size limits come from
+  and offers `--only` for the other part), no connection, or one that was lost while the stage ran (since v0.68.0: check
+  the server, then rerun `reason`). Size limits come from
   `verify.shacl_max_rows` and `verify.owl_max_individuals`: a part above its limit leaves explicit
   `not_run` checks and an explanation in `not_proven`, so neither reason nor report can pass.
+- `owl:consistency` is `error` with `TimeoutExpired`: HermiT did not finish within `verify.hermit_timeout_s` seconds (600
+  since v0.68.0, 60 before). Raise the key when the PC was busy or the hierarchy is large
+  ([measured times](../semantic-crosscheck/references/config.md#how-large-a-hierarchy-may-be)). The other way is to
+  take `[ontology]` out of the configuration: then the class rules, the defined classes and the comparison of the closure
+  with OWL are not checked, and the closure still is, by `verify`.
 
 ## Optional inconsistency explanation
 

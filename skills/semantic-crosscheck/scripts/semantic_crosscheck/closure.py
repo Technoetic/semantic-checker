@@ -6,6 +6,8 @@ For hierarchy h with edge entity E (parent P, child C, quantity Q):
    SQL sums leave out empty values: a line without a quantity adds nothing to its edge, a path over an edge without
    any quantity adds nothing to qty (path_count counts it), and qty is NULL only where no path has all its
    quantities. null_quantity_lines counts those lines and null_quantity_edges the edges without any quantity.
+   A hierarchy without a quantity column counts every line as 1: the quantity of an edge is the number of its lines, and
+   qty is the number of ways from the ancestor to the descendant, each repeated line being a way of its own.
 2. Cycles: reachability with WITH RECURSIVE ... UNION (set semantics, so it terminates on cycles); a node that
    reaches itself lies on a cycle. Example cycle paths come from the SQL-standard CYCLE clause, started only at
    those nodes and limited in rows. on_cycle = "error" fails the check and leaves the closure table untouched;
@@ -47,7 +49,8 @@ class ClosureBuilder:
         self.sql_log: list[str] = []
         edge = cfg.entity(h.edge, f"hierarchies.{h.name}")
         self.edge_table = ident.qualified(edge.table)
-        self.p, self.c, self.q = ident.quote(h.parent), ident.quote(h.child), ident.quote(h.quantity)
+        self.p, self.c = ident.quote(h.parent), ident.quote(h.child)
+        self.q = ident.quote(h.quantity) if h.quantity else "1"
         self.target = naming.closure_table(cfg, h.name)
         self.cycles = naming.cycles_table(cfg, h.name)
         self.closure_mark, self.cycles_mark = planned(cfg, h)

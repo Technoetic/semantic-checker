@@ -6,8 +6,9 @@ review assertion. All emitted strings are fixed enums or bounded index labels.
 import datetime
 import re
 import unicodedata
+import zoneinfo
 
-from . import naming
+from . import naming, periods
 from .result import EXIT_CONFIG, Result, StageError
 
 _ID = re.compile(r'[a-z][a-z0-9_]{0,63}\Z')
@@ -33,7 +34,7 @@ def summarizability_class(period_kind: str, aggregation: str) -> str:
     """Classify (period_kind, aggregation) under Mazon, Lechtenborger & Trujillo (2009)."""
     if aggregation in ('min', 'max'):
         return 'distributive_extremum'
-    if aggregation in ('sum', 'count'):
+    if aggregation in ('sum', 'count', 'combine'):         # a combine adds up like the sums and counts it is made of
         if period_kind == 'range':
             return 'additive_flow'
         if period_kind == 'as_of':
@@ -150,6 +151,17 @@ def _normalize(text):
     return unicodedata.normalize('NFC', text).strip().casefold()
 
 
+def _other_clock(identifier, zone):
+    """Whether a contract's identifier is UTC or a region (asia_seoul is Asia/Seoul) with another clock than this time zone, on
+    some day of 2000 to 2038. Short names such as EST or Factory are words of the business as well, so they say nothing."""
+    named = [name for name in zoneinfo.available_timezones()
+             if ('/' in name or name == 'UTC') and re.sub(r'\W', '_', name).lower() == identifier]
+    first = datetime.datetime(2000, 1, 1, tzinfo=datetime.timezone.utc)
+    clocks = [[(first + datetime.timedelta(days=day)).astimezone(periods.zone(name)).utcoffset() for day in range(0, 14000, 7)]
+              for name in (zone, *named)]
+    return bool(named) and clocks[0] not in clocks[1:]
+
+
 def _contract_reason(cfg, metric):
     binding, context = metric['binding'], metric['context']
     measure = cfg.measures.get(binding['measure'])
@@ -165,8 +177,15 @@ def _contract_reason(cfg, metric):
         return 'gold_membership_mismatch'
     if context['aggregation'] != measure.agg:
         return 'aggregation_mismatch'
-    if context['grain'] != measure.by:
+    grains = {table.by for table in measure.sources}
+    if len(grains) > 1 or any('.' in by for by in grains):   # a contract names one column of the own table as the grain
+        return 'unsupported_measure_kind'
+    if context['grain'] not in grains:
         return 'grain_mismatch'
+    if measure.agg == 'ratio' and context['denominator'] in {'not_applicable', *cfg.measures} - {measure.denominator}:
+        return 'denominator_mismatch'
+    if measure.zone and (context['timezone'] == 'not_applicable' or _other_clock(context['timezone'], measure.zone)):
+        return 'timezone_mismatch'
     return 'declarations_match'
 
 
@@ -219,8 +238,9 @@ def evaluate(cfg, contract_document, plan_document, *, reject_semi_additive: boo
         reason = _contract_reason(cfg, metric)
         if reason == 'declarations_match' and reject_semi_additive and summ == 'semi_additive_stock':
             reason = 'semi_additive_stock_conflict'
-        result.add(f'contract_{index:03d}', 'pass' if reason == 'declarations_match' else 'fail',
-                   reason=reason, summarizability=summ)
+        unsupported = reason == 'unsupported_measure_kind'
+        result.add(f'contract_{index:03d}', 'pass' if reason == 'declarations_match' else 'not_run' if unsupported else 'fail',
+                   f"measures.{metric['binding']['measure']}" if unsupported else '', reason=reason, summarizability=summ)
         by_id[metric['id']] = metric
         for term in {_normalize(t) for t in [metric['label'], *metric['aliases']]}:
             by_term.setdefault(term, []).append(metric)

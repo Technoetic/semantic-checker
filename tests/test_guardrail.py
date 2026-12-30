@@ -3,9 +3,9 @@
 Why: `guardrail receipt` passed without a single result under --out, with a commitment for `--only v1 --gold q01` over
 the results of a full run, and over results that another configuration had produced. Each time it printed that the
 committed safeguard rules "were executed on the recorded results", which was not true. A receipt now needs executed
-checks in every required stage, the committed files in every recorded stage that depends on them (configuration, plugin
-version and data revision query; verify also gold SQL, build also the data rules it evaluates), and the committed scope;
-report --guardrail-check applies the same rules to the results it reads.
+checks in every required stage, the committed files in every recorded stage that depends on them (configuration,
+verification engine and data revision query; verify also gold SQL, build also the data rules it evaluates), and the
+committed scope; report --guardrail-check applies the same rules to the results it reads.
 
 Pure Python over the demo configuration with synthetic stage results; no server is needed.
 """
@@ -196,7 +196,7 @@ class ReceiptTest(GuardrailCase):
 
     def test_a_single_stage_of_another_run(self):
         commit = self.committed()
-        for inputs, label in (({"engine_sha256": "0" * 64}, "plugin version"), ({"config_sha256": ""}, "configuration"),
+        for inputs, label in (({"engine_sha256": "0" * 64}, "verification engine"), ({"config_sha256": ""}, "configuration"),
                               ({"universe": {"id": "alternative"}}, "universe")):
             with self.subTest(label=label):
                 self.write(inputs={"cube": inputs})
@@ -401,10 +401,10 @@ class ConsoleTest(GuardrailCase):
         self.assertIn(f"NOT PROVEN  {NOTE}", text)
 
     def test_a_refused_scope_is_printed(self):
-        code, text = self.run_cli("commit", "--receipt", self.tmp / "commit.json", "--only", "v9")
+        code, text = self.run_cli("commit", "--receipt", self.tmp / "commit.json", "--only", "v-9")
         self.assertEqual(code, EXIT_FAIL)
         self.assertIn("reason=scope_unknown option=--only allowed=v1, v2, v3, v4", text)
-        self.assertNotIn("v9", text, "a typed value is not repeated")
+        self.assertNotIn("v-9", text, "a typed value is not repeated")  # the name of a temporary folder has no hyphen
 
 
 

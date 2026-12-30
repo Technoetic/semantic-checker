@@ -70,6 +70,48 @@ class PageTextTest(unittest.TestCase):
                 with self.subTest(written), self.assertRaisesRegex(ValueError, "does not lead to a file of v1.2.3"):
                     notes.page_text(written, TAG, PATHS)
 
+    def test_the_other_places_of_a_target(self):
+        """A definition in a quote or a list item or with its target on the next line, a ">" inside an attribute, other tags."""
+        lines = ("> [a]: @", "> > [a]: @", "- [a]: @", "1. [a]: @ 'title'", "- > [a]: @", "[a]:\n@", "> [a]:\n> @", "[a]: <@>",
+                 "[a]:\t@ (title)", '[a]: @\n  "title"', '<img alt="a > b" src="@">', "<img alt='a > b'\n src='@'>", '<video src="@">',
+                 '<audio controls src="@">', '<source type="video/mp4" src="@">', '<video src="https://example.org/a" poster="@">',
+                 '<a title="src=x" href=" @ ">a</a>', '<IMG SRC=@>')
+        for line in lines:
+            with self.subTest(line):
+                self.assertEqual(notes.page_text(line.replace("@", "../../README.md"), TAG, PATHS), line.replace("@", f"{AT}/README.md"))
+                with self.assertRaisesRegex(ValueError, "the link ../missing.md does not lead to a file of v1.2.3"):
+                    notes.page_text(line.replace("@", "../missing.md"), TAG, PATHS)
+                block = "```\n" + line.replace("@", "../missing.md") + "\n```\n"
+                self.assertEqual(notes.page_text(block, TAG, PATHS), block)
+        for text in ("[Note]: this is text", "[1]:\nThis is text", '<img alt="src=../missing.md" src="https://example.org/a">',
+                     "<abbr title=\"../missing.md\">a</abbr>", "<p src='../missing.md'>", "> [^1]: ../missing.md", '<a name="part">'):
+            with self.subTest(text):
+                self.assertEqual(notes.page_text(text, TAG, PATHS), text)
+        with self.assertRaisesRegex(ValueError, "the link ../a b.md does not"):
+            notes.page_text("[a]: <../a b.md>", TAG, PATHS)
+
+    def test_a_footnote_and_an_indented_code_block_are_no_links(self):
+        for text in ("Text[^1].\n\n[^1]: see the table\n", "Text[^a-b].\n\n[^a-b]: ../missing.md\n",
+                     "Text\n\n    [a](../missing.md)\n", "Text\n\n\t<a href=\"missing\">a</a>\n",
+                     "Text\n\n    [a](../missing.md)\n\n    ![b](../missing.png)\n", "    [a](../missing.md)\n\nText\n",
+                     "- one\n\nText\n\n    [a](../missing.md)\n", "```\n- one\n```\n\n    [a](../missing.md)\n"):
+            with self.subTest(text):
+                self.assertEqual(notes.page_text(text, TAG, PATHS), text)
+                self.assertEqual(notes.links(text.replace("../missing.md", "https://example.org/a")),
+                                 ["https://example.org/a"] if text.startswith("Text[^a") else [])
+
+    def test_a_link_beside_them_is_still_a_link(self):
+        """In the text of a footnote, in a list item and in a paragraph that goes on indented."""
+        for text in ("Text[^1].\n\n[^1]: see [a](@)\n", "Text[^1].\n\n[^1]: one\n\n    [a](@)\n", "[^1 a]: @\n", "[1^]: @\n",
+                     "- one\n    - [a](@)\n", "- one\n\n    - [a](@)\n", "- one\n\n    [a](@)\n", "1. one\n\n  two\n\n    [a](@)\n",
+                     "- one\n\n  ```\ntext\n  ```\n\n    [a](@)\n", "Text\n    [a](@)\n", "Text\n\n   [a](@)\n",
+                     "Text\n\n    code\n\n[a](@)\n"):
+            with self.subTest(text):
+                self.assertEqual(notes.page_text(text.replace("@", "../references.md"), TAG, PATHS),
+                                 text.replace("@", f"{AT}/docs/references.md"))
+                with self.assertRaisesRegex(ValueError, "the link ../missing.md does not lead to a file of v1.2.3"):
+                    notes.page_text(text.replace("@", "../missing.md"), TAG, PATHS)
+
     def test_the_notes_of_this_version_can_be_published(self):
         version = notes.archive._VERSION_RE.search(
             (ROOT / "skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py").read_text(encoding="utf-8"))[1]
@@ -120,7 +162,8 @@ class CheckLinksTest(unittest.TestCase):
     def setUp(self):
         asked = self.asked = collections.Counter()
         answers = {"/own/a": 200, "/own/busy": 503, "/own/gone": 404, "/x": 200, "/ownother": 403, "/missing": 404,
-                   "/removed": 410, "/robots": 403, "/down": 500}
+                   "/removed": 410, "/robots": 403, "/down": 500, "/4076(92)90104-Y": 200, "/a_(b_(c))": 200, "/it's_": 200,
+                   "/gone(1)": 404}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -148,6 +191,18 @@ class CheckLinksTest(unittest.TestCase):
         self.assertEqual(self.check("[a](@/own/a) [b](@/own/a#part) <@/x> and @/x.\n\n`@/missing`\n\n[c]: @/own/a\n"),
                          (2, [], []))
         self.assertEqual(self.asked, {"/own/a": 1, "/x": 1})
+
+    def test_an_address_with_parentheses_is_requested_as_written(self):
+        """Another address, such as the part before the parenthesis, gets no answer here and would be named as unclear."""
+        for path in ("/4076(92)90104-Y", "/a_(b_(c))"):
+            for text in ("[a](@)", "[a](<@>)", "<@>", "see @ for it", "(see @).", "[a](@) and [b](@#part)", "[a]: @", '<a href="@">a</a>'):
+                with self.subTest(path=path, text=text):
+                    self.asked.clear()
+                    self.assertEqual(self.check(text.replace("@", "@" + path)), (1, [], []))
+                    self.assertEqual(self.asked, {path: 1})
+        self.asked.clear()
+        self.assertEqual(self.check("[a](@/it's_) (see @/x) and [b](@/gone(1))"), (3, ["/gone(1)"], []))
+        self.assertEqual(self.asked, {"/it's_": 1, "/x": 1, "/gone(1)": 1})
 
     def test_an_own_link_must_open_and_another_site_may_refuse(self):
         self.assertEqual(self.check("[a](@/own/a) [a](@/own/busy) [a](@/own/gone) [a](@/ownother) [a](@/missing) [a](@/removed) "

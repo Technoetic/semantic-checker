@@ -486,7 +486,7 @@ def missing_axioms(cfg, world) -> list[str]:
     return [f"ontology.no_children[{j}]" for j, value in enumerate(o.no_children) if not holds(world[base + o.classes[value]])]
 
 
-HERMIT_TIMEOUT_S = 60
+HERMIT_TIMEOUT_S = 600            # the default of verify.hermit_timeout_s
 
 
 class _InputAddress:
@@ -547,7 +547,7 @@ class _Canary:
         self.onto.destroy()
 
 
-def hermit(world, java: str) -> tuple[bool, int]:
+def hermit(world, java: str, timeout: int = HERMIT_TIMEOUT_S) -> tuple[bool, int]:
     """(consistent, milliseconds) of one HermiT run in a private temporary directory, removed afterwards.
 
     Raises ReasonerError when HermiT gives no answer and OntologyNotRead when it ends normally without the inferences
@@ -564,7 +564,7 @@ def hermit(world, java: str) -> tuple[bool, int]:
     private = tempfile.mkdtemp(prefix="sxc_hermit_")
     owlready2.JAVA_EXE, tempfile.tempdir = java, private
     if has_kargs:
-        reasoning._subprocess_kargs = {**prev_kargs, "timeout": HERMIT_TIMEOUT_S}
+        reasoning._subprocess_kargs = {**prev_kargs, "timeout": timeout}
     if prev_module is not None:
         reasoning.subprocess = _InputAddress(prev_module, private)
     started = time.monotonic()
@@ -609,7 +609,7 @@ def reason(cfg, graph: Graph, java: str) -> Reasoned:
         missing = missing_axioms(cfg, model.world)
         if missing:
             raise AxiomMissing(", ".join(missing))
-        consistent, ms = hermit(model.world, java)
+        consistent, ms = hermit(model.world, java, cfg.verify.hermit_timeout_s)
         r = Reasoned(consistent, len(model.keys), len(model.node_iris), len(model.keys) - len(model.node_iris),
                      len(graph.edges), ms)
         if consistent:

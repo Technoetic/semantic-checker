@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import unittest
 
 import pgfixture
@@ -255,6 +256,36 @@ class WeightedThreeCorneredHatTest(unittest.TestCase):
         self.assertEqual(employment["counts"]["not_applicable"], 1)
         self.assertEqual(employment["counts"]["error"], 1)
         self.assertEqual(disagreement.SCHEMA_VERSION, 1)
+
+
+class DocumentTest(unittest.TestCase):
+    """No stage calls these functions: the samples of the page are their use. Each comment behind a sample holds its value."""
+
+    def test_no_module_of_the_plugin_uses_the_functions_of_the_page(self):
+        """The page, the docstring of the module and docs/concepts.md call them a library that no stage uses."""
+        text = (pgfixture.ROOT / "docs" / "disagreement-triage.md").read_text(encoding="utf-8")
+        named = {name for name in re.findall(r"\b[a-z_]{6,}\b", text) if callable(getattr(disagreement, name, None))}
+        self.assertEqual(len(named), 7)
+        scripts = pgfixture.ROOT / "skills" / "semantic-crosscheck" / "scripts"
+        for path in scripts.rglob("*.py"):
+            if path.name != "disagreement.py":
+                self.assertEqual(named & set(re.findall(r"\w+", path.read_text(encoding="utf-8"))), set(), path.name)
+
+    def test_samples_give_what_their_comments_say(self):
+        text = (pgfixture.ROOT / "docs" / "disagreement-triage.md").read_text(encoding="utf-8")
+        names, compared = {}, 0
+        for block in re.findall(r"(?ms)^```python\n(.*?)^```$", text):
+            lines = block.split("\n")
+            for node in ast.parse(block).body:
+                code = ast.get_source_segment(block, node)
+                if not isinstance(node, ast.Expr):
+                    exec(code, names)
+                    continue
+                expected = lines[node.end_lineno - 1][node.end_col_offset:].split("#", 1)[1].split("—")[0]
+                with self.subTest(sample=code):
+                    self.assertEqual(eval(code, names), ast.literal_eval(expected.strip()))
+                compared += 1
+        self.assertEqual(compared, 10)
 
 
 if __name__ == "__main__":

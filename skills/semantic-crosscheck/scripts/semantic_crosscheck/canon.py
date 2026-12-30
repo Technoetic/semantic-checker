@@ -22,10 +22,14 @@ other text is exact.
 
 key(v) is the form of key values in RDF IRIs and key sets: text exactly, any other value in its untyped form, so two
 different text keys never share a form.
+
+within(a, b, decimals) is the only tolerance, and only where a person wrote `decimals` for a gold column that the gold SQL
+rounds: verify, expect and check-model use it, so the three judge the same two values alike. apart(a, b) measures a difference
+for the words of the next step; no verdict depends on it.
 """
 
 import datetime as _dt
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 import re
 
 KINDS = ("string", "number", "time", "boolean")
@@ -165,8 +169,47 @@ def canon(v, kind: str | None = None):
     return typed(v)
 
 
-def same(a, b, kind: str | None = None) -> bool:
-    return canon(a, kind) == canon(b, kind)
+def number(value) -> Decimal | None:
+    """The canonical text of a finite number as a number again; None for any other value."""
+    if not isinstance(value, str):
+        return None
+    try:
+        found = Decimal(value)
+    except ArithmeticError:
+        return None
+    return found if found.is_finite() else None
+
+
+def half_unit(decimals: int) -> Decimal:
+    """The largest difference that `decimals` allows: half a unit of the last decimal and a millionth of that unit. The model divides
+    every row, so 20, 20 and 23 minutes are 1.04999999999999999999 hours, which must agree with the 1.1 that the gold SQL
+    makes of 1.05."""
+    return Decimal(500001).scaleb(-decimals - 6)
+
+
+def within(a, b, decimals: int | None) -> bool:
+    """Whether two canonical values are equal, or two numbers that differ by no more than `decimals` allows."""
+    if a == b:
+        return True
+    a, b = number(a), number(b)
+    if decimals is None or a is None or b is None:
+        return False
+    with localcontext(prec=200):
+        return abs(a - b) <= half_unit(decimals)
+
+
+def same(a, b, kind: str | None = None, decimals: int | None = None) -> bool:
+    return within(canon(a, kind), canon(b, kind), decimals)
+
+
+def apart(a, b, kind: str | None = None) -> float:
+    """How far two values are apart, as a part of the larger one, or of 1 when both are smaller (what is left of two amounts that
+    cancel out): 0.5 for 100 and 50. Two numbers are 2.0 apart at most, and so is a value that is no finite number."""
+    a, b = number(canon(a, kind)), number(canon(b, kind))
+    if a is None or b is None:
+        return 2.0
+    with localcontext(prec=30):
+        return float(abs(a - b) / max(abs(a), abs(b), 1))
 
 
 def key(v):

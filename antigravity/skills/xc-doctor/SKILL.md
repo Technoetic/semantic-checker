@@ -1,6 +1,6 @@
 ---
 name: xc-doctor
-description: "Check Python, pg8000, the PostgreSQL 17 connection, check-role privileges and the optional reason and Cube components before any other stage Arguments: [--config crosscheck.toml] [--require core,reason,cube] [--coverage] [--maturity] [--out DIR] [--quiet]"
+description: "Check Python, PostgreSQL 17, the rights of the check role, Java, Node.js and the Cube adapter Arguments: [--config crosscheck.toml] [--require core,reason,cube] [--coverage] [--maturity] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 
@@ -71,6 +71,17 @@ check), `output_schema` (it can create objects in the output schema, or create t
 required components. The `next:` line then reads `ready: run sxc.py build`. doctor looks at tables and rights, not at
 columns: `build` stops with exit 2 when a column that the configuration names does not exist.
 
+Since v0.68.0 `privileges:temporary` and `output_schema` also pass without these rights (`needed=False`) when the
+configuration has no shape, no hierarchy and no data rule views, because `build` makes nothing in the database then. A
+NOT PROVEN line says so; no grant is necessary.
+
+Since v0.68.0 doctor also counts the lines and nodes of every hierarchy and looks at the types of its key and quantity
+columns. A `WARN` line that starts with `hierarchies.<h>: verify will end as NOT_RUN` says that `verify` will not be able to
+re-calculate this closure, and what to do: raise the named key of `[verify]` to the named value
+([what the limits mean](../semantic-crosscheck/references/config.md#how-large-a-hierarchy-may-be)), or point the edge
+entity to a view. The status and the exit code stay as they are. The `next:` line repeats what to do, because the `WARN`
+line stands only on the console and not in `result.json`. Tell the user, and settle it before `build`.
+
 Since v0.67.0 the `no_write` checks also follow, from the catalogs:
 
 - every role that the session can switch to (`SET ROLE`, also where the membership does not inherit) or give
@@ -103,7 +114,7 @@ using a more privileged role.
 | Check | What to do |
 |---|---|
 | `python` | Use Python 3.11 or later. `sxc.py` refuses older versions itself, with exit 3, before doctor runs. |
-| `pg8000` | Run the command on the `next:` line as it stands, in cmd, PowerShell or another shell: it installs `<PLUGIN_ROOT>/requirements/core.txt` into the interpreter that runs doctor, both by absolute path. When a required package of the reason stage is missing too, the line names `<PLUGIN_ROOT>/requirements/reason.txt`, which includes `core.txt`. An interpreter whose path needs quotes is started through `cmd /c call` on Windows, which works in cmd and PowerShell but not in Git Bash. |
+| `pg8000` | Run the command on the `next:` line as it stands, in cmd, PowerShell or another shell: it installs `<PLUGIN_ROOT>/requirements/core.txt` into the interpreter that runs doctor, both by absolute path. When a required package of the reason stage is missing too, the line names `<PLUGIN_ROOT>/requirements/reason.txt`, which includes `core.txt`. An interpreter whose path needs quotes is started through `cmd /c call` on Windows, which works in cmd and PowerShell but not in Git Bash. A command that starts with `&` is for PowerShell; the line below it says to leave out this `&` in cmd. |
 | `dsn`, `connect` | Set `SXC_PG_DSN` to `postgresql://user@host:port/database` (TLS settings such as `?sslmode=verify-full` go in the DSN); the password goes in the URL (percent-encoded) or in `PGPASSWORD`. The detail `reason` is `bad_dsn` (the `next:` line says why: a malformed DSN, in which reserved characters such as `/ # ? @ : %` in the user name and password have to be percent-encoded, or a parameter that is refused, unknown, given twice or has a wrong value; `parameter` names it), `no_password` (the server asks for a password, and neither the DSN nor `PGPASSWORD` has one), `rejected` (the server refused the connection; see the SQLSTATE) or `unreachable`. The parameters a DSN may have are in [config.md](../semantic-crosscheck/references/config.md#dsn-parameters). Never put a DSN or password in `crosscheck.toml` (the configuration refuses credentials). |
 | `pg_version` | PostgreSQL 17 or later is required (`MERGE ... WHEN NOT MATCHED BY SOURCE`, `merge_action()`, `COPY ... ON_ERROR`). There is no fallback for older servers. |
 | `privileges:temporary` | Grant the check role `TEMPORARY` on the database (`GRANT TEMPORARY ON DATABASE <database> TO <check role>`; [docs/setup-roles.sql](../../docs/setup-roles.sql) does). |
@@ -119,6 +130,8 @@ using a more privileged role.
 - A failed or `not_run` check gives exit code 1; the `next:` line names the first thing to fix.
 - Exit code 2 is a configuration error, an unknown `--require` component or a `--config` file that does
   not exist: fix what the message names.
+- Exit code 3: the connection to the database was lost while `doctor` read it (since v0.68.0). Check the server, then
+  rerun `doctor`.
 - Read every NOT PROVEN line to the user. A component listed there is not verified, even when the
   stage passed.
 - doctor prints local paths in two places: at the end of the summary line (`result.json`) and in the install

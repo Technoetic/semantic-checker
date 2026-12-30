@@ -601,7 +601,8 @@ class _Compiler:
     def kind_same_signature(self, rule) -> Sql:
         h = self.h
         edges, nodes = self.rel(h.edge), self.rel(h.node)
-        p, c, q = (self.col("t", h.edge, x) for x in (h.parent, h.child, h.quantity))
+        p, c = (self.col("t", h.edge, x) for x in (h.parent, h.child))
+        q = self.col("t", h.edge, h.quantity) if h.quantity else "1"        # every line counts as 1
         key = self.node_key("n")
         child = _type(self.plan, h.edge, h.child)
         if _comparable(child) == "text":
@@ -834,7 +835,7 @@ def export_columns(cfg, spec, plan: TypePlan, rules) -> dict:
         if h is not None and entity == h.node:
             candidates.append(h.key)
         if h is not None and entity == h.edge:
-            candidates += [h.parent, h.child, h.quantity]
+            candidates += [h.parent, h.child, *([h.quantity] if h.quantity else [])]
         columns: list = []
         for c in candidates:
             t = plan.column(entity, c)
@@ -858,7 +859,7 @@ def rule_gates(cfg, spec, plan: TypePlan, rule) -> tuple:
         out.append(("key", rule.entity, ""))
     for entity, columns in rule.reads.items():
         out += [("non_finite", entity, c) for c in columns if _type(plan, entity, c).base == "numeric"]
-    if rule.kind == "same_signature":
+    if rule.kind == "same_signature" and h.quantity:
         out.append(("null_quantity", h.edge, ""))
     elif rule.kind == "stored_metric":
         out.append(("height", h.edge, ""))

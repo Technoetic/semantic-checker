@@ -155,7 +155,7 @@ because every lookup view adds an `ord` column.
 - `not_in_ref`: the column and the ref column have the same type class; the ref's `where` constants suit their columns;
 - the hierarchy parent and child columns, and every subject column, have the type class of the node key;
 - `mode_outlier` `value`, `stored_metric` `stored`, `text_quantity` `quantity` and the hierarchy quantity of
-  `same_signature` are numeric; `text_quantity` `text` is text.
+  `same_signature` (when the hierarchy has one) are numeric; `text_quantity` `text` is text.
 
 A rule that reads a column of another type (including domains, floating-point and date types) or text with a
 nondeterministic collation is not run (`column_type`, `collation`); cast the column in a database view and point the
@@ -269,7 +269,8 @@ Both paths implement this contract separately.
 8. **same_signature.** Members are node rows with at least one child edge. The signature is the set of (child, sum of
    the quantities of that parent's lines to the child); attributes compare exactly, with NULL equal to NULL. A class of
    at least `min_members` members qualifies; `group_id` is its smallest member (code-point order for text keys,
-   numeric order for number keys). A NULL edge quantity makes the rule not run (`null_values`).
+   numeric order for number keys). A NULL edge quantity makes the rule not run (`null_values`). In a hierarchy without
+   a `quantity` key (since 0.68.0) every line counts as 1, so the sum is the number of lines.
 9. **stored_metric.** height(x) is 0 without child edges, else 1 plus the largest height of its children; a dangling
    child is a leaf. Every node row is compared with its stored value; NULL and an equal value are not flagged.
    Otherwise `kind` is `has_children_stored_zero`, `stored_below` (children, stored below the height and not 0),
@@ -301,8 +302,8 @@ Inside the one READ ONLY REPEATABLE READ snapshot, before any rule runs:
 - node keys, and the keys of an entity a rule reports by `"key"`, must be non-NULL and unique
   (`data_rules:key:<entity>`; dependent rules `key_null`, `key_not_unique`);
 - numeric columns a rule reads must hold no NaN or infinity (`non_finite_values`);
-- `same_signature` needs non-NULL edge quantities (`null_values`), `stored_metric` bounded heights
-  (`cycle_or_depth_limit`), `text_quantity` texts within `max_text_length` (`value_too_long`).
+- `same_signature` needs non-NULL edge quantities (`null_values`; no gate without a `quantity` key), `stored_metric`
+  bounded heights (`cycle_or_depth_limit`), `text_quantity` texts within `max_text_length` (`value_too_long`).
 
 Each compiled rule runs under its own savepoint and may return at most `max_rule_rows` rows (above that: that rule
 `resource_limit`); an SQL error in one rule leaves the others running. The export reads the needed columns, and its
@@ -342,7 +343,9 @@ SELECT * FROM sxc_out.v_rule_kit_without_bom ORDER BY ord;
   current rule file, or `v_rules_subjects`, without the comment of this name stops build with exit code 2 before anything
   is changed, and the message lists the `DROP` statement. Any other view whose name starts with `v_rule_` is dropped only
   when it carries its comment, and never with CASCADE, so a user view with the same prefix and no comment survives, and
-  so does a rule view that somebody renamed. Before 0.67.0 all views had one comment without the name of the rule. Build
+  so does a rule view that somebody renamed. Such a view of yours makes no result stale. A view of yours that reads
+  `v_rules_subjects` stops every later build with an error of `rule_subjects:view`, because build drops that view first:
+  let it read the `v_rule_<id>` views. Before 0.67.0 all views had one comment without the name of the rule. Build
   still takes them for its own, also a renamed one whose name starts with `v_rule_`, and gives the views it creates again
   the new comment. Keep the output schema for generated objects.
 - build does not apply the data-dependent gates: `data-rules` decides whether a view's rows can be certified.
@@ -415,4 +418,5 @@ or the rule file, rerun build and data-rules).
 - **Single-column node key.** The hierarchy node entity needs a one-column key.
 - **Report separation.** `report` never reads the data-rules result; run data-rules and read its result separately.
 - **No file of keys.** The keys a rule found are only in the database views, never written to a file.
-- **Upgrading.** New engine modules change the engine fingerprint, so rerun the operational stages after upgrading.
+- **Upgrading.** `build` creates the rule views, so an update that changes the modules of the data rules makes the stored
+  results of the pipeline stale: rerun `build` and the stages after it.

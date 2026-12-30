@@ -23,12 +23,12 @@ from semantic_crosscheck import coverage_matrix, shacl_corpus, tool_versions
 
 ROOT = pgfixture.ROOT
 WORKFLOW = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
-DOCUMENTS = ("THIRD_PARTY.md", "commands/xc-shacl-corpus.md", "docs/design.md", "docs/references.md",
-             "docs/shacl-corpus.md", "docs/shacl-engines.md", "skills/semantic-crosscheck/SKILL.md",
-             "skills/semantic-crosscheck/references/codex.md")
+DOCUMENTS = ("THIRD_PARTY.md", "docs/design.md", "docs/references.md", "docs/shacl-corpus.md", "docs/shacl-engines.md",
+             "skills/semantic-crosscheck/SKILL.md", "skills/semantic-crosscheck/references/codex.md")
 JENA = re.compile(r"(?:Jena(?: SHACL)?(?: version)? |apache-jena-)(\d+\.\d+\.\d+)")
 MEASURED = re.compile(r"\b20\d\d-\d\d-\d\d\b|[Mm]easured in v\d")
 SUITE_COMMIT = re.compile(r"data-shapes.{0,160}?\b([0-9a-f]{40})\b", re.S)
+MAY_NAME_NONE = ("docs/references.md", "skills/semantic-crosscheck/SKILL.md")
 
 
 def stale(text):
@@ -53,7 +53,7 @@ class DocumentTest(unittest.TestCase):
                 self.assertEqual(stale(text), [])
                 self.assertNotIn("dlcdn.apache.org", text)      # keeps the newest version only; old links die
         for name in DOCUMENTS:
-            if name != "docs/references.md":
+            if name not in MAY_NAME_NONE:
                 self.assertIn(tool_versions.JENA_VERSION, JENA.findall(" ".join(texts[name].split())), name)
         for name in ("THIRD_PARTY.md", "docs/references.md", "docs/shacl-corpus.md"):
             self.assertIn(tool_versions.W3C_COMMIT, SUITE_COMMIT.findall(texts[name]), name)

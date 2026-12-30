@@ -1,12 +1,20 @@
 # Independent grain contracts
 
-`grain` is an opt-in diagnostic for the existing undated measure preaggregation followed by its node join:
+`grain` is an opt-in diagnostic for the existing undated measure preaggregation followed by its node join. It compares an independently written statement of the grain with the configuration and checks the assumptions behind it (unique keys, no orphans, no fanout) on the rows that are there.
+
+## Running it
 
 ```text
 python skills/semantic-crosscheck/scripts/sxc.py grain --config examples/grain/crosscheck.toml --spec examples/grain/contract.json --max-rows 100000 --out .sxc-grain
 ```
 
+`--spec FILE` names the manifest below. `--max-rows` bounds every source and node table (1 to 1000000, default 100000). `--out` defaults to `.sxc` next to the configuration; the example writes to the working directory instead. `--quiet` prints only the summary line, and `--universe ID` runs one configured `[universes.<id>]` selection.
+
 Set the environment variable named by `source.dsn_env` to the dedicated database's read-only check connection. Credentials stay out of the config, manifest, command arguments and results. The stage performs no DDL, writes, config mutation or Cube execution. It does not join the default pipeline.
+
+Exit code 0 requires all selected obligations; 1 includes failed and incomplete checks; 2 is an invalid input; 3 is a missing DSN, a database that cannot be reached or a connection that is lost during the run (since v0.68.0). The `next:` line then names the option, the entry of `crosscheck.toml` or the environment variable to correct, never a value. An unsafe alias suppresses every write: use the exit code instead of trusting an older result file.
+
+## What is checked
 
 Write the manifest from the intended specification independently of `crosscheck.toml`. A matching manifest is an authored claim; it does not certify business truth. The stage derives the configured operations independently, compares the claim, and then checks actual visible source/node rows in one read-only, repeatable-read PostgreSQL snapshot. It accepts ordinary and partitioned source/node tables; views and foreign tables are unsupported. Dated row-level measures, closure joins, multi-hop joins and general DAG claims are explicitly unsupported. A selected subset of measures is allowed, and all unselected measures remain outside the reported scope.
 
@@ -31,7 +39,7 @@ All fields below are required, including empty filter objects. No additional fie
 }
 ```
 
-`source` and `node` declare entity, physical table and configured key provenance. Source keys may be composite; the supported node key and grouping column are single-column. Nonempty key arrays contain at most 32 distinct identifiers. `aggregate.function` accepts `sum`, `count`, `min` or `max`; `count` counts the declared column's non-null values. `output` declares the generated `m_<measure>` cube, its `key` grain dimension, `value` member and reaggregation operation. Counts reaggregate with `sum`; other aggregates retain their operation.
+`source` and `node` declare entity, physical table and configured key provenance. Source keys may be composite; the supported node key and grouping column are single-column. Nonempty key arrays contain at most 32 distinct identifiers. `aggregate.function` accepts `sum`, `count`, `min` or `max`; `count` counts the declared column's non-null values. A contract cannot state the kinds and settings of 0.68.0 (`avg`, `count_distinct`, `combine`, `ratio`, `filter_not`, `filter_range`, `factor`, `divisor` and every column of a lookup): when the file names such a measure, its contract is `not_run` (`unsupported_measure_kind`) and nothing else of the file is evaluated. `output` declares the generated `m_<measure>` cube, its `key` grain dimension, `value` member and reaggregation operation. Counts reaggregate with `sum`; other aggregates retain their operation.
 
 `filters.exact` and `filters.normalized` map columns to nonempty arrays of strings or integers. The normalized form uses `upper(btrim(column))`, so authored values must already be uppercase and trimmed. A column cannot appear in both forms. Each filter object has at most 32 columns and each array at most 256 values. IN-list order and duplicate members do not change comparison. Values are bound PostgreSQL parameters, never executable SQL.
 

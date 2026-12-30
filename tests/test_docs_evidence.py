@@ -15,16 +15,20 @@ the texts stage_reason.py and shape_q.py write. No database is needed.
 import ast
 import itertools
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
+import bakeryworld
 import pgfixture
 import test_docs_catalogue as catalogue
+from test_docs_cli import stage_pages
 
 from semantic_crosscheck import config, evidence, shape_q, stage_reason
 
 ROOT = pgfixture.ROOT
 README = ROOT / "README.md"
+CONCEPTS = ROOT / "docs" / "concepts.md"   # the README's table of V1 to V5, on a page of its own since v0.68.0
 REFERENCE = ROOT / "docs" / "reference"
 RESULTS = REFERENCE / "results.md"   # the README's "reading results" section, a document of its own since v0.27.0
 SKILL = ROOT / "skills" / "semantic-crosscheck" / "SKILL.md"
@@ -34,6 +38,7 @@ COMMANDS = ROOT / "commands"
 PACKAGE = catalogue.PACKAGE
 FIELD = re.compile(r"\{[^{}]*\}")
 NEW_SENTENCE = "`detection = authored`"
+SHARED = re.compile(r"(?:shares with `?crosscheck\.toml|같은 실수를 담고 있으면).{0,300}")
 
 
 def read(path: Path) -> str:
@@ -111,25 +116,37 @@ def source_templates(*modules: str) -> set[str]:
 
 class OldSentencesTest(unittest.TestCase):
     def test_a_v4_pass_is_not_described_as_a_gold_detection(self):
-        readme = read(README)
-        v4_row = next(line for line in readme.split("\n") if line.startswith("| **V4"))
+        text = read(CONCEPTS)
+        v4_row = next(line for line in text.split("\n") if line.startswith("| **V4"))
         self.assertNotIn("기준 질의가 잡아내는가", v4_row)
-        self.assertNotIn("gold suite의 실패 항목이 변형 모델을 검출", readme)
-        for path in (README, SKILL, DESIGN, *sorted(REFERENCE.glob("*.md")), *sorted(COMMANDS.glob("*.md"))):
+        self.assertNotIn("gold suite의 실패 항목이 변형 모델을 검출", text)
+        for path in (README, CONCEPTS, SKILL, DESIGN, *sorted(REFERENCE.glob("*.md")), *stage_pages()):
             with self.subTest(document=path.name):
                 self.assertNotIn("gold suite cannot see", flat(read(path)))
         self.assertNotIn("no gold query observes", read(PACKAGE / "stage_verify.py"))
 
     def test_the_documents_say_what_a_pass_means(self):
-        for path in (README, SKILL, DESIGN, REFERENCE / "check-ids.md", COMMANDS / "xc-verify.md",
+        for path in (CONCEPTS, SKILL, DESIGN, REFERENCE / "check-ids.md", COMMANDS / "xc-verify.md",
                      COMMANDS / "xc-report.md"):
             with self.subTest(document=path.name):
                 self.assertIn(NEW_SENTENCE, read(path))
         self.assertIn("Only `detection = authored` means that a gold item did", flat(read(SKILL)))
         self.assertIn("gold 질의가 변화를 검출한 것은 `detection = authored`일 때뿐",
-                      next(line for line in read(README).split("\n") if line.startswith("| **V4")))
+                      next(line for line in read(CONCEPTS).split("\n") if line.startswith("| **V4")))
         self.assertIn('<a id="evidence-kinds"></a>\n## 근거의 종류 읽기', read(RESULTS))
         self.assertIn("](docs/reference/results.md#evidence-kinds)", read(README))
+
+    def test_expect_is_not_called_the_only_stage_that_shows_a_shared_mistake(self):
+        """measure-oracle compares Cube with a definition that a person wrote, so it shows one as well (test_measure_oracle:
+        test_authored_predicate_detects_shared_wrong_config_filter)."""
+        texts = {path.name: flat(read(path)) for path in (SKILL, DESIGN, *sorted(REFERENCE.glob("*.md")), *stage_pages())}
+        texts["evidence.py"] = " ".join(sorted(source_templates("evidence")))
+        found = {name: SHARED.findall(text) for name, text in texts.items() if SHARED.search(text)}
+        self.assertLessEqual({"SKILL.md", "design.md", "results.md", "xc-report.md", "evidence.py"}, set(found))
+        for name, sentences in found.items():
+            for sentence in sentences:
+                with self.subTest(document=name):
+                    self.assertIn("measure-oracle", sentence)
 
 
 class RegistryTest(unittest.TestCase):
@@ -165,6 +182,31 @@ class RegistryTest(unittest.TestCase):
                 generic = facet.replace(f"{h}_", "<h>_").replace(f"m_{target}", "m_<m>")
                 self.assertEqual(generic, documented[op])
 
+    def test_operators_of_the_kinds(self):
+        """The table of the operators of 0.68.0: each operator with its targets and facets, as the bakery has them, with one more
+        measure that has a factor and a divisor."""
+        rows = {ticked(row[0])[0]: (ticked(row[2])[0], ticked(row[4])[0])
+                for row in rows_after("| Operator | Applies to | Target | Mutation | Facet (`facet`) |")}
+        self.assertEqual(sorted(rows), sorted(evidence.KIND_OPERATORS))
+        with tempfile.TemporaryDirectory() as folder:
+            changed = {"changed": 'entity = "order_line"\nby = "product_id"\ncolumn = "pieces"\nagg = "sum"\nfactor = "unit_price"\ndivisor = "cost"\n'}
+            cfg = config.load(bakeryworld.write(Path(folder), bakeryworld.text({**bakeryworld.MEASURES, **changed})))
+        seen = set()
+        for m in cfg.measures.values():
+            for op, target, facet in evidence.kind_targets(m):
+                part = target.partition(".")[2]
+                column = part.partition(".")[0]
+                shape = {"measure_range_edge": "<m>.<column>.<bound>", "measure_range_drop": "<m>.<column>",
+                         "measure_filter_not_drop": "<m>.<column>"}.get(op, "<m>.<part>" if part else "<m>")
+                named = "<column>" if "<column>" in shape else "<part>"
+                generic = facet.replace(f"m_{m.name}.", "m_<m>.").replace(f"[{m.agg}]", "[<agg>]")
+                generic = generic.replace(f"{column}]", f"{named}]") if part else generic
+                with self.subTest(operator=op, target=target):
+                    self.assertEqual((shape, generic), rows[op])
+                    self.assertEqual(facet, evidence.operator_facet(cfg, op, target))
+                seen.add(op)
+        self.assertEqual(sorted(seen), sorted(evidence.KIND_OPERATORS), "there is a measure for every operator")
+
     def test_report_kinds_in_the_results_reference(self):
         part = read(RESULTS).split("## 근거의 종류 읽기", 1)[1].split("\n| 종류 | 두 쪽 | 예 |\n", 1)[1]
         rows = [line for line in part.split("\n\n", 1)[0].split("\n") if line.startswith("| `")]
@@ -182,8 +224,12 @@ class RegistryTest(unittest.TestCase):
 
 def operator_rows() -> list[list[str]]:
     """The operator -> facet table of the V4 section of docs/design.md (section 7)."""
-    text = read(DESIGN)
-    part = text.split("| Operator | Facet it changes (`facet`) |", 1)[1]
+    return rows_after("| Operator | Facet it changes (`facet`) |")
+
+
+def rows_after(header: str) -> list[list[str]]:
+    """The rows (cells) of the table of docs/design.md that starts with this header."""
+    part = read(DESIGN).split(header, 1)[1]
     rows = []
     for line in part.split("\n")[2:]:
         if not line.startswith("|"):
@@ -230,6 +276,7 @@ class LineTextTest(unittest.TestCase):
             with self.subTest(operator=op):
                 self.assertEqual(text.replace("{m}", "measures.x"), evidence.remedy(op, "x"))
         self.assertEqual(evidence.remedy("closure_end_swap", "h"), evidence.GENERIC_REMEDY)
+        self.assertEqual(sorted(documented), sorted(evidence._REMEDIES))
 
     def test_next_actions(self):
         part = evidence_section().split("Next actions (`next_safe_action`)", 1)[1]
@@ -237,7 +284,7 @@ class LineTextTest(unittest.TestCase):
         for line in part.split("\n"):
             if line.startswith("| `") or line.startswith("| v"):
                 rows.append([c.strip() for c in line.strip().strip("|").split(" | ")])
-        self.assertEqual(len(rows), 9)
+        self.assertEqual(len(rows), 13)
         for check, text in rows:
             with self.subTest(check=check):
                 self.assertIn(template(ticked(text)[-1]), self.templates)

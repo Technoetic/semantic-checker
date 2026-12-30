@@ -288,7 +288,7 @@ def cli(argv, summary, ensure_out):
             paths = _configuration_paths(cfg)
             module.prepare_run(args, out, protected_paths=paths)
             captures.extend(_Capture.read(path, module._inspect) for path in paths[1:])
-        common_inputs = inputs_fingerprint(cfg) if cfg is not None else {}
+        common_inputs = inputs_fingerprint(cfg, module='bounded_diagnostics') if cfg is not None else {}
         _validate(module, args, out, captures, paths)
         ensure_out(out)
         _validate(module, args, out, captures, paths)
@@ -296,7 +296,7 @@ def cli(argv, summary, ensure_out):
         _validate(module, args, out, captures, paths)
         ready = True
         try:
-            result = module.run(cfg, args, out)
+            result = stops.run(stage, args, module.run, cfg, args, out)
             if not isinstance(result, Result) or result.stage != STAGES[stage]:
                 raise _Invalid()
         except StageError as error:

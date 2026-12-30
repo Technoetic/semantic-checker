@@ -2,9 +2,10 @@
 
 No tables are created, loaded or changed. Both trusted SQL files run in one
 read-only REPEATABLE READ transaction per fixture, with every generated value
-bound. SQL can explicitly name other relations: this is not a SQL sandbox or
-a proof that queries read only fixture CTEs. Results contain counts/ids only;
-only fixture.json contains generated rows, never source database answer rows.
+bound. A query that names a schema or another table than the generated ones is
+refused before it runs (fixture_relations); a function that it calls can still
+read real tables, so this is not a SQL sandbox. Results contain counts/ids
+only; only fixture.json contains generated rows, never source database rows.
 """
 from collections import Counter
 import copy
@@ -16,7 +17,7 @@ import os
 from pathlib import Path
 import re
 
-from . import canon, constraints, db, ident
+from . import canon, constraints, db, fixture_relations, ident
 from .result import EXIT_CONFIG, Result, StageError
 
 SCENARIOS = ('nulls', 'duplicate_join', 'bom_diamond', 'date_boundary', 'function_boundary')
@@ -30,6 +31,8 @@ SCHEMA = {
 FORMAT = 'sxc-synthetic-counterexample'
 VERSION = 1
 ROW_LIMIT = 10000
+NO_SANDBOX = ('Only the text of a query is checked before it runs: a function that it calls can still read real data. The '
+              'synthetic CTEs are not a SQL sandbox.')
 
 
 def _int(value, low, high, name):
@@ -270,6 +273,26 @@ def _read_sql(path):
         raise StageError('counterexample: trusted SQL file missing, blank, too large or not UTF-8', EXIT_CONFIG) from None
 
 
+def fixture_sql(option, path, tables=SCHEMA):
+    """The text and SHA-256 of a query that reads nothing but the generated tables, as far as its text shows."""
+    text, digest = _read_sql(path)
+    fixture_relations.refuse(option, path, text, tables)
+    return text, digest
+
+
+def note_empty_tables(result, scenario, seed, filled, *queries):
+    """Names in a bounded search without a witness the tables that the queries read and that no example filled: what a query
+    does with their rows was compared nowhere. The next step then names the scenarios that fill them."""
+    read = {relation[0] for query in queries for relation in fixture_relations.relations(query) or ()}
+    empty = [table for table in SCHEMA if table in read and table not in filled]
+    if empty:
+        names = ', '.join(empty)
+        result.checks[-1].detail['empty_tables'] = names
+        others = [other for other in SCENARIOS if all(generate(other, seed, 0)[table] for table in empty)]
+        result.next_safe_action = (f'{names} had no row in any example of the scenario {scenario}, so nothing that the queries read '
+                                   f'from there was compared: rerun with --scenario {" or --scenario ".join(others)}.')
+
+
 def _replay(raw, scenario, seed, digests, profile=None):
     try:
         payload = constraints.decode_json(raw)
@@ -316,6 +339,9 @@ def run(cfg, args, out):
         raise StageError('counterexample: --gold-sql requires --mutation-operator', EXIT_CONFIG)
     if getattr(args, 'mutation_operator', None) is not None:
         from . import mutation_fixtures
+        for option in ('reference_sql', 'candidate_sql', 'gold_sql'):
+            if getattr(args, option, None) is not None:
+                fixture_sql('--' + option.replace('_', '-'), getattr(args, option))
         return mutation_fixtures.run(cfg, args, out)
     if getattr(args, 'metamorphic_sql', None) is not None:
         from . import metamorphic   # imported here: metamorphic builds on this module
@@ -334,8 +360,8 @@ def run(cfg, args, out):
                          'choices', EXIT_CONFIG)
     profile_path = getattr(args, 'constraints', None)
     profile = constraints.load(profile_path, SCHEMA) if profile_path is not None else None
-    reference, reference_sha = _read_sql(args.reference_sql)
-    candidate, candidate_sha = _read_sql(args.candidate_sql)
+    reference, reference_sha = fixture_sql('--reference-sql', args.reference_sql)
+    candidate, candidate_sha = fixture_sql('--candidate-sql', args.candidate_sql)
     digests = {'reference': reference_sha, 'candidate': candidate_sha}
     replay = None
     if args.replay:
@@ -351,14 +377,14 @@ def run(cfg, args, out):
     artifact_path = directory / 'fixture.json'
     artifact_path.unlink(missing_ok=True)
     result = Result('counterexample')
-    result.not_proven.append('Trusted SQL may explicitly reference real tables; CTE fixtures are not a SQL sandbox or proof of source-independent execution.')
+    result.not_proven.append(NO_SANDBOX)
     if profile is None:
         result.not_proven.append('Synthetic fixture scope is unconstrained: no declared PK, UNIQUE, NOT NULL, foreign key or CHECK domain is enforced.')
     else:
         result.not_proven.append('Only this exact version 1 integrity profile is enforced; it does not represent every PostgreSQL DDL feature or production data rule.')
         result.not_proven.append('Constrained fixture text columns use PostgreSQL C collation and exact equality; production collation behavior is not reproduced and ordered text CHECKs are rejected.')
     checked = attempted = invalid_domain = 0
-    conn = None
+    conn, filled = None, set()
     try:
         found = None
         for index in ([replay['case_index']] if replay else range(maximum)):
@@ -373,6 +399,7 @@ def run(cfg, args, out):
                 conn = db.connect(args.dsn_env)
             answer = evaluate(conn, fixture, reference, candidate, timeout, profile)
             checked += 1
+            filled.update(table for table, rows in fixture.items() if rows)
             if not answer['equal']:
                 found = (index, fixture, answer)
                 break
@@ -383,6 +410,8 @@ def run(cfg, args, out):
                        reason='no_admissible_generated_examples' if checked == 0 else 'no_disagreement_in_bounded_search')
             result.not_proven.append('No disagreement within the generated examples proves neither SQL equivalence nor correctness on other inputs.')
             result.next_safe_action = 'Review the supported synthetic scenarios and trusted SQL, or increase the bounded search budget.'
+            if checked and not replay:
+                note_empty_tables(result, scenario, seed, filled, reference, candidate)
             return result
         index, fixture, answer = found
         def predicate(trial):
@@ -392,7 +421,7 @@ def run(cfg, args, out):
         final_answer = evaluate(conn, reduced['tables'], reference, candidate, timeout, profile)
         if final_answer['equal']:
             result.add('counterexample:recheck', 'error', '', reason='witness_not_stable')
-            result.next_safe_action = 'Review nondeterministic or external-table SQL; no fixture was saved.'
+            result.next_safe_action = 'Look for functions in the SQL that give another answer each time or read real tables; no fixture was saved.'
             return result
         # SQL edits during a run must not produce a falsely digest-bound replay.
         if _read_sql(args.reference_sql)[1] != reference_sha or _read_sql(args.candidate_sql)[1] != candidate_sha:

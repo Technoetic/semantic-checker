@@ -5,17 +5,22 @@ Order of work:
      bad entry fails with exit 2 before the database is touched.
   2. Every source table and column the entities, shapes, hierarchies and measures name must exist (a typo is exit 2)
      and be readable by the check role (exit 3), checked in the catalogs in this order before anything is built. The
-     aggregate and the join of every measure must exist for the types of their columns (exit 2, node_keys.check_types).
+     aggregate and the join of every measure must exist for the types of their columns, and those of its filters
+     must take the values given (exit 2, node_keys.check_types and check_filters).
   3. Every name this run is going to use in the output schema is looked up at once: a table or view without the mark
      that build leaves on its own objects (marks.py) stops the stage with exit 2, before anything is changed, and the
      message lists the statement that removes each of them. Every transaction below asks again under its lock.
   4. Two questions to the source rows, in read-only transactions. The relation of every entity must hold a row
      (source:rows): an empty one is not_run (reason empty_source), because no shape, closure or gold comparison over it
-     compares anything; entities.<name>.allow_empty = true accepts it with a not_proven line. One key of a node table
-     must belong to one row (node_key:<entity>, see node_keys.py). The rest is built either way. A build with no shape,
-     hierarchy or rule view asks neither, so it stays not_run.
+     compares anything; entities.<name>.allow_empty = true accepts it with a not_proven line. The same holds for a
+     hierarchy when no row of its edge table has both ends (hierarchies.<name>.allow_empty). One key of a node table
+     must belong to one row (node_key:<entity>, see node_keys.py), and so must the key of a looked-up table; what the
+     lookups and factors find is counted there too (lookup:<entity>:<name>, factor:<measure>). The rest is built either
+     way. A build with no shape, hierarchy, rule view, measure or lookup asks neither, so it stays not_run.
   5. The output schema must exist and accept new objects from the check role. It is created when missing and
      the role may create it; otherwise the stage stops with exit 3 and the statement an administrator should run.
+     A configuration without a shape, a hierarchy or rule views needs none (marks.made_by_build): build then writes
+     nothing to the database. With a measure it passes on the checks of 2 and 4, and a not_proven line says so.
   6. All shape views in one write transaction, each counted (shape:<id>). A warning shape passes and reports its
      count. A database error in one view (a broken trusted predicate, a timeout) becomes an `error` check with
      its SQLSTATE while the other views still build (shapes.create_views).
@@ -44,7 +49,7 @@ violating keys stay in the views and example cycles in naming.cycles_table.
 
 from pathlib import Path
 
-from . import closure, config, db, evidence, ident, marks, naming, node_keys, shapes
+from . import closure, closure_limits, config, db, evidence, ident, marks, naming, node_keys, shapes
 from .result import EXIT_CONFIG, EXIT_ENV, Result, StageError
 
 BUILD_SQL_HEADER = """\
@@ -58,6 +63,8 @@ EXCLUDED = "excluded_by_option"
 CLEANED = "cleaned"
 SOURCE_ROWS = "source:rows"
 EMPTY_SOURCE = "empty_source"
+NOTHING_MADE = ("nothing was made in the database, because the configuration has no shape and no hierarchy. No rule about the data "
+                "was checked")
 CONCURRENT_SQLSTATES = ("23505", "40001", "40P01", "42P06", "42P07")   # unique, serialization, deadlock, duplicates
 DEPENDENT_OBJECTS, NOT_OWNER, TYPE_EXISTS = "2BP01", "42501", "42710"
 # exact-name catalog lookup: to_regclass() raises instead of answering when the role lacks USAGE on the schema
@@ -83,7 +90,8 @@ def source_columns(cfg, hierarchies) -> list[tuple[str, str, list[str]]]:
     the given hierarchies."""
     needed = [(f"entities.{e.name}", e.table, e.key) for e in cfg.entities.values()]
     needed += [(shapes.config_ref(cfg, s), cfg.entities[s.target].table, [s.path]) for s in cfg.shapes if s.path]
-    return needed + [(f"hierarchies.{h.name}", cfg.entities[h.edge].table, [h.parent, h.child, h.quantity]) for h in hierarchies]
+    return needed + [(f"hierarchies.{h.name}", cfg.entities[h.edge].table,
+                      [h.parent, h.child, *([h.quantity] if h.quantity else [])]) for h in hierarchies]
 
 
 def check_sources(conn, cfg, hierarchies) -> None:
@@ -130,6 +138,11 @@ def note(res: Result, text: str) -> None:
     setattr(res, "_note_lines", [*getattr(res, "_note_lines", ()), f"NOTE  {text}"])
 
 
+def warn(res: Result, texts: list[str]) -> None:
+    """Lines before the notes about something that changes no status here but stops a later stage."""
+    setattr(res, "_note_lines", [*(f"WARN    {text}" for text in texts), *getattr(res, "_note_lines", ())])
+
+
 def note_replaced(cfg, res: Result) -> None:
     """One line for all objects that had the mark of another definition."""
     names = [c.detail["view"] if c.id.startswith("shape:") else naming.closure_table(cfg, c.id.partition(":")[2])
@@ -140,17 +153,22 @@ def note_replaced(cfg, res: Result) -> None:
 
 
 def note_dependencies(cfg, res: Result, views: int, sources: int) -> None:
-    """The last line of a build: its views hold the source tables in place."""
+    """The last line of a build: its views hold the source tables in place. So do the views that it found, when this
+    configuration makes none (a hierarchy makes tables only): no later build makes those again."""
     if views:
-        note(res, f"{cfg.source.output_schema}: {views} view(s) now depend on {sources} source table(s), so PostgreSQL "
-                  "refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on what they read. Run `sxc.py build "
-                  "--clean=views` before such a change; the next build creates the views again")
+        made = cfg.shapes or cfg.data_rules is not None and cfg.data_rules.views
+        note(res, f"{cfg.source.output_schema}: {views} view(s) {'now' if made else 'of an earlier or another configuration'} "
+                  f"depend on {sources} source table(s), so PostgreSQL refuses ALTER COLUMN TYPE, DROP COLUMN and DROP TABLE on "
+                  "what they read. " + ("Run `sxc.py build --clean=views` before such a change; the next build creates the views "
+                                        "again" if made else "No entry of this configuration makes them again: when nobody needs "
+                                        "them, run `sxc.py build --clean=views` as the role that owns them"))
 
 
 def source_rows(conn, cfg, res: Result) -> None:
     """source:rows: whether the relation of every entity holds a row (EXISTS stops at the first one, so nothing is
     counted). A relation without a row is not_run unless its entity has allow_empty = true, which leaves a not_proven
-    line instead. A database error (a timeout in a view) is an `error` check, as for the shapes."""
+    line instead. The same for a hierarchy when no row of its edge table has both ends: build_closure writes the line.
+    A database error (a timeout in a view) is an `error` check, as for the shapes."""
     entities = list(cfg.entities.values())
     empty, accepted, ref = [], [], ""
     try:
@@ -159,6 +177,13 @@ def source_rows(conn, cfg, res: Result) -> None:
                 ref = f"entities.{e.name}"
                 if not db.scalar(conn, f"SELECT EXISTS (SELECT 1 FROM {ident.qualified(e.table)})"):
                     (accepted if e.allow_empty else empty).append(ref)
+            for h in cfg.hierarchies.values():
+                ref, table = f"hierarchies.{h.name}", ident.qualified(cfg.entities[h.edge].table)
+                if h.allow_empty or f"entities.{h.edge}" in empty + accepted:
+                    continue
+                if not db.scalar(conn, f"SELECT EXISTS (SELECT 1 FROM {table} WHERE {ident.quote(h.parent)} IS NOT NULL "
+                                       f"AND {ident.quote(h.child)} IS NOT NULL)"):
+                    empty.append(ref)
     except Exception as problem:
         code = shapes.sqlstate(problem)
         if not code:
@@ -176,17 +201,24 @@ def source_rows(conn, cfg, res: Result) -> None:
 
 
 def _empty_action(cfg, res: Result) -> str:
-    """What to do about the relations source:rows found empty, or ""."""
+    """What to do about the relations and hierarchies source:rows found empty, or ""."""
     c = next((c for c in res.checks if c.id == SOURCE_ROWS and c.detail.get("reason") == EMPTY_SOURCE), None)
     if c is None:
         return ""
-    refs = c.detail["empty"].split(", ")
+    named = [ref.split(".", 1) for ref in c.detail["empty"].split(", ")]
+    refs = [f"entities.{name}" for kind, name in named if kind == "entities"]
     tables = evidence._cut([cfg.entities[ref.split(".", 1)[1]].table for ref in refs])
+    clauses = []
     if len(refs) == 1:
-        return (f"[{refs[0]}] has no rows: load rows into {tables}, or set allow_empty = true in [{refs[0]}] if the table "
-                "is meant to be empty")
-    return (f"{evidence._cut([f'[{ref}]' for ref in refs])} have no rows: load rows into {tables}, or set allow_empty = "
-            "true in the entries whose table is meant to be empty")
+        clauses.append(f"[{refs[0]}] has no rows: load rows into {tables}, or set allow_empty = true in [{refs[0]}] if the "
+                       "table is meant to be empty")
+    elif refs:
+        clauses.append(f"{evidence._cut([f'[{ref}]' for ref in refs])} have no rows: load rows into {tables}, or set "
+                       "allow_empty = true in the entries whose table is meant to be empty")
+    for h in (cfg.hierarchies[name] for kind, name in named if kind == "hierarchies"):
+        clauses.append(f"no row of {cfg.entities[h.edge].table} has both {h.parent} and {h.child}: correct parent and child in "
+                       f"[hierarchies.{h.name}] or the rows, or set allow_empty = true there if no item is meant to have a parent")
+    return "; ".join(clauses)
 
 
 def _role_sql(name: str) -> str:
@@ -337,18 +369,20 @@ def build_rule_views(conn, cfg, spec, plan, res: Result, executed: list[str]) ->
     v_rule_<id> per rule under a savepoint with its marker comment (rule_view:<id>), drop the marked rule views the rule
     file no longer generates, then create v_rules_subjects when every subject rule's view exists (rule_subjects:view).
     A rule reading a column of an unsupported type or a nondeterministic collation gets no view (not_run). A database
-    error outside the savepoints rolls everything back and makes every check an error, as in build_shapes. A view of
-    one of these names without the marker comment stops the stage (marks.ForeignObjects)."""
+    error outside the savepoints rolls everything back and makes every check an error, as in build_shapes. When another
+    object reads v_rules_subjects, only that view cannot be made again: rule_subjects:view is the one error, and every
+    view stays as it was. A view of one of these names without the marker comment stops the stage (marks.ForeignObjects)."""
     from . import data_rules, data_rules_sql as dsql, stage_data_rules as sdr
     unusable, views, subjects_sql = sdr.view_statements(cfg, spec, plan)
     subjects_view = data_rules.subjects_view_name(cfg)
-    outcomes, blocks, kept, subjects_code, gone = {}, [], 0, None, []
+    outcomes, blocks, kept, subjects_code, gone, dropped = {}, [], 0, None, [], False
     try:
         with db.write_tx(conn, cfg.source.statement_timeout_ms):
             lock = lock_output_schema(conn, cfg)
             old = marks.check(conn, cfg, marks.planned_rule_views(cfg, [r.id for r in spec.rules if r.id not in unusable]))
             drop = dsql.drop_view_statement(subjects_view)
             conn.run(drop)
+            dropped = True
             blocks.append(drop + ";")
             for rule in spec.rules:
                 if rule.id not in unusable:
@@ -376,10 +410,11 @@ def build_rule_views(conn, cfg, spec, plan, res: Result, executed: list[str]) ->
             raise
         executed.append(f"-- data rule views: SQLSTATE {code}, transaction rolled back (its statements are not "
                         "recorded)")
-        for rule in spec.rules:
+        held = code == DEPENDENT_OBJECTS and not dropped
+        for rule in () if held else spec.rules:
             res.add(f"rule_view:{rule.id}", "error", rule.config_ref, sqlstate=code, kind=rule.kind,
                     view=data_rules.view_name(cfg, rule.id))
-        if spec.subject_rules:
+        if held or spec.subject_rules:
             res.add("rule_subjects:view", "error", "data_rules", sqlstate=code, view=subjects_view,
                     subject_rules=len(spec.subject_rules))
         return
@@ -465,6 +500,10 @@ def error_hint(cfg, c) -> str:
                 "schema counts against the timeout too)")
     if code in CONCURRENT_SQLSTATES:
         return f"another run was writing output schema {cfg.source.output_schema} at the same time: rerun build"
+    if code == DEPENDENT_OBJECTS and c.id == "rule_subjects:view":
+        return (f"another view or table in the database reads {c.detail['view']}, which every build drops and makes again. Run "
+                f"`DROP VIEW {c.detail['view']};` in psql, which names that object; drop it, or let it read the views "
+                "v_rule_<id> (build never uses CASCADE)")
     if code == DEPENDENT_OBJECTS:
         return (f"another view or table in the database reads the object that build makes for [{c.config_ref}], so it "
                 "cannot be replaced: drop that dependent object (build never uses CASCADE)")
@@ -476,8 +515,8 @@ def error_hint(cfg, c) -> str:
     if code == "42501" and c.id.startswith("shape:") and "sql" in c.detail.get("kind", "").split("+"):
         return (f"the check role may not read a table that the sql_violation of [{c.config_ref}] names, or may not use its "
                 "schema or a function in it, or it does not own the view that an earlier build made. Doctor looks for "
-                "SELECT only at the tables of the entities: grant the check role USAGE on the schema and SELECT on every "
-                "such table")
+                "SELECT only at the tables of the entities: grant the check role USAGE on the schema, SELECT on every such "
+                "table and EXECUTE on the function; when another role owns the view, let that role drop it")
     if code == "42501":
         needs = ("TEMPORARY on the database for the closure's temporary tables, " if c.id.startswith("closure:") else "")
         return (f"the check role lacks a privilege the build needs ({needs}SELECT on the source tables or CREATE on the "
@@ -497,7 +536,8 @@ def next_action(cfg, res: Result) -> str:
 
 def _next_action(cfg, res: Result) -> str:
     if not res.checks:
-        return "the configuration has no [[shapes]] or [hierarchies] entries to build: add some, then rerun build"
+        return ("the configuration has no [[shapes]], [hierarchies] or [measures] entries, so build has nothing to check: add "
+                "some, then rerun build")
     errors = [c for c in res.checks if c.status == "error"]
     if errors:
         c = errors[0]
@@ -543,8 +583,8 @@ def _next_action(cfg, res: Result) -> str:
     if clauses:
         return "; ".join(clauses) + "; then rerun build"
     if excluded:
-        return (f"this run left {', '.join(excluded)} out (--hierarchy): rerun build without --hierarchy before reason, "
-                "cube and verify, so every closure is current")
+        return (f"this run left {', '.join(excluded)} out (--hierarchy): rerun build without --hierarchy before "
+                f"{shapes.rerun_stages(cfg).removeprefix('build, ')}, so every closure is current")
     if not shapes.reason_compares(cfg):
         return ("run `sxc.py cube`: without an [ontology] and without a [[shapes]] entry that has a SHACL form, reason has "
                 "nothing to compare and report does not ask for it")
@@ -688,6 +728,7 @@ def run(cfg, args, out: Path) -> Result:
         shapes.violation_sql(cfg, shape)   # a bad entry stops here with exit 2, before the database is touched
     ttl, _no_shacl = shapes.shapes_ttl(cfg)   # shapes without a SHACL form are reported by the reason stage
     fk_sql = shapes.fk_review_sql(cfg) if any(s.fk_ddl == "review_only" for s in cfg.shapes) else ""
+    makes = marks.made_by_build(cfg)
     rules = rule_file(cfg, out)        # [data_rules] views = true only; an invalid rule file stops here with exit 2
     if rules is not None:
         res.inputs["data_rules_sha256"] = rules.sha256     # the result says which rules these views are
@@ -698,21 +739,31 @@ def run(cfg, args, out: Path) -> Result:
         plan = prepare_rule_views(conn, cfg, rules) if rules is not None else None
         marks.check(conn, cfg, planned_objects(cfg, hierarchies, rules, plan))    # exit 2 before anything is changed
         node_keys.check_types(conn, cfg)
-        if cfg.shapes or cfg.hierarchies or rules is not None:   # one pass would make a build with nothing to build a pass
+        node_keys.check_filters(conn, cfg)
+        if makes or cfg.measures or node_keys.has_checks(cfg):    # one pass would make a build without any of these a pass
             source_rows(conn, cfg, res)
             node_keys.add_checks(conn, cfg, res)
-        executed += ensure_output_schema(conn, cfg)
+        if makes:
+            executed += ensure_output_schema(conn, cfg)
+        elif cfg.measures:
+            res.not_proven.append(NOTHING_MADE)
         build_shapes(conn, cfg, res, executed)
         if rules is not None:
             build_rule_views(conn, cfg, rules, plan, res, executed)
         for h in hierarchies:
             build_closure(conn, cfg, h, res, executed)
         views, sources = marks.dependencies(conn, cfg)
+        applied = {c.id.partition(":")[2] for c in res.checks if c.detail.get("closure_applied")}
+        ahead, before_verify = closure_limits.ahead(conn, cfg, [h for h in hierarchies if h.name in applied], built=True)
     finally:
         conn.close()
     exclude_hierarchies(cfg, hierarchies, res)
     note_replaced(cfg, res)
     write_files(cfg, res, out, executed, ttl, fk_sql)
     note_dependencies(cfg, res, views, sources)
+    warn(res, ahead)
     res.next_safe_action = next_action(cfg, res)
+    if before_verify and res.status == "pass":
+        res.next_safe_action = (f"{before_verify} and rerun build, because verify cannot pass before that; or "
+                                + res.next_safe_action)
     return res

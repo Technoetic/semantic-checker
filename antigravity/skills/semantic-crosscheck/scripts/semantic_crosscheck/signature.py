@@ -21,6 +21,7 @@ import re
 import stat
 from pathlib import Path
 
+from . import periods
 from .result import EXIT_CONFIG, Result, StageError
 
 CATALOG_FORMAT = "sxc-catalog-snapshot/v1"
@@ -195,7 +196,8 @@ def cube_signature(gold, model: dict) -> dict:
             if isinstance(measure, dict) and isinstance(measure.get("name"), str):
                 lookup[f"{cname}.{measure['name']}"] = ("measure", measure)
     cols = []
-    for col, member in gold.map.items():
+    for col, mapped in gold.map.items():
+        member, period = periods.split(mapped)
         kind, defn = lookup.get(member, (None, None))
         if kind is None:
             kind_value = "missing"
@@ -215,7 +217,7 @@ def cube_signature(gold, model: dict) -> dict:
             primary = bool(defn.get("primary_key", False))
             member_nullable = defn.get("nullable") if type(defn.get("nullable")) is bool else None
         cols.append({"name": col, "member": member, "kind": kind_value, "sql": sql,
-                     "primary_key": primary, "nullable": member_nullable})
+                     "primary_key": primary, "nullable": member_nullable, **({"period": period} if period else {})})
     return {"gold": gold.id, "columns": cols, "key_members": [gold.map.get(k, "") for k in gold.key]}
 
 
@@ -233,8 +235,12 @@ def elaborated_signature(sig: dict, side: str, gold_key=()) -> dict:
 def compare_signatures(gold, gold_sig: dict, cube_sig: dict, cube_nullable: dict | None = None) -> dict:
     """Closed diff_kind counts and ids for one gold query."""
     counts = {k: 0 for k in DIFF_KINDS}
-    cols = gold_sig["columns"]
     cube_cols = {c["name"]: c for c in cube_sig["columns"]}
+    if any("period" in c for c in cube_cols.values()):      # the start of a month can be a date or a timestamp
+        gold_sig = {**gold_sig, "columns": [
+            {**c, "family": "time"} if c["family"] == "timestamp" and "period" in cube_cols.get(c["name"], ()) else c
+            for c in gold_sig["columns"]]}
+    cols = gold_sig["columns"]
     if [c["name"] for c in cols] != [c["name"] for c in cube_sig["columns"]]:
         counts["column_order"] += 1
     if list(gold_sig["key"]) != list(gold.key):
@@ -342,6 +348,8 @@ def run_signature(cfg, args, out) -> Result:
         res.add("signature:mismatch", "not_run", "challenge", reason="catalog_gold_missing")
         res.not_proven.append(f"signature: {len(absent)} gold query id(s) are absent from the catalog snapshot")
         return res
+    res.not_proven.append("signature: the catalog snapshot was taken as it is and not compared with the database. Only names, "
+                          "types, keys and similar declarations were compared, no values.")
     totals = {k: 0 for k in DIFF_KINDS}
     mismatch_ids = []
     rows = {}

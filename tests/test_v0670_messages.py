@@ -11,6 +11,8 @@ import shutil
 import tempfile
 import unittest
 from dataclasses import fields
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pgfixture
@@ -100,7 +102,8 @@ class NameLengthTest(unittest.TestCase):
     def test_a_name_of_another_form_keeps_its_message(self):
         with self.assertRaises(StageError) as caught:
             config.loads(DEMO.replace("qty_positive", "Qty-Positive").encode("utf-8"), pgfixture.DEMO_CONFIG)
-        self.assertEqual(str(caught.exception), "crosscheck.toml: invalid identifier: 'Qty-Positive' (use ^[a-z_][a-z0-9_]*$)")
+        self.assertEqual(str(caught.exception),
+                         "crosscheck.toml [shapes[1] Qty-Positive]: invalid identifier: 'Qty-Positive' (use ^[a-z_][a-z0-9_]*$)")
 
 
 class SameColumnTest(unittest.TestCase):
@@ -194,6 +197,51 @@ class MeasureTypeTest(unittest.TestCase):
             self.assertTrue(any(value in sql for sql in self.conn.asked), m.name)
             if not m.date_column:
                 self.assertIn(value, cube_gen.measure_cube(self.cfg, m, types)["sql"])
+
+    def filters(self, refused: dict, **settings) -> str:
+        """What check_filters stops with for on_hand with these filters; self.conn.asked holds what it asked."""
+        m = self.cfg.measures["on_hand"]
+        for key in node_keys.FILTERS:
+            setattr(m, key, settings.get(key, {}))
+        self.conn = TypeConn(refused, {"priority": "integer"})
+        self.cfg.measures = {"on_hand": m}
+        try:
+            node_keys.check_filters(self.conn, self.cfg)
+        except StageError as e:
+            self.assertEqual(e.exit_code, EXIT_CONFIG)
+            return str(e)
+        return ""
+
+    def test_a_filter_value_that_the_type_of_its_column_refuses_is_named_without_the_value(self):
+        """`>= 5` on an integer passed doctor, build and cube, and verify had an HTTP 400 for every query of the measure."""
+        for code in ("22P02", "22007", "22008", "22003"):
+            for setting in ("filter", "filter_not"):
+                with self.subTest(code=code, setting=setting):
+                    said = self.filters({"'>= 5'": code}, **{setting: {"location_id": ["MAIN"], "priority": [">= 5"]}})
+                    self.assertEqual(said, f"crosscheck.toml [measures.on_hand.{setting}]: priority of sxc_demo.stock has the type "
+                                           "integer, which does not take a value given here. Write values of that type")
+        said = self.filters({"IN ('FIRM')": "22P02"}, filter={"priority": ["FIRM"]}, filter_not={"location_id": ["X"]})
+        self.assertIn("[measures.on_hand.filter]: priority of", said)
+
+    def test_only_a_refused_value_stops_the_build(self):
+        wrong = {"filter": {"priority": [">= 5"]}}
+        for code in ("42501", "42P01", "57014"):
+            self.assertEqual(self.filters({"'>= 5'": code}, **wrong), "", code)
+        for code in ("22012", "42883"):
+            self.assertEqual(self.filters({'FROM "sxc_demo"."stock"': code}, **wrong), "", "the column itself cannot be planned")
+        self.assertIn("which PostgreSQL cannot compare with a value given here", self.filters({"'>= 5'": "42883"}, **wrong))
+
+    def test_a_filter_is_asked_once_and_as_the_model_writes_it(self):
+        self.assertEqual((self.filters({}), self.conn.asked), ("", []))
+        node_keys.check_filters(None, self.cfg)                     # without a filter not even a transaction
+        settings = {"filter": {"status": ["FIRM"]}, "filter_normalized": {"location_id": ["MAIN", "SUB"]},
+                    "filter_not": {"priority": ["9"]}, "filter_range": {"priority": {"min_inclusive": Decimal(1)}}}
+        self.assertEqual((self.filters({}, **settings), len(self.conn.asked)), ("", 4))
+        for clause, asked in zip(cube_gen.where_clauses(self.cfg.measures["on_hand"])[1:], self.conn.asked, strict=True):
+            self.assertTrue(asked.endswith(f'FROM "sxc_demo"."stock" t WHERE t."part_id" IS NOT NULL AND {clause}'), asked)
+        self.cfg.measures["on_hand"].timezone = "Asia/Seoul"        # a zone that PostgreSQL does not know has class 22 too
+        self.filters({}, filter_range={"priority": {"min_inclusive": date(2026, 1, 1)}})
+        self.assertTrue(self.conn.asked[0].endswith("AND t.\"priority\" >= '2026-01-01 00:00:00 UTC'"), self.conn.asked)
 
     def test_an_aggregate_that_postgresql_does_not_have_is_named_with_its_type(self):
         self.cfg.measures["consigned"].column = "location_id"
@@ -334,7 +382,8 @@ class MeasureTypeTest(unittest.TestCase):
         """The row of `by` said "node when this entry leaves it out", also with closure_join, and that a key is named as soon as
         nothing fits it, also with one measure. Each part of the sentence stands beside the message it describes."""
         path = pgfixture.DEMO_CONFIG.parents[1] / "skills/semantic-crosscheck/references/config.md"
-        row = next(line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("| `by` |"))
+        section = path.read_text(encoding="utf-8").partition("\n## `[measures.<name>]`\n")[2]      # a lookup has a row `by`, too
+        row = next(line for line in section.splitlines() if line.startswith("| `by` |"))
         rule = row.partition(" The message names ")[2].removesuffix(" |")
         place = '[entities.place]\ntable = "sxc_demo.place"\nkey = ["place_code"]\n\n'
         other = self.ON_HAND.replace("part_id", "place_no")

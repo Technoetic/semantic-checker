@@ -19,6 +19,7 @@ import pgfixture  # noqa: F401
 import sxc
 from semantic_crosscheck import config, evidence, report, report_audit
 from semantic_crosscheck.result import EXIT_CONFIG, inputs_fingerprint
+from test_docs_cli import stage_options
 from test_report_evidence import ORDER, STAGE_CHECKS, recorded, run_report, write_pipeline, write_stage
 
 ROOT = pgfixture.ROOT
@@ -133,9 +134,9 @@ class UntouchedReportTest(unittest.TestCase):
         self.config, self.out = self.tmp / "crosscheck.toml", self.tmp / "out"
         shutil.copyfile(pgfixture.DEMO_CONFIG, self.config)
 
-    def report(self) -> str:
+    def report(self, *options) -> str:
         """Run report; the text of report.md."""
-        self.code, _console = run_report(self.out, config_file=self.config)
+        self.code, _console = run_report(self.out, *options, config_file=self.config)
         return (self.out / "report.md").read_text(encoding="utf-8")
 
     def audit(self) -> tuple[int, list[str]]:
@@ -196,6 +197,20 @@ class UntouchedReportTest(unittest.TestCase):
         (self.out / "report.md").write_text(text.replace("**PASS**", "**PASSED**"), encoding="utf-8", newline="\n")
         self.assertEqual(self.audit(), (1, ["source_text:report.md"]))
 
+    def test_a_changed_gold_file_concerns_verify_alone(self):
+        """report judges only verify by the text of the gold SQL, so the audit names verify alone; when verify and report ran
+        again, as the next step says, nothing is left to find."""
+        self.ran(ORDER, 0)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
+        gold = self.tmp / "gold" / "q01_explosion.sql"
+        gold.write_text("-- a remark\n" + gold.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        self.report()
+        self.assertEqual((self.code, self.audit()), (1, (1, ["source_text:verify.gold"])))
+        self.ran(("verify",), 20)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
+
     def test_a_doctor_result_that_the_verdict_needs(self):
         """verify.doctor_observation = "require": report counts an older doctor result as stale, so the audit names it,
         and only it."""
@@ -210,6 +225,104 @@ class UntouchedReportTest(unittest.TestCase):
         self.ran(("doctor",), 40)
         self.report()
         self.assertEqual((self.code, self.audit()), (0, (0, [])))
+        shutil.rmtree(self.out / "doctor")
+        self.report()
+        self.assertEqual((self.code, self.audit()), (1, (0, [])), "report asks for the missing result, and nobody touched it")
+
+    def test_a_doctor_result_that_the_option_asks_for(self):
+        """report --require-doctor: the result of the stage report says that the option was given. Nothing is found in an
+        untouched folder, with and without a doctor result, and a changed list of required stages is found either way."""
+        for stages in (ORDER, [stage for stage in ORDER if stage != "doctor"]):
+            shutil.rmtree(self.out, True)
+            self.ran(stages, 0)
+            for options in (["--require-doctor"], []):
+                with self.subTest(doctor="doctor" in stages, options=options):
+                    self.report(*options)
+                    self.assertEqual(self.code, 1 if options and "doctor" not in stages else 0)
+                    self.assertEqual(self.audit(), (0, []))
+                    path = self.out / "report.json"
+                    view = json.loads(path.read_text(encoding="utf-8"))
+                    self.assertEqual("doctor" in view["required"], bool(options))
+                    view["required"] = [s for s in view["required"] if s != "doctor"] if options else ["doctor", *view["required"]]
+                    path.write_text(json.dumps(view), encoding="utf-8")
+                    self.assertEqual(self.audit(), (1, ["root:required"]))
+        self.ran(ORDER, 0)
+        self.edit("[verify]\n", "# a remark\n[verify]\n")
+        self.ran(("build", "reason", "cube", "verify"), 20)
+        self.report()
+        self.assertEqual((self.code, self.audit()), (0, (0, [])))
+        self.report("--require-doctor")
+        self.assertEqual((self.code, self.audit()), (1, (1, ["source_text:doctor.config"])))
+
+    def test_the_page_names_the_options_after_which_an_untouched_report_has_findings(self):
+        """The audit knows the lines of the default view, and most options of report add others. The page said that a report
+        that nobody touched has no finding, and the next step did not name the options either."""
+        page = (pgfixture.ROOT / "docs" / "report-meta-audit.md").read_text(encoding="utf-8")
+        covered, outside = " ".join(page.split("\nLimits: ", 1)[1].split()).split("The lines and checks that other options add", 1)
+        self.ran(ORDER, 0)
+        lock, some_file = self.tmp / "lock.json", str(self.config)
+        with contextlib.redirect_stdout(io.StringIO()):
+            sxc.main(["contracts", "--config", str(self.config), "--out", str(self.tmp / "contracts"), "--snapshot", str(lock)])
+        values = {"--permitted-assumptions": ["none"], "--spec-lock": [str(lock)], "--blast-radius": [some_file],
+                  "--guardrail-check": [some_file], "--challenge-check": [some_file]}
+        for option in sorted(stage_options("report") - stage_options("report-audit")):
+            with self.subTest(option=option):
+                self.report(option, *values.get(option, []))
+                found = self.audit()[1]
+                self.assertEqual((f"`{option}`" in outside, f"`{option}`" in covered), (bool(found), not found), found)
+                step = json.loads((self.out / "report_audit" / "result.json").read_text(encoding="utf-8"))["next_safe_action"]
+                self.assertEqual("with no other option than --require-doctor and --permitted-assumptions" in step, bool(found))
+
+    def test_an_untouched_report_with_a_list_of_assumptions(self):
+        """Without rules, hierarchy and ontology `reason` has nothing to compare and is not_run, which report does not count.
+        The audit counted it, expected another next step and called the report changed."""
+        text = self.config.read_text(encoding="utf-8")
+        head, tail = text.split("[hierarchies.has_component]")[0], text.split("[cube]")[1]
+        measure = text[text.index("[measures.on_hand]"):text.index("[measures.consigned]")]
+        cube, rest = tail.split("[[gold]]")[0], tail.split("[[gold]]")[3]
+        gold = "[[gold]]" + rest.replace(', "consigned"]', "]").replace(', "m_consigned.value"]', "]").replace(
+            'consigned = "m_consigned.value"\n', "")
+        self.config.write_text(head + measure + "[cube]" + cube + gold, encoding="utf-8", newline="\n")
+        inputs = inputs_fingerprint(config.load(self.config))
+        step = "resolve disallowed assumptions ("
+        checks = {"build": [("source:rows", "pass", "", {})], "cube": STAGE_CHECKS["cube"], "verify": [("v1:q03_stock", "pass", "", {})]}
+        for name, reason, broken, missing in (("no reason", None, "", ""), ("reason not_run", "not_run", "", ""),
+                                              ("reason failed", "fail", "", ""), ("cube failed", None, "cube", ""),
+                                              ("cube failed, reason not_run", "not_run", "cube", ""),
+                                              ("no verify, reason not_run", "not_run", "", "verify")):
+            shutil.rmtree(self.out, True)
+            for minute, stage in enumerate(("build", "reason", "cube", "verify")):
+                rows = [("shacl:meta:generated", reason, "", {})] if stage == "reason" else checks[stage]
+                rows = [(cid, "fail", ref, detail) for cid, _status, ref, detail in rows] if stage == broken else rows
+                if stage != missing and (stage != "reason" or reason):
+                    write_stage(self.out, stage, rows, minute, recorded() if stage == "verify" else None, inputs)
+            for options in ([], ["--permitted-assumptions", "none"], ["--require-doctor", "--permitted-assumptions", "none"],
+                            ["--permitted-assumptions", ",".join(sorted(report.ASSUMPTION_CODES))]):
+                with self.subTest(stages=name, options=options[:3]):
+                    self.report(*options)
+                    path = self.out / "report.json"
+                    view = json.loads(path.read_text(encoding="utf-8"))
+                    replaced = options == ["--permitted-assumptions", "none"] and not (broken or missing or reason == "fail")
+                    self.assertEqual(view["next_safe_action"].startswith(step), replaced, "what report itself says")
+                    self.assertEqual(self.audit(), (0, []))
+                    view["next_safe_action"] = "run `sxc.py verify`" if replaced else step + ")"
+                    path.write_text(json.dumps(view), encoding="utf-8")
+                    self.assertEqual(self.audit(), (1, ["root:next_safe_action"]))
+
+    def test_only_a_valid_result_of_report_says_that_the_option_was_given(self):
+        self.ran(ORDER, 0)
+        self.report("--require-doctor")
+        result = self.out / "report" / "result.json"
+        whole = result.read_text(encoding="utf-8")
+        for text in (None, "{}", whole.replace('"report"', '"verify"', 1), whole.replace('"stage:doctor"', '"stage:other"')):
+            with self.subTest(text=(text or "")[:20]):
+                result.unlink(missing_ok=True)
+                if text is not None:
+                    self.assertNotEqual(text, whole)
+                    result.write_text(text, encoding="utf-8", newline="\n")
+                self.assertIn("root:required", self.audit()[1])
+        result.write_text(whole, encoding="utf-8", newline="\n")
+        self.assertEqual(self.audit(), (0, []))
 
 
 if __name__ == "__main__":

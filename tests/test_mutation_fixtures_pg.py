@@ -217,15 +217,25 @@ class MutationFixturePostgresTest(unittest.TestCase):
         self.assertNotIn('ROW-MUST-NOT-LEAK', json.dumps(result.to_dict()))
 
     def test_unsupported_sql_schema_is_explicit_not_run(self):
-        for sql in ['SELECT not_a_fixture_column FROM stock', 'SELECT * FROM not_a_fixture_table']:
-            with self.subTest(sql=sql):
-                args = self.args(gold=False)
-                Path(args.candidate_sql).write_text(sql, encoding='utf-8')
-                result = ce.run(None, args, self.out)
-                self.assertEqual(result.status, 'not_run')
-                self.assertEqual(result.checks[0].detail['reason'], 'unsupported_sql_schema')
-                self.assertFalse(result.checks[0].detail['synthetic_distinguished'])
-                self.assertFalse(result.checks[0].detail['gold_observes'])
+        args = self.args(gold=False)
+        Path(args.candidate_sql).write_text('SELECT not_a_fixture_column FROM stock', encoding='utf-8')
+        result = ce.run(None, args, self.out)
+        self.assertEqual(result.status, 'not_run')
+        self.assertEqual(result.checks[0].detail['reason'], 'unsupported_sql_schema')
+        self.assertFalse(result.checks[0].detail['synthetic_distinguished'])
+        self.assertFalse(result.checks[0].detail['gold_observes'])
+        self.assertFalse((self.out / 'counterexample/fixture.json').exists())
+
+    def test_a_table_outside_the_fixture_is_refused_before_a_connection(self):
+        for option in ('candidate_sql', 'gold_sql'):
+            args = self.args()
+            Path(getattr(args, option)).write_text('SELECT * FROM not_a_fixture_table', encoding='utf-8')
+            with self.subTest(option=option), patch.object(ce.db, 'connect') as connect:
+                with self.assertRaises(ce.StageError) as stopped:
+                    ce.run(None, args, self.out)
+                self.assertEqual(stopped.exception.exit_code, 2)
+                self.assertIn('not_a_fixture_table', str(stopped.exception))
+                connect.assert_not_called()
                 self.assertFalse((self.out / 'counterexample/fixture.json').exists())
 
     def test_gold_query_errors_never_publish_a_distinguishing_fixture(self):

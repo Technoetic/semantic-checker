@@ -89,6 +89,24 @@ class ChallengeContractTest(unittest.TestCase):
             self.assertEqual(by_id["challenge:statement"]["detail"]["missing_check_id"], 0)
             self.assertEqual(by_id["challenge:dependencies"]["detail"]["observed"], 7)
 
+    def test_a_document_is_outdated_by_its_list_of_checks_not_by_the_version_that_wrote_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path, out, _spec = _challenge_baseline(Path(tmp))
+            self.assertEqual(_run_cli(["challenge", "build", "--config", str(cfg_path), "--out", str(out), "--quiet"]), 0)
+            path = out / "challenge" / "challenge.json"
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn(inputs_fingerprint(config.load(cfg_path))["engine_sha256"], text)
+            doc = json.loads(text)
+            doc["expected"]["required"]["verify"].pop()          # as a version that expected less would have written it
+            doc["statement_sha256"] = cc._sha({k: v for k, v in doc.items() if k != "statement_sha256"})
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            self.assertEqual(_run_cli(["challenge", "verify", "--config", str(cfg_path), "--out", str(out), "--quiet"]), 1)
+            res = json.loads((out / "challenge" / "result.json").read_text(encoding="utf-8"))
+            sources = next(c for c in res["checks"] if c["id"] == "challenge:sources")
+            self.assertEqual(sources["detail"]["problems"], ["expected_checks_changed"])
+            self.assertIn("holds another list of expected checks", res["next_safe_action"])
+            self.assertNotIn("version", res["next_safe_action"])
+
     def test_statement_detects_unknown_and_missing_check_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -268,6 +286,12 @@ class ChallengeContractTest(unittest.TestCase):
                 {"name": "id", "type": "integer", "nullable": False}], "member_map": {}}]}
             ok = cc.verify_statement_check(cfg, spec, verify_doc)
             self.assertEqual(ok["status"], "pass")
+            # `verify --only v1 --challenge FILE`: the run says not_run itself; `challenge verify` counts the part as missing
+            left_out = {"id": "scope:v3", "status": "not_run", "config_ref": "", "detail": {"reason": "excluded_by_only"}}
+            narrowed = {**verify_doc, "checks": [*verify_doc["checks"], left_out]}
+            self.assertEqual(cc.verify_statement_check(cfg, spec, narrowed)["status"], "pass")
+            got = cc.statement_check(cfg, spec, None, out, results_override={**cc._read_results(cfg, out), "verify": narrowed})
+            self.assertEqual((got["status"], got["missing_ids"]), ("fail", ["verify/scope:v3"]))
             spec["statement"]["gold"][0]["key"] = ["other"]
             bad = cc.verify_statement_check(cfg, spec, verify_doc)
             self.assertEqual(bad["status"], "fail")

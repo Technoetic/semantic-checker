@@ -6,7 +6,8 @@ SQL implements the named mutation. Detection requires an actual successful
 SQL bag comparison. A separately supplied gold SQL observes a distinction
 only when original == gold and mutant != gold in the same read-only snapshot.
 No generated values or SQL answer rows enter Result; only fixture.json holds
-generated input rows. Trusted SQL can still explicitly name source relations.
+generated input rows. counterexample.run has refused SQL that names another relation;
+a function that the SQL calls can still read one.
 """
 from collections import Counter
 import copy
@@ -209,7 +210,7 @@ def run(cfg, args, out):
         'Synthetic SQL coverage only: these fixtures do not run Cube or change the real-data V4 verdict.',
         'Caller supplies the original/mutant SQL; correspondence to a compiled model and the named mutation is not verified.',
         'Only the fixed four-table schema, generated identifiers/statuses and January 2026 dates are searched; no disagreement is not equivalence.',
-        'Trusted SQL can explicitly reference source relations; fixture CTEs are not a SQL sandbox or proof of source independence.',
+        ce.NO_SANDBOX,
         ('Only the exact bound integrity profile is enforced; text uses C collation and production domains are not inferred.' if profile else
          'Fixture scope is unconstrained; production integrity rules are not inferred.'),
     ])

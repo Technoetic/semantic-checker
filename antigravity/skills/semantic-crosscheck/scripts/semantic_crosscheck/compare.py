@@ -11,9 +11,13 @@ raises MissingMember instead of being read as NULL (or as 0 under zero_if_null).
 Rows are matched on the canonical key and a duplicate key on either side fails. Matched rows must be canonically
 identical in every mapped column. Canonical forms follow the type of each column's Cube member (gold_kinds of
 member_kinds of the model; canon.canon(v, kind)): text is compared exactly, numbers as exact decimals, dates and
-timestamps in one UTC form, booleans as booleans. A caller without a model compares untyped (canon.canon(v)). The
-only declared equivalence is zero_if_null: a Cube NULL counts as 0 in the listed columns, because the gold SQL
-coalesces them. Both sides empty is a pass flagged `empty`.
+timestamps in one UTC form, booleans as booleans. A caller without a model compares untyped (canon.canon(v)). Two
+equivalences can be declared: zero_if_null (a Cube NULL counts as 0 in the listed columns, because the gold SQL
+coalesces them) and decimals (two numbers of a column that differ by at most half a unit of that decimal are the same,
+because the gold SQL rounds them; canon.half_unit). Both sides empty is a pass flagged `empty`.
+
+A column whose member names a granularity, or is the ts of a measure with a timezone, is read as Cube shows it: the
+start of the period, or the clock of that zone, whether the gold SQL returns a date, a timestamp or a moment (read_times).
 
 The comparison dict holds counts only. Errors are reported by exception type, SQLSTATE, HTTP status or Cube category
 (timeout, row_limit, invalid_response, query_error): database and Cube messages can quote row values, so they are
@@ -25,7 +29,7 @@ import json
 import re
 from decimal import Decimal
 
-from . import canon, db
+from . import canon, console, db, naming, periods
 from .cube_client import CubeError, CubeResponseError
 
 _PLACEHOLDER = re.compile(r"^:([a-z_][a-z0-9_]*)$")
@@ -34,7 +38,21 @@ VALUE_KINDS = ("string", "time", "boolean")        # Cube measure types that are
 
 
 class UnboundParameter(ValueError):
-    """A ':<name>' placeholder in cube_query has no value in the binding (configuration error)."""
+    """A ':<name>' of cube_query or of the gold SQL has no value in the binding (configuration error). The name is the
+    only argument."""
+
+
+class _Declared(dict):
+    """The binding of a gold query for the driver's own reading of its SQL, which asks for every parameter by name. A text
+    behind a colon that is no plain name (`:'x'`) can be a value, so it is left to the general error of the driver. A number
+    (`[1:2]`, a slice, which the driver reads as `:2`) is no name that an entry could declare: the server refuses the text."""
+
+    def __missing__(self, name):
+        if re.fullmatch(r"[^\W\d]\w*", str(name)):
+            raise UnboundParameter(name)
+        if re.fullmatch(r"\d\w*", str(name)):
+            return None
+        raise KeyError(name)
 
 
 class MissingMember(CubeResponseError):
@@ -89,11 +107,41 @@ def member_kinds(model: dict) -> dict[str, str]:
 
 def gold_kinds(gold, kinds: dict) -> dict[str, str]:
     """Kind of every gold column whose Cube member has one in member_kinds; other columns are compared untyped."""
-    return {col: kinds[member] for col, member in gold.map.items() if member in kinds}
+    return {col: kinds[member] for col, member in periods.members(gold.map).items() if member in kinds}
+
+
+def _clocks(cfg, gold) -> dict[str, tuple]:
+    """Gold column -> (granularity or "", time zone) for every column that Cube answers with a period or with the clock of
+    a zone: the timezone of the measure, else that of the query, else UTC."""
+    found = {}
+    for column, member in gold.map.items():
+        base, granularity = periods.split(member)
+        cube, _, name = base.partition(".")
+        measure = cfg.measures.get(cube[2:]) if name == naming.MEASURE_TS and cube.startswith("m_") else None
+        zone = measure.zone if measure else ""
+        if zone or granularity:
+            found[column] = granularity, periods.zone(zone or gold.cube_query.get("timezone") or "UTC")
+    return found
+
+
+def read_times(cfg, gold, rows: list[dict], conn=None) -> list[dict]:
+    """Gold or expected rows whose periods and local times have the form that Cube gives them, so that a date, a timestamp
+    and a moment of one period are one key. conn: the connection inside the transaction that read the rows."""
+    for column, (granularity, zone) in _clocks(cfg, gold).items():
+        values = [row[column] for row in rows if column in row]
+        clock = periods.server_clock(conn, [(v, granularity) for v in values], zone) if conn and granularity else {}
+        rows = [{**row, column: periods.period_start(row[column], granularity, zone, clock) if granularity
+                 else periods.local(row[column], zone)} if column in row else row for row in rows]
+    return rows
 
 
 class GoldMetadataError(ValueError):
-    """The SQL result cannot be represented faithfully using the configured mapping."""
+    """The SQL result cannot be represented faithfully using the configured mapping. `missing` are the columns of
+    gold.map that it lacks."""
+
+    def __init__(self, message: str, missing=()):
+        super().__init__(message)
+        self.missing = sorted(missing)
 
 
 class GoldRowLimitError(ValueError):
@@ -107,7 +155,9 @@ def gold_rows(conn, cfg, gold, params: dict, *, max_rows: int | None = None) -> 
     reserved = sorted(RESERVED_PARAMS & set(params))
     if reserved:
         raise ValueError(f"gold {gold.id}: parameter names {reserved} are reserved by pg8000; rename them")
+    from pg8000.native import to_statement
     sql = db.without_comments(gold.sql_path(cfg).read_text(encoding="utf-8-sig"))
+    to_statement(sql)[1](_Declared(params))      # an undeclared parameter stops here, with its name
     with db.read_only(conn, cfg.source.statement_timeout_ms):
         ps = conn.prepare(sql)
         try:
@@ -122,13 +172,13 @@ def gold_rows(conn, cfg, gold, params: dict, *, max_rows: int | None = None) -> 
             if len(set(cols)) != len(cols):
                 raise GoldMetadataError("duplicate gold result column label")
             if not set(gold.map).issubset(cols):
-                raise GoldMetadataError("gold result lacks mapped columns")
+                raise GoldMetadataError("gold result lacks mapped columns", set(gold.map) - set(cols))
             if not isinstance(data, (list, tuple)) or any(
                     not isinstance(row, (list, tuple)) or len(row) != len(cols) for row in data):
                 raise GoldMetadataError("invalid gold result row width")
             if max_rows is not None and len(data) >= max_rows:
                 raise GoldRowLimitError("gold result reached row limit")
-            return [dict(zip(cols, row)) for row in data]
+            return read_times(cfg, gold, [dict(zip(cols, row)) for row in data], conn)
         finally:
             ps.close()
 
@@ -177,6 +227,11 @@ def has_value(v) -> bool:
     if isinstance(v, str):
         return v != ""
     return True
+
+
+def _shows(v, kind: str | None, decimals: int | None) -> bool:
+    """has_value, and the decimals that are compared can tell the value from 0."""
+    return has_value(v) and (decimals is None or not canon.same(v, 0, kind, decimals))
 
 
 def _normalize_build_map(raw: dict) -> tuple[dict[str, str], int]:
@@ -233,13 +288,17 @@ def compare_rows(
     """Strict comparison of gold rows with Cube rows (already renamed to gold columns). Counts only.
 
     types maps gold columns to the Cube member type of their member (gold_kinds); a column without one, or every
-    column when types is None, is compared untyped. Only one-to-one matches contribute to matched_rows.
+    column when types is None, is compared untyped. gold.decimals gives the decimals of a column that is compared to so
+    many; every other column is compared exactly. Only one-to-one matches contribute to matched_rows.
     value_rows counts, per gold column, the matched rows whose gold
     value holds something (has_value): rows can be compared while no value of a measure was seen, because a Cube NULL
     counts as 0 under zero_if_null and gold SQL usually coalesces. verify keeps it out of check details.
     filled_rows counts, per gold column, the rows of either side that hold a value, matched or not, for verify's
     gold_values check: a Cube value that is not NULL (before zero_if_null makes it 0; a 0 that Cube returns is a value)
     or a gold value with has_value (a gold 0 alone may be a coalesced NULL). It stays out of check details as well.
+    cube_values counts the Cube values among them, for next_step.unanswered, and stays out too.
+    apart, only with a mismatched column, gives for each the largest difference (canon.apart). It is computed from values, so it
+    stays out of check details too: only next_step.float_notes reads it.
 
     Optional v0.60.0 guards (leaving default wire keys unchanged when omitted):
     - ``gold_truncated`` / ``cube_truncated``: a truncated result never passes (``pass = False``, ``truncated = True``).
@@ -251,9 +310,10 @@ def compare_rows(
     types = types or {}
     cols = list(gold.map)
     zero = [c for c in gold.zero_if_null if c in gold.map]
+    decimals = getattr(gold, "decimals", {})
     declared = 0
-    filled = {c: sum(1 for r in c_rows if r.get(c) is not None) + sum(1 for r in g_rows if has_value(r.get(c)))
-              for c in cols}
+    answered = {c: sum(1 for r in c_rows if r.get(c) is not None) for c in cols}
+    filled = {c: answered[c] + sum(1 for r in g_rows if _shows(r.get(c), types.get(c), decimals.get(c))) for c in cols}
     cube = []
     for r in c_rows:
         r = dict(r)
@@ -265,6 +325,7 @@ def compare_rows(
     g_idx, g_dup = _index(g_rows, gold.key, types)
     c_idx, c_dup = _index(cube, gold.key, types)
     mismatched: dict[str, int] = {}
+    apart: dict[str, float] = {}
     values = dict.fromkeys(cols, 0)
     matched = 0
     for k, g in g_idx.items():
@@ -273,9 +334,10 @@ def compare_rows(
             continue
         matched += 1
         for col in cols:
-            if not canon.same(g.get(col), c.get(col), types.get(col)):
+            if not canon.same(g.get(col), c.get(col), types.get(col), decimals.get(col)):
                 mismatched[col] = mismatched.get(col, 0) + 1
-            if has_value(g.get(col)):
+                apart[col] = max(apart.get(col, 0.0), canon.apart(g.get(col), c.get(col), types.get(col)))
+            if _shows(g.get(col), types.get(col), decimals.get(col)):
                 values[col] += 1
     missing = sum(1 for k in g_idx if k not in c_idx)
     extra = sum(1 for k in c_idx if k not in g_idx)
@@ -300,6 +362,8 @@ def compare_rows(
         "declared_null_as_zero": declared,
         "value_rows": values,
         "filled_rows": filled,
+        "cube_values": answered,
+        **({"apart": dict(sorted(apart.items()))} if apart else {}),
     }
     if g_dup or c_dup:
         both = len(g_dup & c_dup)
@@ -321,6 +385,11 @@ def compare_rows(
     return out
 
 
+def decimals_lines(gold) -> list[str]:
+    """One not_proven line per column that is not compared exactly."""
+    return [f"gold:{gold.id} {column}: compared to {n} decimal{'' if n == 1 else 's'}" for column, n in gold.decimals.items()]
+
+
 def expected_errors() -> tuple:
     """Exceptions meaning a query could not be answered; they become check errors instead of crashing a stage."""
     errors = (CubeError, OSError, ValueError, http.client.HTTPException)
@@ -331,9 +400,19 @@ def expected_errors() -> tuple:
     return errors + (PgError,)
 
 
-def error_detail(e: BaseException) -> dict:
-    """Exception type plus SQLSTATE, HTTP status or Cube category; never the message, which can quote row values."""
+def error_detail(e: BaseException, gold=None) -> dict:
+    """Exception type plus SQLSTATE, HTTP status or Cube category, and the parameter or the columns by which the gold SQL
+    or cube_query and the entry differ; never the message, which can quote row values. With the gold entry it also holds the
+    indexes of the param_sets without that parameter when others have it."""
     d: dict = {"error": type(e).__name__}
+    if isinstance(e, UnboundParameter):
+        d["parameter"] = e.args[0]
+        sets = gold.param_sets if gold is not None else []
+        without = [j for j, names in enumerate(sets) if e.args[0] not in names]
+        if without and len(without) < len(sets):      # declared, but not in every entry
+            d["param_sets_without"] = without
+    if isinstance(e, GoldMetadataError) and e.missing:
+        d["gold_columns_missing"] = e.missing
     arg = e.args[0] if e.args else None
     if isinstance(arg, dict) and arg.get("C"):
         d["sqlstate"] = str(arg["C"])
@@ -354,6 +433,25 @@ def error_detail(e: BaseException) -> dict:
         else:
             d["cube"] = "query_error"
     return d
+
+
+def names_action(detail: dict, ref: str) -> str:
+    """What to correct when the entry `ref` and its gold SQL or cube_query use different names (error_detail), or ""."""
+    if detail.get("error") == UnboundParameter.__name__ and detail.get("parameter"):
+        place = "cube_query" if detail.get("side") == "cube" else "gold SQL"
+        if without := detail.get("param_sets_without"):
+            return (f"{ref}: its {place} uses the parameter :{detail['parameter']}, which "
+                    f"{console.listed([f'param_sets[{j}]' for j in without])} "
+                    f"{'does' if len(without) == 1 else 'do'} not have, although other entries of param_sets do. Write the same "
+                    "names in every entry of param_sets")
+        return (f"{ref}: its {place} uses the parameter :{detail['parameter']}, which the entry does not declare. Correct the "
+                f"name in the {place}, or declare it under params or param_sets")
+    if detail.get("error") == GoldMetadataError.__name__ and detail.get("gold_columns_missing"):
+        names = detail["gold_columns_missing"]
+        columns = f"column {names[0]}" if len(names) == 1 else f"columns {', '.join(names)}"
+        return (f"{ref}: its gold SQL returns no {columns}, which map names. Give the column that name in the SELECT "
+                f"(... AS {names[0]}), or correct map")
+    return ""
 
 
 def status(r: dict) -> str:
@@ -377,9 +475,9 @@ def run_binding(conn, client, cfg, gold, params: dict, cache: dict | None = None
             if cache is not None:
                 cache[key] = g
     except errors as e:
-        return {"pass": False, "side": "gold", **error_detail(e)}
+        return {"pass": False, "side": "gold", **error_detail(e, gold)}
     try:
         c = cube_rows(client, gold, params)
     except errors as e:
-        return {"pass": False, "side": "cube", "gold_rows": len(g), **error_detail(e)}
+        return {"pass": False, "side": "cube", "gold_rows": len(g), **error_detail(e, gold)}
     return compare_rows(gold, g, c, types)

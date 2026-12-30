@@ -1,6 +1,7 @@
 ---
-description: "Load the synthetic parts, BOM, orders and stock demo into a throw-away database with the loader role (clean or dirty variant)"
+description: "Load the synthetic demo data into a throw-away database"
 argument-hint: "[--config sxc-demo/crosscheck.toml] [--variant clean|dirty] [--seed N] [--scale N] [--out DIR] [--quiet]"
+disable-model-invocation: true
 ---
 
 Run the `demo` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not shell
@@ -75,7 +76,8 @@ untouched when build refuses the cyclic closure, and verify does not trust it); 
 ## Failures
 
 - Exit code 3: `SXC_PG_OWNER_DSN` is not set, holds a malformed DSN, or the server is unreachable. Set
-  the variable in the environment; never in `crosscheck.toml`.
+  the variable in the environment; never in `crosscheck.toml`. Or the connection was lost while the stage ran (since
+  v0.68.0): check the server, then rerun `demo`.
 - Exit code 3 also when the server is older than PostgreSQL 17 (`PostgreSQL 17 or later is required`).
 - Exit code 2: the configuration does not list `sxc_demo` in `source.schemas` (run the demo with the demo
   configuration, not with one written for real data), `--scale` is below 1, or `sxc_demo` already holds

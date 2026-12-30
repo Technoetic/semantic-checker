@@ -107,6 +107,7 @@ def baseline(case: unittest.TestCase, budget, conn, client):
     """_Verify.v3 of the demo pair test, as the verify stage runs it, with verify.pair_key_budget = budget (None keeps
     the configured default): (the _Verify, the check, the test)."""
     cfg = demo_cfg()
+    cfg.verify.existence_witness = False         # the arithmetic of the chunks alone; keys without a row: test_pair_witness.py
     if budget is not None:
         cfg.verify.pair_key_budget = budget
     tmp = tempfile.TemporaryDirectory()

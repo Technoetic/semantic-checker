@@ -248,6 +248,8 @@ def run_decisions(cfg, args, out) -> Result:
         res.add("decisions:options", "not_run", "", reason="no_decisions")
         res.not_proven.append("decisions: no [decisions] table is configured; nothing was checked")
         return res
+    res.not_proven.append("decisions: a pass says only that each chosen option exists and is not excluded. Whether the entry "
+                          "really does what the option says was not compared.")
     selections = _decision_selections(cfg)
     option_count = sum(len(d.options) for d in decisions.values())
     excluded_count = sum(1 for d in decisions.values() for o in d.options.values() if o.excluded)
@@ -862,6 +864,8 @@ def run_claims(cfg, args, out) -> Result:
         res.add("claims:shape", "not_run", "", reason="no_claims")
         res.not_proven.append("claims: no [[prior_insights]] or [[findings]] are configured; nothing was checked")
         return res
+    res.not_proven.append("claims: a pass says only that each quote stands in its local file and that no pinned file changed. "
+                          "No link was opened, and whether a claim follows from its evidence was not looked at.")
     res.add("claims:shape", "pass", "prior_insights",
             claim_count=len(claims), evidence_count=sum(len(c.evidence) for c in claims),
             quoted_count=sum(1 for c in claims for e in c.evidence if e.quote is not None))
@@ -1065,31 +1069,6 @@ def resolve_overrides(decisions: dict, selection: dict) -> dict:
     return merged
 
 
-def _entry_hashes(cfg) -> dict:
-    """Closed configuration path -> canonical value digest for affected entries."""
-    out = {}
-
-    def put(path, value):
-        out[path] = _sha(value)
-
-    for name in sorted(cfg.measures):
-        m = cfg.measures[name]
-        put(f"measures.{name}.agg", m.agg)
-        put(f"measures.{name}.closure_join", m.closure_join)
-        put(f"measures.{name}.filter", {"filter": m.filter, "filter_normalized": m.filter_normalized})
-        put(f"measures.{name}.date_column", m.date_column)
-    for name in sorted(cfg.hierarchies):
-        h = cfg.hierarchies[name]
-        put(f"hierarchies.{name}.on_cycle", h.on_cycle)
-        put(f"hierarchies.{name}.max_depth", h.max_depth)
-    for sh in cfg.shapes:
-        put(f"shapes.{sh.id}.severity", sh.severity)
-        put(f"shapes.{sh.id}.bounds", [str(sh.min_exclusive), str(sh.min_inclusive), str(sh.max_inclusive)])
-    for key in sorted(OVERRIDE_FIELDS["verify"]):
-        put(f"verify.{key}", getattr(cfg.verify, key))
-    return out
-
-
 def universes_digest(cfg) -> str:
     """Normalized digest of every configured universe (used in the specification lock only when present)."""
     payload = {}
@@ -1119,6 +1098,58 @@ def universe_info(cfg, uid: str) -> dict:
     return {"id": uid, "derived_from": u.derived_from, "selection_sha256": selection_sha, "delta_sha256": delta_sha}
 
 
+def with_selection(inputs: dict, cfg) -> dict:
+    """The inputs that a stage records when it runs with this configuration: the fingerprint of its files, and what
+    --universe selected, because an option gives other values under the same files."""
+    chosen = getattr(cfg, "universe", None)
+    return {**inputs, "universe": dict(chosen)} if chosen else inputs
+
+
+def ran(inputs) -> str:
+    """How the run was started that recorded these inputs: with which --universe, or without one."""
+    found = inputs.get("universe") if isinstance(inputs, dict) else None
+    if found is None:
+        return "without --universe"
+    uid = found.get("id") if isinstance(found, dict) else None
+    return f"with --universe {uid}" if isinstance(uid, str) and _UNIVERSE_ID.fullmatch(uid) else "with an unknown --universe"
+
+
+def _selected(inputs):
+    found = inputs.get("universe") if isinstance(inputs, dict) else None
+    return (found.get("selection_sha256"), found.get("delta_sha256")) if isinstance(found, dict) else found
+
+
+def other_universe(recorded, current) -> dict | None:
+    """The entry of report.staleness for a result that was made with another selection than the one of `current`. None for the
+    same selection, and when neither side has one."""
+    if _selected(recorded) == _selected(current):
+        return None
+    return {"after": "universe", "why": "universe_changed", "names": [ran(recorded)], "wanted": ran(current)}
+
+
+def next_action(stale: dict, results: dict, then: str, command: str = "report") -> str:
+    """The next step of a command that judges results: `then`, with the --universe that decides which of them count. When all
+    results have the same one, it is most likely this command that was started with the wrong one."""
+    others = {stage: info for stage, info in stale.items() if info["why"] == "universe_changed"}
+    if not others:
+        return then
+    wanted = next(iter(others.values()))["wanted"]
+    judged = [stage for stage in ("build", "reason", "cube", "verify") if stage in results]
+    made = {info["names"][0] for info in others.values()}
+    if set(judged) == set(others) and len(made) == 1:
+        theirs, = made
+        return (f"the stages ran {theirs}: rerun {command} {theirs} too. To judge the configuration {wanted}, run "
+                f"{', '.join(judged)} {wanted} first")
+    return f"{then}. Run {', '.join(others)} {wanted}"
+
+
+def selection_note(cfg) -> list[str]:
+    """The NOT PROVEN line of report for a verdict about one universe."""
+    chosen = getattr(cfg, "universe", None)
+    return [f"this verdict is about --universe {chosen['id']}. crosscheck.toml without the overrides of its options was not "
+            "judged"] if chosen else []
+
+
 def validate_override_path(ref: str, cfg, path: str, value) -> None:
     """Closed override paths only; unsupported paths are configuration errors."""
     parts = path.split(".")
@@ -1135,6 +1166,9 @@ def validate_override_path(ref: str, cfg, path: str, value) -> None:
         ok = True
         if value not in ("sum", "count", "min", "max"):
             _err(ref, f"override {path} must be sum, count, min or max")
+        if cfg.measures[parts[1]].agg not in ("sum", "count", "min", "max"):
+            _err(ref, f"override {path}: an option can change the agg only between sum, count, min and max, and this measure "
+                      f"has agg = \"{cfg.measures[parts[1]].agg}\"")
     elif parts[0] == "measures" and len(parts) == 3 and parts[1] in cfg.measures and parts[2] == "closure_join":
         ok = True
         if value not in ("", "ancestor", "descendant"):
@@ -1189,6 +1223,8 @@ def run_universes(cfg, args, out) -> Result:
         res.add("universes:derivation", "not_run", "", reason="no_universes")
         res.not_proven.append("universes: no [universes] table is configured; nothing was checked")
         return res
+    res.not_proven.append("universes: only the recorded choices of each universe were compared with the configuration. Whether "
+                          "its checks passed, and whether anything else changed since, was not looked at.")
     infos = {uid: universe_info(cfg, uid) for uid in sorted(universes)}
     res.add("universes:derivation", "pass", "universes", universe_count=len(infos),
             baseline_count=sum(1 for i in infos.values() if not i["derived_from"]),

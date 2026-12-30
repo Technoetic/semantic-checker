@@ -5,6 +5,7 @@ return a prepared result (cube writes the real model files): origin.py works aro
 that is what is tested here. Every change is made in the database or in a copy of the finished run and taken back."""
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -16,7 +17,7 @@ from unittest import mock
 
 import pgfixture
 import sxc
-from semantic_crosscheck import config, cube_gen, db, origin, provenance, report, stage_cube, stage_reason, stage_verify
+from semantic_crosscheck import config, cube_gen, data_rules_sql, db, origin, provenance, report, stage_cube, stage_reason, stage_verify
 from semantic_crosscheck.result import Result
 
 ENV, OWNER_ENV = "SXC_PG_DSN", "SXC_PG_OWNER_DSN"
@@ -374,6 +375,25 @@ class PassBelongsToItsData(OriginCase):
                     self.owner("UPDATE sxc_demo.part SET unit = left(unit, -1)")
                 self.assertEqual({key for key in before if before[key] != after[key]}, {("entities.part",)} if seen else set())
 
+    def test_an_array_slice_in_a_predicate(self):
+        """The `:2` of a slice is no parameter: PostgreSQL gets the predicate as build sends it. The gold queries beside it have
+        parameters."""
+        for predicate, seen in (("(ARRAY[t.qty_open, t.qty_open])[1:2] IS NULL", False), ("(ARRAY[t.qty_open])[1:qty_total::int] IS NULL", True)):
+            with self.subTest(predicate):
+                cfg = config.load(self.config)
+                cfg.shapes = [dataclasses.replace(s, sql_violation=predicate) if s.sql_violation else s for s in cfg.shapes]
+
+                def read() -> dict:
+                    state = origin._observe(cfg, source=True, generated=False, gold=True)
+                    self.assertEqual((state["reason"], state["unexplained"]), ("", 0))
+                    return state["relations"]["entities.sales_order"]
+                before = read()
+                self.owner("UPDATE sxc_demo.sales_order SET qty_total = qty_total + 1")
+                try:
+                    self.assertEqual(read() != before, seen)         # the demo names qty_total nowhere else
+                finally:
+                    self.owner("UPDATE sxc_demo.sales_order SET qty_total = qty_total - 1")
+
     def test_session_settings_of_the_check_role_change_nothing(self):
         """They decide how PostgreSQL writes a date, a time or a number as text, which is what a digest is made of."""
         def role(verb: str):
@@ -472,17 +492,23 @@ class PassBelongsToItsData(OriginCase):
         self.assertEqual({name for name in self.recorded("build", out)["generated"] if name.startswith("view:rule")},
                          {"view:rule:big_quantity", "view:rule:unknown_parent", "view:rules_subjects"})
         self.assert_pass(report.DATA_RULES_NOTE, out=out, config=config)
+        # Somebody else's view with such a name is not one of build's: it does not make the results stale.
+        self.addCleanup(self.owner, "DROP VIEW IF EXISTS sxc_out.v_rule_of_somebody", env=ENV)
+        self.owner("CREATE VIEW sxc_out.v_rule_of_somebody AS SELECT 1 AS a", env=ENV)
+        self.assert_pass(report.DATA_RULES_NOTE, out=out, config=config)
         for view, do, label in (
                 ("v_rule_big_quantity", "CREATE OR REPLACE VIEW {} AS SELECT * FROM ({}) AS q LIMIT 0", "view:rule:big_quantity"),
-                ("v_rules_subjects", "DROP VIEW {}", "view:rules_subjects")):
-            with self.subTest(view):
+                ("v_rules_subjects", "DROP VIEW {}", "view:rules_subjects"),
+                ("v_rule_big_quantity", "COMMENT ON VIEW {} IS 'mine now'", "view:rule:big_quantity")):
+            with self.subTest(view, do=do):
                 text = self.definition(view).rstrip(";")
                 self.owner(do.format(f"sxc_out.{view}", text), env=ENV)
                 try:
                     self.assert_stale("generated_tables_changed", label, stages=("build", "reason", "verify"), out=out, config=config)
                     self.assert_pass()          # a run of a configuration without data rules: these views are not its own
                 finally:
-                    self.owner(f"CREATE OR REPLACE VIEW sxc_out.{view} AS {text}", env=ENV)
+                    self.owner(f"CREATE OR REPLACE VIEW sxc_out.{view} AS {text}", f"COMMENT ON VIEW sxc_out.{view} IS "
+                               f"'{data_rules_sql.view_marker(view)}'", env=ENV)
         self.assert_pass(report.DATA_RULES_NOTE, out=out, config=config)
 
     def definition(self, view: str) -> str:

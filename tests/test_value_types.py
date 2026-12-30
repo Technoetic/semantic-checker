@@ -156,17 +156,49 @@ class FloatMeasureTest(unittest.TestCase):
                 "an infinity, so the closure has no exact quantity to compare; cast it to numeric in a view, correct NaN and "
                 "infinite values, use the view as the table of entities.bom_line and read it in the gold SQL too")
         gold, total = self.differs("q01_explosion", "qty"), ("v3:total:has_component_closure.qty", "hierarchies.has_component", {})
-        for reason, check, wanted in (
-                ("unsupported_quantity", gold, note + self.ALONE), ("unsupported_quantity", total, note + self.ALONE),
-                ("unsupported_quantity", self.differs("q01_explosion", "path_count"), None),
-                ("budget_exceeded", gold, None), ("budget_exceeded", total, None)):
+        for reason, check, first in (
+                ("unsupported_quantity", gold, True), ("unsupported_quantity", total, True),
+                ("unsupported_quantity", self.differs("q01_explosion", "path_count"), False),
+                ("budget_exceeded", gold, False), ("budget_exceeded", total, False)):
             with self.subTest(check=check[0], columns=check[2].get("mismatched_columns"), reason=reason):
                 res = Result("verify")
-                res.add("v3:closure_oracle:has_component", "not_run", "hierarchies.has_component", reason=reason, limit="x")
+                res.add("v3:closure_oracle:has_component", "not_run", "hierarchies.has_component", reason=reason, limit="max_nodes")
                 res.add(check[0], "fail", check[1], **check[2])
                 before = stage_verify._next_action(res, cfg, None, next_step.float_notes(cfg, model))
-                self.assertNotIn("numeric", before)
-                self.assertEqual(stage_verify._next_action(res, cfg, None, next_step.float_notes(cfg, model, res)), wanted or before)
+                self.assertEqual(before.split("; also, ")[1].startswith(note), reason == "unsupported_quantity", before)
+                self.assertNotIn("numeric", before.split("; also, ")[0])
+                said = stage_verify._next_action(res, cfg, None, next_step.float_notes(cfg, model, res))
+                self.assertEqual(said, note + self.ALONE if first else before)       # and it is said once
+
+    def test_a_quantity_that_is_no_number_is_named_although_it_ends_the_additive_test(self):
+        """With an [ontology] the sum over the classes of the parts ends in a ValueError. The step is the one that a run without
+        an [ontology] gets for the same quantity."""
+        cfg = demo_cfg()
+        model = demo_model(cfg)
+
+        def step(member: str, value: str, oracle: dict) -> str:
+            test = next(t for t in shape_q.tests(cfg, model) if t["kind"] == "additive" and t["measure"] == member)
+            client = FakeClient(data=[{member: value, test["dimension"]: "raw"}])
+            status, detail = shape_q.run_test(FakeConn(rows=[[None, 0, 0]]), client, cfg, model, test)
+            self.assertEqual((status, detail), ("error", {"error": "ValueError"}))
+            res = Result("verify")
+            res.add("v3:closure_oracle:has_component", "not_run" if oracle else "pass", "hierarchies.has_component", **oracle)
+            res.add(f"v3:{test['id']}", status, test["config_ref"], **detail)
+            said = stage_verify._next_action(res, cfg, None, next_step.float_notes(cfg, model, res))
+            self.assertEqual(res.status, "error")
+            return said
+        unread = {"reason": "unsupported_quantity"}
+        for value in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(value):
+                self.assertEqual(step("has_component_closure.qty", value, unread),
+                                 "hierarchies.has_component: quantity (qty_per) of sxc_demo.bom_line is real or double precision, or holds "
+                                 "NaN or an infinity, so the closure has no exact quantity to compare; cast it to numeric in a view, "
+                                 "correct NaN and infinite values, use the view as the table of entities.bom_line and read it in the gold "
+                                 "SQL too, then rerun build, reason, cube and verify")
+        for member, oracle in (("has_component_closure.qty", {}), ("has_component_closure.pairs", unread), ("m_on_hand.value", unread),
+                               ("has_component_closure.qty", {"reason": "budget_exceeded", "limit": "max_nodes"})):
+            with self.subTest(member=member, oracle=oracle):
+                self.assertRegex(step(member, "NaN", oracle), rf"^v3:additive:{member}:\S+ could not run \(ValueError\): fix the gold SQL, ")
 
     def test_everything_else_keeps_its_text(self):
         float_total = ("v3:total:m_on_hand.value", "measures.on_hand", {"equal": False})
@@ -185,6 +217,20 @@ class FloatMeasureTest(unittest.TestCase):
                 said, before = self.step(*checks, **setting)
                 self.assertEqual(said, before)
                 self.assertNotIn("double precision", said)
+
+    def test_a_term_of_a_combine_brings_its_type_along(self):
+        """The sum of a combine is as inexact as its terms. A ratio is calculated in numeric, whatever its columns are."""
+        cfg = demo_cfg()
+        cfg.measures["free"] = config.Measure(name="free", agg="combine", terms={"firm_open": Decimal(-1), "on_hand": Decimal(1)})
+        cfg.measures["cover"] = config.Measure(name="cover", agg="ratio", numerator="on_hand", denominator="firm_open", scale=Decimal(1))
+        config.check_measures(cfg)
+        stock = [(c, "real" if c == "qty" else t) for c, t in DEMO_COLUMNS["sxc_demo.stock"]]
+        with mock.patch.dict(DEMO_COLUMNS, {"sxc_demo.stock": stock}):
+            notes = next_step.float_notes(cfg, demo_model(cfg))
+        self.assertEqual({m: notes[m] for m in ("m_on_hand.value", "m_free.value")},
+                         dict.fromkeys(("m_on_hand.value", "m_free.value"), self.NOTE.format("real")))
+        self.assertNotIn("m_cover.value", notes)
+        self.assertNotIn("m_firm_open.value", notes)
 
     def test_the_model_of_other_columns_does_not_change(self):
         meta = [m.get("meta") for c in demo_model(demo_cfg())["cubes"] for m in c["measures"] if m.get("meta")]

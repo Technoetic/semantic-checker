@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="386" viewBox="0 0 640 386" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
+<!-- md-viz bar dark -->
+<title>Clean demo: 48 of 105 checks belong to verify</title>
+<desc>Clean demo: 48 of 105 checks belong to verify. Checks that passed. In brackets: NOT PROVEN lines (23 in all). demo: 5; doctor: 21 (1 not proven); build: 8 (2 not proven); reason: 10 (6 not proven); cube: 7 (3 not proven); verify: 48 (10 not proven); report: 6 (1 not proven)</desc>
+<rect x="0.75" y="0.75" width="638.5" height="384.5" rx="12" fill="#0d1117"/>
+<text x="20" y="39.52" font-size="24" fill="#f0f6fc" font-weight="600">Clean demo: 48 of 105 checks belong to verify</text>
+<text x="20" y="64.64" font-size="18" fill="#9198a1">Checks that passed. In brackets: NOT PROVEN lines (23 in all)</text>
+<text x="85.1" y="104" font-size="20" fill="#f0f6fc" text-anchor="end">demo</text>
+<path data-from="99.1" data-to="133.1" d="M99.1 87H129.1Q133.1 87 133.1 91V103Q133.1 107 129.1 107H99.1Z" fill="#767e89"/>
+<text x="141.1" y="104" font-size="20" fill="#f0f6fc" font-weight="600">5</text>
+<text x="85.1" y="141" font-size="20" fill="#f0f6fc" text-anchor="end">doctor</text>
+<path data-from="99.1" data-to="241.9" d="M99.1 124H237.9Q241.9 124 241.9 128V140Q241.9 144 237.9 144H99.1Z" fill="#767e89"/>
+<text x="249.9" y="141" font-size="20" fill="#f0f6fc" font-weight="600">21 (1 not proven)</text>
+<text x="85.1" y="178" font-size="20" fill="#f0f6fc" text-anchor="end">build</text>
+<path data-from="99.1" data-to="153.5" d="M99.1 161H149.5Q153.5 161 153.5 165V177Q153.5 181 149.5 181H99.1Z" fill="#767e89"/>
+<text x="161.5" y="178" font-size="20" fill="#f0f6fc" font-weight="600">8 (2 not proven)</text>
+<text x="85.1" y="215" font-size="20" fill="#f0f6fc" text-anchor="end">reason</text>
+<path data-from="99.1" data-to="167.1" d="M99.1 198H163.1Q167.1 198 167.1 202V214Q167.1 218 163.1 218H99.1Z" fill="#767e89"/>
+<text x="175.1" y="215" font-size="20" fill="#f0f6fc" font-weight="600">10 (6 not proven)</text>
+<text x="85.1" y="252" font-size="20" fill="#f0f6fc" text-anchor="end">cube</text>
+<path data-from="99.1" data-to="146.7" d="M99.1 235H142.7Q146.7 235 146.7 239V251Q146.7 255 142.7 255H99.1Z" fill="#767e89"/>
+<text x="154.7" y="252" font-size="20" fill="#f0f6fc" font-weight="600">7 (3 not proven)</text>
+<text x="85.1" y="289" font-size="20" fill="#f0f6fc" text-anchor="end">verify</text>
+<path data-from="99.1" data-to="425.5" d="M99.1 272H421.5Q425.5 272 425.5 276V288Q425.5 292 421.5 292H99.1Z" fill="#4493f8"/>
+<text x="433.5" y="289" font-size="20" fill="#f0f6fc" font-weight="600">48 (10 not proven)</text>
+<text x="85.1" y="326" font-size="20" fill="#f0f6fc" text-anchor="end">report</text>
+<path data-from="99.1" data-to="139.9" d="M99.1 309H135.9Q139.9 309 139.9 313V325Q139.9 329 135.9 329H99.1Z" fill="#767e89"/>
+<text x="147.9" y="326" font-size="20" fill="#f0f6fc" font-weight="600">6 (1 not proven)</text>
+<line x1="99.1" y1="83" x2="99.1" y2="337" stroke="#767e89" stroke-width="1.5"/>
+<text x="20" y="365.64" font-size="18" fill="#9198a1">Source: console output of the clean demo (compared in CI)</text>
+</svg>

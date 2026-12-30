@@ -74,9 +74,6 @@ VALUE_TRANSFORMS: tuple[tuple[str, str, Callable[[Decimal | None], Decimal | Non
     ("double_neg", "(-(-(({x}))))", _eval_double_neg),
 )
 
-VALUE_TRANSFORM_NAMES: tuple[str, ...] = tuple(name for name, _tpl, _fn in VALUE_TRANSFORMS)
-
-
 def verify_value_equivalence() -> dict[str, Any]:
     """Exhaustively verify all ValScope value transforms and 3VL indicator lifting."""
     results: dict[str, bool] = {}
@@ -143,45 +140,3 @@ def rewrite_aggregate_expression(agg_func: str, column_sql: str) -> tuple[str, s
         return "count_col_null_guard", f"COUNT({guarded})"
     name, rewritten_col = rewrite_value_expression(column_sql)
     return f"{fn}_{name}", f"{fn.upper()}({rewritten_col})"
-
-
-def check_value_invariance(baseline_value: Any, transformed_value: Any) -> dict[str, Any]:
-    """Verify exact value invariance without floating-point coercion."""
-    if baseline_value is None or transformed_value is None:
-        equal = baseline_value is None and transformed_value is None
-        return {
-            "schema_version": 1,
-            "equal": equal,
-            "null_parity": equal,
-            "reason": "exact_null_match" if equal else "null_asymmetry",
-        }
-    if isinstance(baseline_value, bool) or isinstance(transformed_value, bool):
-        return {
-            "schema_version": 1,
-            "equal": False,
-            "null_parity": True,
-            "reason": "non_numeric_boolean",
-        }
-    if not isinstance(baseline_value, (int, Decimal)) or not isinstance(transformed_value, (int, Decimal)):
-        return {
-            "schema_version": 1,
-            "equal": False,
-            "null_parity": True,
-            "reason": "non_exact_numeric_type",
-        }
-    b_dec = Decimal(baseline_value)
-    t_dec = Decimal(transformed_value)
-    if not b_dec.is_finite() or not t_dec.is_finite():
-        return {
-            "schema_version": 1,
-            "equal": False,
-            "null_parity": True,
-            "reason": "non_finite_numeric",
-        }
-    equal = b_dec == t_dec
-    return {
-        "schema_version": 1,
-        "equal": equal,
-        "null_parity": True,
-        "reason": "exact_value_match" if equal else "value_divergence",
-    }

@@ -6,8 +6,8 @@ measure type, a join); a fresh Cube process serves the copy and the suite has to
 over replays gold items (V1, V2) and V3 items; any failing item kills the mutant, so a kill is not by itself a gold
 detection: verify records which kind of item killed it (detection). Before Cube starts,
 a witness query counts what the mutation changes on the current data, whatever the suite happens to query.
-Witness 0 means the mutant is equivalent on this data: no suite could kill it, so it goes to not_proven instead of
-being run. A mutant with a positive witness that survives fails its check: no replayed suite item detects that
+Witness 0 means the mutant is equivalent on this data: no suite could kill it (with a factor or a divisor there are two
+rare exceptions, named in docs/design.md), so it goes to not_proven instead of being run. A mutant with a positive witness that survives fails its check: no replayed suite item detects that
 change, and the check names the configuration entry the element comes from.
 
   operator                    patched element                                  witness (current data)
@@ -16,19 +16,44 @@ change, and the check names the configuration entry the element comes from.
   closure_qty_single_path     <h>_closure.qty -> (qty) / (path_count)           pairs with path_count > 1 and qty <> 0
   measure_filter_drop         m_<m> SQL without the exact filter                exposed row differences
   measure_normalization_drop  m_<m> SQL comparing raw values                    exposed row differences
-  measure_agg_to_max          m_<m>.value type -> max (sum and count only)      groups of the cube's rows whose sum (or
-                                                                                count) differs from their max: each key,
+  measure_agg_to_max          m_<m>.value type -> max (sum and count only; a    groups of the cube's rows whose sum (or
+                              dated count: the maximum of the values as text)   count) differs from their max: each key,
                                                                                 the total, and two keys queried together
   dated_shift_one_day         m_<m>.ts -> (ts) + interval '1 day'               rows with a ts (each moves to another day)
   closure_join_swap           <h>_closure join to m_<m> on the other pair end   pairs whose ends join different m_<m>
                                                                                 rows, whatever their values
   closure_end_swap            <h>_closure join to <h>_descendant on ancestor    pairs whose ends are different node rows
 
+Measures of the kinds avg, count_distinct, combine and ratio and the settings filter_not, filter_range, timezone, factor and
+divisor have operators of their own (evidence.KIND_OPERATORS; evidence.kind_targets says which measure has which). Their
+witness is one query (_differing): it computes the value of the measure from the rows of the model and of the mutant, per key, per day of a
+key when the rows are dated, and in total, and counts the values that differ.
+
+  measure_average_of_averages    the mean of the quotients of the keys (or days) instead of the quotient of the sums
+  measure_average_counts_nulls   rows without a value count in the denominator of an average
+  measure_distinct_to_count      count instead of count_distinct
+  measure_parts_swap             numerator and denominator exchanged
+  measure_scale_drop             the ratio without its scale
+  measure_part_filter_drop       one part of a combine or ratio without its filters: <m>.<term>, <m>.numerator, ...
+  measure_term_drop / _sign      one term of a combine left out, or with the other sign: <m>.<term>
+  measure_filter_not_drop        filter_not without one column: <m>.<column>
+  measure_range_drop / _edge     filter_range without one column, or one bound that includes its limit instead of
+                                 excluding it or the other way round: <m>.<column>, <m>.<column>.<bound>
+  measure_factor_drop            the value of a row without its factor
+  measure_divisor_drop           the value of a row without its divisor
+  dated_days_in_utc              the days of a measure with a timezone are days in UTC
+
+A row that only the mutant of a filter reads can have the divisor 0. It has no value there, in the witness and in Cube: a filter that keeps
+nothing but such rows out is equivalent on this data (without it Cube refuses the query, so nobody overlooks that it is missing), also when
+such a row is the only one of its day. An average is the exception: it still counts the row.
+
+No operator exchanges a column for another one: which one could be meant is not known here (column_note).
+
 For undated measures, filter witnesses count the bidirectional bag difference of generated key/value rows.
 Dated witnesses count rows that can move the measure plus key/day pairs present in only one row set.
 Filter mutants replace cube_gen.where_sql(measure) inside the measure cube's SQL with where_sql of a copy
-changed by dataclasses.replace. That is exactly the SQL cube_gen.measure_cube generates for the copy, without
-needing column types. When the model's SQL does not contain the configured clause, the model came from
+changed by dataclasses.replace. That is the SQL cube_gen.measure_cube generates for the copy, without needing column
+types; only a lookup that nothing but the filter reads stays joined. When the model's SQL does not contain the configured clause, the model came from
 another configuration and the mutant becomes an error check, never a silently different test. The
 measure_agg_to_max and dated_shift_one_day witnesses read the measure cube's own row SQL from the model.
 
@@ -62,6 +87,8 @@ import copy
 import dataclasses
 import re
 from dataclasses import dataclass
+from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
@@ -79,6 +106,7 @@ OPERATORS = (
     "closure_join_swap",
     "closure_end_swap",
 )
+KIND_OPERATORS = evidence.KIND_OPERATORS
 CLOSURE_OPERATORS = frozenset({"closure_depth_shift", "closure_path_count_one", "closure_qty_single_path",
                                "closure_join_swap", "closure_end_swap"})
 OUTCOMES = ("killed", "survived", "equivalent", "error", "not_applicable", "not_run")
@@ -171,20 +199,17 @@ def _closure_sql(cfg, h) -> str:
     return ident.qualified(naming.closure_table(cfg, h.name))
 
 
-def _table(cfg, m) -> str:
-    return ident.qualified(cfg.entity(m.entity, f"measures.{m.name}").table)
-
-
 def _counted(m, alias: str = "t") -> str:
     """Rows whose value can move the measure: non-null, and non-zero for sums."""
-    col = f"{alias}.{ident.quote(m.column)}"
+    col = cube_gen.ref(m.column, alias)
     return f"{col} IS NOT NULL" + (f" AND {col} <> 0" if m.agg == "sum" else "")
 
 
 def _per_key(cfg, m) -> str:
-    """The configured measure per grain key, as SQL with columns k and v (m.agg is validated by config)."""
-    by = f"t.{ident.quote(m.by)}"
-    return (f"SELECT {by} AS k, {m.agg}(t.{ident.quote(m.column)}) AS v FROM {_table(cfg, m)} t "
+    """The keys of the configured measure, as SQL with columns k and v (m.agg is validated by config). Its reader compares keys,
+    so v leaves out a factor and a divisor."""
+    by = cube_gen.ref(m.by)
+    return (f"SELECT {by} AS k, {m.agg}({cube_gen.ref(m.column)}) AS v FROM {cube_gen.source(cfg, m)} "
             f"WHERE {cube_gen.where_sql(m)} GROUP BY {by}")
 
 
@@ -236,6 +261,17 @@ def _end_swap(cfg, model: dict, h) -> Mutant:
 
 
 # ---- measure operators ---------------------------------------------------------------------------
+def _divisor_or_null(mutated: dict, m) -> dict:
+    """The mutated model, in which a row of m with the divisor 0 has no value. The filter that the mutant lacks can be there to
+    leave such rows out, as build asks for: neither its witness nor Cube may stop at a division by zero then."""
+    cube, types = _cube(mutated, naming.cube_measure(m.name)), mutated.get("types", {})
+    for t in m.sources:
+        if t.divisor in types.get(t.entity, {}):
+            divisor = cube_gen.exact(cube_gen.ref(t.divisor), types[t.entity][t.divisor])
+            cube["sql"] = cube["sql"].replace(f" / {divisor}", f" / NULLIF({divisor}, 0)")
+    return mutated
+
+
 def _rewrite_where(model: dict, m, m2) -> dict:
     """Replace the WHERE clause of m's cube SQL by the one generated for m2 (exactly one occurrence)."""
     cube = naming.cube_measure(m.name)
@@ -248,11 +284,13 @@ def _rewrite_where(model: dict, m, m2) -> dict:
         if len(pattern.findall(sql)) != 1:
             raise MutationError(f"{cube}.sql (WHERE clause of measures.{m.name})")
         c["sql"] = pattern.sub(lambda _m: new, sql)
-    return _mutated(model, patch)
+    return _divisor_or_null(_mutated(model, patch), m)
 
 
 def _filter_witness(cfg, m, m2, original: dict, changed: dict) -> str:
     """Compare generated undated key/value bags; preserve the dated row and key/day witness."""
+    if m.agg not in cube_gen.TABLE_KINDS or m.factor or m.divisor:
+        return _differing(m, original, changed)
     if not m.date_column:
         # Compare the generated pre-aggregated key/value rows, including NULL and missing keys.
         # EXCEPT ALL is NULL-aware and preserves bag multiplicity in both directions.
@@ -261,13 +299,13 @@ def _filter_witness(cfg, m, m2, original: dict, changed: dict) -> str:
         return (f"WITH original AS ({before}), mutant AS ({after}) "
                 "SELECT (SELECT count(*) FROM (TABLE original EXCEPT ALL TABLE mutant) a)"
                 " + (SELECT count(*) FROM (TABLE mutant EXCEPT ALL TABLE original) b)")
-    table, w1, w2 = _table(cfg, m), cube_gen.where_sql(m), cube_gen.where_sql(m2)
-    grain = [f"t.{ident.quote(m.by)}"] + ([f"(t.{ident.quote(m.date_column)})::date"] if m.date_column else [])
+    rows, w1, w2 = cube_gen.source(cfg, m), cube_gen.where_sql(m), cube_gen.where_sql(m2)
+    grain = [cube_gen.ref(m.by)] + ([f"({cube_gen.ref(m.date_column)})::date"] if m.date_column else [])
     cols = ", ".join(grain)
-    only = ("(SELECT count(*) FROM (SELECT {c} FROM {t} t WHERE ({a}) IS TRUE "
-            "EXCEPT SELECT {c} FROM {t} t WHERE ({b}) IS TRUE) x)")
-    return (f"SELECT (SELECT count(*) FROM {table} t WHERE ((({w1}) IS TRUE) <> (({w2}) IS TRUE)) AND {_counted(m)})"
-            f" + {only.format(c=cols, t=table, a=w1, b=w2)} + {only.format(c=cols, t=table, a=w2, b=w1)}")
+    only = ("(SELECT count(*) FROM (SELECT {c} FROM {t} WHERE ({a}) IS TRUE "
+            "EXCEPT SELECT {c} FROM {t} WHERE ({b}) IS TRUE) x)")
+    return (f"SELECT (SELECT count(*) FROM {rows} WHERE ((({w1}) IS TRUE) <> (({w2}) IS TRUE)) AND {_counted(m)})"
+            f" + {only.format(c=cols, t=rows, a=w1, b=w2)} + {only.format(c=cols, t=rows, a=w2, b=w1)}")
 
 
 def _filter_drop(cfg, model: dict, m) -> Mutant:
@@ -295,15 +333,21 @@ def _agg_to_max(cfg, model: dict, m) -> Mutant:
     if agg not in ("sum", "count") or not column:
         raise MutationError(f"{cube}.measures.{naming.MEASURE_VALUE}")
     rows = _row_sql(model, cube)
+    # The rows of a dated count hold the counted column itself. uuid and boolean have no max, and no number is compared with
+    # the max of a text or a date, but every type can be written as text.
+    as_text = m.dated and agg == "count"
 
     def patch(mm):
-        _element(mm, cube, "measures", naming.MEASURE_VALUE)["type"] = "max"
-    differs = f"{agg}(v) IS DISTINCT FROM max(v)"
+        element = _element(mm, cube, "measures", naming.MEASURE_VALUE)
+        element["type"] = "max"
+        if as_text:
+            element["sql"] = f"({element['sql']})::text"
+    differs = f"{agg}(v)::text IS DISTINCT FROM max(v::text)" if as_text else f"{agg}(v) IS DISTINCT FROM max(v)"
     # A dated cube is queried through date windows, which aggregate any run of a key's rows: rows that cancel out
     # over the whole range (5 and -5) still differ inside a window, so there every key with two rows that can move
     # the value counts, not only keys whose rows differ in total.
     window = ""
-    if m.date_column:
+    if m.dated:
         moving = "v IS NOT NULL" if agg == "count" else "v IS NOT NULL AND v <> 0"
         window = f" OR count(*) FILTER (WHERE {moving}) >= 2" + (" OR count(v) >= 1" if agg == "count" else "")
     sql = (f"WITH r AS (SELECT c.{ident.quote(naming.MEASURE_KEY)} AS k, c.{ident.quote(column.group(1))} AS v "
@@ -327,7 +371,8 @@ def _join_swap(cfg, model: dict, m) -> Mutant:
 
     def patch(mm):
         _swap_end(_element(mm, cube, "joins", mc), m.closure_join, other, f"{cube}.joins.{mc}")
-    sql = (f"WITH v AS ({_per_key(cfg, m)}) SELECT count(*) FROM {_closure_sql(cfg, h)} p "
+    keys = f"SELECT c.{ident.quote(naming.MEASURE_KEY)} AS k FROM ({_row_sql(model, mc)}) c" if m.parts else _per_key(cfg, m)
+    sql = (f"WITH v AS ({keys}) SELECT count(*) FROM {_closure_sql(cfg, h)} p "
            f"LEFT JOIN v a ON a.k = p.ancestor LEFT JOIN v d ON d.k = p.descendant WHERE a.k IS DISTINCT FROM d.k")
     return Mutant("closure_join_swap", m.name, _mutated(model, patch), sql, {}, f"measures.{m.name}")
 
@@ -343,6 +388,183 @@ def _dated_shift(cfg, model: dict, m) -> Mutant:
     return Mutant("dated_shift_one_day", m.name, _mutated(model, patch), sql, {}, f"measures.{m.name}")
 
 
+# ---- operators of the new kinds and settings -----------------------------------------------------
+def _shown(cube: dict) -> tuple[str, str]:
+    """The value of a measure cube as an SQL aggregate over its rows r, and its type in Cube."""
+    measures = {m["name"]: m for m in cube.get("measures", [])}
+
+    def aggregate(m: dict) -> str:
+        sql = m["sql"].replace("{CUBE}.", "r.")
+        if m["type"] == "number":                        # made of other measures of the cube
+            return re.sub(r"\{([a-z]+)\}", lambda found: aggregate(measures[found.group(1)]), sql)
+        return f"count(DISTINCT {sql})" if m["type"] == "count_distinct" else f"{m['type']}({sql})"
+    value = _named(cube.get("measures", []), naming.MEASURE_VALUE, f"{cube['name']}.measures")
+    return aggregate(value), value["type"]
+
+
+def _differing(m, model: dict, changed: dict) -> str:
+    """Counts the values of a measure that differ between two models: per key, per key and day when the rows are dated, and
+    in total. Sums and quotients differ from one part in 10^9 on, so that the order of floating point numbers and the digits
+    of a division are no difference."""
+    name, key = naming.cube_measure(m.name), f"r.{ident.quote(naming.MEASURE_KEY)}"
+    grouped = [key, "r.sxc_day"] if m.dated else [key]
+    sets = f"GROUPING SETS (({', '.join(grouped)}), {f'({key}), ' if m.dated else ''}())"
+    label = f"concat_ws('|', grouping({', '.join(grouped)}), {', '.join(f'{g}::text' for g in grouped)})"
+    sides = []
+    for side in (model, changed):
+        value, kind = _shown(_cube(side, name))
+        rows = _row_sql(side, name)
+        if m.dated:
+            rows = f"SELECT q.*, (q.{ident.quote(naming.MEASURE_TS)} AT TIME ZONE 'UTC')::date AS sxc_day FROM ({rows}) q"
+        sides.append(f"SELECT {label} AS g, {value} AS v FROM ({rows}) r GROUP BY {sets}")
+    differs = "a.v IS DISTINCT FROM b.v"
+    if m.agg == "count_distinct":                        # a key without rows has the distinct count 0
+        differs = "COALESCE(a.v, 0) <> COALESCE(b.v, 0)"
+    elif kind in ("sum", "avg", "number"):
+        differs += " AND (abs(a.v - b.v) <= 1e-9 * greatest(abs(a.v), abs(b.v))) IS NOT TRUE"
+    # No other cube shows a key or day that these rows lack. With a factor or a divisor a key or day without any value does not count:
+    # the filter can be there to keep out the rows that have none, and a gold query by month shows no such day unless its month has
+    # no other row.
+    if m.dated and not any(t.factor or t.divisor for t in m.sources):
+        differs = f"({differs}) OR a.g IS NULL OR b.g IS NULL"
+    return f"WITH a AS ({sides[0]}), b AS ({sides[1]}) SELECT count(*) FROM a FULL JOIN b ON a.g = b.g WHERE {differs}"
+
+
+def _again(cfg, model: dict, m, changed) -> dict:
+    """The model with the cube that cube_gen writes for a changed copy of a measure. When the cube of the measure itself is
+    not the one in the model, the model came from another configuration."""
+    name, types = naming.cube_measure(m.name), model.get("types", {})
+
+    def generated(measure) -> dict:
+        cube = cube_gen.composed_cube(cfg, measure, types) if m.parts else cube_gen.measure_cube(cfg, measure, types[m.entity])
+        return {k: v for k, v in cube.items() if k != "joins"}
+    try:
+        old, new = generated(m), generated(changed)
+    except KeyError:
+        raise MutationError(f"types of the columns of measures.{m.name}") from None
+    if old != {k: v for k, v in _cube(model, name).items() if k != "joins"}:
+        raise MutationError(f"{name} (measures.{m.name})")
+
+    def patch(mm):
+        _cube(mm, name).update(new)
+        for join in [j for c in mm["cubes"] for j in c.get("joins", []) if j["name"] == name]:
+            if join["relationship"] == cube_gen.node_relationship(m):
+                join["relationship"] = cube_gen.node_relationship(changed)
+    return _mutated(model, patch)
+
+
+def _with_parts(m, change: Callable):
+    """A copy of a combine or ratio measure whose parts are change(part); a part that becomes None is left out."""
+    return dataclasses.replace(m, parts=[p for p in map(change, m.parts) if p is not None])
+
+
+def _is_part(part, name: str) -> bool:
+    return name == (part.measure.name if part.role == "term" else part.role)
+
+
+def _bare(t):
+    """A measure over a table without its filters."""
+    return dataclasses.replace(t, filter={}, filter_normalized={}, filter_not={}, filter_range={})
+
+
+def _average_of_averages(cfg, model: dict, m, _name: str) -> dict:
+    """The rows of the cube are its keys, or its days of a key when they are dated; the mutant takes the mean of their
+    quotients, in which every key or day counts the same."""
+    cube, (numerator, denominator) = naming.cube_measure(m.name), naming.MEASURE_PARTS
+    rows = _row_sql(model, cube)
+    if m.dated:
+        key, ts = naming.MEASURE_KEY, naming.MEASURE_TS
+        rows = (f"SELECT json_build_array(d.{key}, d.{ts})::text AS {naming.PK}, d.{key}, d.{ts}, sum(d.{numerator}) AS {numerator}, "
+                f"sum(d.{denominator}) AS {denominator} FROM (SELECT q.{key}, date_trunc('day', q.{ts} AT TIME ZONE 'UTC') "
+                f"AT TIME ZONE 'UTC' AS {ts}, q.{numerator}, q.{denominator} FROM ({rows}) q) d GROUP BY d.{key}, d.{ts}")
+
+    def patch(mm):
+        value = _element(mm, cube, "measures", naming.MEASURE_VALUE)
+        value.update(type="avg", sql=value["sql"].replace("{" + numerator + "}", "{CUBE}." + numerator)
+                     .replace("{" + denominator + "}", "{CUBE}." + denominator))
+        _cube(mm, cube)["sql"] = rows
+    return _mutated(model, patch)
+
+
+def _average_counts_nulls(cfg, model: dict, m, _name: str) -> dict:
+    cube, end = naming.cube_measure(m.name), f" AS {naming.MEASURE_PARTS[1]}"
+    counted = cube_gen.amount(m, "count", {}, True, m.dated) + end
+    if _row_sql(model, cube).count(counted) != 1:
+        raise MutationError(f"{cube}.sql (the rows that measures.{m.name} counts)")
+
+    def patch(mm):
+        c = _cube(mm, cube)
+        c["sql"] = c["sql"].replace(counted, ("1" if m.dated else "count(*)") + end)
+    return _mutated(model, patch)
+
+
+def _parts_swap(cfg, model: dict, m, _name: str) -> dict:
+    cube = naming.cube_measure(m.name)
+
+    def patch(mm):
+        numerator, denominator = (_element(mm, cube, "measures", part) for part in naming.MEASURE_PARTS)
+        numerator["sql"], denominator["sql"] = denominator["sql"], numerator["sql"]
+    return _mutated(model, patch)
+
+
+def _range_edge(m, name: str):
+    """A copy of a measure whose bound <column>.<bound> includes its limit instead of excluding it, or the other way round."""
+    column, _, bound = name.rpartition(".")              # the column can be <lookup>.<column>
+    side, _, kind = bound.partition("_")
+    other = f"{side}_{'exclusive' if kind == 'inclusive' else 'inclusive'}"
+    bounds = {other if b == bound else b: v for b, v in m.filter_range[column].items()}
+    return dataclasses.replace(m, filter_range={**m.filter_range, column: bounds})
+
+
+def _without(values: dict, column: str) -> dict:
+    return {c: v for c, v in values.items() if c != column}
+
+
+def _utc(m):
+    if m.parts:
+        return _with_parts(m, lambda p: dataclasses.replace(p, measure=dataclasses.replace(p.measure, timezone="")))
+    return dataclasses.replace(m, timezone="")
+
+
+def _flipped(m, name: str):
+    return _with_parts(m, lambda p: dataclasses.replace(p, factor=-p.factor) if _is_part(p, name) else p)
+
+
+# operator -> (cfg, model, measure, name of the part) -> the mutated model
+_KIND_OPS = {
+    "measure_average_of_averages": _average_of_averages,
+    "measure_average_counts_nulls": _average_counts_nulls,
+    "measure_distinct_to_count": lambda cfg, model, m, _name: _again(cfg, model, m, dataclasses.replace(m, agg="count")),
+    "measure_parts_swap": _parts_swap,
+    "measure_scale_drop": lambda cfg, model, m, _name: _again(cfg, model, m, dataclasses.replace(m, scale=Decimal(1))),
+    "measure_part_filter_drop": lambda cfg, model, m, name: _divisor_or_null(_again(cfg, model, m, _with_parts(
+        m, lambda p: dataclasses.replace(p, measure=_bare(p.measure)) if _is_part(p, name) else p)), m),
+    "measure_term_drop": lambda cfg, model, m, name: _again(cfg, model, m, _with_parts(
+        m, lambda p: None if _is_part(p, name) else p)),
+    "measure_term_sign": lambda cfg, model, m, name: _again(cfg, model, m, _flipped(m, name)),
+    "measure_filter_not_drop": lambda cfg, model, m, name: _rewrite_where(
+        model, m, dataclasses.replace(m, filter_not=_without(m.filter_not, name))),
+    "measure_range_drop": lambda cfg, model, m, name: _rewrite_where(
+        model, m, dataclasses.replace(m, filter_range=_without(m.filter_range, name))),
+    "measure_range_edge": lambda cfg, model, m, name: _rewrite_where(model, m, _range_edge(m, name)),
+    "measure_factor_drop": lambda cfg, model, m, _name: _again(cfg, model, m, dataclasses.replace(m, factor="")),
+    "measure_divisor_drop": lambda cfg, model, m, _name: _again(cfg, model, m, dataclasses.replace(m, divisor="")),
+    "dated_days_in_utc": lambda cfg, model, m, _name: _divisor_or_null(_again(cfg, model, m, _utc(m)), m),   # filter_range has other bounds
+}
+
+
+def _kind_mutant(operator: str, target: str, cfg, model: dict, m) -> Mutant:
+    changed = _KIND_OPS[operator](cfg, model, m, target.partition(".")[2])
+    return Mutant(operator, target, changed, _differing(m, model, changed), {}, f"measures.{m.name}")
+
+
+def column_note(cfg) -> str:
+    """The not_proven line for what no operator changes, or "" when no measure is of a kind that it is about."""
+    named = [f"measures.{m.name}" for m in cfg.measures.values() if m.agg in ("avg", "count_distinct")]
+    return (f"v4: no mutant reads another column, because which one could be meant is not known: only a gold query that compares "
+            f"{evidence._cut(named)} shows a wrong one") if named else ""
+
+
 # ---- selection -----------------------------------------------------------------------------------
 _OPS = {
     "closure_depth_shift": (None, _depth_shift),
@@ -350,33 +572,46 @@ _OPS = {
     "closure_qty_single_path": (None, _qty_single_path),
     "measure_filter_drop": (lambda m: bool(m.filter), _filter_drop),
     "measure_normalization_drop": (lambda m: bool(m.filter_normalized), _normalization_drop),
-    "measure_agg_to_max": (lambda m: m.agg in ("sum", "count"), _agg_to_max),
-    "dated_shift_one_day": (lambda m: bool(m.date_column), _dated_shift),
+    "measure_agg_to_max": (lambda m: m.agg in ("sum", "count", "combine"), _agg_to_max),
+    "dated_shift_one_day": (lambda m: m.dated, _dated_shift),
     "closure_join_swap": (lambda m: bool(m.closure_join), _join_swap),
     "closure_end_swap": (None, _end_swap),
 }
 
 
 def selected(cfg) -> tuple[str, ...]:
-    """Operators named by verify.mutation_operators ("default" = all), in catalogue order; StageError (exit 2) for
-    anything else. The verify stage calls it before any check runs."""
-    sel = cfg.verify.mutation_operators
+    """Operators named by verify.mutation_operators ("default" = all that the configuration has, evidence.catalogue), in
+    catalogue order; StageError (exit 2) for anything else. The verify stage calls it before any check runs."""
+    sel, known = cfg.verify.mutation_operators, evidence.catalogue(cfg)
     if sel == "default":
-        return OPERATORS
+        return known
     ref = "crosscheck.toml [verify.mutation_operators]"
     if not isinstance(sel, list) or not all(isinstance(s, str) for s in sel):
         raise StageError(f'{ref}: use "default" or a list of operator names', EXIT_CONFIG)
     if not sel:
         raise StageError(f"{ref}: {evidence.NO_OPERATORS}", EXIT_CONFIG)
-    unknown = sorted(set(sel) - set(OPERATORS))
+    unknown = sorted(set(sel) - set(known))
+    if unknown and set(unknown) <= set(KIND_OPERATORS):
+        raise StageError(f"{ref}: no measure of this configuration has what {', '.join(unknown)} changes; leave it out",
+                         EXIT_CONFIG)
     if unknown:
-        raise StageError(f"{ref}: unknown operator(s) {unknown} (one of {list(OPERATORS)})", EXIT_CONFIG)
-    return tuple(op for op in OPERATORS if op in sel)
+        raise StageError(f"{ref}: unknown operator(s) {unknown} (one of {list(known)})", EXIT_CONFIG)
+    return tuple(op for op in known if op in sel)
+
+
+def left_out(cfg) -> list[str]:
+    """The operators of the configuration that verify.mutation_operators does not name."""
+    chosen = selected(cfg)
+    return [op for op in evidence.catalogue(cfg) if op not in chosen]
 
 
 def _plan(cfg) -> list[_Target]:
     plan = []
     for op in selected(cfg):
+        if op in _KIND_OPS:
+            plan.extend(_Target(op, target, f"measures.{m.name}", m, partial(_kind_mutant, op, target))
+                        for m in cfg.measures.values() for name, target, _facet in evidence.kind_targets(m) if name == op)
+            continue
         applies, make = _OPS[op]
         if applies is None:
             plan.extend(_Target(op, h.name, f"hierarchies.{h.name}", h, make, h.name) for h in cfg.hierarchies.values())

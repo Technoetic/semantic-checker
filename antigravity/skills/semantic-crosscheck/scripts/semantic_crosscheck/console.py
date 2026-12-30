@@ -14,24 +14,32 @@ from pathlib import Path
 PLUGIN_ROOT = Path(__file__).resolve().parents[4]
 LISTED = 5   # names in one line; the rest are counted
 NAMED = ("mismatched_columns", "mismatched", "missing_members", "hidden_members", "gold_columns_missing")
+POWERSHELL = "\n        A command that starts with & is for PowerShell. In cmd, leave out this &."
 
 
 def _python() -> str:
     """The running interpreter as the first word of a command to paste. PowerShell takes a path in quotes for a text and
     Git Bash drops single backslashes, while cmd, PowerShell and Git Bash all run a path with forward slashes. A path that
-    needs quotes goes through cmd, which cmd and PowerShell run."""
+    needs quotes goes through cmd, which cmd and PowerShell run. PowerShell hands a path without a blank to cmd without its
+    quotes, and `call` changes ^ and %NAME% even inside quotes: when that would break the path of the interpreter or of the
+    plugin, the command is the one of PowerShell, and expand() adds the line that says so."""
     path = sys.executable or "python"
     if os.name != "nt":
         return shlex.quote(path)
     if path == "python" or re.fullmatch(r"[A-Za-z]:[\\/][\w.~+@\\/-]*", path):
         return path.replace("\\", "/")
+    if any(re.search(r"\^|%.+%|^[^ ]*[&();,=][^ ]*$", p) for p in (path, str(PLUGIN_ROOT))):
+        return f'& "{path}"'
     return f'cmd /c call "{path}"'
 
 
 def expand(text: str) -> str:
     """The path tokens that results use instead of local paths, replaced for the console: <python> is the running
-    interpreter and <plugin> the plugin root, so a printed command can be pasted while result.json stays path-free."""
-    return text.replace("<python>", _python()).replace("<plugin>", str(PLUGIN_ROOT))
+    interpreter and <plugin> the plugin root, so a printed command can be pasted while result.json stays path-free. The
+    text ends with one more line when its commands are for PowerShell only."""
+    python = _python()
+    below = POWERSHELL if python.startswith("& ") and "<python>" in text else ""
+    return text.replace("<python>", python).replace("<plugin>", str(PLUGIN_ROOT)) + below
 
 
 def listed(items: list, limit: int = LISTED) -> str:
@@ -91,7 +99,14 @@ def warnings(results: dict) -> list[dict]:
 def warnings_md(found: list[dict]) -> list[str]:
     """The `## Warnings` section of report.md without the empty line before it, for report.py and for the rendering that
     report-audit compares with it."""
-    return ["## Warnings", "", "Rows violate these rules, which pass because of `severity = \"warning\"`.", "",
+    spelled = [w for w in found if w["id"].startswith("cube:filter_spelling:")]
+    alone = [w for w in found if w["id"].startswith("lookup:")]
+    said = ["Rows violate these rules, which pass because of `severity = \"warning\"`."] if len(spelled) + len(alone) < len(found) else []
+    said += ["Rows hold a value of these filters in another spelling, and `filter` and `filter_not` compare text exactly. If "
+             "such rows are meant too, use `filter_normalized`, or list the spellings in `filter` or `filter_not`."] if spelled else []
+    said += ["Rows hold a key that the looked-up table does not have. The columns of the lookup are NULL for them, so filters "
+             "leave them out."] if alone else []
+    return ["## Warnings", "", *said, "",
             *(f"- {w['stage']}: `{w['id']}`, see `{w['config_ref']}`: violations={w['violations']}" for w in found)]
 
 

@@ -1,5 +1,5 @@
 ---
-description: "Generate the Cube data model from crosscheck.toml, start Cube on 127.0.0.1 with read-only database sessions and check its metadata"
+description: "Generate the Cube model from crosscheck.toml, start Cube on 127.0.0.1 and check its metadata"
 argument-hint: "[--config crosscheck.toml] [--out DIR] [--quiet]"
 ---
 
@@ -22,6 +22,9 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" cube --
 - The model is generated from the configuration and the live catalog (read in a read-only transaction)
   into `.sxc/cube/model/*.yml` (one file per cube) and `.sxc/cube/model.json`. It exists for the comparison (few
   joins, no titles, descriptions or access rules) and does not replace a Cube model used for reports.
+- Since v0.68.0 a measure can also be an average, a distinct count, a ratio or a combination of other measures, with local
+  days, ranges and exclusions: see
+  [What a measure can be](../skills/semantic-crosscheck/references/config.md#what-a-measure-can-be).
 - The pinned Cube adapter runs as a child process on 127.0.0.1 (port from `cube.port`, 0 picks a free
   one) with a random per-run API secret, development mode and telemetry off, and the Tesseract SQL
   planner (`CUBEJS_TESSERACT_SQL_PLANNER=true`, set by the runner whatever the environment says). Every
@@ -50,6 +53,19 @@ exactly the public members of the model; its detail records `cube_version` and `
 `report` compares with the pinned ones) and `cube:gold_members:<gold>` (every member each gold query
 names exists and is public). Then continue with [/xc-verify](xc-verify.md).
 
+Since v0.68.0 the stage also reads the source rows behind the measures. None of this changes a status; ask the user
+instead of deciding:
+
+- `WARN  cube:filter_spelling:<measure>:<column>  ...  violations=<n>`: n rows hold a value of the filter in another
+  spelling (capital letters, blanks around it), and only the exact filter decides about them. If they are meant too, use
+  `filter_normalized`, or list the spellings in the filter: a value with `ß` usually needs that, because Python and
+  PostgreSQL write its capital form differently. `NOT PROVEN  filters over text: ...` means that no row has another spelling
+  today, so no check can show whether one should count.
+- `NOT PROVEN  measures.<m>: days are days in UTC here, ...`: set `timezone` next to `date_column` when the user thinks
+  in local days.
+- `NOT PROVEN  measures.<m>: a sum, minimum or maximum over real or double precision ...`: cast the column to `numeric` in a
+  view, and read the view in the gold SQL too.
+
 ## Failures
 
 Fix `crosscheck.toml`, never the generated YAML or `model.json`: every run writes them anew, an edited YAML
@@ -58,8 +74,10 @@ file stops it, and the mutation tests patch copies of `model.json`.
 - Exit code 2: the model could not be generated (an entity's table is missing or not readable by the
   check role, a key or measure column does not exist); the message names the `crosscheck.toml` entry.
   `cube:model` itself only ever passes; columns of types Cube does not get are skipped and listed as not
-  proven. With `reason=other_files` (since v0.67.0) `cube/model` holds `.yml` or `.yaml` files that the tool did not
-  write, or that were changed since: move them out of that folder, or choose another one with `--out`.
+  proven. Since v0.68.0 the message also names a setting that the type of its column cannot hold, for example `timezone`
+  on a `date_column` that is not a timestamp with time zone, or `true` in the filter of a text column.
+  With `reason=other_files` (since v0.67.0) `cube/model` holds `.yml` or `.yaml` files that the tool did not write, or
+  that were changed since: move them out of that folder, or choose another one with `--out`.
 - `cube:meta` fails or is `error`: Cube did not serve the generated model as expected. Compare
   `cube/model` with `crosscheck.toml`, find the entry the failing cube came from (`<entity>`,
   `m_<measure>`, `<h>_closure`, `<h>_ancestor`, `<h>_descendant`) and fix that entry. `server.log` names
@@ -74,6 +92,7 @@ file stops it, and the mutation tests patch copies of `model.json`.
   this plugin's (rerun [/xc-install](xc-install.md); an install made with `--home DIR` needs
   `SXC_CUBE_HOME`), `node` (Node.js 22 or later) is not on `PATH`, the Cube DSN variable is not set, or
   Cube did not start within `cube.startup_timeout_s`. The message quotes the redacted adapter error
-  lines and names `server.log`.
+  lines and names `server.log`. Or the connection to the database was lost while the stage ran (since v0.68.0): check the
+  server, then rerun `cube`.
 
 Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded).

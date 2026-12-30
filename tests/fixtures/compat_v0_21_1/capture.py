@@ -7,8 +7,11 @@ build_pass/ and build_fail/ and checks.txt changed in v0.67.0, when build began 
 to write its temporary tables as pg_temp.<name>, to look for objects it did not make before it changes anything, to ask
 the relation of every entity for a row (source:rows), to count the keys of the node table (node_key:part) and to say at
 the end how many source tables its views hold in place. The two statements.sql hold as well how build asks for the
-aggregates and joins of the measures (EXPLAIN) and, after violations of child_exists, whether one row finds its part.
-The three fk_review.sql have two more lines in the head since v0.67.0: the digest by which build knows its own file:
+aggregates and joins of the measures (EXPLAIN), after violations of child_exists whether one row finds its part, and
+since v0.68.0 whether one row of the edge table has both ends (source:rows).
+They changed again in v0.68.0, when build began to look whether verify can re-calculate each closure
+(closure_limits.py). The three fk_review.sql have two more lines in the head since v0.67.0: the digest by which build
+knows its own file:
 
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py --write     # write the goldens, static/stages.txt excepted
     python -X utf8 tests/fixtures/compat_v0_21_1/capture.py             # compare the current code with them
@@ -47,7 +50,8 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import sxc  # noqa: E402
-from semantic_crosscheck import config, console, db, marks, node_keys, origin, report, shapes, stage_build  # noqa: E402
+from semantic_crosscheck import (closure_limits, closure_oracle, config, console, db, marks, node_keys, origin, report, shapes,  # noqa: E402
+                                 stage_build)
 from semantic_crosscheck.result import inputs_fingerprint  # noqa: E402
 
 DEMO = ROOT / "demo" / "crosscheck.toml"
@@ -66,7 +70,7 @@ SCENARIOS = {
 STAGES = "static/stages.txt"
 # Only these explicitly optional additions may differ from the historical stage list.
 # All build/report output goldens remain byte-identical.
-NEW_STAGES = {"data-rules", "measure-oracle", "plan-compare", "ontop", "robot", "rdfunit", "contracts", "self-audit", "morph-kgc", "odcs", "pgvector-defaults", "decisions", "claims", "universes", "census", "impact", "error-report", "guardrail", "constant-sensitivity", "report-audit", "challenge", "signature", "pairs", "ossie", "oracle-ledger", "shacl12-profile", "sssom", "mapping-evidence"}
+NEW_STAGES = {"data-rules", "check-model", "measure-oracle", "plan-compare", "ontop", "robot", "rdfunit", "contracts", "self-audit", "morph-kgc", "odcs", "pgvector-defaults", "decisions", "claims", "universes", "census", "impact", "error-report", "guardrail", "constant-sensitivity", "report-audit", "challenge", "signature", "pairs", "ossie", "oracle-ledger", "shacl12-profile", "sssom", "mapping-evidence"}
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[+-]\d{4}|Z)?")
 ENGINE = re.compile(r'"engine_sha256": "[0-9a-f]{64}"')
 CONFIG = re.compile(r'"config_sha256": "[0-9a-f]{64}"')  # demo config Cube pin moved in v0.56.0
@@ -136,6 +140,14 @@ class RecordingConnection:
             return [["INSERT", 11]]
         if text.startswith("SELECT (SELECT count(*) FROM (SELECT"):
             return [[0]]                                   # closure table equals the recomputation
+        if sql == closure_oracle.KEY_SQL:
+            return [[column, "text", True] for column in (params["parent"], params["child"])]
+        if sql == closure_limits.DECLARED_SQL:
+            return [[params["parent"], "numeric(12,4)", "numeric(12,4)"]]     # the quantity of the lines
+        if text.startswith('SELECT (SELECT count(*) FROM "sxc_demo"."bom_line"),'):
+            return [[7, 7]]                                # lines and nodes of the hierarchy
+        if text.startswith("WITH below AS ("):
+            return [[11, 7, 12, 7]]                        # pairs, edges and what the re-calculation adds up
         if text.startswith(NO_ROWS):
             return []
         raise AssertionError("capture: no answer for a statement build sent: " + text[:80])

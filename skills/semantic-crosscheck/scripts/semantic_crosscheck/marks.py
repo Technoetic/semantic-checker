@@ -79,6 +79,12 @@ def planned(cfg, kind: str, name: str, *definition) -> Planned:
     return Planned(relation(cfg, name), relkind, f"{TOOL} {kind}: {entry} {ident.check(name)}, definition {digest}")
 
 
+def made_by_build(cfg) -> bool:
+    """Whether the configuration has an entry for which build makes a table or a view: a shape, a hierarchy or the views of
+    data rules. Without one build writes nothing to the database, and nobody needs the output schema."""
+    return bool(cfg.shapes or cfg.hierarchies or (cfg.data_rules is not None and cfg.data_rules.views))
+
+
 def planned_rule_views(cfg, rule_ids) -> list[Planned]:
     """The views of the given data rules and v_rules_subjects, which build drops first whenever it builds rule views."""
     names = [data_rules.view_name(cfg, rule_id) for rule_id in rule_ids] + [data_rules.subjects_view_name(cfg)]

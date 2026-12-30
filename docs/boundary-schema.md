@@ -6,15 +6,21 @@ dependency. A successful result establishes that the supported declaration was
 converted into a valid witness schema. It does not establish query equivalence,
 business correctness, or operational V1–V5 coverage.
 
+## Running it
+
 ```console
 python skills/semantic-crosscheck/scripts/sxc.py boundary-schema --spec examples/boundary-schema/integer.json --out .sxc-boundaries
 ```
 
-The command rejects `--config` and ignores an implicit `crosscheck.toml`. Default
-output is `.sxc` in the current directory. The generated file is
-`<out>/boundary_schema/witness-schema.json`; the normal count/hash-only result is
+`--spec FILE` names the declaration below; it is required. The command rejects `--config` and ignores an implicit
+`crosscheck.toml`. Default output is `.sxc` in the current directory (`--out DIR`); `--quiet` prints only the summary
+line. The generated file is `<out>/boundary_schema/witness-schema.json`; the normal count/hash-only result is
 `<out>/boundary_schema/result.json`. Generated scalar values appear only in the
 explicit witness-schema artifact.
+
+Exit code 0 means that the schema was derived and checked, 1 that the artifact could not be written or an input changed
+meanwhile, 2 an invalid declaration or argument. Unsafe aliases and arguments that cannot be parsed suppress every
+write: check the exit code before you trust an older result file.
 
 ## Version 1 declaration
 

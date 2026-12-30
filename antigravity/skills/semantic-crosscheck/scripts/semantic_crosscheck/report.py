@@ -49,6 +49,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import astra_spec
 from . import (config, console, contract_evidence, contracts, cube_run, epistemic_audit, evidence as kinds, metric_evidence,
                origin, provenance, runtime_provenance, shapes)
 from .result import EXIT_CONFIG, STATUSES, Result, StageError, inputs_fingerprint, load_result
@@ -85,7 +86,9 @@ STALE_WHY = {
     "newer": "{stage} ran before the latest {dep} run finished",
     "stale_dependency": "{stage} depends on {dep}, which is stale",
     "no_timestamp": "{stage} or {dep} has no readable run time, so {stage} cannot be shown to be current",
+    "universe_changed": "{stage} ran {names}, and this report did not",
     "inputs_changed": "{stage} ran with a different {dep} than the current files",
+    "stopped": "{stage} stopped before it finished, see {stage}/result.json",
     "data_revision_missing": "{stage} has no stable evidence for the configured data revision",
     "data_revision_changed": "{stage} checked a different data revision",
     "data_revision_unavailable": "{stage} cannot be bound to a readable current data revision",
@@ -203,14 +206,30 @@ def cube_runtime_staleness(r: dict, current: dict) -> str | None:
     return None if recorded == current else "cube_runtime_changed"
 
 
+def stopped(r: dict) -> bool:
+    """Whether the stage stopped: sxc.py then records one check `stage` and no inputs, which says nothing about the files."""
+    return not r.get("inputs") and any(c.get("id") == "stage" and c.get("status") == "error" for c in _checks(r))
+
+
+def _stop_step(stage: str, r: dict) -> str:
+    """What to do about a stage that stopped. Ctrl+C and an unexpected error leave no message in its result that says it."""
+    detail = next((c.get("detail") or {} for c in _checks(r) if c.get("id") == "stage"), {})
+    if detail.get("reason") == "interrupted":
+        return f"{stage} was interrupted before it finished: rerun {stage}"
+    if "exception" in detail:
+        return f"{stage} ended with an unexpected error ({detail['exception']}): rerun {stage} with SXC_DEBUG=1 to see where"
+    hint = r.get("next_safe_action") or f"correct that, then rerun {stage}"
+    return f"{stage} stopped, and {stage}/result.json says why: {hint.replace('this stage', stage)}"
+
+
 def staleness(results: dict, current_inputs: dict | None = None, current_provenance: dict | None = None,
               current_runtime: dict | None = None, current_cube: dict | None = None, *,
               require_doctor: bool = False, origin_stale: dict | None = None) -> dict:
     """{stage: {"after": dependency, "why": key of STALE_WHY}} for every stale stage, decided in pipeline order so
     that a stage depending on a stale stage is stale too. With current_inputs (result.inputs_fingerprint of the
-    current configuration), a stage that recorded different or no inputs is stale as well. current_cube is the Cube
-    version and SQL planner the cube stage must have recorded (cube_run.runtime_facts of the pinned version when
-    None). origin_stale names the stages whose database, source data or generated objects are not the current ones
+    current configuration), a stage that recorded different or no inputs is stale as well, and one that stopped is told
+    as such. current_cube is the Cube version and SQL planner the cube stage must have recorded (cube_run.runtime_facts of
+    the pinned version when None). origin_stale names the stages whose database, source data or generated objects are not the current ones
     (origin.staleness)."""
     if current_cube is None:
         current_cube = cube_run.runtime_facts(config.CUBE_VERSION)
@@ -223,7 +242,12 @@ def staleness(results: dict, current_inputs: dict | None = None, current_provena
             expected_keys = DOCTOR_INPUTS if (stage == "doctor" and require_doctor) else INPUTS.get(stage, ())
             changed = [k for k in expected_keys if recorded.get(k) != current_inputs.get(k)]
             if changed:
-                stale[stage] = {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"}
+                stale[stage] = ({"after": "its own stop", "why": "stopped"} if stopped(results[stage])
+                                else {"after": _INPUT_NAMES[changed[0]], "why": "inputs_changed"})
+                continue
+            other = astra_spec.other_universe(recorded, current_inputs) if stage in INPUTS else None
+            if other:
+                stale[stage] = other
                 continue
         if stage == "cube":
             why = cube_runtime_staleness(results[stage], current_cube)
@@ -352,9 +376,17 @@ def _evidence(results: dict, counted: dict, required: list[str], stale: dict) ->
     return kinds.summarise(included, excluded, _checks(verify), recorded)
 
 
+def newer_than_doctor(stages: dict) -> str:
+    """The last stage of the pipeline that finished after doctor did, or "". What doctor advised before it may be done."""
+    checked = _when(stages.get("doctor", {}).get("finished_at"))
+    later = [s for s in PIPELINE if s != "doctor" and s in stages and checked
+             and (_when(stages[s].get("finished_at")) or checked) > checked]
+    return later[-1] if later else ""
+
+
 def _next_action(results: dict, counted: dict, required: list[str], stale: dict) -> str:
-    """The first thing to do, in pipeline order: fix a stage that is current and did not pass, or (re)run the stages
-    that are stale or missing."""
+    """The first thing to do, in pipeline order: fix a stage that stopped, or is current and did not pass, or (re)run the
+    stages that are stale or missing."""
     if not results:
         after_doc = [r for r in required if r != "doctor"]
         return f"run `sxc.py doctor`, then {', '.join(after_doc)} (for the demo: demo before build), then rerun report"
@@ -364,11 +396,16 @@ def _next_action(results: dict, counted: dict, required: list[str], stale: dict)
             if stage == contract_evidence.STAGE:
                 return ('Run `sxc.py semantic-preflight --config FILE --contract CONFIGURED_CONTRACT '
                         '--plan CONFIGURED_PLAN` with the configured files, then rerun report.')
+            if stale.get(stage, {}).get("why") == "stopped":
+                return _stop_step(stage, results[stage])
             return _rerun_action(todo, results)
         status = counted.get(stage)
         if status not in (None, "pass"):
+            if stage == "doctor" and (later := newer_than_doctor(results)):
+                return (f"fix doctor first ({status}): its result is older than the result of {later}, so rerun `sxc.py doctor` "
+                        "with the same --config, --out and --require, then rerun report")
             hint = results[stage].get("next_safe_action") or f"fix its failing checks and rerun `sxc.py {stage}`"
-            return f"fix {stage} first ({status}): {hint}"
+            return f"fix {stage} first ({status}): {hint.replace('this stage', stage)}"
     return ("every required stage ran after the stages it depends on and passed; rerun the pipeline after changing "
             "crosscheck.toml or the source data")
 
@@ -682,7 +719,9 @@ def render_md(summary: dict) -> str:
         lines += ["", origin.markdown(summary["origin"])]
 
     lines += ["", "## Next safe actions", ""]
-    actions = [f"{stage}: {s['next_safe_action']}" for stage, s in summary["stages"].items() if s["next_safe_action"]]
+    old = (summary["stages"].get("doctor", {}).get("counted_as") not in (None, "pass")) and newer_than_doctor(summary["stages"])
+    actions = [f"{stage}: {s['next_safe_action']}" for stage, s in summary["stages"].items()
+               if s["next_safe_action"] and not (stage == "doctor" and old)]          # report: says what to do about it
     actions.append(f"report: {summary['next_safe_action']}")
     lines += [f"- {_md(a)}" for a in actions]
 
@@ -702,7 +741,8 @@ def run(cfg, args, out: Path) -> Result:
     failure_attribution_flag = bool(getattr(args, "failure_attribution", False))
     blast_radius_path = getattr(args, "blast_radius", None)
     guardrail_check_path = getattr(args, "guardrail_check", None)
-    blast_radius_old = config.load(blast_radius_path) if (blast_radius_path and cfg is not None) else None
+    blast_radius_old = (config.load_other(blast_radius_path, "--blast-radius", "report")
+                        if (blast_radius_path and cfg is not None) else None)
     spec_lock_path = getattr(args, "spec_lock", None)
     if cfg is not None and cfg.semantic_preflight is not None:
         contract_evidence.preflight(cfg, out)
@@ -730,9 +770,11 @@ def run(cfg, args, out: Path) -> Result:
         res.not_proven.append(runtime_provenance.BOUND_NOTE)
     cube_version = cfg.cube.version if cfg is not None else config.CUBE_VERSION
     found = origin.current(cfg, out, results)
-    stale = staleness(results, inputs_fingerprint(cfg), current, current_runtime, cube_run.runtime_facts(cube_version),
+    stale = staleness(results, astra_spec.with_selection(inputs_fingerprint(cfg), cfg), current, current_runtime,
+                      cube_run.runtime_facts(cube_version),
                       require_doctor=need_doctor, origin_stale=origin.staleness(results, found))
     res.not_proven.extend(origin.notes(results, found, stale))
+    res.not_proven.extend(astra_spec.selection_note(cfg))
     if evidence is not None:
         evidence.refresh()
         if evidence.result is not None:
@@ -757,7 +799,8 @@ def run(cfg, args, out: Path) -> Result:
                            else counted_status(statuses[stage], stage in required, stale.get(stage)))
                    for stage, r in results.items()}
         _add_stage_checks(res, results, statuses, required, stale, counted)
-        res.next_safe_action = origin.next_action(stale, _next_action(results, counted, required, stale))
+        then = astra_spec.next_action(stale, results, _next_action(results, counted, required, stale))
+        res.next_safe_action = origin.next_action(stale, then)
         summary = {
             "status": res.status,
             "generated_at": time.strftime(_TIME),
@@ -864,7 +907,9 @@ def run(cfg, args, out: Path) -> Result:
                 res.add("impact:config", "not_run", "", reason="config_required")
             else:
                 from . import spanner_cg
-                br = spanner_cg.impact_report(blast_radius_old, cfg)
+                unread = {contract_evidence.STAGE} if evidence is not None and evidence.unreadable else ()
+                rerun = [s for s in required if s in stale or s in unread or s not in results]   # as the lines above say it
+                br = spanner_cg.impact_report(blast_radius_old, cfg, stages=(required, rerun))
                 res.add("impact:config", "pass", "", changed_count=br["changed_count"],
                         must_rerun=br["must_rerun_stages"], reusable=br["reusable_stages"],
                         check_id_prefixes=br["check_id_prefixes"], gold_ids=br["gold_ids"],

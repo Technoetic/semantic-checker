@@ -1,8 +1,10 @@
 """Existence witness for keys missing from a pair test's alone answers (verify.existence_witness, design section 7).
 
-  WitnessConfigTest  verify.existence_witness defaults to false and must be a boolean
-  WitnessOffTest     with the option off nothing changes (one V3 check, no witness statement); with it on the V3 check
-                     keeps its status, reason and counts and the witness is a separate check v3w:pair_witness:<pair>
+  WitnessConfigTest  verify.existence_witness defaults to true (since 0.68.0) and must be a boolean; a contract lock
+                     written before stays valid
+  WitnessOffTest     with the option off a key that an alone answer leaves out makes the V3 check not_run, without a
+                     witness statement; with it on the V3 check counts a key without a row as answered, and the witness
+                     is a check of its own, v3w:pair_witness:<pair>
   WitnessLabelTest   sampled tests: absent_no_facts with an empty together value passes; absent_with_facts and
                      witness_value_mismatch fail; a key missing from the together answer, a failed cast and a change
                      between the two witness reads are undecided (not_run witness_incomplete) unless a known fail wins;
@@ -13,8 +15,10 @@
   WitnessChunkTest   chunked tests read the witness of every key inside the key-read REPEATABLE READ transaction, in
                      slices of PAIR_KEY_CAP, and the second read after each chunk's Cube queries, for its absent keys only
   WitnessScopeTest   the unfiltered path at or below the cap gets no witness, not even when it errors, nor does a pair
-                     test whose key read failed; V4 replays run none, and a sampled or chunked pair test that errors
-                     after its key read leaves the witness not_run (pair_error)
+                     test whose key read failed; a sampled or chunked pair test that errors after its key read leaves the
+                     witness not_run (pair_error)
+  WitnessReplayTest  a replay against a mutant reads nothing: it takes the keys that the baseline found without a row,
+                     compares their together value with no value, and leaves the test not_run when another key is missing
   WitnessFailureTest whatever the witness's own work raises (a failed statement, savepoint or second-read transaction,
                      a lost connection, a key it cannot canonicalise) stays in the witness: the V3 check, its detail
                      (elapsed_ms, which leaves the witness reads out, included) and the V4 baseline are the option-off
@@ -30,7 +34,7 @@ from unittest import mock
 from pg8000.exceptions import DatabaseError, InterfaceError
 
 import pgfixture
-from semantic_crosscheck import config, shape_q, stage_verify
+from semantic_crosscheck import config, contracts, shape_q, stage_verify
 from semantic_crosscheck.cube_client import CubeError
 from semantic_crosscheck.result import EXIT_CONFIG, StageError
 from test_compare_unit import demo_cfg, demo_model
@@ -191,16 +195,30 @@ class WitnessConfigTest(unittest.TestCase):
             p.write_text('version = 1\n[source]\nschemas = ["s"]\n' + text, encoding="utf-8")
             return config.load(p)
 
-    def test_off_by_default_and_a_boolean(self):
-        self.assertIs(config.Verify().existence_witness, False)
-        self.assertIs(demo_cfg().verify.existence_witness, False)
-        self.assertIs(self.load("[verify]\nexistence_witness = true\n").verify.existence_witness, True)
+    def test_on_by_default_and_a_boolean(self):
+        self.assertIs(config.Verify().existence_witness, True)
+        self.assertIs(demo_cfg().verify.existence_witness, True)
+        self.assertIs(self.load("[verify]\nexistence_witness = false\n").verify.existence_witness, False)
         for bad in ("1", '"true"', "0", "[true]"):
             with self.subTest(value=bad):
                 with self.assertRaises(StageError) as e:
                     self.load(f"[verify]\nexistence_witness = {bad}\n")
                 self.assertEqual(e.exception.exit_code, EXIT_CONFIG)
                 self.assertIn("verify.existence_witness", str(e.exception))
+
+    def test_a_contract_lock_from_before_0_68_0_stays_valid_and_a_new_one_notices_the_setting(self):
+        """An older lock holds false for a configuration that does not name the setting; that was the default."""
+        def policy(text):
+            out = {}
+            with mock.patch.object(contracts, "_sha256_json", side_effect=lambda value: value):
+                contracts._collect_source_and_verify_policies(self.load(text), out)
+            return out["policy:verify"]
+
+        default = policy("")
+        self.assertIs(default["existence_witness"], False)
+        self.assertEqual(policy("[verify]\nexistence_witness = true\n"), default)
+        self.assertEqual({k: v for k, v in policy("[verify]\nexistence_witness = false\n").items() if v != default[k]},
+                         {"existence_witness": "off"})
 
 
 class WitnessOffTest(unittest.TestCase):
@@ -219,17 +237,25 @@ class WitnessOffTest(unittest.TestCase):
         self.assertFalse([s for kind, s in conn.log if kind == "sql" and "SAVEPOINT" in s])
         self.assertFalse([line for line in v.res.not_proven if line.startswith("v3w:")])
 
-    def test_on_keeps_the_v3_check_and_adds_a_separate_one(self):
+    def test_on_counts_the_key_without_a_row_and_adds_a_check(self):
         every, facts = self.data()
         off_v, off, _t = run_v3(self, *paired(WitnessConn(every, facts), WitnessClient(every, {A: {"P00007"}})),
                                 witness=False)
         on_v, on, _t = run_v3(self, *paired(WitnessConn(every, facts), WitnessClient(every, {A: {"P00007"}})))
         self.assertEqual(list(on), [f"v3:{PAIR}", WID])
-        self.assertEqual((on[f"v3:{PAIR}"].status, on[f"v3:{PAIR}"].detail),
-                         (off[f"v3:{PAIR}"].status, off[f"v3:{PAIR}"].detail))
-        self.assertEqual(on[f"v3:{PAIR}"].detail["reason"], "keys_not_answered")
-        self.assertEqual(on_v.baseline, off_v.baseline, "V4 sees the same V3 status")
-        self.assertEqual([line for line in on_v.res.not_proven if not line.startswith("v3w:")], off_v.res.not_proven)
+        without, pair = off[f"v3:{PAIR}"], on[f"v3:{PAIR}"]
+        self.assertEqual((without.status, without.detail["reason"], without.detail["answered_keys"]),
+                         ("not_run", "keys_not_answered", CAP - 1))
+        self.assertFalse({"no_row_keys", "d95_keys"} & set(without.detail))
+        self.assertEqual((pair.status, pair.detail["answered_keys"], pair.detail["no_row_keys"], pair.detail["mismatched"]),
+                         ("pass", CAP, 1, {}))
+        self.assertEqual(pair.detail["d95_keys"], shape_q.d95_keys(CAP, CAP + 5), "a complete sample has its bound")
+        self.assertEqual((off_v.baseline, on_v.baseline), ({f"v3:{PAIR}": "not_run"}, {f"v3:{PAIR}": "pass"}))
+        line = next(line for line in on_v.res.not_proven if line.startswith(f"v3:{PAIR}: "))
+        self.assertIn(f"compared {CAP} of {CAP + 5} keys (a deterministic sample with verify.seed); for 1 of them a measure "
+                      "has no row, as PostgreSQL said before and after Cube's queries, and their value was compared with "
+                      "no value; the other keys were not compared", line)
+        self.assertNotIn("has no row", " ".join(off_v.res.not_proven))
 
 
 class WitnessLabelTest(unittest.TestCase):
@@ -251,8 +277,8 @@ class WitnessLabelTest(unittest.TestCase):
     def test_absent_without_facts_and_an_empty_together_value_passes(self):
         v, checks, conn = self.run_case({A: self.full({"P00007"}), B: self.full({"P00011"})},
                                         {A: {"P00007"}, B: {"P00011"}})
-        self.assertEqual((checks[f"v3:{PAIR}"].status, checks[f"v3:{PAIR}"].detail["answered_keys"]),
-                         ("not_run", CAP - 2), "the V3 check is not upgraded")
+        pair = checks[f"v3:{PAIR}"]
+        self.assertEqual((pair.status, pair.detail["answered_keys"], pair.detail["no_row_keys"]), ("pass", CAP, 2))
         c = checks[WID]
         self.assertEqual((c.status, c.config_ref), ("pass", "measures.firm_open, measures.on_hand"))
         self.assertEqual(c.detail, {"mode": "sampled", **counts(asked_keys=CAP, incomplete_keys=2, absent_no_facts=2)})
@@ -283,9 +309,38 @@ class WitnessLabelTest(unittest.TestCase):
                 c = checks[WID]
                 self.assertEqual((c.status, c.detail["witness_value_mismatch"], c.detail["absent_no_facts"]),
                                  ("fail", 1, 0))
+                pair = checks[f"v3:{PAIR}"]
+                self.assertEqual((pair.status, pair.detail["answered_keys"]), ("not_run", CAP - 1))
                 action = stage_verify._next_action(v.res)
                 self.assertIn(WID, action)
                 self.assertIn("1 key-measure absence(s), witness_value_mismatch", action)
+
+    def test_zero_is_no_value_for_a_distinct_count_only(self):
+        """Cube answers 0 for a distinct count of a key without rows when both measures are asked together."""
+        def distinct(test):
+            test["zero_if_absent"] = [A]
+        for edit, value, expected in ((distinct, "0", ("pass", CAP)), (distinct, None, ("pass", CAP)),
+                                      (distinct, "1", ("not_run", CAP - 1)), (None, "0", ("not_run", CAP - 1))):
+            with self.subTest(distinct=edit is not None, value=value):
+                conn = WitnessConn(self.every, {A: self.full({"P00007"}), B: self.full()})
+                client = WitnessClient(self.every, {A: {"P00007"}}, together_value={("P00007", A): value})
+                _v, checks, _t = run_v3(self, *paired(conn, client), edit=edit)
+                pair = checks[f"v3:{PAIR}"]
+                self.assertEqual((pair.status, pair.detail["answered_keys"]), expected)
+                self.assertEqual(checks[WID].status, "pass" if expected[0] == "pass" else "fail")
+
+    def test_one_key_without_and_one_with_rows_leaves_only_the_second_open(self):
+        _v, checks, _conn = self.run_case({A: self.full({"P00007"}), B: self.full()}, {A: {"P00007", "P00011"}})
+        pair = checks[f"v3:{PAIR}"]
+        self.assertEqual((pair.status, pair.detail["reason"], pair.detail["answered_keys"], pair.detail["no_row_keys"]),
+                         ("not_run", "keys_not_answered", CAP - 1, 1))
+        self.assertEqual((checks[WID].status, checks[WID].detail["absent_with_facts"]), ("fail", 1))
+
+    def test_a_key_that_only_one_of_two_absences_explains_stays_open(self):
+        _v, checks, _conn = self.run_case({A: self.full({"P00007"}), B: self.full()}, {A: {"P00007"}, B: {"P00007"}})
+        pair = checks[f"v3:{PAIR}"]
+        self.assertEqual((pair.status, pair.detail["answered_keys"]), ("not_run", CAP - 1))
+        self.assertNotIn("no_row_keys", pair.detail)
 
     def test_a_key_missing_from_the_together_answer_stays_undecided(self):
         _v, checks, conn = self.run_case({A: self.full(), B: self.full()}, {}, together_missing={"P00007"})
@@ -374,8 +429,11 @@ class WitnessChunkTest(unittest.TestCase):
         conn, client = paired(WitnessConn(every, facts), WitnessClient(every, {A: {last}}))
         v, checks, _t = run_v3(self, conn, client, budget=5000)
         pair = checks[f"v3:{PAIR}"]
-        self.assertEqual((pair.status, pair.detail["mode"], pair.detail["reason"]), ("not_run", "chunked",
-                                                                                    "keys_not_answered"))
+        self.assertEqual((pair.status, pair.detail["mode"], pair.detail["answered_keys"], pair.detail["no_row_keys"]),
+                         ("pass", "chunked", CAP + 1, 1))
+        line = next(line for line in v.res.not_proven if line.startswith(f"v3:{PAIR}: "))
+        self.assertIn(f"compared every key ({CAP + 1}) in 2 chunks of at most {CAP} plus the NULL key group; for 1 of them a "
+                      "measure has no row", line)
         c = checks[WID]
         self.assertEqual((c.status, c.detail), ("pass", {"mode": "chunked", **counts(asked_keys=CAP + 1,
                                                                                       incomplete_keys=1,
@@ -400,7 +458,9 @@ class WitnessChunkTest(unittest.TestCase):
         self.assertGreater(begin, cube_at[5], "a new snapshot")
         off = run_v3(self, *paired(WitnessConn(every, facts), WitnessClient(every, {A: {last}})), budget=5000,
                      witness=False)[1][f"v3:{PAIR}"]
-        self.assertEqual((pair.status, without_elapsed(pair.detail)), (off.status, without_elapsed(off.detail)))
+        self.assertEqual((off.status, off.detail["reason"], off.detail["answered_keys"]), ("not_run", "keys_not_answered", CAP))
+        self.assertEqual({k: off.detail[k] for k in ("keys", "mismatched", "compared_keys", "null_key_group")},
+                         {k: pair.detail[k] for k in ("keys", "mismatched", "compared_keys", "null_key_group")})
         self.assertTrue(any(line.startswith(f"{WID}: ") for line in v.res.not_proven))
 
 
@@ -412,17 +472,6 @@ class WitnessScopeTest(unittest.TestCase):
         self.assertEqual(list(checks), [f"v3:{PAIR}"])
         self.assertEqual(conn.witness, [])
         self.assertFalse([line for line in v.res.not_proven if line.startswith("v3w:")])
-
-    def test_v4_replays_run_no_witness(self):
-        every = keys(CAP + 5)
-        conn, client = paired(WitnessConn(every, {A: set(every) - {"P00007"}, B: set(every)}),
-                              WitnessClient(every, {A: {"P00007"}}))
-        v, checks, test = run_v3(self, conn, client)
-        self.assertIn(WID, checks)
-        before, reads = list(conn.witness), len([s for kind, s in conn.log if kind == "sql"])
-        self.assertEqual(v._test_fn(conn, test)(client), checks[f"v3:{PAIR}"].status)
-        self.assertEqual(conn.witness, before)
-        self.assertEqual(len([s for kind, s in conn.log if kind == "sql"]), reads, "no key read either")
 
     def test_an_unwitnessed_pair_test_that_errors_gets_no_witness_check(self):
         small = keys(10)
@@ -452,6 +501,69 @@ class WitnessScopeTest(unittest.TestCase):
 
 
 
+class WitnessReplayTest(unittest.TestCase):
+    """The demo pair test of a baseline in which A has no row for P00007, asked again of a changed model."""
+
+    every = keys(CAP + 5)
+
+    def baseline(self, budget=None, facts=None, client=None):
+        conn = WitnessConn(self.every, facts or {A: set(self.every) - {"P00007"}, B: set(self.every)})
+        v, checks, test = run_v3(self, *paired(conn, client or WitnessClient(self.every, {A: {"P00007"}})), budget=budget)
+        return v, checks, test, conn
+
+    def replays(self, test, client) -> list[tuple]:
+        parts = shape_q.replay_parts(test)
+        return ([(suffix, *run(client)) for suffix, run in parts]
+                or [("", *shape_q.replay_test(None, client, demo_cfg(), {}, test))])
+
+    def test_a_replay_reads_nothing_and_passes_like_the_baseline(self):
+        for mode, budget in (("sampled", None), ("chunked", 5000)):
+            with self.subTest(mode=mode):
+                v, checks, test, conn = self.baseline(budget)
+                self.assertEqual((checks[f"v3:{PAIR}"].status, checks[f"v3:{PAIR}"].detail["no_row_keys"]), ("pass", 1))
+                reads = len(conn.log)
+                again = WitnessClient(self.every, {A: {"P00007"}})
+                self.assertEqual(v._test_fn(conn, test)(again), "pass")
+                self.assertEqual({status for _s, status, _d in self.replays(test, again)}, {"pass"})
+                self.assertEqual(len(conn.log), reads, "neither the keys nor the rows are read again")
+
+    def test_what_a_changed_model_does_to_the_key_without_a_row(self):
+        cases = (("a value together, no row alone", {A: {"P00007"}}, {("P00007", A): "3"}, "fail"),
+                 ("no value together, a row alone", {}, {("P00007", A): None}, "fail"),
+                 ("the same value in both", {}, {}, "pass"),
+                 ("another key left out", {A: {"P00007", "P00011"}}, {}, "not_run"),
+                 ("the other measure leaves it out", {A: {"P00007"}, B: {"P00007"}}, {}, "not_run"))
+        for mode, budget in (("sampled", None), ("chunked", 5000)):
+            _v, _checks, test, _conn = self.baseline(budget)
+            for name, missing, values, expected in cases:
+                with self.subTest(mode=mode, case=name):
+                    client = WitnessClient(self.every, missing, together_value=values)
+                    first, *others = self.replays(test, client)
+                    self.assertEqual((first[1], [status for _s, status, _d in others]), (expected, ["pass"] * len(others)))
+                    if expected == "fail":
+                        self.assertEqual(first[2]["mismatched"], {A: 1})
+                    if expected == "not_run":
+                        self.assertEqual((first[2]["reason"], first[2]["mismatched"]), ("keys_not_answered", {}))
+
+    def test_a_key_that_the_witness_did_not_explain_is_not_excused_later(self):
+        _v, checks, test, _conn = self.baseline(facts={A: set(self.every), B: set(self.every)})
+        self.assertEqual(checks[f"v3:{PAIR}"].status, "not_run")
+        self.assertEqual([status for _s, status, _d in self.replays(test, WitnessClient(self.every, {A: {"P00007"}}))], ["not_run"])
+
+    def test_a_run_of_v4_alone_reads_the_rows_for_its_own_baseline(self):
+        for witness, expected in ((True, "pass"), (False, "not_run")):
+            with self.subTest(witness=witness):
+                cfg = demo_cfg()
+                cfg.verify.existence_witness = witness
+                model = demo_model(cfg)
+                test = next(t for t in shape_q.tests(cfg, model) if t["id"] == PAIR)
+                conn, client = paired(WitnessConn(self.every, {A: set(self.every) - {"P00007"}, B: set(self.every)}),
+                                      WitnessClient(self.every, {A: {"P00007"}}))
+                self.assertEqual(shape_q.replay_test(conn, client, cfg, model, test)[0], expected)
+                self.assertEqual(bool(conn.witness), witness)
+                self.assertEqual(shape_q.replay_test(None, client, cfg, model, test)[0], expected)
+
+
 def dead_from_first_witness(conn, sql):
     """The connection is lost at the first witness statement: it and every later statement raise InterfaceError."""
     if sql.startswith("SELECT DISTINCT"):
@@ -462,10 +574,8 @@ def dead_from_first_witness(conn, sql):
 class WitnessFailureTest(unittest.TestCase):
     every = keys(CAP + 5)
 
-    def same_as_off(self, trap, budget=None, edit=None):
-        """The demo pair test with P00007 missing from A's alone answer, off and on under the same trap and a fake
-        clock: asserts that the V3 check (elapsed_ms included), the V4 baseline and the other not_proven lines are
-        the option-off run's, and returns (the witness check of the on run, its V3 check)."""
+    def runs(self, trap, budget=None, edit=None) -> dict:
+        """The demo pair test with P00007 missing from A's alone answer, off and on under the same trap and a fake clock."""
         facts = {A: set(self.every) - {"P00007"}, B: set(self.every)}
         runs = {}
         for witness in (False, True):
@@ -474,6 +584,13 @@ class WitnessFailureTest(unittest.TestCase):
             with mock.patch.object(shape_q, "time", clock):
                 runs[witness] = run_v3(self, *paired(conn, WitnessClient(self.every, {A: {"P00007"}})),
                                        budget=budget, witness=witness, edit=edit)
+        return runs
+
+    def same_as_off(self, trap, budget=None, edit=None):
+        """Asserts that the V3 check (elapsed_ms included), the V4 baseline and the other not_proven lines are the
+        option-off run's when the witness could not say anything, and returns (the witness check of the on run, its V3
+        check)."""
+        runs = self.runs(trap, budget, edit)
         (off_v, off, _t), (on_v, on, _t) = runs[False], runs[True]
         pair = f"v3:{PAIR}"
         self.assertEqual((on[pair].status, on[pair].detail), (off[pair].status, off[pair].detail))
@@ -511,9 +628,11 @@ class WitnessFailureTest(unittest.TestCase):
                 self.assertEqual((w.status, w.detail["witness_error"], w.detail["witness_changed"]), ("not_run", 1, 0))
 
     def test_elapsed_ms_leaves_the_witness_reads_out(self):
-        w, pair = self.same_as_off(None, 5000)
+        runs = self.runs(None, 5000)
+        off, pair, w = (runs[False][1][f"v3:{PAIR}"], runs[True][1][f"v3:{PAIR}"], runs[True][1][WID])
         self.assertEqual((pair.detail["mode"], w.status), ("chunked", "pass"))
         self.assertGreater(pair.detail["elapsed_ms"], 0, "the fake clock moves with the key read")
+        self.assertEqual(pair.detail["elapsed_ms"], off.detail["elapsed_ms"])
 
     def test_a_key_the_witness_cannot_canonicalise_errors_the_pair_test_as_off(self):
         def edit(test):

@@ -236,7 +236,8 @@ class OperatorTest(unittest.TestCase):
         self.cfg.measures["firm_open_dated"].agg = self.cfg.measures["on_hand"].agg = "count"
         model, _notes = cube_gen.generate(self.cfg, CatalogConn())
         counted = {(m.operator, m.target): m.witness_sql for m in mutate.operators(self.cfg, model)}
-        self.assertIn("count(v) IS DISTINCT FROM max(v)", counted[("measure_agg_to_max", "firm_open_dated")])
+        self.assertIn("count(v)::text IS DISTINCT FROM max(v::text)", counted[("measure_agg_to_max", "firm_open_dated")],
+                      "a dated count reads the counted column, whatever its type is")
         self.assertIn("sum(v) IS DISTINCT FROM max(v)", counted[("measure_agg_to_max", "on_hand")],
                       "a pre-aggregated count is summed over its per-key counts")
 
@@ -440,6 +441,15 @@ class RunMutantsTest(unittest.TestCase):
         yml = out / "verify" / "mutants" / "closure_depth_shift__has_component" / "model" / f"{CLOSURE}.yml"
         self.assertIn('"({CUBE}.min_depth) + 1"', yml.read_text(encoding="utf-8"))
         self.assertTrue((yml.parents[1] / "model.json").is_file())
+
+    def test_one_changed_row_is_judged_and_only_none_is_equivalent(self):
+        _cfg, model = demo_model()
+        cid, survivors = "v4:closure_depth_shift:has_component", ("closure_depth_shift__",)
+        for changed, status, unproven in ((1, "fail", []), (0, None, [f"{cid} equivalent on this data"])):
+            with self.subTest(witness=changed):
+                _out, by_id, _checks, not_proven = self.run_with(model, {"closure_depth_shift": changed}, survivors=survivors)
+                self.assertEqual(by_id.get(cid, (None,))[0], status)
+                self.assertEqual(not_proven, unproven)
 
     def test_progress_counts_every_selected_mutant_before_it_is_served(self):
         _cfg, model = demo_model()

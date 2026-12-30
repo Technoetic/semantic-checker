@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import pgfixture
-from semantic_crosscheck import closure, config, cube_gen, cube_run, db, ident, stage_cube
+from semantic_crosscheck import closure, config, cube_gen, cube_run, db, ident, measure_checks, stage_cube
 from semantic_crosscheck.cube_client import CubeError
 from semantic_crosscheck.result import EXIT_CONFIG, StageError
 
@@ -51,7 +51,7 @@ class CubeStageTest(unittest.TestCase):
         expected = {"cube:model", "cube:meta"} | {f"cube:gold_members:{g.id}" for g in self.cfg.gold}
         self.assertEqual(set(statuses), expected)
         self.assertEqual(res.status, "pass", statuses)
-        self.assertEqual(res.not_proven, [])
+        self.assertEqual(res.not_proven, [measure_checks.SPELLING_NOTE], "the demo filters over text, and no row spells it otherwise")
 
         model = cube_gen.load_model(out)
         public, everything = stage_cube.public_members(model), cube_gen.members(model)
@@ -70,6 +70,12 @@ class CubeStageTest(unittest.TestCase):
         meta = next(c for c in res.checks if c.id == "cube:meta")
         self.assertEqual(meta.status, "pass")
         self.assertEqual(meta.detail["sql_planner"], "tesseract")
+
+    def test_cube_reads_the_number_of_threads(self):
+        """Cube passes over a variable that it does not know, without a word."""
+        source = cube_run.cube_home() / "node_modules" / "@cubejs-backend" / "shared" / "dist" / "src" / "env.js"
+        text = source.read_text(encoding="utf-8")
+        self.assertEqual([name for name in cube_run.THREADS_ENV if f"'{name}'" not in text], [])
 
     def test_stage_ignores_http_proxies(self):
         with socket.socket() as s:

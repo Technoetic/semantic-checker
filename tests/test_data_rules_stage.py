@@ -536,6 +536,16 @@ class AgreementTest(StageCase):
         self.assertEqual(res.inputs["data_rules_sha256"], w.spec.sha256)
         self.assertTrue(w.conn.closed)
 
+    def test_a_repeated_sql_row_is_a_disagreement(self):
+        """The two evaluations are compared as multisets: the same row twice in SQL and once in Python is a difference."""
+        w = self.world()
+        w.sql_rows["third_qty"] = [[9], [9]]
+        res = w.run()
+        self.assertEqual(statuses(res)["rule_xcheck:third_qty"], "fail")
+        self.assertEqual(statuses(res)["rule:third_qty"], "not_run")
+        w.sql_rows["third_qty"] = [[9]]
+        self.assertEqual(statuses(w.run())["rule_xcheck:third_qty"], "pass")
+
     def test_the_snapshot_is_one_read_only_repeatable_read_transaction(self):
         w = self.world()
         w.run()
@@ -947,6 +957,15 @@ class LookupTest(StageCase):
         self.assertEqual((second.status, second.detail["lookup_only"], second.detail["agreed_only"]), ("fail", 0, 1))
         self.assertIn("rerun `sxc.py build`", res.next_safe_action)
 
+    def test_a_repeated_view_row_is_counted(self):
+        """The rows are compared as a multiset: the row that the view returns twice is one row too many."""
+        w = self.world()
+        w.view_rows["third_qty"] = [[9, 1], [9, 2]]
+        lookup = by_id(w.run())["rule_lookup:third_qty"]
+        self.assertEqual((lookup.status, lookup.detail.get("lookup_only"), lookup.detail.get("agreed_only")), ("fail", 1, 0))
+        w.view_rows["third_qty"] = [[9, 1]]
+        self.assertEqual(statuses(w.run())["rule_lookup:third_qty"], "pass")
+
     def test_an_ord_order_other_than_the_canonical_one_fails(self):
         w = self.world()
         w.sql_rows["third_qty"] = [[9], [10]]
@@ -1317,6 +1336,22 @@ class BuildViewsTest(StageCase):
         self.assertIn("-- data rule views: SQLSTATE 40P01, transaction rolled back", self.build_sql(w))
         self.assertNotIn("run `sxc.py data-rules`", res.next_safe_action)
         self.assertIn("another run was writing output schema sxc_out", res.next_safe_action)
+
+    def test_an_object_that_reads_the_subjects_view_is_the_only_error(self):
+        """The rule views were all errors before, and the next step blamed the first of them, which nothing reads."""
+        w = self.clean_room()
+        w.errors['DROP VIEW IF EXISTS "sxc_out"."v_rules_subjects"'] = "2BP01"
+        res = self.build(w)
+        rules = [c for c in res.checks if c.id.startswith("rule_")]
+        self.assertEqual([(c.id, c.status, c.detail["sqlstate"]) for c in rules], [("rule_subjects:view", "error", "2BP01")])
+        self.assertIn("ROLLBACK", w.conn.sql())
+        self.assertFalse([s for s in w.conn.sql() if s.startswith("CREATE OR REPLACE VIEW") and "v_rule_" in s])
+        for words in ("rule_subjects:view hit a database error (SQLSTATE 2BP01): another view or table in the database reads "
+                      "sxc_out.v_rules_subjects", "Run `DROP VIEW sxc_out.v_rules_subjects;` in psql, which names that object",
+                      "or let it read the views v_rule_<id>"):
+            with self.subTest(words=words):
+                self.assertIn(words, res.next_safe_action)
+        self.assertNotIn("run `sxc.py data-rules`", res.next_safe_action)
 
     def dropped(self, res: Result) -> list:
         """The NOTE lines about rule views that build dropped."""

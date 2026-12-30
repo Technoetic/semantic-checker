@@ -1,5 +1,5 @@
 ---
-description: "Build the shape violation views, the hierarchy closures and, when configured, the data rule views in the output schema and write build.sql, shapes.ttl and fk_review.sql for review"
+description: "Build the violation views and hierarchy closures in the output schema and write the SQL for review"
 argument-hint: "[--config crosscheck.toml] [--hierarchy NAME | --clean[=views]] [--out DIR] [--quiet]"
 ---
 
@@ -10,9 +10,9 @@ code: pass each one as its own argument and never splice them into a shell strin
 
 - After [/xc-doctor](xc-doctor.md) passes with `--config` (for the demo: after [/xc-demo](xc-demo.md)
   and doctor).
-- Again after every change to `entities`, `hierarchies` or `shapes` in `crosscheck.toml`, and after the
-  source data changes. `reason`, `cube` and `verify` read what `build` produced, and `report` counts
-  them as stale until they run again after it.
+- Again after every change to `crosscheck.toml`, whichever entry it concerns (also a measure, a gold query or a
+  comment: `report` compares the whole file), and after the source data changes. `reason`, `cube` and `verify` read
+  what `build` produced, and `report` counts them as stale until they run again after it.
 - With `[data_rules]` and `views = true`: again after every change to the rule file, before
   [/xc-data-rules](xc-data-rules.md), which certifies the rule views only when build created them from the
   rule file as it is now.
@@ -33,24 +33,32 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
   (see below), views first, in one transaction and never with CASCADE; `--clean=views` drops only the views.
   That is enough before a change to a source table: while the views exist, PostgreSQL refuses `ALTER COLUMN
   ... TYPE`, `DROP COLUMN` and `DROP TABLE` on what they read, and the last NOTE line of a build says how many
-  tables that concerns. `--clean` reads no source table, lists what it dropped, and counts the objects without
+  tables that concerns. When no entry of the configuration makes a view, that line speaks of views that an earlier or
+  another configuration left there: no build makes them again. `--clean` reads no source table, lists what it dropped, and counts the objects without
   the mark, which stay. Other configurations with the same output schema lose their objects too. The run exits
   1 with one check, `build:clean` `not_run` (`cleaned`), so the report cannot pass before the next build. It
   cannot be combined with `--hierarchy`.
-- Everything derived from the configuration alone is generated first, so a bad entry fails with exit
-  code 2 before the database is touched. Then every table and column the shapes, hierarchies and entities name
-  must exist (exit 2) and be readable by the check role (exit 3); what counts is `SELECT` on the whole table, not on
-  single columns, as in `doctor`. Since v0.67.0 this includes every column that a
-  `[measures.<name>]` entry names (`column`, `by`, `date_column`, `filter`, `filter_normalized`); the message names
-  the setting, for example `[measures.on_hand.by]`. PostgreSQL must also have the aggregate of every measure for the
-  type of its column, and a comparison of `by` with the key of the node that Cube joins it to (exit 2): build asks
-  with `EXPLAIN`, which plans a query and runs nothing. Every entity's table must hold a row (`source:rows`).
+- Everything derived from the configuration alone is generated first, so a bad entry fails with exit code 2
+  before the database is touched. Then every table and column the shapes, hierarchies and entities name must
+  exist (exit 2) and be readable by the check role (exit 3); what counts is `SELECT` on the whole table, not
+  on single columns, as in `doctor`. Since v0.67.0 this includes every column that a `[measures.<name>]`
+  entry names (`column`, `by`, `date_column`, `filter`, `filter_normalized`); the message names the setting,
+  for example `[measures.on_hand.by]`. PostgreSQL must also have the aggregate of every measure for the type
+  of its column, and a comparison of `by` with the key of the node that Cube joins it to (exit 2): build
+  asks with `EXPLAIN`, which plans a query and runs nothing. Since v0.68.0 it asks in the same way whether the type of
+  each filtered column takes the values of its filter: `">= 5"` for an integer column and the number `5` for a text
+  column stop here (exit 2), and the message names the setting, the column and its type, not the value. Every entity's
+  table must hold a row, and every hierarchy a row with both a parent and a child (`source:rows`).
 - The stage connects with the check role and writes only to `source.output_schema` and to temporary
   tables: one `v_shape_<id>` view per shape, one `<h>_closure` table per hierarchy (applied with
   `MERGE`) and `<h>_cycles` with example cycle paths when cycles exist. It reads the source tables inside
   these write transactions, so it relies on the check role's privileges, which doctor checks. The output
   schema is created when missing and the check role may create it; otherwise the stage stops with exit
   code 3 and prints the statement an administrator should run.
+- Shapes and hierarchies are optional. Since v0.68.0 a configuration with `[measures.<name>]` entries alone passes on
+  `source:rows`, `node_key:<entity>` and the types of the measures. Build then neither needs nor creates the output
+  schema, and a NOT PROVEN line says that nothing was made in the database. Such a configuration needs a gold query:
+  without one `verify` does not pass.
 - Build replaces only what it made. Every table and view it creates carries a comment as its mark, for example
   `semantic-crosscheck closure table: hierarchy has_component, definition <sha256>`. Before the first change it
   looks up every name it is going to use: a table or view without the mark stops the run with exit code 2 and
@@ -101,7 +109,8 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" build -
 Exit code 0 with:
 
 - `source:rows`: the table or view of every entity holds at least one row (the detail counts the entities). An empty
-  one whose entry has `allow_empty = true` passes with a NOT PROVEN line.
+  one whose entry has `allow_empty = true` passes with a NOT PROVEN line. Since v0.68.0 a row of every edge table has both a
+  parent and a child, unless the hierarchy has `allow_empty = true`.
 - `shape:<id>`: no violations. A shape with `severity = "warning"` passes even when rows violate it; then a `WARN`
   line gives the count and the view, and `report` repeats it. Tell the user about every `WARN` line.
 - `closure:<h>`: the hierarchy is acyclic (or `on_cycle = "report"`) and fits within `max_depth`. The
@@ -109,7 +118,15 @@ Exit code 0 with:
 - `closure_apply:<h>`: after the `MERGE`, the table equals the recomputation in both directions
   (inserted, updated and deleted counts are reported).
 - `node_key:<entity>` (since v0.67.0): in the table of every entity that is the `node` of a hierarchy or of a measure,
-  one key belongs to one row (`duplicate_keys` is 0) and no key is NULL (`null_keys` is 0).
+  one key belongs to one row (`duplicate_keys` is 0) and no key is NULL (`null_keys` is 0). Since v0.68.0 this also holds for
+  every entity that a `lookup` finds by its key.
+- `lookup:<entity>:<name>` (since v0.68.0): how many rows hold a key that the looked-up table does not have (`without_row`, a
+  `WARN` line). With `only_row = true` the table has exactly one row.
+- `factor:<measure>` (since v0.68.0): every row with a value has a factor, and a divisor that is not 0.
+- A `WARN` line that starts with `hierarchies.<h>: verify will end as NOT_RUN` (since v0.68.0) changes no status: the
+  closure is built, but it has more lines, nodes, pairs or operations than `verify` re-calculates, key columns of a type
+  that Python does not compare as PostgreSQL does, or a quantity in floating point, whose sums have no exact value. Do what
+  the line says before the next stage, because an edit of `crosscheck.toml` makes the finished stages stale.
 - `rule_view:<id>` (with `[data_rules]` and `views = true`): `v_rule_<id>` was created or replaced from the
   current rule file (detail `kind`, `view`). `rule_subjects:view`: `v_rules_subjects` was created over the
   views of every rule that names a subject. A pass says the view exists, not that its rows are right:
@@ -120,11 +137,13 @@ Exit code 0 with:
 Fix `crosscheck.toml` or the source data, never `build.sql`, `shapes.ttl` or the generated tables and
 views: they are rewritten on every run.
 
-- `source:rows` is `not_run` with `reason = empty_source`: `empty` names the entities whose table holds no row for the
-  check role. No rule can be broken by a table without rows and every total over it is empty, so the later passes would
-  prove nothing about it. Load the data (or look for a row-level security policy that hides the rows from the check
-  role), then rerun build. When the table is meant to be empty, set `allow_empty = true` in its `[entities.<name>]`
-  entry; the state then stays listed as not proven. Ask the user which of the two it is.
+- `source:rows` is `not_run` with `reason = empty_source`: `empty` names the entities whose table holds no
+  row for the check role, and the hierarchies without an edge (see the NOT PROVEN line `no row of ... has
+  both` below). No rule can be broken by a table without rows and every total over it is empty, so the later
+  passes would prove nothing about it. Load the data (or look for a row-level security policy that hides the
+  rows from the check role), then rerun build. When the table is meant to be empty, set `allow_empty = true`
+  in its `[entities.<name>]` entry; the state then stays listed as not proven. Ask the user which of the two
+  it is.
 - `shape:<id>` fails: the data breaks the rule; the detail has the violation count and the view that
   lists the violating keys (`v_shape_<id>` in the output schema). Results hold counts only. Decide with
   the user whether the data or the rule is wrong, and look at the violating rows in the database, not in
@@ -134,8 +153,9 @@ views: they are rewritten on every run.
 - `shape:<id>` is `error`: the view could not be built or counted (a broken `sql_violation`
   predicate, a timeout, a table in the predicate that the check role may not read). The detail has the
   SQLSTATE; the view is dropped and the other views are still built. Fix the predicate in `crosscheck.toml`,
-  raise `source.statement_timeout_ms`, or, for 42501, grant the check role `USAGE` on the schema and `SELECT`
-  on the table: `doctor` looks for `SELECT` only at the tables of the entities.
+  raise `source.statement_timeout_ms`, or, for 42501, grant the check role `USAGE` on the schema, `SELECT`
+  on the table and `EXECUTE` on a function that the predicate calls: `doctor` looks for `SELECT` only at the tables of the
+  entities. When another role owns the view `v_shape_<id>` of an earlier build, let that role drop it.
 - `closure:<h>` fails with `reason = cycle`: the detail has `cycle_nodes` and `cycle_examples`; the
   example paths are in `<h>_cycles` for review. Fix the edges at their source, or set
   `on_cycle = "report"` when cycles are legitimate (edges inside each cycle are then left out of the
@@ -156,6 +176,16 @@ views: they are rewritten on every run.
   wrong column, or the table keeps several rows per item (revisions, plants): name the column that identifies one row,
   or set `table` to a database view with one row per key. Ask the user which row counts. `error`: PostgreSQL could not
   compare the key (the detail has the SQLSTATE).
+- `lookup:<entity>:<name>` warns: the columns of the lookup are NULL for these rows, so a filter leaves them out. Ask the user
+  whether such rows are meant; when many rows find nothing, `by` names the wrong column. It fails (`not_one_row`) when
+  `only_row = true` and the table is empty or holds several rows. `not_run` (`lookup_not_unique`): correct the check of the
+  lookup in `lookup` first, because its key is repeated or, with `only_row`, its table does not hold exactly one row.
+- `factor:<measure>` fails: rows have a value and no factor (`no_factor`), or a divisor that is NULL or 0 (`no_divisor`), and
+  would be missing in the total. The `next:` line names the lookup that finds the number and then its table. Check `by` of the
+  lookup first: a wrong key column finds no row (`no_factor_row` and `no_divisor_row` count these) or another one. When it is
+  right, fill in the key column where it is NULL (`no_factor_key` and `no_divisor_key` count these per column), complete the
+  looked-up table, or leave the rows that have none on purpose out with a filter in the measure. Do not write a view
+  that puts 1 or 0 in their place.
 - A NOT PROVEN line `hierarchies.<h>: N line(s) of ... have no quantity`: the closure sums the quantities it
   knows and leaves these lines out. A path over a parent/child pair without any quantity adds nothing to `qty`
   (`path_count` counts it), and `qty` is NULL only where no path has all its quantities, so a number can be the
@@ -164,8 +194,9 @@ views: they are rewritten on every run.
   a parent or a child, which are no part of the closure at all. Fill in the quantities at their source, or say in
   the report that the user accepts the gap.
 - A NOT PROVEN line `hierarchies.<h>: no row of ... has both ... and ...`: the edge table has rows, but none of them is
-  an edge, so the closure is empty and every check of it passes without comparing anything. Check the `parent` and
-  `child` settings, or ask the user whether a hierarchy without a level is meant.
+  an edge, so the closure is empty and every check of it passes without comparing anything. Since v0.68.0 `source:rows` is
+  `not_run` then. Check the `parent` and `child` settings, or ask the user whether a hierarchy without a level is meant; if
+  so, set `allow_empty = true` in `[hierarchies.<h>]`.
 - `rule_view:<id>` is `error`: the view could not be created (the detail has the SQLSTATE); it is dropped
   and the other rule views are still built. Fix the rule in the rule file, then rerun build. `rule_view:<id>`
   is `not_run` (`column_type`, `collation`): the rule reads a column of an unsupported type or a
@@ -178,10 +209,12 @@ views: they are rewritten on every run.
 - Exit code 2: unknown entity, column or identifier in the configuration, a table or column named by an entity, a
   shape, a hierarchy or a measure that does not exist in the database (a wrong table or key is named at its
   `[entities.<name>]`, whichever entries use it), a measure whose aggregate or join does not exist for the types of
-  its columns (a sum over text, an integer `by` and a text key), or a table or view in the output schema
+  its columns (a sum over text, an integer `by` and a text key), a filter value that the type of its column does not take
+  (since v0.68.0), or a table or view in the output schema
   that has a name build uses but not its mark (`unmarked_objects`); with `[data_rules]` and `views = true` also an
   invalid rule file or a rule
-  whose constants do not suit its column types. Exit code 3: no connection, PostgreSQL older than 17, a
+  whose constants do not suit its column types. Exit code 3: no connection, or one that was lost while the stage ran
+  (since v0.68.0: check the server, then rerun `build`), PostgreSQL older than 17, a
   source table the check role cannot read, or an output schema it cannot create or use.
 
 Since v0.61.0: the common `--universe ID` option runs this stage for one configured `[universes.<id>]` selection (inherited option overrides applied; `inputs.universe` recorded).

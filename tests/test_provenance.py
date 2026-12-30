@@ -140,7 +140,7 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual(result.status, 'fail')
         self.assertEqual(result.provenance['binding'], 'changed')
         self.assertFalse(result.provenance['stable'])
-        self.assertIn('rerun', result.next_safe_action)
+        self.assertIn('rerun build, cube and verify on', result.next_safe_action)       # no shape and no ontology
         self.assertNotIn('before', json.dumps(result.to_dict()))
 
     def test_different_source_and_cube_revisions_fail_before_stage(self):
@@ -230,13 +230,15 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_a_change_of_any_engine_file_changes_the_fingerprint(self):
         """With the real file list, on a copy of the scripts and the adapter. The test above puts another list in its
-        place, so it cannot see that a file has dropped out of the real one."""
+        place, so it cannot see that a file has dropped out of the real one. own-model.cjs belongs to check-model alone;
+        tests/test_engine_files.py has both sides for it."""
         skill = Path(provenance.__file__).resolve().parents[2]
         copy = self.root / 'skill'
         shutil.copytree(skill / 'scripts', copy / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
         adapter = copy / 'adapters' / 'cube'
         adapter.mkdir(parents=True)
-        names = sorted(path.name for path in (skill / 'adapters' / 'cube').iterdir() if path.is_file())
+        names = sorted(path.name for path in (skill / 'adapters' / 'cube').iterdir()
+                       if path.is_file() and path.name != 'own-model.cjs')
         self.assertLessEqual({'server.js', 'package.json', 'package-lock.json', 'native-sha256.json'}, set(names))
         for name in names:
             shutil.copyfile(skill / 'adapters' / 'cube' / name, adapter / name)

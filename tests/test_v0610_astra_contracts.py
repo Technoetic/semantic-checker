@@ -6,17 +6,21 @@ created.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib
+import io
 import json
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pgfixture  # noqa: F401
 import sxc
-from semantic_crosscheck import astra_spec, config, contracts
-from semantic_crosscheck.result import EXIT_CONFIG, StageError
+from semantic_crosscheck import astra_spec, config, contracts, optional_stages
+from semantic_crosscheck.result import EXIT_CONFIG, Result, StageError
 
 ROOT = pgfixture.ROOT
 DEMO = ROOT / "demo"
@@ -428,6 +432,69 @@ decisions = { case = "lower" }
             self.assertIn("alt", stale2.detail["stale_universes"])
             self.assertEqual(stale2.detail["reason"], "universe_base_changed")
             self.assertTrue(any("NOT_RUN:stale" in line for line in res2.not_proven))
+
+    def test_every_stage_that_takes_a_universe_records_the_selection(self):
+        """`universes` looks for it at the same place in every result. Until v0.67.0 the diagnostic stages left it out, so a
+        universe was stale as soon as one of them had run for it."""
+        choices = next(a for a in sxc.parser()._actions if a.dest == "stage").choices
+        stages = sorted(stage for stage in optional_stages.DIAGNOSTIC_STAGES
+                        if any("--universe" in action.option_strings for action in choices[stage]._actions))
+        with tempfile.TemporaryDirectory() as tmp:
+            path, cfg = self._universe_cfg(tmp, '''
+[universes.base]
+decisions = { agg = "sum", case = "upper" }
+''')
+            here = path.parent
+            more = {"census": ["--root", here], "contracts": ["--snapshot", here / "lock.json"],
+                    "grain": ["--spec", here / "grain.json"], "guardrail": ["commit", "--receipt", here / "commit.json"],
+                    "impact": ["--config-new", path], "odcs": ["--export", here / "odcs.yaml"],
+                    "ossie": ["--export", here / "ossie.yaml"], "robot": ["--other-config", path],
+                    "self-audit": ["--shacl-preflight"], "universes": ["--out-root", here]}
+            elsewhere = {"challenge", "grain", "ontop", "rdfunit", "robot"}     # they need a database or a file of their own
+
+            def own(cfg, args, out):
+                res = Result(args.stage, inputs={"grain_config_sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+                res.add("own", "pass", "")
+                return res
+
+            def inputs(stage, folder, *universe):
+                module = importlib.import_module("semantic_crosscheck." + optional_stages.OPTIONAL[stage])
+                run = mock.patch.object(module, "run", own) if stage in elsewhere else contextlib.nullcontext()
+                with run, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    sxc.main([stage, *map(str, more.get(stage, ())), "--config", str(path), "--out", str(folder), *universe])
+                doc = json.loads((folder / stage.replace("-", "_") / "result.json").read_text(encoding="utf-8"))
+                self.assertNotEqual([check["id"] for check in doc["checks"]], ["stage"])
+                return doc["inputs"]
+
+            self.assertLessEqual({*more, *elsewhere, "constant-sensitivity", "decisions", "pairs"}, set(stages))
+            for stage in stages:
+                with self.subTest(stage=stage):
+                    plain = inputs(stage, Path(tmp) / "plain")
+                    self.assertNotIn("universe", plain)
+                    selected = inputs(stage, Path(tmp) / "runs" / "base", "--universe", "base")
+                    self.assertEqual(selected.pop("universe", None), astra_spec.universe_info(cfg, "base"))
+                    self.assertEqual(set(selected), set(plain))
+            args = type("UArgs", (), {"out_root": str(Path(tmp) / "runs")})()
+            stale = next(c for c in astra_spec.run_universes(cfg, args, Path(tmp) / "out").checks if c.id == "universes:stale")
+            self.assertEqual((stale.detail["current_universes"], stale.detail["stale_universes"]), (["base"], []))
+            inputs("decisions", Path(tmp) / "runs" / "base")               # without --universe it is no result of `base`
+            stale = next(c for c in astra_spec.run_universes(cfg, args, Path(tmp) / "out").checks if c.id == "universes:stale")
+            self.assertEqual((stale.detail["current_universes"], stale.detail["stale_universes"]), ([], ["base"]))
+
+    def test_the_page_says_what_a_stage_without_the_option_does_to_a_universe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, cfg = self._universe_cfg(tmp, '''
+[universes.base]
+decisions = { agg = "sum", case = "upper" }
+''')
+            res = Result("semantic_preflight")
+            res.add("own", "pass", "")
+            res.write(Path(tmp) / "runs" / "base")
+            args = type("UArgs", (), {"out_root": str(Path(tmp) / "runs")})()
+            stale = next(c for c in astra_spec.run_universes(cfg, args, Path(tmp) / "out").checks if c.id == "universes:stale")
+        self.assertEqual(stale.detail["stale_universes"], ["base"])
+        page = " ".join((ROOT / "docs" / "stages" / "universes.md").read_text(encoding="utf-8").split())
+        self.assertIn("such as `semantic-preflight`, records no selection: its result always makes the universe of its folder stale", page)
 
     def test_universes_stage_requires_out_root_and_reports_missing(self):
         with tempfile.TemporaryDirectory() as tmp:

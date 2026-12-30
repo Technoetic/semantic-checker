@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 import re
 
-from . import constraints, counterexample as ce, witness
+from . import constraints, counterexample as ce, fixture_relations, witness
 from .result import EXIT_CONFIG, Result, StageError
 
 FORMAT = 'sxc-synthetic-constraint-audit'
@@ -358,13 +358,15 @@ def run(args, out):
                   'statement_timeout_ms': ce._int(args.statement_timeout_ms, 1000, 120000, 'statement_timeout_ms'),
                   'solver_timeout_ms': ce._int(args.solver_timeout_ms, 1, 60000, 'solver_timeout_ms')}
         spec = witness.load(args.witness_schema)
-        reference, reference_sha = ce._read_sql(args.reference_sql)
-        candidate, candidate_sha = ce._read_sql(args.candidate_sql)
+        reference, reference_sha = ce.fixture_sql('--reference-sql', args.reference_sql, spec.schema)
+        candidate, candidate_sha = ce.fixture_sql('--candidate-sql', args.candidate_sql, spec.schema)
         digests = {'reference': reference_sha, 'candidate': candidate_sha}
         plan = _plan(args, spec, directory)
         replay = _load_replay(replay_raw, plan, spec, seed, digests, bounds) if args.replay and replay_raw else None
         if args.replay and replay_raw is None:
             raise ValueError('Replay unavailable')
+    except fixture_relations.OutsideFixture:
+        raise
     except (StageError, OSError, UnicodeError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
         raise _bad() from None
     result = Result('counterexample')
@@ -377,7 +379,7 @@ def run(args, out):
         'Provenance categories are caller claims; catalog does not mean runtime catalog confirmation. No constraint category is automatically relaxed.',
         'Outside-declared-domain disagreement is conditional diagnostic evidence, not proof that a declared constraint is false or production is defective.',
         'Arm ordering and bounded prefixes can differ, so arm outcomes do not establish causal necessity or exhaustive disappearance.',
-        'Each evaluated fixture uses a read-only REPEATABLE READ transaction; the whole run has no shared snapshot. Trusted SQL may read external real relations.',
+        'Each evaluated fixture uses a read-only REPEATABLE READ transaction; the whole run has no shared snapshot.', ce.NO_SANDBOX,
         'Text uses exact equality and C collation in both domains. Shrinking preserves finite values, original row bounds and relaxed witnesses outside the declared domain.'
     ])
     outcomes = []
