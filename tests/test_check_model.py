@@ -349,6 +349,10 @@ class Values(unittest.TestCase):
         self.assertEqual(lost([row], [row]), (0, 0, 0))
         self.assertEqual(lost([zero], []), (1, 0, 0))                           # a model without this row can be right
         self.assertEqual(lost([], []), (0, 0, 0))
+        # `decimals` makes 0.0045 the same as 0 beside a value of the model. Without one it stays an answer.
+        small, coarse = {"item_id": "a", "on_hand": "0.0045"}, MAP + "decimals = { on_hand = 2 }\n"
+        self.assertEqual((lost([small], [], body=coarse), lost([small], [zero], body=coarse)), ((1, 1, 1), (0, 0, 0)))
+        self.assertEqual([compare.Tally(resolved(coarse)).answers(rows) for rows in ([zero, small], [zero], [])], [True, False, False])
         only_rows = "[gold.a]\nmap = { item_id = 'stock.item_id' }\n"
         self.assertEqual((lost([{"item_id": "a"}], [], body=only_rows), lost([], [], body=only_rows)), ((1, 1, 1), (0, 0, 0)))
 
@@ -757,8 +761,8 @@ class PlanOfTheGoldSql(unittest.TestCase):
     def test_the_other_side_of_an_equals_sign(self):
         for text, found in (
                 ("(p.class = $1)", {"p.class"}), ("($1 = p.class)", {"p.class"}), ("(p.class = ($1))", {"p.class"}),
-                ("((p.class)::text = ($1)::text)", {"(p.class)::text"}), ("(p.at = ($1)::timestamp without time zone)", {"p.at"}),
-                ('(p.m = ($1)::shop."odd (type")', {"p.m"}), ("((p.n = ($1)::numeric(10,2)) AND p.open)", {"p.n"}),
+                ("((p.class)::text = ($1)::text)", {"(p.class)::text"}), ("(p.class = (($1)::character varying)::text)", {"p.class"}),
+                ("((p.n = ($1)::numeric) AND p.open)", {"p.n"}), ("((($1)::date IS NULL) OR (p.class = $1))", {"p.class"}),
                 ("((p.class = $1) OR (q.class = $1))", {"p.class", "q.class"}),
                 ("(($1 IS NULL) OR (p.class = $1))", {"p.class"}), ("(($1 IS NOT NULL) AND (p.class = $1))", {"p.class"}),
                 ("sum(s.qty) FILTER (WHERE (p.class = $1))", {"p.class"}), ("CASE WHEN (p.class = $1) THEN 1 ELSE 0 END", {"p.class"}),
@@ -774,6 +778,14 @@ class PlanOfTheGoldSql(unittest.TestCase):
                      "((p.class = $1) OR (p.name ~~ $1))"):
             with self.subTest(text=text):
                 self.assertIsNone(model_values.compared(text))
+
+    def test_a_cast_that_can_give_two_values_the_same_form(self):
+        """CAST(:part AS varchar(6)) finds P-1001 for P-1001-B too. No row has that value, so nobody would ask for it."""
+        for cast in ("character varying(6)", "character(4)", "numeric(10,2)", "integer", "date", "timestamp without time zone",
+                     "timestamp(0) without time zone", "name", '"char"', 'shop."odd (type"', "text[]"):
+            for shown in (f"($1)::{cast}", f"((($1)::text)::{cast})::text"):
+                with self.subTest(shown=shown):
+                    self.assertIsNone(model_values.compared(f"(p.class = {shown})"))
 
     def scan(self, alias="p", **more):
         return {"Node Type": "Seq Scan", "Schema": "s", "Relation Name": "part", "Alias": alias, "Filter": f"({alias}.class = $1)", **more}
@@ -893,10 +905,13 @@ class PlanOfTheGoldSql(unittest.TestCase):
             return model_values.nobody(category, name, list(labels), set(taken))
         self.assertEqual((nobody("S"), nobody("S", taken=["sxc-nobody-10"])), (["sxc-nobody-10"], ["sxc-nobody-11"]))
         self.assertEqual((nobody("N"), nobody("D"), nobody("T"), nobody("I")), (["-20010"], ["1000-01-10"], ["-20010 days"], ["203.0.113.10"]))
+        self.assertEqual((nobody("D", "date"), nobody("D", "time"), nobody("D", "timetz")),
+                         (["1000-01-10"], ["23:59:58.765410"], ["23:59:58.765410+00"]))
         self.assertEqual((nobody("B"), nobody("B", taken=["true"]), nobody("B", taken=["true", "false"])), (["true"], ["false"], []))
         self.assertEqual((nobody("E", "mood", ["ok", "bad"], ["ok"]), nobody("E", "mood", ["ok"], ["ok"])), (["bad"], []))
         self.assertEqual((nobody("U", "uuid")[0][-2:], nobody("U", "json"), nobody("A", "_text")), ("10", None, None))
         self.assertIsNone(nobody("S", taken=[f"sxc-nobody-{n}" for n in range(10, 99)]))
+        self.assertEqual((nobody("S", "name"), nobody("S", "char"), nobody("S", "bpchar")), (None, None, ["sxc-nobody-10"]))
 
     def test_grouping_sets_empty_one_column_after_the_other(self):
         for text, output, known in (("(COALESCE(p.class, 'all'::text) = $1)", ["p.class"], True), ("(COALESCE(p.class, p.name) = $1)", ["p.class", "p.name"], False),
@@ -918,6 +933,7 @@ class PlanOfTheGoldSql(unittest.TestCase):
 
     def test_the_parameter_in_a_list_that_an_older_server_does_not_show(self):
         for text, asked in (("$1 IN (SELECT a", True), ("CAST($1 AS text) NOT IN ( select a", True), ("$1::text = ANY (SELECT a", True), ("(p.id, $1) IN (SELECT a, b", True),
+                            ("($1, p.id) IN (SELECT a, b", True), ("(coalesce($1, 'x'),\n lower(p.id)) NOT IN (SELECT a, b", True),
                             ("p.class = $1 AND p.id IN (SELECT a", False), ("$1 IN ('a', 'b')", False), ("(p.class = $1) OR p.id IN (SELECT a", False),
                             ("p.class = $1 GROUP BY p.id HAVING max(p.n) > ALL (SELECT a", False), ("p.class = $10 IN (SELECT a", False)):
             with self.subTest(text=text):

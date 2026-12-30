@@ -256,7 +256,7 @@ class Run:
         for value in values.nobody if values else []:
             try:
                 rows = model_compare.canonical_case(entry, self.members, gold_rows({values.parameter: value}), [], tz)
-                values.answered |= tally.tells(rows[0])
+                values.answered |= tally.answers(rows[0])
             except errors as e:                                    # without rows there is nothing to divide by
                 values.answered |= model_facts.pg_error(e).get("sqlstate") != "22012"
         if tally.first_failed:

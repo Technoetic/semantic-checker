@@ -401,8 +401,8 @@ class CheckModel(unittest.TestCase):
         self.addCleanup(admin.close)
         self.addCleanup(admin.run, "DROP SCHEMA IF EXISTS price CASCADE")
         admin.run(f"""CREATE SCHEMA price; CREATE TABLE price.customer AS SELECT * FROM (VALUES ('own'), ('usual'), ('new')) AS v (id);
-            CREATE TABLE price.list AS SELECT * FROM (VALUES ('p1', 5), ('p2', 7)) AS v (part, price);
-            CREATE TABLE price.agreed AS SELECT 'own' AS customer, 'p1' AS part, 3 AS price;
+            CREATE TABLE price.list AS SELECT * FROM (VALUES ('p1', 5.0), ('p2', 7.0)) AS v (part, price);
+            CREATE TABLE price.agreed AS SELECT 'own' AS customer, 'p1' AS part, 3.0 AS price;
             GRANT USAGE ON SCHEMA price TO "{self.fixture.check}"; GRANT SELECT ON ALL TABLES IN SCHEMA price TO "{self.fixture.check}" """)
         prices = ("SELECT l.part, coalesce(a.price, l.price) AS price FROM price.list AS l "
                   "LEFT JOIN price.agreed AS a ON a.part = l.part AND a.customer = :customer")
@@ -423,6 +423,12 @@ class CheckModel(unittest.TestCase):
             with self.subTest(column=column):
                 self.assertEqual(self.add_a_price_list(f"SELECT {column} FROM price.agreed AS a WHERE a.customer = :customer", "WHERE c.id = 'own'")[:3],
                                  (0, "pass", ""))
+        # Customer own-2 pays what the group own pays. The model that knows the group alone does not say so.
+        cut = "SELECT a.part, a.price FROM price.agreed AS a WHERE a.customer = CAST(:customer AS varchar(3))"
+        self.assertEqual(self.add_a_price_list(cut, "WHERE a.price IS NOT NULL")[:3], (1, "pass", "not_run"))
+        # A general price that `decimals` cannot tell from 0 is a price.
+        admin.run("UPDATE price.list SET price = price / 10000")
+        self.assertEqual(self.add_a_price_list(prices, lost, "decimals = { price = 2 }")[:3], (1, "pass", "not_run"))
 
     def test_both_sides_may_leave_a_value_out(self):
         self.lose("part_class <> 'raw'")

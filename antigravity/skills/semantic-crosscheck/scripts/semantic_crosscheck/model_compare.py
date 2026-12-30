@@ -339,7 +339,7 @@ class Tally:
         self.moved = False                                        # describe(): rows went into another period
 
     def add(self, case: dict, gold: list[dict], cube: list[dict], left_out: int = 0, missing: bool = False) -> bool:
-        """missing: the case asks for a value that the gold SQL knows and the model does not (model_values). Returns tells()."""
+        """missing: the case asks for a value that the gold SQL knows and the model does not (model_values). Returns answers()."""
         entry, text = self.entry, dict.fromkeys(self.entry.key, "string")
         gold_index, repeated_gold = _index(gold, entry.key, text)
         cube_index, repeated_cube = _index(cube, entry.key, text)
@@ -361,18 +361,26 @@ class Tally:
             if key not in gold_index:
                 self.only_cube += self._alone(c)
         self._add_totals(gold, cube)
-        said = self.tells(gold)
+        answered = self.answers(gold)
         if self._differences() != before:
             self.failed += 1
-            self.lost += missing and said
+            self.lost += missing and answered
             self.first_failed = self.first_failed or (case, gold)
-        elif not said:
+        elif not self.tells(gold):
             self.empty_cases.append(self.cases)
-        return said
+        return answered
+
+    def answers(self, gold: list[dict]) -> bool:
+        """Whether a side without rows would differ from these gold rows, whatever `ignore_zero_rows` says."""
+        return any(map(self._holds, gold))
 
     def tells(self, gold: list[dict]) -> bool:
         """Whether these gold rows say something: one holds a value of a measure, or the file has no measure."""
         return any(self._tells(column, row) for row in gold for column in self.entry.measures) if self.entry.measures else bool(gold)
+
+    def _holds(self, row: dict) -> bool:
+        """Whether a row holds more than NULL and 0 in its measures, however small. Without measures the key alone counts."""
+        return not self.entry.measures or any(_holds(row[column]) for column in self.entry.measures)
 
     def _tells(self, column: str, row: dict) -> bool:
         """Whether a gold value can show a mistake: it holds something, and `decimals` can tell it from 0."""
@@ -387,8 +395,7 @@ class Tally:
 
     def _alone(self, row: dict | None) -> bool:
         """Whether a row that only one side has counts as a difference."""
-        measures = self.entry.measures
-        if row is None or not measures or any(_holds(row[column]) for column in measures):
+        if row is None or self._holds(row):
             return True
         self.zero_only += 1
         return not self.entry.ignore_zero_rows

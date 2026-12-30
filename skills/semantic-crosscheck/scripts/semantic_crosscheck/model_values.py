@@ -38,6 +38,8 @@ _NO_EXPRESSIONS = {"Plans", "Schema", "Relation Name", "Alias", "Index Name", "C
 _PARAMETER = re.compile(r"\$1(?!\d)")
 _QUOTED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
 _CAST = re.compile(r'::(?:[\w.]|"x*")+(?: varying| precision| with(?:out)? time zone)?(?:\(\d+(?:,\d+)?\))?(?:\[\])*')
+# The casts that keep different values different. CAST(:part AS varchar(6)) does not: P-1001-B, which no row has, finds P-1001.
+_KEEPING_CAST = re.compile(r"::(?:text|character varying|numeric)(?![\w$.(\[])")
 _NAME = r'(?:[\w$]+|"(?:[^"]|"")*")'
 _ROW_NAME = re.compile(rf'(?<![\w$".])({_NAME})\.(?=[\w"])')
 _COLUMN = re.compile(rf'(?<![\w$".])sxc_row\.({_NAME})')
@@ -49,7 +51,7 @@ _RENAMED = re.compile(rf"""(?i)(?:\bfrom\b|\bjoin\b|,)[\s(]*(?:only\s*\(\s*{_TAB
                       rf"{_NAME}\s*\(\s*{_NAME}(?:\s*,\s*{_NAME})*\s*\)")
 _COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
 # :class IN (SELECT ...): before version 17, PostgreSQL does not show this comparison.
-_IN_SELECT = re.compile(r"(?i)\$1(?!\d)(?:(?!\b(?:and|or|then|else|when|from|where|on|having|group|order|union)\b)[^,(])*"
+_IN_SELECT = re.compile(r"(?is)\$1(?!\d)(?:(?!\b(?:and|or|then|else|when|from|where|on|having|group|order|union)\b).)*"
                         r"\b(?:in|any|some|all)\s*\(\s*(?:select|with|values|table)\b")
 # A partition stands for the table that it belongs to, when the role can read that one. Row security can hide rows from
 # this role that a view shows it.
@@ -86,9 +88,10 @@ UNION ALL SELECT NULL, unnest(array_positions(:asked, sxc_value)) FROM sxc_value
 _TYPE = """SELECT CAST(t.typcategory AS text), CAST(t.typname AS text),
     ARRAY(SELECT CAST(e.enumlabel AS text) FROM pg_enum e WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder)
 FROM pg_prepared_statements s JOIN pg_type t ON t.oid = s.parameter_types[1] WHERE s.name = :name"""
-# How a value that nobody has is written, by the category of its type (text, number, date, interval, address) or its name.
+# How a value that nobody has is written, by the name of its type or its category (text, number, date, interval, address).
 _NOBODY = {"S": "sxc-nobody-{}", "N": "-200{}", "D": "1000-01-{}", "T": "-200{} days", "I": "203.0.113.{}",
-           "uuid": "5c0de000-0000-4000-8000-0000000000{}"}
+           "uuid": "5c0de000-0000-4000-8000-0000000000{}", "time": "23:59:58.7654{}", "timetz": "23:59:58.7654{}+00",
+           "name": None, "char": None}                       # these two cut off what is too long for them
 
 
 @dataclass(frozen=True, order=True)
@@ -164,8 +167,8 @@ def _operand(text: str, start: int, end: int) -> tuple[int, int]:
 
 
 def compared(text: str) -> set[str] | None:
-    """What an expression of a plan compares with $1 by =; None when it uses $1 in another way. PostgreSQL writes every
-    operator with its operands into parentheses of their own."""
+    """What an expression of a plan compares with $1 by =; None when it uses $1 in another way, or after a cast that can give
+    two values the same form. PostgreSQL writes every operator with its operands into parentheses of their own."""
     shown, found = _masked(text), set()
     for use in _PARAMETER.finditer(shown):
         start, end = _operand(shown, *use.span())
@@ -178,7 +181,8 @@ def compared(text: str) -> set[str] | None:
             continue
         else:
             return None
-        if _PARAMETER.search(shown[other]) or shown[other].startswith(("ANY (", "ALL (")):
+        if ("::" in _KEEPING_CAST.sub("", shown[start:end]) or _PARAMETER.search(shown[other])
+                or shown[other].startswith(("ANY (", "ALL ("))):
             return None
         found.add(text[other])
     return found
@@ -351,7 +355,7 @@ def nobody(category: str, name: str, labels: list[str], taken: set[str]) -> list
     known how a value of this type is written."""
     if category in ("B", "E"):
         return [label for label in labels or ("true", "false") if label not in taken][:1]
-    form = _NOBODY.get(category, _NOBODY.get(name))
+    form = _NOBODY.get(name, _NOBODY.get(category))
     return form and next(([value] for n in range(10, 29) if (value := form.format(n)) not in taken), None)
 
 

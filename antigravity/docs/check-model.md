@@ -93,22 +93,26 @@ This needs a comparison with `=` in the gold SQL, such as `part_class = :part_cl
 `to_char(due_date, 'YYYY-MM') = :month`: a column, or an expression over one row of one table. The table can stand in a
 view or a subquery. And the gold SQL must have no answer for a value that nobody has; it runs once more with a made-up one,
 such as `sxc-nobody-10`, to find out. No row is no answer, and neither is a row with nothing but 0 and NULL in the mapped
-measures. `model:cases` ends as `NOT_RUN`, and the values have to be written into `cases`, when the gold SQL
+measures; 0.004 counts as an answer, whatever `decimals` says. `model:cases` ends as `NOT_RUN`, and the values have to be
+written into `cases`, when the gold SQL
 
 - has an answer for everybody: a price list with a general price for a customer without a price of their own, or a list of
   what is missing with `NOT EXISTS`. No column that it compares with the parameter names these customers;
 - uses the parameter in another way as well: `LIKE`, `>=`, `lower(:part_class)`, or as one of the values of
   `IN (SELECT old_class ... UNION SELECT :part_class)`;
+- shortens or rounds the parameter first, as in `CAST(:part_no AS varchar(6))`: `P-1001-B` then finds the row of `P-1001`,
+  although no row has this number;
 - compares it with something that is no value of one row of a table any more: the result of an aggregate, a window function
-  or a function such as `generate_series`, or a column of a subquery with `DISTINCT ON`, `LIMIT` or a window function, or of
-  a `WITH` query that is read twice;
+  or a function such as `generate_series`, or a column of a subquery with `LIMIT`, or with `DISTINCT ON` or a window function
+  that does not divide the rows by this column, or of a `WITH` query that is read twice;
 - compares it inside `FILTER`, `CASE`, `coalesce` or a subquery of the `SELECT` list with a column of a `UNION` or of a
   partitioned table, or behind a `LEFT JOIN` with a value that the joined view or subquery computes;
 - contains a `VALUES` list, reads a foreign table, or reads a table to which it gives other column names
   (`FROM part AS p (id, class)`) or to which a view or an SQL function anywhere in the database gives other ones;
 
 and when the role cannot read all rows of the table, or not within `statement_timeout_ms`. A dimension with `max_rows`
-values or more ends as `ERROR`: raise `max_rows` or write the values into `cases`.
+values or more ends as `ERROR`: raise `max_rows` or write the values into `cases`. So does a file that fails for one of the
+values, such as a share that divides by the number of rows of a class without rows: divide by `nullif(count(*), 0)`.
 
 A value in `cases` goes to the gold SQL. Cube gets it only through `filter` or `dates`: with `cases = [{ year = 2026 }]`
 alone, Cube counts all years. When a file differs, the output names the parameters that Cube did not get.

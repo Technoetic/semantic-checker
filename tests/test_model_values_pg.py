@@ -21,8 +21,8 @@ CREATE TABLE shop.moved (id int, class text, was text) PARTITION BY RANGE (id);
 CREATE TABLE shop.moved_1 PARTITION OF shop.moved FOR VALUES FROM (0) TO (9); INSERT INTO shop.moved VALUES (1, 'raw', 'r'), (2, 'fine', 'f');
 CREATE VIEW shop.stale AS SELECT id, class FROM shop.moved;
 ALTER TABLE shop.moved RENAME class TO old_class; ALTER TABLE shop.moved RENAME was TO class;
-CREATE TABLE shop.more (id uuid, at interval, ip inet, n smallint, one boolean);
-INSERT INTO shop.more VALUES ('5c0de000-0000-4000-8000-000000000010', '1 day', '10.0.0.1', 7, true);
+CREATE TABLE shop.more (id uuid, at interval, ip inet, n smallint, one boolean, clock time, zoned timetz);
+INSERT INTO shop.more VALUES ('5c0de000-0000-4000-8000-000000000010', '1 day', '10.0.0.1', 7, true, '10:00', '10:00+09');
 CREATE TABLE shop.kind AS SELECT code, label FROM shop.class; CREATE TABLE shop.sort AS SELECT code, label FROM shop.class;
 CREATE VIEW shop.turned AS SELECT k.label FROM shop.kind AS k (label, code);
 CREATE FUNCTION shop.turned() RETURNS TABLE (label text) LANGUAGE sql STABLE AS 'SELECT s.label FROM shop.sort AS s (label, code)';
@@ -68,7 +68,8 @@ class ValuesOfTheGoldSql(unittest.TestCase):
 
     def test_the_columns_that_a_statement_compares(self):
         for sql, found in (
-                ("SELECT id FROM ITEMS WHERE class = :x", [CLASS]),
+                ("SELECT id FROM ITEMS WHERE class = :x", [CLASS]), ("SELECT id FROM ITEMS WHERE class = CAST(:x AS varchar)", [CLASS]),
+                ("SELECT id FROM ITEMS WHERE extract(year FROM day) = CAST(:x AS integer)", [(ITEMS, "EXTRACT(year FROM sxc_row.day)")]),
                 ("SELECT id FROM ITEMS AS a WHERE a.id > 0 AND (CAST(:x AS text) IS NULL OR a.class = :x) ORDER BY id LIMIT 5", [CLASS]),
                 ("SELECT CAST(:x AS text) AS class, count(*) FROM ITEMS WHERE class = :x", [CLASS]),
                 ("WITH q AS (SELECT id, class FROM ITEMS), p AS (SELECT CAST(:x AS text) AS c) SELECT q.id FROM q JOIN p ON p.c = q.class", [CLASS]),
@@ -104,7 +105,11 @@ class ValuesOfTheGoldSql(unittest.TestCase):
 
     def test_nothing_is_guessed(self):
         for condition in ("class LIKE :x", "class > :x", "class = lower(:x)", "class = ANY (string_to_array(:x, ','))", "class <> :x",
-                          "(class = :x OR :x = 'all')", "class IS NOT DISTINCT FROM :x", ":x = ANY (tags)", "class || (SELECT max(label) FROM shop.class) = :x"):
+                          "(class = :x OR :x = 'all')", "class IS NOT DISTINCT FROM :x", ":x = ANY (tags)", "class || (SELECT max(label) FROM shop.class) = :x",
+                          "(:x, id) IN (SELECT code, 1 FROM shop.class)",
+                          # Casts after which two values are the same: no row has 'raw-2' or 1.4, and the statement returns rows for them.
+                          "class = CAST(:x AS varchar(3))", "class = CAST(:x AS name)", "letters = CAST(:x AS char(1))", "price = CAST(CAST(:x AS numeric) AS numeric(8,0))",
+                          "id = CAST(CAST(:x AS numeric) AS integer)", "day = CAST(CAST(:x AS timestamp) AS date)"):
             with self.subTest(condition=condition):
                 self.assertEqual(self.sources(f"SELECT id FROM ITEMS WHERE {condition}"), [])
         for sql in ("SELECT id FROM (SELECT id, class, CAST(:x AS text) AS c FROM ITEMS OFFSET 0) AS q WHERE class = c",
@@ -155,7 +160,8 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                 (ITEMS, "class", ["fine"], "sxc-nobody-10"), (ITEMS, "class", ["sxc-nobody-10"], "sxc-nobody-11"), (ITEMS, "letters", ["A"], "sxc-nobody-10"),
                 (ITEMS, "price", ["1.5"], "-20010"), (ITEMS, "code", ["a"], "sxc-nobody-10"), (ITEMS, "day", [], "1000-01-10"), (ITEMS, "mood", ["ok"], "odd"),
                 (ITEMS, "mood", ["ok", "odd"], None), (ITEMS, "open", [], None), ("shop.more", "one", [], "false"), ("shop.more", "n", [], "-20010"),
-                ("shop.more", "at", [], "-20010 days"), ("shop.more", "ip", [], "203.0.113.10"), ("shop.more", "id", [], "5c0de000-0000-4000-8000-000000000011")):
+                ("shop.more", "at", [], "-20010 days"), ("shop.more", "ip", [], "203.0.113.10"),
+                ("shop.more", "clock", [], "23:59:58.765410"), ("shop.more", "zoned", [], "23:59:58.765410+00"), ("shop.more", "id", [], "5c0de000-0000-4000-8000-000000000011")):
             with self.subTest(column=column, given=given):
                 values = self.choose(f"SELECT count(*) FROM {table} WHERE {column} = :x", given)
                 self.assertEqual((len(values.sources), values.nobody), (1, [value] if value else []))
