@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping. semantic-crosscheck is a verification harness, so a change is only as good as the evidence
+Thank you for helping. Semantic Checker is a verification harness, so a change is only as good as the evidence
 that it still catches what it should.
 
 ## Development setup
@@ -30,7 +30,7 @@ that it still catches what it should.
 ## Folders
 
 ```text
-semantic-crosscheck/
+semantic-checker/
 ├── .agents/          marketplace entry for Codex
 ├── .claude-plugin/   manifests for Claude Code
 ├── .codex-plugin/    manifest for Codex

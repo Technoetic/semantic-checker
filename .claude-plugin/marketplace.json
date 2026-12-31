@@ -1,6 +1,6 @@
 {
   "name": "semantic-crosscheck",
-  "description": "semantic-crosscheck plugin marketplace: cross-layer verification for PostgreSQL 17 ontologies and semantic layers",
+  "description": "Semantic Checker plugin marketplace: cross-layer verification for PostgreSQL 17 ontologies and semantic layers",
   "owner": {
     "name": "전문준",
     "url": "https://github.com/Technoetic"

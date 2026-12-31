@@ -1,4 +1,4 @@
-# semantic-crosscheck report
+# Semantic Checker report
 
 Overall: **FAIL**, config `crosscheck.toml`, generated <time>
 

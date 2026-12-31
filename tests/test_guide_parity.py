@@ -7,7 +7,7 @@ import pgfixture
 from semantic_crosscheck import VERSION
 
 ROOT = pgfixture.ROOT
-REPO = "https://github.com/Technoetic/semantic-crosscheck"
+REPO = "https://github.com/Technoetic/semantic-checker"
 
 
 class GuideParityTest(unittest.TestCase):
@@ -16,7 +16,7 @@ class GuideParityTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         page = (ROOT / "docs/evidence.md").read_text(encoding="utf-8")
         links = re.findall(r"\]\((https://[^)\s]+/releases/download/[^)\s]+)\)", page)
-        assets = ("verification.json", "SHA256SUMS", f"semantic-crosscheck-{VERSION}.zip")
+        assets = ("verification.json", "SHA256SUMS", f"semantic-checker-{VERSION}.zip")
         self.assertCountEqual(links, [f"{REPO}/releases/download/v{VERSION}/{file}" for file in assets])
         self.assertIn(f"| v{VERSION}의 확인 근거 |", page)
         self.assertEqual(re.findall(r"Release-v([0-9.]+)-", readme), [VERSION])

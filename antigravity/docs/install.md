@@ -2,6 +2,8 @@
 
 플러그인 설치, 준비물, 새 버전으로 바꾸기, 환경 변수, 제거를 다룹니다. 설치한 뒤 처음 실행하는 순서는 [빠른 시작](quick-start.md)에 있습니다.
 
+저장소 주소는 `Technoetic/semantic-checker`입니다. 플러그인 ID는 `semantic-crosscheck`로 유지됩니다. 기존 설치와 `crosscheck.toml`은 그대로 사용할 수 있습니다.
+
 <a id="requirements"></a>
 ## 실행 환경
 
@@ -38,18 +40,18 @@ PostgreSQL 17이 필요한 까닭은 `build`와 `demo`가 `MERGE ... WHEN NOT MA
 두 명령은 사용자가 직접 입력합니다. 에이전트가 `/plugin` 명령을 대신 실행할 수는 없습니다. 입력한 뒤 Claude Code를 다시 시작합니다.
 
 ```text
-/plugin marketplace add Technoetic/semantic-crosscheck
+/plugin marketplace add Technoetic/semantic-checker
 /plugin install semantic-crosscheck@semantic-crosscheck
 ```
 
 이 설치는 기본 브랜치를 따라갑니다. 릴리스 하나에 고정하려면 그 태그를 복제한 뒤 로컬 경로를 등록합니다.
 
 ```bash
-git clone --branch v0.69.0 --depth 1 https://github.com/Technoetic/semantic-crosscheck.git
+git clone --branch v0.69.0 --depth 1 https://github.com/Technoetic/semantic-checker.git
 ```
 
 ```text
-/plugin marketplace add /path/to/semantic-crosscheck
+/plugin marketplace add /path/to/semantic-checker
 /plugin install semantic-crosscheck@semantic-crosscheck
 ```
 
@@ -75,7 +77,7 @@ git clone --branch v0.69.0 --depth 1 https://github.com/Technoetic/semantic-cros
 릴리스 태그를 고정해 등록합니다.
 
 ```text
-codex plugin marketplace add Technoetic/semantic-crosscheck --ref v0.69.0
+codex plugin marketplace add Technoetic/semantic-checker --ref v0.69.0
 codex plugin add semantic-crosscheck@semantic-crosscheck-local
 ```
 
@@ -87,7 +89,7 @@ Windows PowerShell이 실행 정책 때문에 `codex.ps1`을 거부하면 두 �
 릴리스 태그의 `antigravity` 하위 폴더를 지정해 설치합니다. 저장소 루트는 Claude Code 형식으로 변환되므로 반드시 `/antigravity` 경로를 씁니다.
 
 ```text
-agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v0.69.0/antigravity
+agy plugin install https://github.com/Technoetic/semantic-checker/tree/v0.69.0/antigravity
 ```
 
 공용 스킬 `semantic-crosscheck`와 14개 `/xc-*` 명령 스킬, Python 엔진, Cube 1.8.47 어댑터, 고정 `requirements/`, `demo/`, `examples/`가 함께 설치됩니다. 설치 확인, 한계, 갱신은 [Antigravity CLI 사용 안내](antigravity.md)에 있습니다.
@@ -129,7 +131,7 @@ claude plugin update semantic-crosscheck@semantic-crosscheck
 
 ```text
 codex plugin marketplace remove semantic-crosscheck-local
-codex plugin marketplace add Technoetic/semantic-crosscheck --ref v0.69.0
+codex plugin marketplace add Technoetic/semantic-checker --ref v0.69.0
 codex plugin add semantic-crosscheck@semantic-crosscheck-local
 codex plugin list
 ```
@@ -142,7 +144,7 @@ codex plugin list
 
 `cube-install`은 Cube 어댑터의 파일이나 Cube 버전이 달라졌을 때만 다시 실행합니다. 이때는 Cube를 실행하는 단계가 멈추고 `cube-install`을 다시 실행하라고 알려 줍니다. `doctor --require cube`로 미리 확인할 수 있습니다. 두 가지 모두 릴리스 노트에도 적습니다.
 
-v0.66.0 이하에서 올리면 첫 `build`가 종료 코드 2로 한 번 멈추고, 지울 옛 객체의 `DROP` 문장을 보여 줍니다. 그 문장을 psql에서 검사 역할로 실행한 다음 `build`를 다시 실행합니다([v0.67.0 릴리스 노트](https://github.com/Technoetic/semantic-crosscheck/blob/v0.69.0/docs/releases/v0.67.0.md#before-you-update)).
+v0.66.0 이하에서 올리면 첫 `build`가 종료 코드 2로 한 번 멈추고, 지울 옛 객체의 `DROP` 문장을 보여 줍니다. 그 문장을 psql에서 검사 역할로 실행한 다음 `build`를 다시 실행합니다([v0.67.0 릴리스 노트](https://github.com/Technoetic/semantic-checker/blob/v0.69.0/docs/releases/v0.67.0.md#before-you-update)).
 
 <a id="environment-variables"></a>
 ## 환경 변수

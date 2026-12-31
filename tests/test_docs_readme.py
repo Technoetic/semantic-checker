@@ -154,7 +154,7 @@ class AnchorTest(unittest.TestCase):
         for path in others:
             for target, fragment in re.findall(r"\]\(([^)\s]*)#([^)\s]+)\)", read(path)):
                 local = (path.parent / target).resolve() == README if "://" not in target else (
-                    re.fullmatch(r"https://github\.com/Technoetic/semantic-crosscheck(?:/blob/[^/]+/README\.md)?", target))
+                    re.fullmatch(r"https://github\.com/Technoetic/semantic-checker(?:/blob/[^/]+/README\.md)?", target))
                 if local:
                     with self.subTest(document=path.name, readme_anchor=fragment):
                         self.assertIn(fragment, ANCHOR.findall(read(README)))
@@ -538,7 +538,7 @@ class ReleaseArchiveTest(unittest.TestCase):
             commands,
             [
                 f"python tools/build_release_zip.py --ref v{VERSION} "
-                f"-o semantic-crosscheck-{VERSION}.zip"
+                f"-o semantic-checker-{VERSION}.zip"
             ],
         )
 
@@ -546,7 +546,7 @@ class ReleaseArchiveTest(unittest.TestCase):
         """Everything that a user copies: download links, tags of clone and marketplace, cache folders, the badge."""
         # A link to one section of a release note is about that release and keeps its version.
         places = re.compile(r"(?:/releases/(?:download|tag)/v|/tree/v|releases/v|--ref v|--branch v|Release-v|verify(?:-asset)? v|"
-                            r"/semantic-crosscheck/|semantic-crosscheck-)(\d+\.\d+\.\d+)(?!\d|\.md#)")
+                            r"/semantic-crosscheck/|semantic-(?:checker|crosscheck)-)(\d+\.\d+\.\d+)(?!\d|\.md#)")
         found = {}
         for path in (README, *PAGES):
             text = read(path)
@@ -557,7 +557,7 @@ class ReleaseArchiveTest(unittest.TestCase):
         self.assertEqual(sorted(found), ["README.md", "evidence.md", "install.md"])
         self.assertEqual({version for versions in found.values() for version in versions}, {VERSION})
         self.assertGreaterEqual(len(found["evidence.md"]), 10)
-        for asset in ("verification.json", "SHA256SUMS", f"semantic-crosscheck-{VERSION}.zip"):
+        for asset in ("verification.json", "SHA256SUMS", f"semantic-checker-{VERSION}.zip"):
             with self.subTest(asset=asset):
                 self.assertIn(f"/releases/download/v{VERSION}/{asset})", read(EVIDENCE))
 

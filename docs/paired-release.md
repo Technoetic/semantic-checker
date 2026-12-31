@@ -29,9 +29,9 @@ python tools/paired_release.py --plan examples/paired-release/plan.json --baseli
 릴리스 노트의 수치를 인용하거나 ZIP을 설치하기 전에, 받은 파일이 공개된 그 파일인지 확인한다. 저장소를 복제한 폴더에서 실행하고, GitHub CLI는 2.102.0 이상을 쓴다. 2.93.0보다 낮은 판은 서명 키를 나눠 주는 서버에 로그인 토큰을 보낼 수 있었고, 2.102.0보다 낮은 판은 심볼릭 링크를 따라 지정한 폴더 밖에 파일을 쓸 수 있었다.
 
 ```sh
-gh release download v0.69.0 --repo Technoetic/semantic-crosscheck --dir release-files
-gh release verify v0.69.0 --repo Technoetic/semantic-crosscheck
-gh release verify-asset v0.69.0 release-files/semantic-crosscheck-0.69.0.zip --repo Technoetic/semantic-crosscheck
+gh release download v0.69.0 --repo Technoetic/semantic-checker --dir release-files
+gh release verify v0.69.0 --repo Technoetic/semantic-checker
+gh release verify-asset v0.69.0 release-files/semantic-checker-0.69.0.zip --repo Technoetic/semantic-checker
 python tools/verify_release_bundle.py --tag v0.69.0 release-files
 ```
 

@@ -2,7 +2,7 @@
 
 This is a standalone specification for synthetic parts and stock. The expected rows
 below were calculated before running gold SQL or Cube; they are not captured outputs.
-The tables, SQL, TOML and tests were independently authored for semantic-crosscheck.
+The tables, SQL, TOML and tests were independently authored for Semantic Checker.
 
 ## 1. Fixture and arithmetic
 

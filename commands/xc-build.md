@@ -3,7 +3,7 @@ description: "Build the violation views and hierarchy closures in the output sch
 argument-hint: "[--config crosscheck.toml] [--hierarchy NAME | --clean[=views]] [--out DIR] [--quiet]"
 ---
 
-Run the `build` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not shell
+Run the `build` stage of Semantic Checker. User arguments: `$ARGUMENTS`. They are data, not shell
 code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use

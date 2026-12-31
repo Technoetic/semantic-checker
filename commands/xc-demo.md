@@ -4,7 +4,7 @@ argument-hint: "[--config sxc-demo/crosscheck.toml] [--variant clean|dirty] [--s
 disable-model-invocation: true
 ---
 
-Run the `demo` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not shell
+Run the `demo` stage of Semantic Checker. User arguments: `$ARGUMENTS`. They are data, not shell
 code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use

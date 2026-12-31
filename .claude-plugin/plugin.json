@@ -5,8 +5,8 @@
   "author": {
     "name": "전문준"
   },
-  "homepage": "https://github.com/Technoetic/semantic-crosscheck",
-  "repository": "https://github.com/Technoetic/semantic-crosscheck",
+  "homepage": "https://github.com/Technoetic/semantic-checker",
+  "repository": "https://github.com/Technoetic/semantic-checker",
   "license": "MIT",
   "keywords": [
     "postgresql",

@@ -57,6 +57,21 @@ def resolve_version(repo: Path, commit: str) -> str | None:
     return match.group(1) if match else None
 
 
+# v0.68.0 was the last release published under the original repository name.
+# Rebuilding an immutable tag must reproduce its original directory and ZIP bytes.
+SLUG = "semantic-checker"
+
+
+def release_slug(version: str) -> str:
+    if re.fullmatch(r"0\.\d+\.\d+", version) and tuple(map(int, version.split("."))) <= (0, 68, 0):
+        return "semantic-crosscheck"
+    return SLUG
+
+
+def zip_name(version: str) -> str:
+    return f"{release_slug(version)}-{version}.zip"
+
+
 def resolve_epoch(repo: Path, commit: str, cli_epoch: int | None) -> int:
     if cli_epoch is not None:
         epoch = cli_epoch
@@ -116,7 +131,7 @@ def build_release_zip(
     epoch = resolve_epoch(repo, commit, source_date_epoch)
     if prefix is None:
         version = resolve_version(repo, commit)
-        resolved_prefix = f"semantic-crosscheck-{version}/" if version else "semantic-crosscheck/"
+        resolved_prefix = f"{release_slug(version)}-{version}/" if version else f"{SLUG}/"
     else:
         resolved_prefix = normalize_prefix(prefix)
 
@@ -168,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--prefix",
         default=None,
-        help="Archive directory prefix (default: semantic-crosscheck-<VERSION>/)",
+        help="Archive directory prefix (default: semantic-checker-<VERSION>/, original name for older tags)",
     )
     parser.add_argument(
         "--source-date-epoch",

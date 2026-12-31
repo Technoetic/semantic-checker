@@ -8,6 +8,10 @@ passed can fail after an update; the entry says so.
 
 ## [0.69.0] - 2027-01-07
 
+**Changed.** The public name is now Semantic Checker. Use [Technoetic/semantic-checker](https://github.com/Technoetic/semantic-checker)
+and the archive name `semantic-checker-0.69.0.zip`. Existing plugin IDs, commands and configuration paths stay the same.
+The report audit accepts the original Markdown heading and still checks the full report body.
+
 **Added.** `check-model --fail-on-uncovered` exits with 1 and names gold SQL files without entries and public measures
 that were never compared. A file with a skip reason counts as an entry. Without this option the gaps remain under
 `NOT PROVEN`. The option is incompatible with `--init` and `--structure-only` (exit 2). The [CI example](examples/check-model/README.md)
@@ -693,7 +697,7 @@ behaviour changes.
   `reason`, `cube` and `verify` results written by v0.26.0 are stale (`inputs_changed`); rerun the operational
   stages. Configurations and the Python dependency pins need no edits.
 
-[0.27.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.27.0
+[0.27.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.27.0
 
 ## [0.26.0] - 2026-11-15
 
@@ -757,7 +761,7 @@ documentation contract alignment. No runtime dependency or pin changes.
   v0.25.0 are stale (`inputs_changed`); rerun the operational stages after upgrading. Existing configurations and
   dependency pins require no edits.
 
-[0.26.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.26.0
+[0.26.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.26.0
 
 ## [0.25.0] - 2026-11-14
 
@@ -821,7 +825,7 @@ object, its schema and `evidence.RULE_VERSION` do not change, in either `gold_ob
   of a `shacl:pair:<id>` check counts the run's whole pair export, so a pair check whose own target is empty is named
   as having no row only when every compared pair entity is empty.
 
-[0.25.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.25.0
+[0.25.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.25.0
 
 ## [0.24.0] - 2026-11-13
 
@@ -946,7 +950,7 @@ one suite-order case under "Changed".
   zero keys) are not disclosed. Measures still have no independent recomputation. `expect`, `data-rules` and the
   diagnostics stay outside report.
 
-[0.23.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.23.0
+[0.23.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.23.0
 
 ## [0.22.1] - 2026-11-11
 
@@ -998,7 +1002,7 @@ changes; the only product-code change is the version constant.
 The version constant is in a file the engine fingerprint hashes, so the fingerprint changes: rerun operational
 stages after upgrading. No other engine code changed, so they produce the same checks and verdicts as 0.22.0.
 
-[0.22.1]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.22.1
+[0.22.1]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.22.1
 
 ## [0.22.0] - 2026-11-09
 
@@ -1033,7 +1037,7 @@ Results keep counts, ids and enums only; no file holds row values. Agreement of 
 that a rule or its constants are right; authored examples pin only the cases they contain. Engine code changed:
 rerun operational stages after upgrading.
 
-[0.22.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.22.0
+[0.22.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.22.0
 
 ## [0.21.1] - 2026-11-08
 
@@ -1052,7 +1056,7 @@ Release notes: [docs/releases/v0.21.1.md](docs/releases/v0.21.1.md).
 The opt-in contract report evidence, separate PostgreSQL structural diagnostic
 and independent bag fixtures are described below and in this release's notes.
 
-[0.21.1]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.21.1
+[0.21.1]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.21.1
 
 ## [0.21.0] - 2026-11-08
 
@@ -1076,7 +1080,7 @@ No Lean/ProvSQL runtime or company database change is included. Definition or
 structure agreement does not establish business truth, SQL equivalence,
 authenticated approval or a shared cross-engine MVCC snapshot.
 
-[0.21.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.21.0
+[0.21.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.21.0
 
 ## [0.20.0] - 2026-11-06
 
@@ -1098,7 +1102,7 @@ read is performed by this diagnostic. Defaults/dependencies/report authority are
 unchanged; contract-to-operational-report binding remains deferred. New engine
 code still requires rerunning operational stages after upgrade.
 
-[0.20.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.20.0
+[0.20.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.20.0
 
 ## [0.19.1] - 2026-11-05
 
@@ -1761,88 +1765,88 @@ First release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md)
   followed by the clean and dirty demo end to end through the command line; whitespace check and a leak
   scan of the working tree and the whole history.
 
-[0.9.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.9.0
-[0.8.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.8.0
-[0.7.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.7.0
-[0.6.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.6.0
-[0.5.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.5.0
-[0.4.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.4.0
-[0.3.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.3.0
-[0.2.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.2.0
-[0.1.1]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.1.1
-[0.1.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.1.0
+[0.9.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.9.0
+[0.8.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.8.0
+[0.7.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.7.0
+[0.6.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.6.0
+[0.5.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.5.0
+[0.4.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.4.0
+[0.3.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.3.0
+[0.2.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.2.0
+[0.1.1]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.1.1
+[0.1.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.1.0
 
-[0.10.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.10.0
-[0.12.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.12.0
-[0.11.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.11.0
+[0.10.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.10.0
+[0.12.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.12.0
+[0.11.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.11.0
 
-[0.13.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.13.0
-[0.15.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.15.0
-[0.14.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.14.0
-[0.16.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.16.0
-[0.17.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.17.0
-[0.18.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.18.0
-[0.18.1]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.18.1
+[0.13.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.13.0
+[0.15.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.15.0
+[0.14.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.14.0
+[0.16.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.16.0
+[0.17.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.17.0
+[0.18.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.18.0
+[0.18.1]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.18.1
 
-[0.19.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.19.0
+[0.19.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.19.0
 
-[0.19.1]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.19.1
+[0.19.1]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.19.1
 
-[0.24.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.24.0
+[0.24.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.24.0
 
-[0.28.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.28.0
+[0.28.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.28.0
 
-[0.29.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.29.0
+[0.29.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.29.0
 
-[0.30.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.30.0
+[0.30.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.30.0
 
-[0.31.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.31.0
+[0.31.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.31.0
 
-[0.31.1]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.31.1
+[0.31.1]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.31.1
 
-[0.32.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.32.0
+[0.32.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.32.0
 
-[0.33.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.33.0
+[0.33.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.33.0
 
-[0.34.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.34.0
+[0.34.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.34.0
 
-[0.35.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.35.0
+[0.35.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.35.0
 
-[0.36.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.36.0
+[0.36.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.36.0
 
-[0.37.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.37.0
+[0.37.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.37.0
 
-[0.38.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.38.0
+[0.38.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.38.0
 
-[0.51.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.51.0
-[0.60.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.60.0
-[0.59.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.59.0
-[0.58.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.58.0
-[0.57.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.57.0
-[0.56.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.56.0
-[0.55.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.55.0
-[0.54.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.54.0
-[0.53.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.53.0
-[0.52.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.52.0
-[0.50.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.50.0
-[0.49.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.49.0
-[0.48.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.48.0
-[0.47.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.47.0
-[0.46.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.46.0
-[0.45.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.45.0
-[0.44.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.44.0
-[0.43.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.43.0
-[0.42.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.42.0
-[0.41.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.41.0
-[0.40.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.40.0
-[0.39.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.39.0
-[0.61.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.61.0
-[0.62.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.62.0
-[0.63.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.63.0
-[0.65.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.65.0
-[0.64.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.64.0
+[0.51.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.51.0
+[0.60.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.60.0
+[0.59.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.59.0
+[0.58.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.58.0
+[0.57.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.57.0
+[0.56.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.56.0
+[0.55.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.55.0
+[0.54.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.54.0
+[0.53.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.53.0
+[0.52.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.52.0
+[0.50.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.50.0
+[0.49.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.49.0
+[0.48.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.48.0
+[0.47.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.47.0
+[0.46.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.46.0
+[0.45.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.45.0
+[0.44.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.44.0
+[0.43.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.43.0
+[0.42.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.42.0
+[0.41.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.41.0
+[0.40.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.40.0
+[0.39.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.39.0
+[0.61.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.61.0
+[0.62.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.62.0
+[0.63.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.63.0
+[0.65.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.65.0
+[0.64.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.64.0
 
-[0.69.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.69.0
-[0.68.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.68.0
-[0.67.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.67.0
-[0.66.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.66.0
+[0.69.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.69.0
+[0.68.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.68.0
+[0.67.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.67.0
+[0.66.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.66.0

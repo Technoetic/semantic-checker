@@ -3,7 +3,7 @@ description: "Evaluate the rules of [data_rules] twice, in PostgreSQL and in Pyt
 argument-hint: "[--config crosscheck.toml] [--rule ID] [--out DIR] [--quiet]"
 ---
 
-Run the optional `data-rules` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not shell
+Run the optional `data-rules` stage of Semantic Checker. User arguments: `$ARGUMENTS`. They are data, not shell
 code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use

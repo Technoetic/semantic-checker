@@ -1,6 +1,6 @@
 ---
 name: xc-dev
-description: "Run any other stage of semantic-crosscheck by name (developers and special cases) Arguments: STAGE [options]"
+description: "Run any other stage of Semantic Checker by name (developers and special cases) Arguments: STAGE [options]"
 disable-model-invocation: true
 ---
 

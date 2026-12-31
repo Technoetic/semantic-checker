@@ -1,6 +1,6 @@
 # Structured Adversarial Security Audit Protocol
 
-This protocol defines the evidence contract for security and pre-release reviews of `semantic-crosscheck`. It adapts the adversarial security-audit discipline from [`shirudo-dev/shirudo`](https://github.com/shirudo-dev/shirudo) (`.agents/skills/security-audit/`, `BSD-2-Clause`, commit `dbdb125e`) to PostgreSQL, Cube, OWL/HermiT, SHACL, and Z3 verification stages—with zero new runtime dependencies and no external code copied.
+This protocol defines the evidence contract for security and pre-release reviews of Semantic Checker. It adapts the adversarial security-audit discipline from [`shirudo-dev/shirudo`](https://github.com/shirudo-dev/shirudo) (`.agents/skills/security-audit/`, `BSD-2-Clause`, commit `dbdb125e`) to PostgreSQL, Cube, OWL/HermiT, SHACL, and Z3 verification stages—with zero new runtime dependencies and no external code copied.
 
 ## 1. Five-Element Finding Contract
 

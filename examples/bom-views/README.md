@@ -2,7 +2,7 @@
 
 An entity in `crosscheck.toml` is one table or view. It has no filter for lines, and joins need a key of one column. Real
 tables often have both: lines with validity dates or alternatives, and items that are numbered per plant. The way out is a
-view: the owner of the tables writes the condition and the key once, and semantic-crosscheck reads the view like a table.
+view: the owner of the tables writes the condition and the key once, and Semantic Checker reads the view like a table.
 
 All names and values are invented.
 

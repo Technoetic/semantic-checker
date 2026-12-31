@@ -1,11 +1,11 @@
-# semantic-crosscheck
+# Semantic Checker
 
 [한국어](README.md) | English
 
 Checks that your SQL reports and your Cube model give the same answer for the same metric, on your real data.
 
 [![Release](https://img.shields.io/badge/Release-v0.69.0-0D9488?style=flat)](docs/releases/v0.69.0.md)
-[![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-crosscheck/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-crosscheck/actions/workflows/tests.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-checker/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-checker/actions/workflows/tests.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-8B5CF6?style=flat)](LICENSE)
 
 <!-- md-viz:start:hero -->
@@ -19,6 +19,7 @@ Checks that your SQL reports and your Cube model give the same answer for the sa
 
 Cube is a semantic layer: metrics, joins and filters are defined in one place, so that every question is answered by the same rules. The other side of the comparison is SQL that a person wrote separately. This page calls it **gold SQL**.
 
+<a id="semantic-crosscheck"></a>
 ## Where it fits and where it does not
 
 **It fits**
@@ -37,10 +38,12 @@ How it differs from tools such as dbt tests or Soda, and when a simpler way is e
 
 ## Install and first command
 
+The project is now **Semantic Checker**. The plugin ID `semantic-crosscheck` and the `/xc-*` commands stay the same.
+
 Type these two lines into Claude Code, one after the other, then restart Claude Code.
 
 ```text
-/plugin marketplace add Technoetic/semantic-crosscheck
+/plugin marketplace add Technoetic/semantic-checker
 /plugin install semantic-crosscheck@semantic-crosscheck
 ```
 
@@ -49,21 +52,21 @@ Then type `/semantic-crosscheck:xc-doctor`. It checks what is still missing and 
 **Codex**
 
 ```text
-codex plugin marketplace add Technoetic/semantic-crosscheck --ref v0.69.0
+codex plugin marketplace add Technoetic/semantic-checker --ref v0.69.0
 codex plugin add semantic-crosscheck@semantic-crosscheck-local
 ```
 
 **Antigravity CLI**
 
 ```text
-agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v0.69.0/antigravity
+agy plugin install https://github.com/Technoetic/semantic-checker/tree/v0.69.0/antigravity
 ```
 
 The two lines for Claude Code follow the main branch. To stay on one release, clone its tag and add the local folder as the marketplace. How to update and remove the plugin is described on the [installation page](docs/install.md) (in Korean; the commands stand in code blocks).
 
 ## Two ways to begin
 
-Run the commands below in a clone of the repository (`git clone https://github.com/Technoetic/semantic-crosscheck`). In the plugin, use `/semantic-crosscheck:xc-check-model` with the same options instead of `python …/sxc.py check-model`, and `/semantic-crosscheck:xc-install` instead of `cube-install`.
+Run the commands below in a clone of the repository (`git clone https://github.com/Technoetic/semantic-checker`). In the plugin, use `/semantic-crosscheck:xc-check-model` with the same options instead of `python …/sxc.py check-model`, and `/semantic-crosscheck:xc-install` instead of `cube-install`.
 
 ### You already have a Cube model
 
@@ -136,8 +139,8 @@ Try it with the made-up bill of materials in the repository.
 **1. Prepare packages, a database that you can throw away, two roles and Cube.** `demo` loads the tables anew at every run. The roles need psql. A superuser is the simplest way to create them; another role needs the rights that the first lines of [this file](docs/setup-roles.sql) name. Add `-h` and `-p` for your server.
 
 ```bash
-git clone https://github.com/Technoetic/semantic-crosscheck
-cd semantic-crosscheck
+git clone https://github.com/Technoetic/semantic-checker
+cd semantic-checker
 python -m venv .venv
 . .venv/bin/activate              # Windows: .venv\Scripts\activate
 python -m pip install -r requirements/reason.txt
