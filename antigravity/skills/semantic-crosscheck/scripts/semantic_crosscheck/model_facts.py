@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 
 from . import cube_run, db, procutil
-from .compare import error_detail, expected_errors
+from .compare import NAME_ERRORS as NAME_ERRORS, expected_errors, pg_error as pg_error
 from .result import EXIT_CONFIG, EXIT_ENV, StageError, _is_linked
 
 SCRIPT = cube_run.ADAPTER_DIR / "own-model.cjs"
@@ -22,9 +22,6 @@ SUFFIXES = (".yml", ".yaml", ".js", ".jinja")
 MAX_FILES = 2000
 MAX_BYTES = 20 * 1024 * 1024
 FACTS_TIMEOUT_S = 180
-# PostgreSQL messages of these errors hold names of the SQL text only, never a value of a row.
-NAME_ERRORS = {"42703", "42P01", "42883", "42803", "42702", "42704", "42501", "42601", "42804",
-               "42P18", "3F000"}
 _REGISTERS = re.compile(rb"^\s*@\s*\w+\.(function|filter|variable)\b|\.add_(function|filter|variable)\s*\(", re.MULTILINE)
 
 
@@ -141,14 +138,6 @@ def _short(text: str, run_dir: Path) -> str:
 
 
 # ---- structure checks ---------------------------------------------------------------------------------------------
-def pg_error(e: BaseException) -> dict:
-    """error_detail() plus the message of PostgreSQL when it can only hold names (NAME_ERRORS)."""
-    detail = error_detail(e)
-    if detail.get("sqlstate") in NAME_ERRORS:
-        detail["message"] = str(e.args[0].get("M", ""))[:200]
-    return detail
-
-
 def check_members(res, conn, facts: dict, usable, place) -> None:
     """PostgreSQL parses and plans the types of the SQL of every public member; nothing is executed. place(member) gives
     the file and line of a definition."""

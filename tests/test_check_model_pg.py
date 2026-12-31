@@ -55,6 +55,10 @@ class CheckModel(unittest.TestCase):
         checks = {c["id"]: (c["status"], c["detail"]) for c in self.result["checks"]} if self.result else {}
         return code, checks, text.getvalue()
 
+    def test_fixture_loads_all_valid_orders_on_this_server(self):
+        self.assertEqual(self.fixture.loaded["sales_order"], len(self.fixture.data["orders"]))
+        self.assertEqual(self.fixture.loaded["sales_order_skipped"], len(self.fixture.data["malformed"]))
+
     def test_the_example_passes_and_says_what_it_leaves_open(self):
         code, checks, text = self.run_stage("--config", str(self.config))
         self.assertEqual(code, 0, text)
@@ -72,6 +76,16 @@ class CheckModel(unittest.TestCase):
         summary = (self.out / "check-model" / "summary.md").read_text(encoding="utf-8")
         self.assertIn("| 01_on_hand_by_part | pass |", summary)
         self.assertNotIn(str(self.root), summary + json.dumps(self.result))
+
+    def test_strict_example_names_the_uncovered_measure(self):
+        code, checks, text = self.run_stage("--config", str(self.config), "--fail-on-uncovered")
+        self.assertEqual(code, 1, text)
+        status, detail = checks["model:uncovered"]
+        self.assertEqual((status, detail["measures"], detail["files"]), ("fail", ["parts.part_count"], []))
+        self.assertIn("parts.part_count", text)
+        summary = (self.out / "check-model" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("FAIL model:uncovered", summary)
+        self.assertIn("parts.part_count", summary)
 
     def test_the_front_page_shows_what_a_wrong_filter_prints(self):
         """The failing run in README.md: the mistake it describes, made in a copy of the example, prints the shown block. The

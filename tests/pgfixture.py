@@ -17,6 +17,7 @@ import sys
 import unittest
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills" / "semantic-crosscheck" / "scripts"
@@ -87,7 +88,7 @@ def _admin(database: str | None = None):
         base = urllib.parse.urlunparse(u._replace(path="/" + _on_server(database)))
     os.environ[env] = base
     try:
-        return db.connect(env)
+        return db.connect(env, require_pg17=False)
     finally:
         del os.environ[env]
 
@@ -133,6 +134,21 @@ def _drop_the_rest() -> None:
         print("pgfixture: left on the test server: " + ", ".join(kept), file=sys.stderr)
 
 
+def _load_demo(conn, data):
+    """Only the test fixture runs on 13–16. Keep the demo loader and its PostgreSQL 17 contract unchanged."""
+    if db.server_version_num(conn) >= 170000:
+        return demo.load(conn, data)
+
+    def copy_without_on_error(sql, **kwargs):
+        if sql.startswith(f"COPY {demo.SCHEMA}.sales_order "):
+            sql = sql.replace(", ON_ERROR ignore", "")
+        return conn.run(sql, **kwargs)
+
+    loaded = demo.load(SimpleNamespace(run=copy_without_on_error), {**data, "malformed": []})
+    loaded["sales_order_skipped"] += len(data["malformed"])
+    return loaded
+
+
 class PgFixture:
     """setup() creates database `name`, roles xc_owner/xc_check, schemas sxc_demo (owner) and sxc_out (check),
     loads the demo variant as the loader role and points SXC_PG_DSN / SXC_PG_OWNER_DSN at the new database.
@@ -169,16 +185,16 @@ class PgFixture:
         os.environ["SXC_PG_OWNER_DSN"] = dsn_for(self.owner, self.name)
         os.environ["SXC_PG_DSN"] = dsn_for(self.check, self.name)
         self.data = demo.build(dirty=(self.variant == "dirty"))
-        c = db.connect("SXC_PG_OWNER_DSN")
+        c = db.connect("SXC_PG_OWNER_DSN", require_pg17=False)
         try:
             with db.write_tx(c):
-                self.loaded = demo.load(c, self.data)
+                self.loaded = _load_demo(c, self.data)
         finally:
             c.close()
         return self
 
     def check_conn(self):
-        return db.connect("SXC_PG_DSN")
+        return db.connect("SXC_PG_DSN", require_pg17=False)
 
     def teardown(self):
         _drop([self.name], [self.owner, self.check])

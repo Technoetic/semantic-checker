@@ -425,6 +425,8 @@ class _Sweep:
             if not self.errored:
                 self.names = {k: r[k] for k in ("side", "error", "parameter", "param_sets_without", "gold_columns_missing")
                               if k in r}
+                if r.get("side") == "gold" and r.get("sqlstate") in compare.NAME_ERRORS and r.get("message"):
+                    self.names.update(sqlstate=r["sqlstate"], message=r["message"])
             self.errored += 1
             self.errors[r["error"]] = self.errors.get(r["error"], 0) + 1
             if r.get("sqlstate"):
@@ -443,7 +445,7 @@ class _Sweep:
             d["failed_indexes"] = self.failed_indexes
         if self.errors:
             d["errors"] = self.errors
-        if "parameter" in self.names or "gold_columns_missing" in self.names:
+        if "parameter" in self.names or "gold_columns_missing" in self.names or "message" in self.names:
             d.update(self.names)
         if self.sqlstates:
             d["sqlstates"] = self.sqlstates

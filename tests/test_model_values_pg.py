@@ -77,7 +77,6 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                 ("SELECT id FROM ITEMS WHERE date_part('year', day) = CAST(:x AS integer)",
                  [(ITEMS, "date_part('year'::text, (sxc_row.day)::timestamp without time zone)")]),
                 ("SELECT id FROM ITEMS WHERE letters = CAST(:x AS varchar)", [(ITEMS, "sxc_row.letters")]),
-                ("SELECT :x AS k, id, class IN (SELECT code FROM shop.class) AS listed FROM ITEMS WHERE class = :x", [CLASS]),
                 ("SELECT id FROM ITEMS AS a WHERE a.id > 0 AND (CAST(:x AS text) IS NULL OR a.class = :x) ORDER BY id LIMIT 5", [CLASS]),
                 ("SELECT CAST(:x AS text) AS class, count(*) FROM ITEMS WHERE class = :x", [CLASS]),
                 ("WITH q AS (SELECT id, class FROM ITEMS), p AS (SELECT CAST(:x AS text) AS c) SELECT q.id FROM q JOIN p ON p.c = q.class", [CLASS]),
@@ -97,9 +96,6 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                  [CLASS, ("shop.class", "sxc_row.label")]),
                 ("SELECT i.id FROM ITEMS i LEFT JOIN shop.class c ON c.code = i.class WHERE coalesce(c.label, 'none') = :x",
                  [("shop.class", "COALESCE(sxc_row.label, 'none'::text)")]),
-                ("SELECT i.id, (SELECT sum(CASE WHEN i.open THEN s.day - i.day ELSE 0 END) FROM shop.orders s) AS n FROM ITEMS i WHERE i.class = :x", [CLASS]),
-                ("SELECT i.id FROM ITEMS i WHERE (SELECT count(*) FROM shop.orders s WHERE s.state <> i.letters AND i.class = :x) > 0", [CLASS]),
-                ("SELECT f.id FROM shop.flagged f WHERE (SELECT count(*) FROM shop.class s WHERE s.label <> f.k AND s.code = :x) > 0", [CODE]),
                 ("SELECT sum((class = :x)::int) AS n, bool_or(class = :x) AS b FROM ITEMS", [CLASS]),
                 ("SELECT coalesce(class, 'all') FROM ITEMS GROUP BY ROLLUP (class) HAVING coalesce(class, 'all') = :x",
                  [(ITEMS, "COALESCE(sxc_row.class, 'all'::text)")]),
@@ -151,13 +147,27 @@ class ValuesOfTheGoldSql(unittest.TestCase):
                 self.assertEqual((values.sources, values.missing, values.lost, values.known), ([], [], 0, 1))
         self.assertEqual(self.choose("SELECT id FROM ITEMS WHERE class = :x", ["fine"]).missing, ["raw"])       # the connection is still of use
 
+    def test_subplan_expressions_need_postgresql_17(self):
+        """Earlier EXPLAIN output has no input expression for a SubPlan. Never infer a source from it."""
+        visible = db.server_version_num(self.conn) >= 170000
+        for sql, found in (
+                ("SELECT :x AS k, id, class IN (SELECT code FROM shop.class) AS listed FROM ITEMS WHERE class = :x", [CLASS]),
+                ("SELECT i.id, (SELECT sum(CASE WHEN i.open THEN s.day - i.day ELSE 0 END) FROM shop.orders s) AS n FROM ITEMS i WHERE i.class = :x", [CLASS]),
+                ("SELECT i.id FROM ITEMS i WHERE (SELECT count(*) FROM shop.orders s WHERE s.state <> i.letters AND i.class = :x) > 0", [CLASS]),
+                ("SELECT f.id FROM shop.flagged f WHERE (SELECT count(*) FROM shop.class s WHERE s.label <> f.k AND s.code = :x) > 0", [CODE]),
+        ):
+            with self.subTest(sql=sql):
+                self.assertEqual(self.sources(sql), found if visible else [])
+
     def test_what_an_older_server_does_not_show(self):
         """Before version 17 the plan names a subquery in an expression, but not what is looked up in it: here it is the parameter."""
         hidden = ("SELECT count(*) FILTER (WHERE q.k IN (SELECT code FROM shop.class)) AS n FROM (SELECT CAST(:x AS text) AS k) AS q "
                   "LEFT JOIN ITEMS i ON i.class = q.k")
         flag = "SELECT :x AS k, id, class IN (SELECT code FROM shop.class) AS listed FROM ITEMS WHERE class = :x"
         joined = "SELECT id FROM ITEMS WHERE class = :x AND id IN (SELECT id FROM shop.moved)"
-        for version, found in ((170000, ([], [CLASS], [CLASS])), (160010, ([], [], [CLASS]))):
+        actual = db.server_version_num(self.conn)
+        visible = [CLASS] if actual >= 170000 else []
+        for version, found in ((actual, ([], visible, [CLASS])), (160010, ([], [], [CLASS]))):
             with self.subTest(version=version), mock.patch.object(db, "server_version_num", return_value=version):
                 self.assertEqual(tuple(map(self.sources, (hidden, flag, joined))), found)
 

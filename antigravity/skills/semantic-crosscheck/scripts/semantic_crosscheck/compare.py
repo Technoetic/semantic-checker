@@ -390,6 +390,11 @@ def decimals_lines(gold) -> list[str]:
     return [f"gold:{gold.id} {column}: compared to {n} decimal{'' if n == 1 else 's'}" for column, n in gold.decimals.items()]
 
 
+# PostgreSQL messages of these errors hold names of the SQL text only, never a value of a row.
+NAME_ERRORS = {"42703", "42P01", "42883", "42803", "42702", "42704", "42501", "42601", "42804",
+               "42P18", "3F000"}
+
+
 def expected_errors() -> tuple:
     """Exceptions meaning a query could not be answered; they become check errors instead of crashing a stage."""
     errors = (CubeError, OSError, ValueError, http.client.HTTPException)
@@ -435,8 +440,18 @@ def error_detail(e: BaseException, gold=None) -> dict:
     return d
 
 
+def pg_error(e: BaseException, gold=None) -> dict:
+    """error_detail() plus the message of PostgreSQL when it can only hold names (NAME_ERRORS)."""
+    detail = error_detail(e, gold)
+    if detail.get("sqlstate") in NAME_ERRORS:
+        detail["message"] = str(e.args[0].get("M", ""))[:200]
+    return detail
+
+
 def names_action(detail: dict, ref: str) -> str:
     """What to correct when the entry `ref` and its gold SQL or cube_query use different names (error_detail), or ""."""
+    if detail.get("side") == "gold" and detail.get("sqlstate") in NAME_ERRORS and detail.get("message"):
+        return f"{ref}: {detail['message']}. Check the names in the gold SQL"
     if detail.get("error") == UnboundParameter.__name__ and detail.get("parameter"):
         place = "cube_query" if detail.get("side") == "cube" else "gold SQL"
         if without := detail.get("param_sets_without"):
@@ -475,7 +490,7 @@ def run_binding(conn, client, cfg, gold, params: dict, cache: dict | None = None
             if cache is not None:
                 cache[key] = g
     except errors as e:
-        return {"pass": False, "side": "gold", **error_detail(e, gold)}
+        return {"pass": False, "side": "gold", **pg_error(e, gold)}
     try:
         c = cube_rows(client, gold, params)
     except errors as e:

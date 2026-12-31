@@ -117,6 +117,26 @@ class DateStyleOfTheDatabaseTest(unittest.TestCase):
         self.set_style("ISO, DMY", 3)
         self.assertEqual(self.check_model(plain), "")
 
+    def test_database_role_setting_and_existing_options_remedies_reconnect(self):
+        plain = os.environ["SXC_PG_DSN"]
+        self.addCleanup(os.environ.__setitem__, "SXC_PG_DSN", plain)
+        admin = pgfixture._admin()
+        role = f'ALTER ROLE "{self.fx.check}" IN DATABASE "{self.fx.name}"'
+        try:
+            admin.run(f"{role} SET extra_float_digits = 0")
+            text = self.check_model(plain)
+            self.assertIn("ALTER ROLE ... IN DATABASE ... SET extra_float_digits = '1'", text)
+            admin.run(f"{role} SET extra_float_digits = '1'")
+            self.assertEqual(self.check_model(plain), "")
+            existing = f"{plain}?options=-c%20extra_float_digits%3D0"
+            text = self.check_model(existing)
+            self.assertNotIn("ALTER ROLE", text)
+            self.assertIn("existing options", text)
+            self.assertEqual(self.check_model(existing + "%20-c%20extra_float_digits%3D1"), "")
+        finally:
+            admin.run(f"{role} RESET extra_float_digits")
+            admin.close()
+
     def test_the_style_of_the_session_decides_and_the_remedy_works(self):
         cfg, plain = load(WITH_DATE), os.environ["SXC_PG_DSN"]
         self.addCleanup(os.environ.__setitem__, "SXC_PG_DSN", plain)

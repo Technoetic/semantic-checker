@@ -164,6 +164,25 @@ class PrivilegeFindings(unittest.TestCase):
         self.assertTrue(doctor.write_findings(self.row(schema_owner=True))["schema_owner"])
         self.assertTrue(doctor.write_findings(self.row(schema_create=True))["schema_create"])
 
+    def test_missing_column_names_the_entry_before_build(self):
+        for entries, ref in ((MEASURE, "measures.on_hand.column"), (SHAPE, "qty_not_negative")):
+            with self.subTest(ref=ref):
+                cfg = config.loads((TABLES + entries).encode(), pgfixture.DEMO_CONFIG)
+                res, hints = Result("doctor"), {}
+                row = self.row(source_columns=["part_id", "location_id"])
+                with mock.patch.object(doctor.db, "rows", return_value=[row]), mock.patch.object(doctor, "_no_write"):
+                    doctor._privileges(None, cfg, res, hints)
+                step = doctor._next_action(cfg, res, hints)
+                self.assertEqual(res.status, "fail")
+                self.assertIn(ref, step)
+                self.assertIn("qty", step)
+                self.assertNotIn("ready", step)
+                row["source_columns"].append("qty")
+                fixed = Result("doctor")
+                with mock.patch.object(doctor.db, "rows", return_value=[row]), mock.patch.object(doctor, "_no_write"):
+                    doctor._privileges(None, cfg, fixed, {})
+                self.assertEqual(fixed.status, "pass")
+
     def test_missing_tables_get_a_load_hint_not_a_grant(self):
         missing = self.row(table_exists=False)
         self.assertIn("run `sxc.py demo` first", doctor.select_hint(self.cfg, "stock", missing))

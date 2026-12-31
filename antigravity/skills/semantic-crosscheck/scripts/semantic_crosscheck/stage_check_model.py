@@ -36,6 +36,9 @@ def configuration(args) -> ModelConfig:
     """The mapping file (--config, or ./cube-check.toml when it is there) with --model and --gold on top. With --init
     this file is the one to write, so it must not exist."""
     path = Path(args.config or DEFAULT_CONFIG)
+    if args.fail_on_uncovered and (args.init or args.structure_only):
+        mode = "--init" if args.init else "--structure-only"
+        raise StageError(f"--fail-on-uncovered needs a comparison and cannot be used with {mode}", EXIT_CONFIG)
     if args.init and args.structure_only:
         raise StageError("--init and --structure-only: give only one of them (--init checks the structure too)", EXIT_CONFIG)
     if args.init and (path.exists() or not args.model or not args.gold):
@@ -44,6 +47,7 @@ def configuration(args) -> ModelConfig:
     if args.config and not args.init and not path.is_file():
         raise StageError(f"--config {path.name}: no such file (check the path; nothing was run)", EXIT_CONFIG)
     cfg = model_config.load(path) if path.is_file() else ModelConfig()
+    cfg.fail_on_uncovered = args.fail_on_uncovered
     cfg.model = Path(args.model) if args.model else cfg.model
     cfg.gold = Path(args.gold) if args.gold else cfg.gold
     if cfg.model is None and not path.is_file():
@@ -92,7 +96,7 @@ def runner_config(cfg: ModelConfig) -> SimpleNamespace:
         cube_dsn_env=lambda: cfg.dsn_env)
 
 
-def check_session(env_name: str, style: str, digits: str) -> None:
+def check_session(env_name: str, style: str, digits: str, *, conn=None) -> None:
     """StageError for a session whose texts do not hold the whole value. The stage compares texts, and it takes the constants of
     the gold SQL from the text of a plan. With DateStyle = German, March 9 is read as September 3. With extra_float_digits = 0,
     1.0 / 12 is a smaller number and puts 48 inches into the class of 3 feet, so that nobody asks for a lost class of 4 feet."""
@@ -104,10 +108,20 @@ def check_session(env_name: str, style: str, digits: str) -> None:
     if wrong:
         now = " and ".join(f"{name} = {value}" for name, value, _, _ in wrong)
         then = " and ".join(what for *_, what in wrong)
-        roles = " and ".join(f"ALTER ROLE ... SET {name} = '{needed}'" for name, _, needed, _ in wrong)
-        options = " ".join(f"-c {name}={needed.replace(' ', '')}" for name, _, needed, _ in wrong)
-        raise StageError(f"{env_name}: this session has {now}, so {then} here. Run {roles} for this role, or add "
-                         f"options={urllib.parse.quote(options)} to the parameters of the DSN", EXIT_ENV)
+        message = f"{env_name}: this session has {now}, so {then} here. "
+        options = urllib.parse.quote(" ".join(f"-c {name}={needed.replace(' ', '')}" for name, _, needed, _ in wrong))
+        parts = db._split(os.environ.get(env_name, ""))
+        if parts and any(name.lower() == "options" for name, _ in parts["params"]):
+            raise StageError(message + f"Append {options} to the existing options value in the DSN "
+                             "(separate it from earlier settings with %20)", EXIT_ENV)
+        sources = dict(conn.run("SELECT lower(name), source FROM pg_catalog.pg_settings "
+                                "WHERE lower(name) IN ('datestyle', 'extra_float_digits')")) if conn is not None else {}
+        commands = []
+        for name, _, needed, _ in wrong:
+            scope = " IN DATABASE ..." if sources.get(name.lower()) == "database user" else ""
+            commands.append(f"ALTER ROLE ...{scope} SET {name} = '{needed}'")
+        raise StageError(message + f"Run {' and '.join(commands)} for this role, or add options={options} "
+                         "to the parameters of the DSN", EXIT_ENV)
 
 
 class Run:
@@ -164,7 +178,8 @@ class Run:
         if zone != "UTC" and not self.conn.run("SELECT 1 FROM pg_timezone_names WHERE name = :zone", zone=zone):
             refuse(f"{self.cfg.label} [model] timezone", f"PostgreSQL knows no time zone {zone}")
         if not self.structure_only:                                # the structure needs no value
-            check_session(self.cfg.dsn_env, db.scalar(self.conn, "SHOW DateStyle"), db.scalar(self.conn, "SHOW extra_float_digits"))
+            check_session(self.cfg.dsn_env, db.scalar(self.conn, "SHOW DateStyle"),
+                          db.scalar(self.conn, "SHOW extra_float_digits"), conn=self.conn)
 
     def _check_compiled(self) -> None:
         cfg, res, facts = self.cfg, self.res, self.facts
@@ -319,6 +334,9 @@ class Run:
 
     # ---- the run itself -------------------------------------------------------------------------------------------
     def _check_coverage(self) -> None:
+        if self.cfg.fail_on_uncovered:
+            files, measures = model_report.uncovered(self)
+            self.res.add("model:uncovered", "fail" if files or measures else "pass", files=files, measures=measures)
         if not self.compared:
             skipped = sum(bool(entry.skip) for entry in self.cfg.files.values())
             counts = {"mapped_files": len(self.cfg.files) - skipped, "skipped_files": skipped}
@@ -428,6 +446,8 @@ def cli(args, ensure_out, crash_note) -> int:
         _check_output(out, cfg, config_file)
         copy = _prepare_output(out, ensure_out)
         run = Run(cfg, copy, res, args.structure_only, config_file if args.init else None)
+        if args.fail_on_uncovered:
+            res.inputs["check_model"]["fail_on_uncovered"] = True
         if config_file.is_file():
             res.inputs["check_model"]["config_sha256"] = hashlib.sha256(config_file.read_bytes()).hexdigest()
         stops.run(STAGE, args, run.check)

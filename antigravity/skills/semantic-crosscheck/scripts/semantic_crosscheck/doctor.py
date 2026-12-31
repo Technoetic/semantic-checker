@@ -54,7 +54,7 @@ import sys
 from pathlib import Path
 
 from . import (closure_limits, config, coverage_matrix, cube_install, cube_run, db, demo, ident, marks, procutil, stage_maturity,
-               write_access)
+               node_keys, stage_build, write_access)
 from .result import EXIT_CONFIG, Result, StageError
 
 COMPONENTS = ("core", "reason", "cube")
@@ -134,6 +134,8 @@ def _privileges_sql(server_version_num: int = MIN_PG) -> str:
            coalesce(has_schema_privilege(n.oid, 'CREATE'), false) AS schema_create,
            coalesce(pg_has_role(n.nspowner, 'MEMBER'), false) AS schema_owner,
            coalesce(has_table_privilege(c.oid, 'SELECT'), false) AS can_select,
+           ARRAY(SELECT a.attname::text FROM pg_catalog.pg_attribute a
+                 WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS source_columns,
            coalesce(has_any_column_privilege(c.oid, 'INSERT'), false) AS can_insert,
            coalesce(has_any_column_privilege(c.oid, 'UPDATE'), false) AS can_update,
            coalesce(has_table_privilege(c.oid, 'DELETE'), false) AS can_delete,
@@ -794,7 +796,23 @@ def _privileges(conn, cfg, res: Result, hints: dict, server_version_num: int = M
         if not ok:
             hints.setdefault(f"privileges:select:{name}", select_hint(cfg, name, r))
         res.not_proven.extend(catalog_warnings(name, r))
+    _source_columns(cfg, rows, res, hints)
     _no_write(conn, cfg, rows, res, hints, server_version_num)
+
+
+def _source_columns(cfg, rows, res: Result, hints: dict):
+    """Apply build's references to the catalog snapshot. Unreadable relations have their own check."""
+    columns = {cfg.entities[name].table: set(row["source_columns"]) for name, row in rows.items()
+               if row["table_exists"] and row["can_use"] and row["can_select"]}
+    needed = stage_build.source_columns(cfg, cfg.hierarchies.values()) + node_keys.measure_columns(cfg)
+    for i, (ref, table, expected) in enumerate(needed):
+        if table not in columns:
+            continue
+        missing = [col for col in expected if col not in columns[table]]
+        if missing:
+            cid = f"source:columns:{i}"
+            res.add(cid, "fail", ref, table=table, missing=missing)
+            hints[cid] = f"{ref} refers to missing columns in {table} ({', '.join(missing)}). Correct the names and rerun doctor"
 
 
 HOLDS_ITSELF = ("the check role can change source tables: revoke INSERT, UPDATE, DELETE, TRUNCATE and TRIGGER on them (or its "
@@ -974,7 +992,7 @@ def _database(cfg, res: Result, hints: dict, have_pg8000: bool):
                 _privileges(conn, cfg, res, hints, num)
                 _output_schema(conn, cfg, res, hints)
                 _not_needed(res)
-        if cfg:
+        if cfg and not any(c.id.startswith("source:columns:") for c in res.checks):
             _hierarchies(conn, cfg, res)
     except (DatabaseError, InterfaceError) as e:
         res.add("database", "error", ref, exception=type(e).__name__, sqlstate=_sqlstate(e))
