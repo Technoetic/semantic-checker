@@ -1,17 +1,17 @@
-# semantic-crosscheck
+# Semantic Checker
 
 한국어 | [English](README.en.md)
 
 같은 지표를 정의한 SQL 보고서와 Cube 모델이 실제 데이터에서 같은 답을 내는지 검사합니다.
 
 [![Release](https://img.shields.io/badge/Release-v0.68.0-0D9488?style=flat)](docs/releases/v0.68.0.md)
-[![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-crosscheck/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-crosscheck/actions/workflows/tests.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-checker/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-checker/actions/workflows/tests.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-8B5CF6?style=flat)](LICENSE)
 
 <!-- md-viz:start:hero -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/semantic-crosscheck-hero-dark.svg">
-  <img src="docs/images/semantic-crosscheck-hero.svg" width="640" alt="semantic-crosscheck가 dirty BOM 데모 4건의 오류와 변형을 4계층으로 교차 검증해 report로 판정하는 예시. sxc_demo dirty 입력 4건을 네 계층으로 교차 검증한 실제 결과. 없는 부품 2건과 순환 1건은 SQL shape와 폐포 검사가 FAIL이고 pySHACL은 위반 2건으로 일치(PASS), 음수 재고 2건은 warning 2건을 보고하고 SQL·SHACL 모두 PASS, 원자재 하위 부품 1건은 OWL HermiT 일관성 실패로 FAIL과 V5 not_run, 위치 공백과 대소문자 변형 3건은 Cube와 gold SQL이 정규화 일치로 PASS하고 V4 변이를 검출한다. 최종 report는 FAIL exit 1이다">
+  <img src="docs/images/semantic-crosscheck-hero.svg" width="640" alt="Semantic Checker가 dirty BOM 데모 4건의 오류와 변형을 4계층으로 교차 검증해 report로 판정하는 예시. sxc_demo dirty 입력 4건을 네 계층으로 교차 검증한 실제 결과. 없는 부품 2건과 순환 1건은 SQL shape와 폐포 검사가 FAIL이고 pySHACL은 위반 2건으로 일치(PASS), 음수 재고 2건은 warning 2건을 보고하고 SQL·SHACL 모두 PASS, 원자재 하위 부품 1건은 OWL HermiT 일관성 실패로 FAIL과 V5 not_run, 위치 공백과 대소문자 변형 3건은 Cube와 gold SQL이 정규화 일치로 PASS하고 V4 변이를 검출한다. 최종 report는 FAIL exit 1이다">
 </picture>
 <!-- md-viz:end:hero -->
 
@@ -19,6 +19,7 @@
 
 Cube는 지표·조인·필터를 한곳에 정의해 두고 업무 질문에 같은 기준으로 답하게 하는 조회 모델(시맨틱 레이어)입니다. 비교 기준은 사람이 따로 쓴 SQL입니다. 이 문서에서는 그 SQL을 **gold SQL**이라고 부릅니다.
 
+<a id="semantic-crosscheck"></a>
 ## 맞는 곳과 맞지 않는 곳
 
 **맞는 곳**
@@ -41,10 +42,12 @@ dbt 테스트나 Soda 같은 도구와 다른 점, 더 간단한 방법으로 �
 <a id="antigravity"></a>
 ## 설치하고 첫 명령
 
+저장소 이름은 **Semantic Checker**로 바뀌었습니다. 기존 플러그인 ID `semantic-crosscheck`와 `/xc-*` 명령은 그대로 사용합니다.
+
 Claude Code에 두 줄을 차례로 입력하고 Claude Code를 다시 시작합니다.
 
 ```text
-/plugin marketplace add Technoetic/semantic-crosscheck
+/plugin marketplace add Technoetic/semantic-checker
 /plugin install semantic-crosscheck@semantic-crosscheck
 ```
 
@@ -57,7 +60,7 @@ Claude Code에 두 줄을 차례로 입력하고 Claude Code를 다시 시작합
 
 ## 두 가지 시작
 
-아래 명령은 `git clone https://github.com/Technoetic/semantic-crosscheck`로 복제한 폴더에서 실행합니다. 플러그인에서는 `python …/sxc.py check-model` 대신 `/semantic-crosscheck:xc-check-model`에 같은 옵션을 붙입니다. `cube-install`은 `/semantic-crosscheck:xc-install`입니다.
+아래 명령은 `git clone https://github.com/Technoetic/semantic-checker`로 복제한 폴더에서 실행합니다. 플러그인에서는 `python …/sxc.py check-model` 대신 `/semantic-crosscheck:xc-check-model`에 같은 옵션을 붙입니다. `cube-install`은 `/semantic-crosscheck:xc-install`입니다.
 
 ### Cube 모델이 이미 있을 때
 

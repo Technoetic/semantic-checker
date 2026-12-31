@@ -36,18 +36,18 @@ from typing import Any, Iterable
 from urllib.parse import quote, unquote
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO_URL = "https://github.com/Technoetic/semantic-crosscheck"
+REPO_URL = "https://github.com/Technoetic/semantic-checker"
 SCHEMA_URL = "https://antigravity.google/schemas/v1/plugin.json"
 PACKAGE_NAME = "semantic-crosscheck"
-DISPLAY_NAME = "Semantic Crosscheck"
+DISPLAY_NAME = "Semantic Checker"
 PACKAGE_FOLDER = "antigravity"
 MAX_SKILL_BODY_BYTES = 23_500      # `agy plugin validate --strict` warns above 24,000
 MAX_DESCRIPTION_CHARS = 1_024
 COPIED_MANIFEST_KEYS = ("author", "homepage", "repository", "license")
 SUGGESTED_PROMPTS = (
-    "Use semantic-crosscheck to run the synthetic demo end to end.",
-    "Use semantic-crosscheck to verify my crosscheck.toml against PostgreSQL and explain what is not proven.",
-    "Use semantic-crosscheck to check my environment and role privileges with doctor.",
+    "Use Semantic Checker to run the synthetic demo end to end.",
+    "Use Semantic Checker to verify my crosscheck.toml against PostgreSQL and explain what is not proven.",
+    "Use Semantic Checker to check my environment and role privileges with doctor.",
 )
 PLACEHOLDERS = (("${CLAUDE_PLUGIN_ROOT}", "<PLUGIN_ROOT>"), ("$ARGUMENTS", "<ARGUMENTS>"))
 SKIPPED_DIRS = frozenset({"__pycache__", ".git", ".venv", "venv", "node_modules"})
@@ -518,9 +518,9 @@ def _build_readme(version: str, command_count: int) -> str:
     install = f"agy plugin install {REPO_URL}/tree/v{version}/{PACKAGE_FOLDER}"
     guide = f"{REPO_URL}/blob/v{version}/docs/antigravity.md"
     return "\n".join((
-        "# semantic-crosscheck — Antigravity CLI 패키지",
+        f"# {DISPLAY_NAME} — Antigravity CLI 패키지",
         "",
-        f"이 폴더는 [semantic-crosscheck]({REPO_URL})를 Antigravity CLI(`agy`)에 설치하는 플러그인 패키지다. "
+        f"이 폴더는 [{DISPLAY_NAME}]({REPO_URL})를 Antigravity CLI(`agy`)에 설치하는 플러그인 패키지다. "
         f"공용 스킬 `semantic-crosscheck`와 명령 스킬 {command_count}개(`xc-*`), 엔진 스크립트, Cube 어댑터, "
         "의존성 고정 파일, 데모·예제와 연결된 문서를 포함한다.",
         "",
@@ -535,7 +535,7 @@ def _build_readme(version: str, command_count: int) -> str:
         "",
         "## English",
         "",
-        f"This folder is the Antigravity CLI (`agy`) plugin package of [semantic-crosscheck]({REPO_URL}). "
+        f"This folder is the Antigravity CLI (`agy`) plugin package of [{DISPLAY_NAME}]({REPO_URL}). "
         f"It ships the shared `semantic-crosscheck` skill, {command_count} `xc-*` command skills, the Python "
         "engine scripts, the Cube and shacl-engine adapters, pinned requirement files, demo/example fixtures, and linked docs.",
         "",

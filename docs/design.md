@@ -1,6 +1,6 @@
-# semantic-crosscheck design
+# Semantic Checker design
 
-semantic-crosscheck is a verification harness for an ontology plus semantic layer built on PostgreSQL 17.
+Semantic Checker is a verification harness for an ontology plus semantic layer built on PostgreSQL 17.
 It does not try to be another modelling tool. It generates four layers from one configuration file and
 checks that they agree with each other and with hand-written "gold" SQL:
 
@@ -70,7 +70,7 @@ Common options:
 
 A run goes through these steps:
 
-1. `sxc.py` refuses Python older than 3.11 before importing anything: exit 3 with `semantic-crosscheck needs
+1. `sxc.py` refuses Python older than 3.11 before importing anything: exit 3 with `Semantic Checker needs
    Python 3.11 or newer (this is X.Y)` on stderr. doctor's own `python` check can therefore only be seen on 3.11
    or newer.
 2. The configuration path is resolved as above and the output directory is created. A directory created here

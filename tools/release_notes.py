@@ -137,7 +137,7 @@ def check_links(text: str, opener=None, own: str = REPO) -> tuple[int, list[str]
     urls, dead, unclear = links(text), [], []
     for url in urls:
         request = urllib.request.Request(quote(url, safe="%/:=&?~#+!$,;'@()*[]"),
-                                         headers={"User-Agent": "semantic-crosscheck-release"})
+                                         headers={"User-Agent": "semantic-checker-release"})
         code = None
         try:
             with opener.open(request, timeout=30):

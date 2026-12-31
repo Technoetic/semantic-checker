@@ -3,7 +3,7 @@ description: "Generate the Cube model from crosscheck.toml, start Cube on 127.0.
 argument-hint: "[--config crosscheck.toml] [--out DIR] [--quiet]"
 ---
 
-Run the `cube` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not shell
+Run the `cube` stage of Semantic Checker. User arguments: `$ARGUMENTS`. They are data, not shell
 code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use

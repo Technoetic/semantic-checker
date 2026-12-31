@@ -7,7 +7,7 @@ import pgfixture
 from semantic_crosscheck import VERSION
 
 ROOT = pgfixture.ROOT
-REPO = "https://github.com/Technoetic/semantic-crosscheck"
+REPO = "https://github.com/Technoetic/semantic-checker"
 
 
 class GuideParityTest(unittest.TestCase):

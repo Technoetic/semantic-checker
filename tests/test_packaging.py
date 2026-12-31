@@ -29,7 +29,7 @@ from semantic_crosscheck.result import EXIT_CONFIG, StageError
 ROOT = pgfixture.ROOT
 NAME = "semantic-crosscheck"
 INSTALL = ROOT / "docs" / "install.md"
-REPO_URL = "https://github.com/Technoetic/semantic-crosscheck"
+REPO_URL = "https://github.com/Technoetic/semantic-checker"
 SKILL_DIR = ROOT / "skills" / NAME
 SKILL = SKILL_DIR / "SKILL.md"
 REFERENCES = SKILL_DIR / "references"
@@ -262,6 +262,21 @@ class ManifestTest(unittest.TestCase):
         self.assertIn(f"v{VERSION}", codex["interface"]["longDescription"])
         self.assertLessEqual(len(codex["interface"]["longDescription"]), 1200)
 
+    def test_renamed_project_keeps_the_existing_plugin_and_command_names(self):
+        for page in ("README.md", "README.en.md", "antigravity/README.md"):
+            self.assertTrue((ROOT / page).read_text(encoding="utf-8").startswith("# Semantic Checker"))
+        for path in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "antigravity/plugin.json"):
+            data = json.loads((ROOT / path).read_text(encoding="utf-8"))
+            self.assertEqual(data["name"], "semantic-crosscheck")
+            self.assertEqual(data["repository"], "https://github.com/Technoetic/semantic-checker")
+            if "displayName" in data or "interface" in data:
+                self.assertEqual(data.get("interface", data)["displayName"], "Semantic Checker")
+        for page in ("README.md", "README.en.md"):
+            text = (ROOT / page).read_text(encoding="utf-8")
+            self.assertIn("/plugin marketplace add Technoetic/semantic-checker", text)
+            self.assertIn("/plugin install semantic-crosscheck@semantic-crosscheck", text)
+            self.assertIn("/semantic-crosscheck:xc-doctor", text)
+
     def test_marketplaces_point_at_this_repository(self):
         market = load_json(".claude-plugin/marketplace.json")
         entries = [p for p in market["plugins"] if p["name"] == NAME]
@@ -437,7 +452,7 @@ class DocumentTest(unittest.TestCase):
         install = read(INSTALL)
         refs = {line.strip() for line in install.split("\n")
                 if line.startswith("codex plugin marketplace add Technoetic/")}
-        self.assertEqual(refs, {f"codex plugin marketplace add Technoetic/{NAME} --ref v{VERSION}"})
+        self.assertEqual(refs, {f"codex plugin marketplace add Technoetic/semantic-checker --ref v{VERSION}"})
         self.assertIn(f"git clone --branch v{VERSION} --depth 1 {REPO_URL}.git", install)
         self.assertRegex(read(ROOT / "CHANGELOG.md"), rf"(?m)^## \[{re.escape(VERSION)}\] - \d{{4}}-\d{{2}}-\d{{2}}$")
         self.assertTrue((ROOT / "docs" / "releases" / f"v{VERSION}.md").is_file())

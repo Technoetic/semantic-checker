@@ -154,7 +154,7 @@ class AnchorTest(unittest.TestCase):
         for path in others:
             for target, fragment in re.findall(r"\]\(([^)\s]*)#([^)\s]+)\)", read(path)):
                 local = (path.parent / target).resolve() == README if "://" not in target else (
-                    re.fullmatch(r"https://github\.com/Technoetic/semantic-crosscheck(?:/blob/[^/]+/README\.md)?", target))
+                    re.fullmatch(r"https://github\.com/Technoetic/semantic-checker(?:/blob/[^/]+/README\.md)?", target))
                 if local:
                     with self.subTest(document=path.name, readme_anchor=fragment):
                         self.assertIn(fragment, ANCHOR.findall(read(README)))

@@ -1,6 +1,6 @@
 # Security policy
 
-semantic-crosscheck connects to databases that may hold sensitive data, starts a local Cube server and
+Semantic Checker connects to databases that may hold sensitive data, starts a local Cube server and
 is often driven by an AI agent. This page describes what it protects, how, where the protection ends,
 and how to report a vulnerability.
 
@@ -11,7 +11,7 @@ Security fixes are made for the latest release (currently 0.68.x). Older release
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately through GitHub private vulnerability reporting:
-<https://github.com/Technoetic/semantic-crosscheck/security/advisories/new> (repository **Security**
+<https://github.com/Technoetic/semantic-checker/security/advisories/new> (repository **Security**
 tab, **Report a vulnerability**). Do not open a public issue or pull request for a vulnerability. If the
 button is not offered, open an issue that only asks for a private contact, without any details.
 
@@ -199,9 +199,9 @@ request, `main` and tag) with the result of every job.
   do not establish authorship. The Codex command in
   `docs/install.md` pins `--ref v0.68.0`.
 - GitHub signs a record of every published release.
-  `gh release verify v0.68.0 --repo Technoetic/semantic-crosscheck` checks that
+  `gh release verify v0.68.0 --repo Technoetic/semantic-checker` checks that
   signature and lists the three files with their SHA-256;
-  `gh release verify-asset v0.68.0 <file> --repo Technoetic/semantic-crosscheck`
+  `gh release verify-asset v0.68.0 <file> --repo Technoetic/semantic-checker`
   checks one downloaded file against the record and ends with exit code 1 when it
   is not the published file. The record shows what GitHub published under this
   tag, not who built the ZIP or how, and the tag itself is not signed. Use GitHub

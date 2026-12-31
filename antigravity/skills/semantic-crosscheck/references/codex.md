@@ -1,4 +1,4 @@
-# Using semantic-crosscheck from Codex
+# Using Semantic Checker from Codex
 
 Codex runs the same `sxc.py` stages as Claude Code. The command documents in the plugin's `commands/`
 directory are shared: Claude Code exposes them as `/xc-*` slash commands, and Codex reads them through
@@ -7,7 +7,7 @@ default. The stages without a command document are described below `docs/`.
 
 ## Invocation
 
-- The plugin is installed with `codex plugin marketplace add Technoetic/semantic-crosscheck --ref <tag>`
+- The plugin is installed with `codex plugin marketplace add Technoetic/semantic-checker --ref <tag>`
   and `codex plugin add semantic-crosscheck@semantic-crosscheck-local` (see [Installation](../../../docs/install.md#codex)). The skill is
   `semantic-crosscheck:semantic-crosscheck`. Ask for a stage with
   `$semantic-crosscheck:semantic-crosscheck <stage> [arguments]`, for example

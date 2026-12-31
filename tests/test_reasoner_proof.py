@@ -763,7 +763,7 @@ class ExpectedChecksTest(unittest.TestCase):
                 self.assertEqual({c.status for c in res.checks if c.id in want}, {"error"})
                 first = next(iter(want))
                 self.assertTrue(res.next_safe_action.startswith(f"{want[first]}: the run left out the check {first}. That is a "
-                                                                "defect in semantic-crosscheck, not in your data"), res.next_safe_action)
+                                                                "defect in Semantic Checker, not in your data"), res.next_safe_action)
 
     def test_a_dropped_scope_line_is_an_error(self):
         """Without it a narrowed run would pass."""

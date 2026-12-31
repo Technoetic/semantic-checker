@@ -1,6 +1,6 @@
 # Third-party software
 
-semantic-crosscheck vendors no third-party code; one JSON schema of another project is among the test data (see
+Semantic Checker vendors no third-party code; one JSON schema of another project is among the test data (see
 "Test data"). Its dependencies are installed by the user:
 
 - Python packages from PyPI through `requirements/core.txt`, `requirements/reason.txt`, and the optional
@@ -63,7 +63,7 @@ and [Auto Ontology at c4495670947eb7b4616f0dd9900e5ced2a48ca1e](https://github.c
 including its
 [query-validation guidance](https://github.com/NVIDIA/auto-ontology/blob/c4495670947eb7b4616f0dd9900e5ced2a48ca1e/skills/nvidia-ontology-query/references/query-validation.md)
 and [interactive completeness implementation](https://github.com/NVIDIA/auto-ontology/blob/c4495670947eb7b4616f0dd9900e5ced2a48ca1e/auto_ontology/retrieval/interactive/completeness.py).
-These are existing Reference Atlas sources reused for a new semantic-crosscheck
+These are existing Reference Atlas sources reused for a new Semantic Checker
 application: explicit metric/Gold/Cube bindings and structured-plan consistency.
 Their prior agentic-vault use pinned Auto Ontology at
 `2a24f5d34ef6b6e168a7f22d308504d3ab36a198`; the newer packaging/version pin does
@@ -145,12 +145,12 @@ the locked versions:
 
 ### Components bundled inside owlready2
 
-| Component | Licence | Use by semantic-crosscheck |
+| Component | Licence | Use by Semantic Checker |
 |---|---|---|
 | HermiT OWL 2 reasoner (Java) and the libraries it ships with | LGPL-3.0-or-later (HermiT) | Run by the `reason` stage; needs a Java runtime |
 | Pellet 2.3.1 reasoner and the Java libraries shipped for it | AGPL-3.0 (dual-licensed by its authors) | Never invoked |
 
-The owlready2 wheel contains the Pellet files even though semantic-crosscheck never runs them. If you
+The owlready2 wheel contains the Pellet files even though Semantic Checker never runs them. If you
 redistribute an environment with these packages installed (a container image, for example), the
 licences of everything in it apply to that distribution.
 

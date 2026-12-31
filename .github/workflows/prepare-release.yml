@@ -27,12 +27,12 @@ on:
 permissions: {}
 
 concurrency:
-  group: semantic-crosscheck-release
+  group: semantic-checker-release
   cancel-in-progress: false
 
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main' && github.repository == 'Technoetic/semantic-crosscheck'
+    if: github.ref == 'refs/heads/main' && github.repository == 'Technoetic/semantic-checker'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

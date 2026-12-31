@@ -1,11 +1,11 @@
 ---
 name: semantic-crosscheck
-description: "Use when verifying an ontology plus semantic layer built on PostgreSQL 17: a hierarchy closure, SQL and SHACL data rules, OWL reasoning with HermiT and a Cube data model generated from one crosscheck.toml and checked against each other and against hand-written gold SQL. Also use to check a Cube model that already exists against gold SQL, run the synthetic demo, install the pinned Cube adapter, or explain semantic-crosscheck results (pass, fail, error, not_run, not_proven)."
+description: "Use when verifying an ontology plus semantic layer built on PostgreSQL 17: a hierarchy closure, SQL and SHACL data rules, OWL reasoning with HermiT and a Cube data model generated from one crosscheck.toml and checked against each other and against hand-written gold SQL. Also use to check a Cube model that already exists against gold SQL, run the synthetic demo, install the pinned Cube adapter, or explain Semantic Checker results (pass, fail, error, not_run, not_proven)."
 ---
 
-# semantic-crosscheck
+# Semantic Checker
 
-semantic-crosscheck looks for places where a PostgreSQL database, the semantic layer above it and SQL that a person wrote
+Semantic Checker looks for places where a PostgreSQL database, the semantic layer above it and SQL that a person wrote
 (gold SQL) do not say the same. It computes the same thing in two ways and compares the answers. For a difference it names
 the configuration entry of the check (`config_ref`) and what to correct first (`next:`). A difference is a defect on one of
 the two sides; agreement alone does not show that a business rule is right.

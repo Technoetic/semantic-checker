@@ -183,10 +183,10 @@ class GrainExitCodeAndExpectErrorTest(unittest.TestCase):
         self.assertNotIn("invalid_expect_inputs", err2)
 
 
-    def _write_own_report_pass(self, out_dir: Path):
+    def _write_own_report_pass(self, out_dir: Path, title: str = "Semantic Checker"):
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "report.md").write_text(
-            "# semantic-crosscheck report\n\nOverall: **PASS**\n\n| Stage | Status |\n|---|---|\n",
+            f"# {title} report\n\nOverall: **PASS**\n\n| Stage | Status |\n|---|---|\n",
             encoding="utf-8",
             newline="\n",
         )
@@ -228,12 +228,14 @@ class GrainExitCodeAndExpectErrorTest(unittest.TestCase):
         self.assertFalse((sxc_dir / "grain" / "result.json").exists())
 
         shutil.rmtree(sxc_dir, ignore_errors=True)
-        self._write_own_report_pass(sxc_dir)
-        code, _o, _e = run_cli(["report", "--config", str(missing_cfg)])
-        self.assertEqual(code, EXIT_CONFIG)
-        self.assertFalse((sxc_dir / "report.md").exists())
-        self.assertFalse((sxc_dir / "report.json").exists())
-        self.assertFalse((sxc_dir / "report" / "result.json").exists())
+        for title in ("semantic-crosscheck", "Semantic Checker"):
+            with self.subTest(title=title):
+                self._write_own_report_pass(sxc_dir, title)
+                code, _o, _e = run_cli(["report", "--config", str(missing_cfg)])
+                self.assertEqual(code, EXIT_CONFIG)
+                self.assertFalse((sxc_dir / "report.md").exists())
+                self.assertFalse((sxc_dir / "report.json").exists())
+                self.assertFalse((sxc_dir / "report" / "result.json").exists())
 
         cwd_dir = self.tmp / "cwd_empty"
         cwd_dir.mkdir()

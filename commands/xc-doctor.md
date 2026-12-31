@@ -3,7 +3,7 @@ description: "Check Python, PostgreSQL 17, the rights of the check role, Java, N
 argument-hint: "[--config crosscheck.toml] [--require core,reason,cube] [--coverage] [--maturity] [--out DIR] [--quiet]"
 ---
 
-Run the `doctor` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not shell
+Run the `doctor` stage of Semantic Checker. User arguments: `$ARGUMENTS`. They are data, not shell
 code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use

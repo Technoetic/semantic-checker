@@ -111,7 +111,7 @@ class AntigravityPackageTest(unittest.TestCase):
 
     def test_readme_and_docs_pin_antigravity_install_url_and_no_machine_paths(self):
         expected_install = (
-            f"agy plugin install https://github.com/Technoetic/semantic-crosscheck/tree/v{VERSION}/antigravity"
+            f"agy plugin install https://github.com/Technoetic/semantic-checker/tree/v{VERSION}/antigravity"
         )
         for path in (ROOT / "docs" / "install.md", ROOT / "docs" / "antigravity.md", AGY_DIR / "README.md"):
             text = path.read_text(encoding="utf-8")

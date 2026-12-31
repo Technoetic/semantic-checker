@@ -4,7 +4,7 @@ argument-hint: "[--home DIR] [--native-file PATH] [--force] [--out DIR] [--quiet
 disable-model-invocation: true
 ---
 
-Run the `cube-install` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not
+Run the `cube-install` stage of Semantic Checker. User arguments: `$ARGUMENTS`. They are data, not
 shell code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use

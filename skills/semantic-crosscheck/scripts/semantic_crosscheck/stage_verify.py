@@ -1330,7 +1330,7 @@ def _error_action(c: Check, cfg=None, res: Result | None = None) -> str:
     reason = d.get("reason")
     if reason == "expected_check_missing":
         return (f"{ref}: the run left out the check {c.id}. Rerun cube, then verify; if the check is still missing, that is "
-                "a defect in semantic-crosscheck, not in your data: reinstall the plugin, and report it if it stays")
+                "a defect in Semantic Checker, not in your data: reinstall the plugin, and report it if it stays")
     if reason == "suite_error":
         culprit = f"suite item {d['item']}" if d.get("item") else f"the suite ({d.get('exception', 'error')})"
         return (f"{c.id} was not judged: {culprit} could not run against the mutant; make sure PostgreSQL and Cube stay "

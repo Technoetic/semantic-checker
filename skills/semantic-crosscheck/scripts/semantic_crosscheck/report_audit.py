@@ -661,7 +661,7 @@ def _status_cell(stage: str, summary: dict) -> str:
 
 
 def _render_md(summary: dict, generated_at: str, config_name: str) -> str:
-    lines = ["# semantic-crosscheck report", "",
+    lines = ["# Semantic Checker report", "",
              f"Overall: **{summary['status'].upper()}**"
              + (f", config `{_md(config_name)}`" if config_name else "")
              + f", generated {generated_at}", ""]

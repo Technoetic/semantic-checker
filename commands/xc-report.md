@@ -3,7 +3,7 @@ description: "Write the verdict over all stages, with failed checks, stale resul
 argument-hint: "[--config crosscheck.toml] [--out DIR] [--require-doctor] [--permitted-assumptions LIST] [--epistemic-audit] [--spec-lock FILE] [--quiet]"
 ---
 
-Run the `report` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not shell
+Run the `report` stage of Semantic Checker. User arguments: `$ARGUMENTS`. They are data, not shell
 code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use

@@ -44,7 +44,7 @@ class ChangelogTest(unittest.TestCase):
         text = read(CHANGELOG)
         released = release_date()
         self.assertNotRegex(text, rf"## \[{re.escape(VERSION)}\] - Unreleased")
-        self.assertIn(f"[{VERSION}]: https://github.com/Technoetic/{NAME}/releases/tag/v{VERSION}", text)
+        self.assertIn(f"[{VERSION}]: https://github.com/Technoetic/semantic-checker/releases/tag/v{VERSION}", text)
         self.assertIn(f"docs/releases/v{VERSION}.md", text)
         self.assertIn(released.isoformat(), read(NOTES))
 
@@ -121,9 +121,9 @@ class InstallCommandTest(unittest.TestCase):
         plugin = manifest(".claude-plugin/plugin.json")["name"]
         self.assertEqual(plugin, manifest(".codex-plugin/plugin.json")["name"])
         text = read(INSTALL)
-        for line in (f"/plugin marketplace add Technoetic/{NAME}", f"/plugin install {plugin}@{claude}",
+        for line in ("/plugin marketplace add Technoetic/semantic-checker", f"/plugin install {plugin}@{claude}",
                      f"/plugin uninstall {plugin}@{claude}", f"/plugin marketplace remove {claude}",
-                     f"codex plugin marketplace add Technoetic/{NAME} --ref v{VERSION}", f"codex plugin add {plugin}@{codex}",
+                     f"codex plugin marketplace add Technoetic/semantic-checker --ref v{VERSION}", f"codex plugin add {plugin}@{codex}",
                      f"codex plugin remove {plugin}@{codex}", f"codex plugin marketplace remove {codex}"):
             with self.subTest(command=line):
                 self.assertIn(line, text)
@@ -142,7 +142,7 @@ class InstallCommandTest(unittest.TestCase):
 
     def test_security_contact_and_maintainer_checklist(self):
         text = read(ROOT / "SECURITY.md")
-        self.assertIn(f"https://github.com/Technoetic/{NAME}/security/advisories/new", text)
+        self.assertIn("https://github.com/Technoetic/semantic-checker/security/advisories/new", text)
         self.assertIn("private vulnerability reporting", text)
         self.assertIn("git config core.hooksPath .githooks", text)
         self.assertIn("## TLS", text)

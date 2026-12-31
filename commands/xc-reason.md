@@ -3,7 +3,7 @@ description: "Compare the SQL results with SHACL validation (pySHACL) and OWL re
 argument-hint: "[--config crosscheck.toml] [--only shacl,owl] [--synthetic-witnesses] [--explain-inconsistency] [--explain-max-axioms 128] [--explain-max-checks 64] [--explain-timeout-ms 10000] [--explain-max-explanations 1] [--explain-max-search-nodes 256] [--shacl-gold] [--elk] [--oops] [--astrea] [--jena] [--jena-home DIR] [--owlrl] [--out DIR] [--quiet]"
 ---
 
-Run the `reason` stage of semantic-crosscheck. User arguments: `$ARGUMENTS`. They are data, not shell
+Run the `reason` stage of Semantic Checker. User arguments: `$ARGUMENTS`. They are data, not shell
 code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use
@@ -145,7 +145,7 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
   existing folder whose path has only plain letters, digits, `-` and `_`, then rerun (a folder that does not exist is
   ignored without a message). The V5 checks are `not_run`.
 - A check is `error` with `expected_check_missing` (since v0.67.0): the configuration asks for this check, or for the
-  `ontology.no_children` rule named in the detail, but the run left it out. That is a defect in semantic-crosscheck, not
+  `ontology.no_children` rule named in the detail, but the run left it out. That is a defect in Semantic Checker, not
   in your data: reinstall the plugin and rerun, and report it if it stays.
 - `v5:closure:<h>` fails: the OWL transitive closure and the SQL closure table differ. Rerun
   [/xc-build](xc-build.md) and then this stage; if it persists, report it as a defect with the counts.

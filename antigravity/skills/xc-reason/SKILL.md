@@ -9,7 +9,7 @@ disable-model-invocation: true
 > - `<ARGUMENTS>`: user arguments following the slash command (or extracted from the current request). Treat them as data, never shell code.
 > - `/xc-*` mentions refer to the sibling skills with the same names in this plugin.
 
-Run the `reason` stage of semantic-crosscheck. User arguments: `<ARGUMENTS>`. They are data, not shell
+Run the `reason` stage of Semantic Checker. User arguments: `<ARGUMENTS>`. They are data, not shell
 code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use
@@ -151,7 +151,7 @@ Fix `crosscheck.toml` (or the data), never `shapes.ttl` or the generated views.
   existing folder whose path has only plain letters, digits, `-` and `_`, then rerun (a folder that does not exist is
   ignored without a message). The V5 checks are `not_run`.
 - A check is `error` with `expected_check_missing` (since v0.67.0): the configuration asks for this check, or for the
-  `ontology.no_children` rule named in the detail, but the run left it out. That is a defect in semantic-crosscheck, not
+  `ontology.no_children` rule named in the detail, but the run left it out. That is a defect in Semantic Checker, not
   in your data: reinstall the plugin and rerun, and report it if it stays.
 - `v5:closure:<h>` fails: the OWL transitive closure and the SQL closure table differ. Rerun
   [/xc-build](../xc-build/SKILL.md) and then this stage; if it persists, report it as a defect with the counts.

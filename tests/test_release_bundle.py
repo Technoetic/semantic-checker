@@ -16,7 +16,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import verify_release_bundle as bundle
 
-MODULE = "semantic-crosscheck-1.2.3/skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py"
+MODULE = "semantic-checker-1.2.3/skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py"
 
 
 def rewrite(path, level=1, change=None, comment=b"", method=zipfile.ZIP_DEFLATED):
@@ -63,7 +63,7 @@ class ReleaseBundleTest(unittest.TestCase):
         self.dir = self.repo / "assets"
         self.dir.mkdir()
         self.tag = "v1.2.3"
-        self.zip = self.dir / "semantic-crosscheck-1.2.3.zip"
+        self.zip = self.dir / "semantic-checker-1.2.3.zip"
         self.proof = self.dir / "verification.json"
         self.sums = self.dir / "SHA256SUMS"
         code = self.repo / "skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py"
@@ -141,13 +141,13 @@ class ReleaseBundleTest(unittest.TestCase):
                 return members
             return change
 
-        late = zipfile.ZipInfo("semantic-crosscheck-1.2.3/zz.py", (2026, 1, 1, 0, 0, 0))
+        late = zipfile.ZipInfo("semantic-checker-1.2.3/zz.py", (2026, 1, 1, 0, 0, 0))
         cases = {
             "contents": (dict(change=lambda m: [(m[0][0], b'VERSION = "1.2.4"\n'), m[1]]),
                          f"{MODULE} has other contents"),
             "contents, longer": (dict(change=lambda m: [(m[0][0], m[0][1] + b"#"), m[1]]),
                                  f"{MODULE} has other contents"),
-            "name": (dict(change=info(filename="semantic-crosscheck-1.2.3/other.py")), f"{MODULE} is missing"),
+            "name": (dict(change=info(filename="semantic-checker-1.2.3/other.py")), f"{MODULE} is missing"),
             "date": (dict(change=info(date_time=(2001, 1, 1, 0, 0, 0))), f"{MODULE} has another date or ZIP attribute"),
             "mode": (dict(change=info(external_attr=0o100755 << 16)), f"{MODULE} has another mode"),
             "system": (dict(change=info(create_system=0)), f"{MODULE} has another mode"),
@@ -248,7 +248,7 @@ class ReleaseBundleTest(unittest.TestCase):
 
         for change, reason in (
             (missing, "SHA256SUMS is missing or not a regular file"),
-            (stale, "SHA256SUMS does not hold the checksums of semantic-crosscheck-1.2.3.zip and verification.json"),
+            (stale, "SHA256SUMS does not hold the checksums of semantic-checker-1.2.3.zip and verification.json"),
             (broken, "verification.json is not valid JSON"),
             (no_runs, "verification.json: field 'runs' is missing"),
             (wrong_type, "verification.json: a field has an unexpected type"),

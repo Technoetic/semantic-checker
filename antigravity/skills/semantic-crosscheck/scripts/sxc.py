@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""semantic-crosscheck command line.
+"""Semantic Checker command line.
 
     python sxc.py <stage> [--config crosscheck.toml] [--out DIR] [options]
 
@@ -22,7 +22,7 @@ Each stage writes <out>/<stage>/result.json (counts and check ids only, never ro
 import sys
 
 if sys.version_info < (3, 11):   # checked before importing the package, which needs tomllib (Python 3.11)
-    sys.stderr.write(f"semantic-crosscheck needs Python 3.11 or newer (this is {sys.version_info[0]}.{sys.version_info[1]}): "
+    sys.stderr.write(f"Semantic Checker needs Python 3.11 or newer (this is {sys.version_info[0]}.{sys.version_info[1]}): "
                      "run sxc.py with a newer python\n")
     sys.exit(3)
 
@@ -69,7 +69,7 @@ def base_parser(kind=argparse.ArgumentParser, **settings):
     --universe). optional_stages.parser() adds the other stages; `settings` go to the parser itself."""
     p = kind(prog="sxc.py", description="Cross-check a PostgreSQL 17 closure, SHACL rules, OWL reasoning and a Cube semantic layer.",
              **settings)
-    p.add_argument("--version", action="version", version=f"semantic-crosscheck {VERSION}")
+    p.add_argument("--version", action="version", version=f"Semantic Checker {VERSION}")
     fixed = argparse.ArgumentParser(add_help=False)   # the stages that have no [universes.<id>] selection
     fixed.add_argument("--config", default=None, help="path to crosscheck.toml; it must exist when given (default: "
                                                        "./crosscheck.toml, optional for doctor and cube-install; "
