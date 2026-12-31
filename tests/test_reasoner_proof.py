@@ -845,7 +845,7 @@ class MissingAxiomTest(unittest.TestCase):
         self.assertEqual((c.status, c.detail), ("error", {"reason": "expected_check_missing", "missing": "ontology.no_children[0]"}))
         step = stage_reason.next_action(self.cfg, res)
         self.assertTrue(step.startswith("ontology.no_children[0]: left out of the generated ontology. That is a defect in "
-                                        "semantic-crosscheck, not in your data"), step)
+                                        "Semantic Checker, not in your data"), step)
 
     @unittest.skipUnless(HAVE_OWL, "needs owlready2 and Java (SXC_JAVA or java on PATH)")
     def test_why_it_matters(self):
