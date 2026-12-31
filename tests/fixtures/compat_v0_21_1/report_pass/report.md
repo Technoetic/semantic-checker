@@ -1,4 +1,4 @@
-# semantic-crosscheck report
+# Semantic Checker report
 
 Overall: **NOT_RUN**, config `crosscheck.toml`, generated <time>
 

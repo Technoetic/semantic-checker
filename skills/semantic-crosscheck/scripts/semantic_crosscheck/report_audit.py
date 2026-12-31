@@ -940,7 +940,9 @@ def audit(cfg, out: Path) -> Result:
     generated_at = view.get("generated_at") if isinstance(view.get("generated_at"), str) else ""
     config_name = view.get("config") if isinstance(view.get("config"), str) else (cfg.path.name if cfg is not None else "")
     expected_md = _render_md(dsum, generated_at, config_name)
-    if md_text is None or md_text != expected_md:
+    # Released reports used the former heading. Compare the rest byte for byte.
+    if md_text != expected_md and md_text != expected_md.replace(
+            "# Semantic Checker report\n", "# semantic-crosscheck report\n", 1):
         add(t3, "source_text", "report.md")
     for stage, ds in derived_stages.items():
         if stage not in view_stages or not isinstance(view_stages.get(stage), dict):
