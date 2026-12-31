@@ -27,7 +27,7 @@ NODE_PAIRS = {"v3:pair:m_firm_open.value+m_on_hand.value": "measures.firm_open, 
               "v3:pair:m_on_hand.value+m_consigned.value": "measures.on_hand, measures.consigned"}
 CLOSURE_PAIR = {"v3:pair:has_component_closure.qty+m_firm_open.value": "measures.firm_open"}
 NEXT = ("{ref}: the run left out the check {cid}. Rerun cube, then verify; if the check is still missing, that is a defect "
-        "in semantic-crosscheck, not in your data: reinstall the plugin, and report it if it stays")
+        "in Semantic Checker, not in your data: reinstall the plugin, and report it if it stays")
 
 
 class ExpectedRun(unit.VerifyRun):
