@@ -4,7 +4,7 @@
 
 같은 지표를 정의한 SQL 보고서와 Cube 모델이 실제 데이터에서 같은 답을 내는지 검사합니다.
 
-[![Release](https://img.shields.io/badge/Release-v0.68.0-0D9488?style=flat)](docs/releases/v0.68.0.md)
+[![Release](https://img.shields.io/badge/Release-v0.69.0-0D9488?style=flat)](docs/releases/v0.69.0.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-crosscheck/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-crosscheck/actions/workflows/tests.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-8B5CF6?style=flat)](LICENSE)
 
@@ -300,7 +300,12 @@ MIT · [LICENSE](LICENSE). 실행에 필요한 패키지는 저장소에 들어 
 <a id="recent-changes"></a>
 ## 최근 변경
 
-[v0.68.0](docs/releases/v0.68.0.md)은 이미 쓰는 Cube 모델을 검사하는 `check-model`을 더했습니다.
+[v0.69.0](docs/releases/v0.69.0.md)에서는 `check-model --fail-on-uncovered`로 빠뜨린 정답 SQL과 공개 지표를 찾습니다.
+
+- [check-model example](examples/check-model/README.md)의 GitHub Actions 예제는 읽기 전용 계정으로 보고서 세 개를 대조하고 요약을 보관합니다.
+- `doctor`는 실제 테이블에 없는 열을 알려 줍니다. `verify`도 정답 SQL에서 찾지 못한 열의 이름을 표시합니다.
+
+v0.68.0은 이미 쓰는 Cube 모델을 검사하는 `check-model`을 더했습니다.
 
 - `check-model`은 모델 폴더와 SQL 폴더만 있으면 됩니다. 값이 다르면 그 지표가 적힌 파일과 줄을 알려 줍니다.
 - 평균, 비율, 서로 다른 값의 개수를 만들고 날짜별·월별로 비교합니다. 검사할 수 있는 계층도 커졌습니다.

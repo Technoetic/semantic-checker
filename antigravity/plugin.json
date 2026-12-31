@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "semantic-crosscheck",
   "displayName": "Semantic Crosscheck",
-  "version": "0.68.0",
+  "version": "0.69.0",
   "description": "Checks that your SQL reports and your Cube model give the same answer for the same metric, on your real data. It compares a Cube model that you already have with your own SQL, or generates a hierarchy closure, SQL and SHACL data rules, an OWL ontology and a Cube model from one configuration and compares them with each other. PostgreSQL 17.",
   "suggestedPrompts": [
     "Use semantic-crosscheck to run the synthetic demo end to end.",

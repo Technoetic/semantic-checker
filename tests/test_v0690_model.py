@@ -14,6 +14,22 @@ from semantic_crosscheck import compare, db, model_config, model_report, stage_c
 from semantic_crosscheck.result import Result, StageError
 
 
+class Example(unittest.TestCase):
+    def test_integration_runs_the_documented_commands_as_a_reader(self):
+        demo = pgfixture.ROOT / "examples" / "check-model" / "ci"
+        example = (demo / "check-model.yml").read_text(encoding="utf-8")
+        ci = (pgfixture.ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        commands = example.split("      - name: Compare all three reports as the reader\n", 1)[1]
+        commands = commands.split("        run: |\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("--fail-on-uncovered", commands)
+        self.assertIn("03_part_count.sql", commands)
+        self.assertIn('test -s "$RUNNER_TEMP/ci-model/check-model/summary.md"', commands)
+        self.assertIn("SXC_READONLY_DSN", example)
+        self.assertIn("actions/upload-artifact@", example)
+        self.assertIn("postgresql://sxc_reader@", ci)
+        self.assertIn("        run: |\n" + commands, ci)
+
+
 class Coverage(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -88,7 +104,7 @@ class VerifyNames(unittest.TestCase):
             self.assertNotIn("private detail", str(detail))
 
     def test_data_errors_do_not_copy_messages(self):
-        for state in ("22P02", "23505", "22003", "P0001"):
+        for state in ("22P02", "23505", "22003", "P0001", "42P01", "42601"):
             for detail in self.result(state, "private value"):
                 self.assertNotIn("private", str(detail))
 

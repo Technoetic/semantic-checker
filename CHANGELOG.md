@@ -6,6 +6,19 @@ All notable changes to this project are recorded here. The format follows
 with 0, a minor version can add checks, refuse input that it accepted before and change printed texts, so a run that
 passed can fail after an update; the entry says so.
 
+## [0.69.0] - 2027-01-07
+
+**Added.** `check-model --fail-on-uncovered` exits with 1 and names gold SQL files without entries and public measures
+that were never compared. A file with a skip reason counts as an entry. Without this option the gaps remain under
+`NOT PROVEN`. The option is incompatible with `--init` and `--structure-only` (exit 2). The [CI example](examples/check-model/README.md)
+compares three reports as a reader and saves the summary. CI runs the two database suites for existing models on
+PostgreSQL 13 through 16 in addition to the full PostgreSQL 17 run. All four jobs are required for release evidence.
+
+**Fixed.** `doctor` now fails on missing configured source columns, so an invalid configuration that previously appeared
+ready can fail. `verify` reports the missing name for a gold SQL name error. `check-model` counts missing days on
+dimension-only comparisons and recommends session fixes that account for database-specific role settings and existing
+connection options. See the [release notes](docs/releases/v0.69.0.md).
+
 ## [0.68.0] - 2026-12-30
 
 A team that already has a Cube model can have it checked now, more kinds of measures and larger hierarchies fit into
@@ -1827,6 +1840,7 @@ First release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md)
 [0.65.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.65.0
 [0.64.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.64.0
 
+[0.69.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.69.0
 [0.68.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.68.0
 [0.67.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.67.0
 [0.66.0]: https://github.com/Technoetic/semantic-crosscheck/releases/tag/v0.66.0

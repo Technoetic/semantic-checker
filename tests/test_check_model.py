@@ -766,9 +766,11 @@ class NotProven(unittest.TestCase):
         def lines(server):
             run = mock.Mock(structure_only=True, server=server, facts={"cubes": []}, without_key=[], empty_joins={}, python_files=0)
             return [line for line in model_report.not_proven(run) if "PostgreSQL" in line]
-        self.assertEqual(lines(17), [])
-        for server in (13, 16, 18, 19):
-            self.assertEqual(lines(server), [f"this stage is tested with PostgreSQL 17 only; the server has version {server}"])
+        for server in (14, 15, 16, 17):
+            self.assertEqual(lines(server), [])
+        for server in (12, 13, 18, 19):
+            self.assertEqual(lines(server), [
+                f"this stage is tested with PostgreSQL 14, 15, 16, 17. The server has version {server}"])
 
     def test_the_values_of_a_parameter_that_nobody_asked_for(self):
         def lines(**more):

@@ -443,7 +443,8 @@ def error_detail(e: BaseException, gold=None) -> dict:
 def pg_error(e: BaseException, gold=None) -> dict:
     """error_detail() plus the message of PostgreSQL when it can only hold names (NAME_ERRORS)."""
     detail = error_detail(e, gold)
-    if detail.get("sqlstate") in NAME_ERRORS:
+    # verify needs the undefined column only. Keep its other errors limited to their code.
+    if detail.get("sqlstate") in NAME_ERRORS and (gold is None or detail["sqlstate"] == "42703"):
         detail["message"] = str(e.args[0].get("M", ""))[:200]
     return detail
 

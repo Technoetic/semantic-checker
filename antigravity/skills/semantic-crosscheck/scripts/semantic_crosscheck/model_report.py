@@ -8,7 +8,7 @@ import sys
 from .model_config import DEFAULT_CONFIG
 
 NAMES_SHOWN = 20
-TESTED_SERVER = 17
+TESTED_SERVERS = (14, 15, 16, 17)
 NEXT = {
     "stage": "correct what the message names, then rerun",
     "model:compile": "repair the place that Cube names, then rerun",
@@ -294,8 +294,9 @@ def not_proven(run) -> list[str]:
         lines.append(f"{run.python_files} Python files of the model were left out, because the installed Cube cannot run "
                      "them")
     lines.append("settings of cube.js or cube.py, access policies and the security context were not used")
-    if run.server != TESTED_SERVER:
-        lines.append(f"this stage is tested with PostgreSQL {TESTED_SERVER} only; the server has version {run.server}")
+    if run.server not in TESTED_SERVERS:
+        tested = ", ".join(map(str, TESTED_SERVERS))
+        lines.append(f"this stage is tested with PostgreSQL {tested}. The server has version {run.server}")
     lines.append("the answer holds for the data of this moment; other data can show other differences")
     return lines
 

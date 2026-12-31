@@ -70,10 +70,19 @@ class ValuesOfTheGoldSql(unittest.TestCase):
     def sources(self, sql):
         return [(source.table, source.expression) for source in self.choose(sql).sources]
 
+    def test_extract_year_keeps_the_expression_and_the_observed_year(self):
+        # PostgreSQL 13 prints EXTRACT as date_part with a cast. Check a single exact expression per server.
+        sql = "SELECT id FROM ITEMS WHERE extract(year FROM day) = CAST(:x AS integer)"
+        expression = ("date_part('year'::text, (sxc_row.day)::timestamp without time zone)"
+                      if db.server_version_num(self.conn) // 10000 == 13 else "EXTRACT(year FROM sxc_row.day)")
+        values = self.choose(sql)
+        self.assertEqual([(s.table, s.expression) for s in values.sources], [(ITEMS, expression)])
+        self.assertEqual((values.missing, values.lost, values.more), (["2026"], 1, False))
+        self.assertEqual(self.choose(sql, ["2026"]).missing, [])
+
     def test_the_columns_that_a_statement_compares(self):
         for sql, found in (
                 ("SELECT id FROM ITEMS WHERE class = :x", [CLASS]), ("SELECT id FROM ITEMS WHERE class = CAST(:x AS varchar)", [CLASS]),
-                ("SELECT id FROM ITEMS WHERE extract(year FROM day) = CAST(:x AS integer)", [(ITEMS, "EXTRACT(year FROM sxc_row.day)")]),
                 ("SELECT id FROM ITEMS WHERE date_part('year', day) = CAST(:x AS integer)",
                  [(ITEMS, "date_part('year'::text, (sxc_row.day)::timestamp without time zone)")]),
                 ("SELECT id FROM ITEMS WHERE letters = CAST(:x AS varchar)", [(ITEMS, "sxc_row.letters")]),

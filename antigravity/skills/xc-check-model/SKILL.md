@@ -1,6 +1,6 @@
 ---
 name: xc-check-model
-description: "Check an existing Cube model: does it compile, do its keys and joins hold, do its measures agree with your SQL Arguments: [--model FOLDER] [--gold FOLDER] [--config FILE] [--init] [--structure-only] [--out DIR] [--quiet]"
+description: "Check an existing Cube model: does it compile, do its keys and joins hold, do its measures agree with your SQL Arguments: [--model FOLDER] [--gold FOLDER] [--config FILE] [--init] [--structure-only] [--fail-on-uncovered] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 
@@ -29,6 +29,9 @@ changes the model or the SQL files.
    run ends as NOT_RUN (exit 1), not as PASS.
 3. Without these options the stage reads `./cube-check.toml` (or `--config FILE`) and compares every mapped gold SQL
    file with Cube. `--model FOLDER` and `--gold FOLDER` override the two folders of the file.
+
+Use `--fail-on-uncovered` for a comparison to exit 1 on a gold file without a mapping or a reason to skip,
+or a public measure without a comparison. Combining it with `--init` or `--structure-only` exits 2.
 
 `--out DIR` selects the output directory (default: `.sxc` next to the configuration); a folder `check-model` in it that
 this stage did not make is refused and stays as it is. `--quiet` prints only the summary line. Read

@@ -7,7 +7,7 @@ or the SQL files.
 You need:
 
 - a folder with the model (`.yml`, `.yaml`, `.js`; Jinja inside YAML works, Python files do not),
-- PostgreSQL 13 or later and a role that may read the tables, named by `SXC_PG_DSN` (tested with 17),
+- PostgreSQL 13 or later and a role that may read the tables, named by `SXC_PG_DSN` (tested with 14, 15, 16 and 17),
 - Node.js 22 or later and the Cube adapter (`sxc.py cube-install`, once),
 - for the comparison: a folder with gold SQL, one `SELECT` per file with `:name` parameters, and a session that writes dates
   in the ISO style (`DateStyle`) and floating-point numbers with all their digits (`extra_float_digits` 1 or more).
@@ -166,6 +166,7 @@ gold SQL computes with floating-point numbers, set `decimals`. Cube hides a prim
 | `model:values` | every mapped measure had at least one gold value other than NULL, 0 and an empty text that its `decimals` can tell from 0 |
 | `model:cases` | the gold SQL showed all values that it has an answer for, for every parameter without `cases` (printed only when it did not) |
 | `model:coverage` | at least one gold file was compared |
+| `model:uncovered` | with `--fail-on-uncovered`, all gold files have entries and every public measure was compared |
 | `model:unchanged` | the model files and the gold files were the same before and after |
 
 A relationship that is wider than the data (`one_to_many` although every row has one partner) passes, and so do rows
@@ -201,7 +202,17 @@ The output (`.sxc/check-model/summary.md` for people, `result.json` for programs
 values. The stage writes to the folder `check-model` in `--out` and nowhere else. It refuses such a folder when it did
 not make it itself, or when the model, the gold SQL or the mapping lies in it.
 
-Exit codes: 0 every check passed, 1 something failed or was not compared, 2 configuration, 3 environment.
+Exit codes are 0 for a pass, 1 for a failed check or an incomplete run, 2 for invalid configuration and 3 for environment errors.
+
+### Require coverage in CI
+
+By default a missing mapping for a gold SQL file or a public measure left untested appears under `NOT PROVEN`.
+Add `--fail-on-uncovered` to require both. The `model:uncovered` check names the files and measures and exits
+with 1 if either list has entries. A file with `skip = "reason"` has an entry. Skipping it cannot supply a
+comparison for a measure. The other `NOT PROVEN` lines and the checks on mapped values keep their usual meaning.
+
+The option requires a comparison. Combining it with `--init` or `--structure-only` exits with 2. See the
+[read-only workflow and its third gold report](../examples/check-model/README.md#require-coverage-in-github-actions).
 
 ## What a PASS does not prove
 

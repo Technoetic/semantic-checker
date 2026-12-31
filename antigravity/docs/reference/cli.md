@@ -29,7 +29,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 
 | 단계 | 역할 | 단계별 옵션 | 주요 산출물 |
 |---|---|---|---|
-| `check-model` | 이미 있는 Cube 모델 검사(0.68.0부터): 컴파일, 멤버 SQL, 기본 키, 조인 관계를 확인하고 정답 SQL과 지표 값을 비교. `crosscheck.toml`·`doctor`·`build` 불필요. [사용법과 한계](../check-model.md) | `--model FOLDER`, `--gold FOLDER`, `--init`(매핑 초안 작성), `--structure-only`; `--config FILE` 생략 시 `./cube-check.toml`이 있으면 사용 | `check-model/result.json`, `check-model/summary.md` |
+| `check-model` | 이미 있는 Cube 모델 검사(0.68.0부터): 컴파일, 멤버 SQL, 기본 키, 조인 관계를 확인하고 정답 SQL과 지표 값을 비교. `crosscheck.toml`·`doctor`·`build` 불필요. [사용법과 한계](../check-model.md) | `--model FOLDER`, `--gold FOLDER`, `--init`(매핑 초안 작성), `--structure-only`, `--fail-on-uncovered`; `--config FILE` 생략 시 `./cube-check.toml`이 있으면 사용 | `check-model/result.json`, `check-model/summary.md` |
 | `expect` | 전용 fixture DB에서 gold SQL·Cube를 실행해 `[[gold.expect]]`의 문자 그대로 기대 행과 비교. [사용법](../../skills/xc-expect/SKILL.md) | `--allow-fixture-database`, `--dsn-env NAME` | `expect/result.json`, `expect/build/`, `expect/cube/`, `expect/server.log` |
 | `measure-oracle` | 원시 행에서 SUM/COUNT를 계산하여 Cube와 비교. 전체 합계, 단일 키 그룹, 기간, 또는 [연결 행 존재 여부에 따른 전체 합계](../measure-oracle-joins.md) 지원. [명세와 한계](../measure-oracle.md). | `--spec FILE`; `--config PATH` 생략 시 `./crosscheck.toml` 필수 | `measure_oracle/result.json` |
 | `data-rules` | 데이터 규칙을 PostgreSQL과 독립 Python으로 각각 평가해 같은지 확인하고, 규칙별 뷰와 문제 품번 뷰를 검증. [사용법](../../skills/xc-data-rules/SKILL.md) | `--rule ID` | `data_rules/result.json`, `data_rules/rules.sql` |

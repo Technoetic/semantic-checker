@@ -512,6 +512,7 @@ pipeline.
 | shacl-corpus | `shacl12_suite:suite` | never passes | `not_run` (`suite_not_pinned`): an unpinned SHACL 1.2 suite ran under `--allow-unpinned-suite`, so its expected reports are not verified as the suite's and the stage cannot pass |
 | shacl-corpus | `w3c:suite` | never passes | `not_run` (`suite_not_pinned`): an unpinned suite ran under `--allow-unpinned-suite`, so its expected reports are not verified as the W3C suite's and the stage cannot pass |
 | doctor | `python` | Python >= 3.11 | `fail` |
+| doctor | `source:columns:<index>` | The configured reference names columns that exist on its source table. | `fail` with the reference and missing column names |
 | doctor | `pg8000` | pg8000 can be imported | `fail`, with the absolute pip command as the next action |
 | doctor | `dsn` | the check-role DSN variable (`source.dsn_env`, or `SXC_PG_DSN` without a configuration) is set | `fail`; the database checks after it are `not_run` (`no_dsn`) |
 | doctor | `connect` | a connection opens | `fail` (`reason` `bad_dsn` (since v0.67.0 with `parameter`), `no_password` (since v0.67.0), `rejected` with SQLSTATE, or `unreachable`; later checks `not_run`, `no_connection`); `not_run` (`no_pg8000`) |
@@ -592,6 +593,7 @@ pipeline.
 | check-model | `model:compile`, `model:members`, `model:key:<cube>`, `model:join:<from>.<to>` | since v0.68.0: a copy of an existing Cube model compiles; PostgreSQL prepares the SQL of every public member; the declared primary key is unique and not NULL; no row has more partners than the declared relationship allows | `fail` with names, SQLSTATE and counts; `error` when a statement could not finish or the model reads `COMPILE_CONTEXT` or needs a package or a file outside its folder |
 | check-model | `gold:<file>` | since v0.68.0: gold SQL and the mapped members return the same rows for every case ([the guide](check-model.md)) | `fail` with the member, its file and line and the number of differing rows; `error` for a refused or cut-off query, cubes that no join connects, or `data_changed`; `not_run` without parameter values |
 | check-model | `model:values`, `model:cases`, `model:coverage`, `model:unchanged` | since v0.68.0: every mapped measure had a gold value other than NULL, 0 and an empty text that its `decimals` can tell from 0; the gold SQL showed all values that it has an answer for, for every parameter without `cases` (added only when it did not); at least one gold file was compared; the model and gold files did not change during the run | `not_run` (`no_values_compared`, `values_not_known`, `nothing_compared`), so agreement on nothing is no pass; `fail` when a file changed |
+| check-model | `model:uncovered` | With `--fail-on-uncovered`, every gold file is mapped or explicitly skipped, and every public measure was compared. |
 | shacl-repair | `fixture:<case>:profile` | local graph and shapes are inside the supported nonrecursive profile | `not_run` for unsupported profile; `error` for malformed input |
 | shacl-repair | `fixture:<case>:before`, `fixture:<case>:after` | actual normalized report bags equal independent authored expectations | `fail` on disagreement; `error` on validation/protocol failure |
 | shacl-repair | `fixture:<case>:retention` | explicit shape targets remain targeted before and after | `fail` when an obligation is absent or erased |
@@ -2340,9 +2342,9 @@ changes a verdict, and a missing oracle leaves its checks `not_run`.
 
 ## Optional verification of independent evidence
 
-For declared view dependencies, per-fact contributions, as-of stock and executed parameter pairs, see the [v0.40.0 verification guides](https://github.com/Technoetic/semantic-crosscheck/blob/v0.68.0/docs/releases/v0.40.0.md).
+For declared view dependencies, per-fact contributions, as-of stock and executed parameter pairs, see the [v0.40.0 verification guides](https://github.com/Technoetic/semantic-crosscheck/blob/v0.69.0/docs/releases/v0.40.0.md).
 
-Gold lineage uses a fresh traversal budget for each reference query. The [date-window example](parameter-pair-coverage.md) combines V2 comparison coverage with independently authored expected rows to detect a shared filter omission. See the [v0.41.0 checks](https://github.com/Technoetic/semantic-crosscheck/blob/v0.68.0/docs/releases/v0.41.0.md).
+Gold lineage uses a fresh traversal budget for each reference query. The [date-window example](parameter-pair-coverage.md) combines V2 comparison coverage with independently authored expected rows to detect a shared filter omission. See the [v0.41.0 checks](https://github.com/Technoetic/semantic-crosscheck/blob/v0.69.0/docs/releases/v0.41.0.md).
 
 The [deployed view check](gold-lineage.md) compares direct relation dependencies before crediting the declared lineage. The [parameter audit](parameter-pair-coverage.md) can measure explicitly selected triples on the same V2 schedule. The [temporal BOM example](temporal-bom.md) independently checks how overlapping validity intervals affect scalar and grouped counts.
 
