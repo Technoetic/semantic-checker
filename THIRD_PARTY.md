@@ -355,7 +355,7 @@ All v0.33.0 additions are original Python standard-library implementations with 
 - treatment-arm activation and control-arm zero-leakage silent no-op audits (`--check-activation`, exit code `70`) in `tools/paired_release.py` and `tools/run_paired_example.py`;
 - strict JSON parsing and canonical `manifest_sha256` self-verification with `unsealed_legacy` backward compatibility and structured `near_misses` drift codes for Cube `installed.json` (`cube_run.py`, `cube_install.py`, `doctor.py`), plus the read-only host/platform/CI verification boundary matrix (`coverage_matrix.py`, `doctor --coverage`).
 
-`ai3inc/foldboost` is an existing Reference Atlas source previously recorded for `agentic-vault` `v0.56.0` and reused here for `semantic-crosscheck`'s paired detector release ledger, Cube adapter installation integrity, and platform verification disclosures. No biomolecular or GPU/CUDA adapters, `.pth` interpreter hooks, Unix-socket resident servers, NumPy dependencies, or external source files from `ai3inc/foldboost` are copied, installed, or bundled.
+`ai3inc/foldboost` is an existing Reference Atlas source previously recorded for `agentic-vault` `v0.56.0` and reused here for Semantic Checker's paired detector release ledger, Cube adapter installation integrity, and platform verification disclosures. No biomolecular or GPU/CUDA adapters, `.pth` interpreter hooks, Unix-socket resident servers, NumPy dependencies, or external source files from `ai3inc/foldboost` are copied, installed, or bundled.
 
 ## v0.34.0 PostgreSQL 17 catalog precision, zero-extra-round-trip relation disclosures and paired fixture leakage audit
 
@@ -387,7 +387,7 @@ All v0.36.0 additions are original Python standard-library implementations with 
 - pure-stdlib closed-enum trust-assumption derivation (`ASSUMPTION_CODES`, 17 codes) and opt-in `report --permitted-assumptions <csv|none>` allowlist checking (`assumptions:permitted`) in `skills/semantic-crosscheck/scripts/semantic_crosscheck/report.py` and `sxc.py`, informed by the `permitted_axioms` policy pattern in `openai/math`'s Lean comparator challenges;
 - removal of remaining production and CI `assert` statements (enforced via an AST test), paired with the pure-stdlib relocated-CWD, read-only source SHA-256 and `python -O -B` negative tamper-rejection verifier `tools/portability_check.py`, informed by the Einstein 4-manifolds portability check and Mahler reproduction checks in `openai/math`.
 
-`openai/math` is an existing Reference Atlas source previously recorded for `agentic-vault` `v0.59.0` and reused here for `semantic-crosscheck`'s paired-release fixture integrity, opt-in assumption allowlist reporting, and `-O` portability verification. No Lean proofs, mathematical datasets, heavy numeric packages, or external source files from `openai/math` are copied, installed, or bundled.
+`openai/math` is an existing Reference Atlas source previously recorded for `agentic-vault` `v0.59.0` and reused here for Semantic Checker's paired-release fixture integrity, opt-in assumption allowlist reporting, and `-O` portability verification. No Lean proofs, mathematical datasets, heavy numeric packages, or external source files from `openai/math` are copied, installed, or bundled.
 
 ## v0.37.0 PostgreSQL 17 invalid-index & view-dependency guards, crash-consistent result fsync, DDMIN chunk reduction and Holm-Bonferroni diagnostics
 
