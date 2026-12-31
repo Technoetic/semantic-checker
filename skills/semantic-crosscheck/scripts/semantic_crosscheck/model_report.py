@@ -8,7 +8,7 @@ import sys
 from .model_config import DEFAULT_CONFIG
 
 NAMES_SHOWN = 20
-TESTED_SERVERS = (14, 15, 16, 17)
+TESTED_SERVERS = (13, 14, 15, 16, 17)
 NEXT = {
     "stage": "correct what the message names, then rerun",
     "model:compile": "repair the place that Cube names, then rerun",

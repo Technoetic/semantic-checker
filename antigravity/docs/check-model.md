@@ -7,7 +7,7 @@ or the SQL files.
 You need:
 
 - a folder with the model (`.yml`, `.yaml`, `.js`; Jinja inside YAML works, Python files do not),
-- PostgreSQL 13 or later and a role that may read the tables, named by `SXC_PG_DSN` (tested with 14, 15, 16 and 17),
+- PostgreSQL 13 or later and a role that may read the tables, named by `SXC_PG_DSN` (tested with 13, 14, 15, 16 and 17),
 - Node.js 22 or later and the Cube adapter (`sxc.py cube-install`, once),
 - for the comparison: a folder with gold SQL, one `SELECT` per file with `:name` parameters, and a session that writes dates
   in the ISO style (`DateStyle`) and floating-point numbers with all their digits (`extra_float_digits` 1 or more).
