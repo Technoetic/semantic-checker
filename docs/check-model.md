@@ -7,7 +7,7 @@ or the SQL files.
 You need:
 
 - a folder with the model (`.yml`, `.yaml`, `.js`; Jinja inside YAML works, Python files do not),
-- PostgreSQL 13 or later and a role that may read the tables, named by `SXC_PG_DSN` (tested with 13, 14, 15, 16 and 17),
+- PostgreSQL 17 or later and a role that may read the tables, named by `SXC_PG_DSN` (tested with 17),
 - Node.js 22 or later and the Cube adapter (`sxc.py cube-install`, once),
 - for the comparison: a folder with gold SQL, one `SELECT` per file with `:name` parameters, and a session that writes dates
   in the ISO style (`DateStyle`) and floating-point numbers with all their digits (`extra_float_digits` 1 or more).
@@ -125,8 +125,6 @@ written into `cases`, when the gold SQL
   partitioned table, or behind a `LEFT JOIN` with a value that the joined view or subquery computes;
 - contains a `VALUES` list, reads a foreign table, or reads a table to which it gives other column names
   (`FROM part AS p (id, class)`) or to which a view or an SQL function anywhere in the database gives other ones;
-- on PostgreSQL 13 to 16: has a subquery in an expression, such as `item_no IN (SELECT ...) AS listed`, because the plan of
-  these versions does not show what is looked up there;
 
 and when the role cannot read all rows of the table, or not within `statement_timeout_ms`. A dimension with `max_rows`
 values or more ends as `ERROR`: raise `max_rows` or write the values into `cases`. So does a file that fails for one of the

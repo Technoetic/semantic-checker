@@ -24,7 +24,7 @@ from .result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, Result, StageError, _is_li
 STAGE = "check-model"
 CUBE_VERSION = "1.8.47"
 STARTUP_TIMEOUT_S = 120
-OLDEST_SERVER = 130000
+OLDEST_SERVER = db.MIN_SERVER_VERSION
 CUBE_ROW_LIMIT = 50000                      # Cube refuses a larger limit unless its environment raises it
 MAX_RESPONSE_BYTES = 128 * 1024 * 1024
 MARKER = ".sxc-check-model"                 # stands in the folder that this stage made, and names its copy of the model
@@ -155,6 +155,7 @@ class Run:
 
     def check(self) -> None:
         self.python_files = model_facts.copy_model(self.files, self.folder)
+        # _check_server enforces the shared minimum and records the version in one round trip.
         self.conn = db.connect(self.cfg.dsn_env, require_pg17=False)
         try:
             self._check_server()
@@ -171,7 +172,7 @@ class Run:
     def _check_server(self) -> None:
         version = db.server_version_num(self.conn)
         if version < OLDEST_SERVER:
-            raise StageError(f"PostgreSQL 13 or later is required (server_version_num {version})", EXIT_ENV)
+            raise StageError(f"PostgreSQL {OLDEST_SERVER // 10000} or later is required (server_version_num {version})", EXIT_ENV)
         self.server = version // 10000
         self.server_zone = db.scalar(self.conn, "SHOW TimeZone")
         zone = self.cfg.timezone

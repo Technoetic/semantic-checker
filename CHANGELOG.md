@@ -11,8 +11,10 @@ passed can fail after an update; the entry says so.
 **Added.** `check-model --fail-on-uncovered` exits with 1 and names gold SQL files without entries and public measures
 that were never compared. A file with a skip reason counts as an entry. Without this option the gaps remain under
 `NOT PROVEN`. The option is incompatible with `--init` and `--structure-only` (exit 2). The [CI example](examples/check-model/README.md)
-compares three reports as a reader and saves the summary. CI runs the two database suites for existing models on
-PostgreSQL 13 through 16 in addition to the full PostgreSQL 17 run. All four jobs are required for release evidence.
+compares three reports as a reader and saves the summary.
+
+**Changed.** `check-model` now requires PostgreSQL 17 or later, the same minimum as the generated pipeline.
+On older servers it exits with code 3 before compiling the model.
 
 **Fixed.** `doctor` now fails on missing configured source columns, so an invalid configuration that previously appeared
 ready can fail. `verify` reports the missing name for a gold SQL name error. `check-model` counts missing days on

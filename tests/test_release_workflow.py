@@ -247,26 +247,6 @@ class EvidenceTest(unittest.TestCase):
     def test_v2_exact_success(self):
         self.check(self.doc)
 
-    def test_each_check_model_server_is_required_from_v069_onwards(self):
-        for major in (13, 14, 15, 16):
-            name = f"check-model / PostgreSQL {major}"
-            self.assertIn(name, flow.EXPECTED_JOBS)
-            run = self.doc["runs"]["pull_request"]
-            jobs = run["jobs"]
-            run["jobs"] = [job for job in jobs if job["name"] != name]
-            with self.assertRaisesRegex(ValueError, "incomplete CI jobs"):
-                self.check(self.doc)
-            run["jobs"] = jobs
-        for run in self.doc["runs"].values():
-            run["jobs"] = [job for job in run["jobs"] if job["name"] in bundle.PRE_069_JOBS]
-        for tag in ("v0.68.0", "v0.69.0"):
-            self.doc["release"] = self.doc["runs"]["tag_dispatch"]["ref"] = tag
-            if tag == "v0.68.0":
-                bundle.check_evidence(self.doc, tag, COMMIT, "0" * 64, tree=TREE, tag_object=TAG_OBJECT)
-            else:
-                with self.assertRaisesRegex(ValueError, "incomplete CI jobs"):
-                    bundle.check_evidence(self.doc, tag, COMMIT, "0" * 64, tree=TREE, tag_object=TAG_OBJECT)
-
     def test_v2_bundle_requires_annotated_tag_and_rebuild(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)

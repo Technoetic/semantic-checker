@@ -260,7 +260,7 @@ Its use lies in the repetition, not in the first search. `check-model` compares 
 For the commands on this page:
 
 - **Python 3.11 or later**: every command
-- **PostgreSQL 17 or later**: the database to check. For `check-model` alone, 13 or later
+- **PostgreSQL 17 or later**: all database checks, including `check-model`
 - **Java 11 or later**: only `reason`, which derives OWL relations
 - **Node.js 22 or later**: only the commands that install or start Cube (`cube-install`, `check-model`, `cube`, `verify`)
 

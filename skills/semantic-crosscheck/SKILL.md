@@ -13,7 +13,7 @@ the two sides; agreement alone does not show that a business rule is right.
 ## Which way fits
 
 1. **There is already a Cube model.** Use `check-model`. It checks that the model compiles, that its keys and joins hold
-   in the data, and that its measures agree with the user's own SQL files. `check-model` needs PostgreSQL 13 or later,
+   in the data, and that its measures agree with the user's own SQL files. `check-model` needs PostgreSQL 17 or later,
    Node.js and the Cube adapter, but no `crosscheck.toml`, `doctor` or `build`: a project without `crosscheck.toml` is no
    reason to skip it. Run it in this order; [xc-check-model](../../commands/xc-check-model.md) says what each command does:
 

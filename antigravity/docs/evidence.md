@@ -8,7 +8,7 @@
 |---|---|
 | [릴리스 검증 JSON](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.69.0/verification.json) | 공개 커밋과 CI 실행 기록을 대조하고 실행·건너뜀·실패 건수를 확인합니다. |
 | [GitHub Actions](https://github.com/Technoetic/semantic-crosscheck/actions/workflows/tests.yml) | 운영체제·Python 버전별 단위 검사, PostgreSQL·HermiT·Cube 통합, 정적 검사와 배포 파일 검사를 실행합니다. |
-| 기존 Cube 모델 검사 | PostgreSQL 13~16에서 판마다 `test_check_model_pg`와 `test_model_values_pg`를 건너뛰는 시험 없이 실행합니다. 17에서는 전체 통합 검사와 읽기 전용 CI 예제를 실행합니다. |
+| 기존 Cube 모델 검사 | PostgreSQL 17에서 모델 검사를 포함한 전체 통합 시험을 빠짐없이 실행하고, 읽기 전용 계정으로 보고서 세 개를 대조합니다. |
 | 통합 검사 | 정상 데모와 오류 데모가 예상한 종료 코드를 반환하는지 확인합니다. 통합 테스트가 비어 있거나, 건너뛴 검사·실패·오류가 있으면 작업이 실패합니다. |
 | 데이터 규칙 | PostgreSQL에서 실행한 SQL 결과를 독립 Python 평가, 직접 작성한 기대 결과와 대조합니다. SQL을 의도적으로 바꿔 `rule_xcheck:<id>`가 차이를 잡는지도 확인합니다. |
 | 배포 파일 | [소스 ZIP](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.69.0/semantic-crosscheck-0.69.0.zip) · [SHA256SUMS](https://github.com/Technoetic/semantic-crosscheck/releases/download/v0.69.0/SHA256SUMS) |

@@ -242,7 +242,7 @@ AI 어시스턴트가 이 플러그인으로 어긋난 곳을 더 많이 찾는�
 아래는 이 문서에 나온 명령에 필요한 것입니다.
 
 - **Python 3.11 이상**: 모든 명령
-- **PostgreSQL 17 이상**: 검사할 데이터베이스. `check-model`만 쓰면 13 이상
+- **PostgreSQL 17 이상**: `check-model`을 포함한 데이터베이스 검사
 - **Java 11 이상**: OWL을 추론하는 `reason`만
 - **Node.js 22 이상**: Cube를 설치하고 실행하는 명령만(`cube-install`·`check-model`·`cube`·`verify`)
 

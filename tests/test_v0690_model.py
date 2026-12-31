@@ -14,6 +14,36 @@ from semantic_crosscheck import compare, db, model_config, model_report, stage_c
 from semantic_crosscheck.result import Result, StageError
 
 
+class MinimumServer(unittest.TestCase):
+    def test_reject_older_servers_before_reading_the_session(self):
+        cfg = SimpleNamespace(dsn_env="SXC_PG_DSN", timezone="UTC")
+        for version in (130000, 140012, 150000, 160099):
+            for structure_only in (False, True):
+                run = SimpleNamespace(cfg=cfg, conn=mock.Mock(), structure_only=structure_only)
+                with (self.subTest(version=version, structure_only=structure_only),
+                        mock.patch.object(db, "server_version_num", return_value=version),
+                        mock.patch.object(db, "scalar", side_effect=["UTC", "ISO, MDY", "3"]) as scalar):
+                    with self.assertRaises(StageError) as caught:
+                        stage_check_model.Run._check_server(run)
+                    self.assertEqual(caught.exception.exit_code, 3)
+                    self.assertEqual(str(caught.exception),
+                                     f"PostgreSQL 17 or later is required (server_version_num {version})")
+                    scalar.assert_not_called()
+                    run.conn.run.assert_not_called()
+
+    def test_model_and_pipeline_require_the_same_minimum_and_accept_later_versions(self):
+        self.assertEqual(stage_check_model.OLDEST_SERVER, db.MIN_SERVER_VERSION)
+        self.assertEqual(db.MIN_SERVER_VERSION, 170000)
+        cfg = SimpleNamespace(dsn_env="SXC_PG_DSN", timezone="UTC")
+        for version in (170000, 170011, 180000):
+            run = SimpleNamespace(cfg=cfg, conn=mock.Mock(), structure_only=False)
+            with (self.subTest(version=version),
+                    mock.patch.object(db, "server_version_num", return_value=version),
+                    mock.patch.object(db, "scalar", side_effect=["UTC", "ISO, MDY", "3"])):
+                stage_check_model.Run._check_server(run)
+            self.assertEqual(run.server, version // 10000)
+
+
 class Example(unittest.TestCase):
     def test_integration_runs_the_documented_commands_as_a_reader(self):
         demo = pgfixture.ROOT / "examples" / "check-model" / "ci"

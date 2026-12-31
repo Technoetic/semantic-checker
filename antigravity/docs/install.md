@@ -8,7 +8,7 @@
 | 구성 요소 | 필요한 단계 | 요구 버전 | 최소 버전의 상류 지원 종료 |
 |---|---|---|---|
 | Python + pg8000 (`requirements/core.txt`) | 모든 단계 | **Python 3.11 이상** | 2027-10 무렵(보안 수정 종료) · [PEP 664](https://peps.python.org/pep-0664/) |
-| PostgreSQL | DB를 사용하는 단계 | **PostgreSQL 17 이상** · `check-model`만 쓰면 13부터 | 2029-11-08(마지막 판) · [PostgreSQL 버전 정책](https://www.postgresql.org/support/versioning/) |
+| PostgreSQL | DB를 사용하는 단계 | **PostgreSQL 17 이상** (`check-model` 포함) | 2029-11-08(마지막 판) · [PostgreSQL 버전 정책](https://www.postgresql.org/support/versioning/) |
 | psql 클라이언트 | `docs/setup-roles.sql` 실행 | 최근 버전 | — |
 | OWL·SHACL 패키지(`requirements/reason.txt`): owlready2 · pySHACL · rdflib · owlrl · pyoxigraph · shacl, Python 3.13부터는 purrdf도 | `reason` | 파일에 고정된 버전 | — |
 | Java | `reason`의 HermiT(OWL 추론 엔진) | **Java 11 이상** | 최소 2032-01까지(Eclipse Temurin 11) · [Adoptium 지원 일정](https://adoptium.net/support/) |

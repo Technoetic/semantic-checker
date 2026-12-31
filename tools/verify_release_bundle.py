@@ -28,12 +28,11 @@ V2_SCHEMA = "semantic-crosscheck-release/v2"
 IDENTICAL = "byte-identical"
 RECOMPRESSED = "same contents, different compression"
 INTEGRATION_JOB = "integration / PostgreSQL 17, HermiT, Cube, Jena, ELK, Ontop, shacl-engine, demo end to end"
-PRE_069_JOBS = ({
+EXPECTED_JOBS = ({
     f"unit / {os} / Python {python}"
     for os in ("ubuntu-latest", "windows-latest", "macos-15-intel", "macos-15")
     for python in ("3.11", "3.13")
 } | {INTEGRATION_JOB, "whitespace and leak scan", "static quality checks"})
-EXPECTED_JOBS = PRE_069_JOBS | {f"check-model / PostgreSQL {major}" for major in (13, 14, 15, 16)}
 
 
 def _sha(value):
@@ -53,7 +52,6 @@ def check_v2(doc, tag, commit, tree, tag_object):
     if set(runs) != set(expected):
         raise ValueError("unexpected release CI event set")
     ids = []
-    expected_jobs = PRE_069_JOBS if tuple(map(int, tag[1:].split("."))) < (0, 69, 0) else EXPECTED_JOBS
     for label, event in expected.items():
         run = runs[label]
         ids.append(run["id"])
@@ -69,7 +67,7 @@ def check_v2(doc, tag, commit, tree, tag_object):
         elif run["head_sha"] != commit or run["ref"] != ("main" if label == "main_push" else tag):
             raise ValueError("release job source mismatch")
         jobs = run["jobs"]
-        if (len(jobs) != len(expected_jobs) or {j["name"] for j in jobs} != expected_jobs
+        if (len(jobs) != len(EXPECTED_JOBS) or {j["name"] for j in jobs} != EXPECTED_JOBS
                 or len({j["id"] for j in jobs}) != len(jobs)
                 or any(not _positive(j["id"]) or not _positive(j["run_attempt"])
                        or j["run_attempt"] > run["run_attempt"] or j["conclusion"] != "success" for j in jobs)):

@@ -575,9 +575,9 @@ class WorkflowTest(unittest.TestCase):
     def setUp(self):
         self.text = read(WORKFLOW)
 
-    def test_fifteen_jobs_keep_mac_intel_and_arm64_static_gates_and_strict_integration(self):
+    def test_eleven_jobs_keep_mac_intel_and_arm64_static_gates_and_strict_integration(self):
         workflow_jobs = jobs(self.text)
-        self.assertEqual(set(workflow_jobs), {"unit", "integration", "hygiene", "static", "check-model"})
+        self.assertEqual(set(workflow_jobs), {"unit", "integration", "hygiene", "static"})
         unit = workflow_jobs["unit"]
         matrix = unit.split("      matrix:\n", 1)[1].split("    env:\n", 1)[0]
         axes = dict(re.findall(r"^        ([a-z]+): \[([^\n]+)\]$", matrix, re.M))
@@ -590,17 +590,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("runs-on: ${{ matrix.os }}", unit)
         self.assertIn("python-version: ${{ matrix.python }}", unit)
         self.assertIn("run: python -m unittest discover -s tests -v", unit)
-        model = workflow_jobs["check-model"]
-        self.assertIn("name: check-model / PostgreSQL ${{ matrix.major }}", model)
-        self.assertEqual(model.count("        include:\n"), 1)
-        pairs = re.findall(r"^          - major: '(\d+)'\n            image: postgres:(\d+)@sha256:[0-9a-f]{64}$", model, re.M)
-        self.assertEqual(pairs, [(str(v), str(v)) for v in (13, 14, 15, 16)])
-        self.assertEqual(len(operating_systems) * len(pythons) + 3 + len(pairs), 15)
-        self.assertIn("image: ${{ matrix.image }}", model)
-        self.assertIn('for module in ("test_check_model_pg", "test_model_values_pg"):', model)
-        self.assertIn("if result.skipped or not result.wasSuccessful():\n              raise SystemExit(1)", model)
-        self.assertNotRegex(self.text.replace("        include:\n", "", 1),
-                            r"(?m)^\s*(?:if|continue-on-error|include|exclude):")
+        self.assertNotRegex(self.text, r"(?m)^\s*(?:if|continue-on-error|include|exclude):")
         integration = workflow_jobs["integration"]
         self.assertIn("SXC_TEST_FULLSTACK: '1'", integration)
         self.assertIn("- name: Integration prerequisites are live", integration)

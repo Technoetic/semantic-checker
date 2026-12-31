@@ -150,7 +150,6 @@ the files in `.github/workflows`.
 | Workflow | Job | Rights of the token |
 |---|---|---|
 | `tests.yml` | `unit` | `contents: read` |
-| `tests.yml` | `check-model` | `contents: read` |
 | `tests.yml` | `integration` | `contents: read` |
 | `tests.yml` | `hygiene` | `contents: read` |
 | `tests.yml` | `static` | `contents: read` |

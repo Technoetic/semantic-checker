@@ -333,7 +333,8 @@ class FrontPageTest(unittest.TestCase):
                               ("Java", str(doctor.MIN_JAVA)), ("Node.js", str(cube_run.MIN_NODE))):
             with self.subTest(component=name):
                 self.assertIn(f"- **{name} {version} 이상**", needs)
-        self.assertIn(f"`check-model`만 쓰면 {stage_check_model.OLDEST_SERVER // 10000} 이상", needs)
+        self.assertEqual(stage_check_model.OLDEST_SERVER, db.MIN_SERVER_VERSION)
+        self.assertIn(f"**PostgreSQL {stage_check_model.OLDEST_SERVER // 10000} 이상**: `check-model`을 포함한 데이터베이스 검사", needs)
         limits = section_behind(text, "limitations-and-not-proven")[1]
         closure = closure_oracle.Limits()
         self.assertIn(f"관계 {closure.max_raw_rows:,}줄, 항목 {closure.max_nodes:,}개, 펼친 쌍 {closure.max_pairs:,}개까지", limits)
