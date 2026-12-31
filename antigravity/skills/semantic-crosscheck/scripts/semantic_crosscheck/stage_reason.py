@@ -954,7 +954,7 @@ def _error_action(c, cfg) -> str:
     if c.detail.get("reason") == "expected_check_missing":
         lost = (f"{c.detail['missing']}: left out of the generated ontology" if c.detail.get("missing")
                 else f"{c.config_ref or '--only'}: the run left out the check {c.id}")
-        return (f"{lost}. That is a defect in semantic-crosscheck, not in your data: reinstall the plugin and rerun reason, "
+        return (f"{lost}. That is a defect in Semantic Checker, not in your data: reinstall the plugin and rerun reason, "
                 "and report it if it stays")
     if c.detail.get("reason") == "reasoner_error" and c.detail.get("exception") == "TimeoutExpired":
         return (f"{c.id}: HermiT did not answer within verify.hermit_timeout_s = {cfg.verify.hermit_timeout_s} seconds: raise it in "

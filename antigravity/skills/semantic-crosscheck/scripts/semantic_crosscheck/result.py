@@ -630,7 +630,7 @@ def discard_own_report(out_dir: str | Path | None, *, protected_paths=(), config
         if raw is not None:
             try:
                 txt = raw.decode("utf-8").replace("\r\n", "\n")
-                if txt.startswith("# semantic-crosscheck report\n") and "\n| Stage | Status |" in txt:
+                if txt.startswith(("# Semantic Checker report\n", "# semantic-crosscheck report\n")) and "\n| Stage | Status |" in txt:
                     rm.unlink()
             except (UnicodeError, OSError):
                 pass

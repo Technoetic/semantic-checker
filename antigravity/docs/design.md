@@ -1,6 +1,6 @@
-# semantic-crosscheck design
+# Semantic Checker design
 
-semantic-crosscheck is a verification harness for an ontology plus semantic layer built on PostgreSQL 17.
+Semantic Checker is a verification harness for an ontology plus semantic layer built on PostgreSQL 17.
 It does not try to be another modelling tool. It generates four layers from one configuration file and
 checks that they agree with each other and with hand-written "gold" SQL:
 
@@ -70,7 +70,7 @@ Common options:
 
 A run goes through these steps:
 
-1. `sxc.py` refuses Python older than 3.11 before importing anything: exit 3 with `semantic-crosscheck needs
+1. `sxc.py` refuses Python older than 3.11 before importing anything: exit 3 with `Semantic Checker needs
    Python 3.11 or newer (this is X.Y)` on stderr. doctor's own `python` check can therefore only be seen on 3.11
    or newer.
 2. The configuration path is resolved as above and the output directory is created. A directory created here
@@ -2340,9 +2340,9 @@ changes a verdict, and a missing oracle leaves its checks `not_run`.
 
 ## Optional verification of independent evidence
 
-For declared view dependencies, per-fact contributions, as-of stock and executed parameter pairs, see the [v0.40.0 verification guides](https://github.com/Technoetic/semantic-crosscheck/blob/v0.68.0/docs/releases/v0.40.0.md).
+For declared view dependencies, per-fact contributions, as-of stock and executed parameter pairs, see the [v0.40.0 verification guides](https://github.com/Technoetic/semantic-checker/blob/v0.68.0/docs/releases/v0.40.0.md).
 
-Gold lineage uses a fresh traversal budget for each reference query. The [date-window example](parameter-pair-coverage.md) combines V2 comparison coverage with independently authored expected rows to detect a shared filter omission. See the [v0.41.0 checks](https://github.com/Technoetic/semantic-crosscheck/blob/v0.68.0/docs/releases/v0.41.0.md).
+Gold lineage uses a fresh traversal budget for each reference query. The [date-window example](parameter-pair-coverage.md) combines V2 comparison coverage with independently authored expected rows to detect a shared filter omission. See the [v0.41.0 checks](https://github.com/Technoetic/semantic-checker/blob/v0.68.0/docs/releases/v0.41.0.md).
 
 The [deployed view check](gold-lineage.md) compares direct relation dependencies before crediting the declared lineage. The [parameter audit](parameter-pair-coverage.md) can measure explicitly selected triples on the same V2 schedule. The [temporal BOM example](temporal-bom.md) independently checks how overlapping validity intervals affect scalar and grouped counts.
 

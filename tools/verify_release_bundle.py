@@ -23,7 +23,7 @@ else:
     import build_release_zip as archive
 
 
-REPO = "https://github.com/Technoetic/semantic-crosscheck"
+REPO = f"https://github.com/Technoetic/{archive.SLUG}"
 V2_SCHEMA = "semantic-crosscheck-release/v2"
 IDENTICAL = "byte-identical"
 RECOMPRESSED = "same contents, different compression"
@@ -43,7 +43,13 @@ def _positive(value):
     return type(value) is int and value > 0
 
 
+def evidence_repository(tag):
+    # Only the trusted tag selects the source. A release cannot mix the two identities.
+    return "https://github.com/Technoetic/" + archive.release_slug(tag.removeprefix("v"))
+
+
 def check_v2(doc, tag, commit, tree, tag_object):
+    repository = evidence_repository(tag)
     if (doc["tree"] != tree or doc["tag_object"] != tag_object
             or not _sha(tree) or not _sha(tag_object) or not _positive(doc["pr_number"])):
         raise ValueError("tag object or release tree mismatch")
@@ -58,7 +64,7 @@ def check_v2(doc, tag, commit, tree, tag_object):
         if (not _positive(run["id"]) or not _positive(run["run_attempt"])
                 or run["event"] != event or run["workflow"] != ".github/workflows/tests.yml"
                 or run["tree"] != tree or not _sha(run["head_sha"])
-                or run["url"] != f"{REPO}/actions/runs/{run['id']}"
+                or run["url"] != f"{repository}/actions/runs/{run['id']}"
                 or run["conclusion"] != "success"):
             raise ValueError("invalid CI run identity")
         if label == "pull_request":
@@ -92,7 +98,8 @@ def _unique(items):
 
 
 def check_evidence(doc, tag, commit, checksum, *, tree=None, tag_object=None):
-    if (doc["repository"] != REPO or doc["release"] != tag
+    repository = evidence_repository(tag)
+    if (doc["repository"] != repository or doc["release"] != tag
             or doc["commit"] != commit or doc["archive"]["sha256"] != checksum):
         raise ValueError("wrong repository, version, source or ZIP digest")
     if doc.get("schema") == V2_SCHEMA:
@@ -107,7 +114,7 @@ def check_evidence(doc, tag, commit, checksum, *, tree=None, tag_object=None):
             raise ValueError("release job source mismatch")
         if run["conclusion"] != "success" or not jobs or any(j["conclusion"] != "success" for j in jobs):
             raise ValueError("incomplete CI results")
-        if not run["url"].startswith(REPO + "/actions/runs/"):
+        if not run["url"].startswith(repository + "/actions/runs/"):
             raise ValueError("unexpected workflow repository")
         stats = run["integration"]
         if (type(stats["run"]) is not int or stats["run"] < 1
@@ -199,7 +206,7 @@ def verify(folder, tag, repo=archive.ROOT):
     version = archive.resolve_version(repo, commit)
     if version != tag[1:]:
         raise ValueError("tag and plugin versions differ")
-    name = f"semantic-crosscheck-{version}.zip"
+    name = archive.zip_name(version)
     files = [folder / n for n in (name, "verification.json", "SHA256SUMS")]
     for path in files:
         if path.is_symlink() or not path.is_file():

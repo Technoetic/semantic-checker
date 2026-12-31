@@ -31,13 +31,18 @@ def git_show(repo: Path, ref: str, path: str) -> str:
 
 
 
+def _expected_prefix(version):
+    slug = "semantic-crosscheck" if tuple(map(int, version.split("."))) <= (0, 68, 0) else "semantic-checker"
+    return f"{slug}-{version}/"
+
+
 def _ensure_repo(tmp_dir: Path) -> tuple[Path, str, bool]:
     """Use the live repository when .git exists; otherwise build a tiny synthetic repo."""
     if (ROOT / ".git").exists():
         version = git_show(ROOT, "HEAD", "skills/semantic-crosscheck/scripts/semantic_crosscheck/__init__.py")
         match = re.search(r'^VERSION = "([^"]+)"', version, re.M)
         assert match is not None
-        return ROOT, f"semantic-crosscheck-{match.group(1)}/", True
+        return ROOT, _expected_prefix(match.group(1)), True
     repo = tmp_dir / "synthetic_repo"
     repo.mkdir()
     pkg = repo / "skills" / "semantic-crosscheck" / "scripts" / "semantic_crosscheck"
@@ -59,7 +64,7 @@ def _ensure_repo(tmp_dir: Path) -> tuple[Path, str, bool]:
     subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True)
     subprocess.run(["git", "add", "."], cwd=repo, env=env, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, env=env, check=True)
-    return repo, f"semantic-crosscheck-{VERSION}/", False
+    return repo, _expected_prefix(VERSION), False
 
 
 class BuildReleaseZipTests(unittest.TestCase):

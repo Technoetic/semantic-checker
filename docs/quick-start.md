@@ -14,8 +14,8 @@
 역할을 만들려면 psql이 필요합니다. PostgreSQL의 superuser로 실행하는 것이 가장 간단합니다. superuser가 아니면 [역할 템플릿](setup-roles.sql)의 첫머리에 적힌 권한이 필요합니다. 서버에 맞게 `-h`와 `-p`를 덧붙입니다.
 
 ```bash
-git clone https://github.com/Technoetic/semantic-crosscheck
-cd semantic-crosscheck
+git clone https://github.com/Technoetic/semantic-checker
+cd semantic-checker
 python -m venv .venv
 . .venv/bin/activate              # Windows: .venv\Scripts\activate
 python -m pip install -r requirements/reason.txt

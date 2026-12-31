@@ -48,6 +48,24 @@ class MetaAuditTest(unittest.TestCase):
             self.assertEqual(res.inputs["report_audit"]["view_sha256"]["report.md"],
                              __import__("hashlib").sha256((out / "report.md").read_bytes()).hexdigest())
 
+    def test_exact_previous_report_heading_does_not_hide_other_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path, out = report_audit.build_baseline(Path(tmp))
+            cfg = config.load(cfg_path)
+            path = out / "report.md"
+            heading, newline, body = path.read_bytes().partition(b"\n")
+            self.assertEqual(heading, b"# Semantic Checker report")
+            previous = b"# semantic-crosscheck report" + newline + body
+            path.write_bytes(previous)
+            self.assertEqual(report_audit.audit(cfg, out).status, "pass")
+            for changed in (b"# semantic-crosscheck report!\n" + body, previous + b"\n"):
+                with self.subTest(changed=changed[:32]):
+                    path.write_bytes(changed)
+                    checks = report_audit.audit(cfg, out).checks
+                    source = next(c for c in checks if c.id == "meta_audit:T3_source")
+                    self.assertEqual(source.status, "fail")
+                    self.assertEqual(source.detail["finding_total"], 1)
+
     def test_cli_report_audit_writes_result_and_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path, out = report_audit.build_baseline(Path(tmp))

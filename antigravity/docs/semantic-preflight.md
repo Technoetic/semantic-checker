@@ -199,7 +199,7 @@ Both are existing [Reference Atlas](https://technoetic.github.io/reference-atlas
 references, previously applied to agentic-vault definitions contracts at the
 older Auto Ontology pin `2a24f5d34ef6b6e168a7f22d308504d3ab36a198`. This application
 checks measure/Gold/Cube declarations and structured selections in
-semantic-crosscheck. The newer upstream pin records packaging/version changes;
+Semantic Checker. The newer upstream pin records packaging/version changes;
 it is not evidence of a new semantic capability. No NVIDIA source code is copied,
 no NVIDIA runtime is incorporated, and no upstream benchmark or performance
 result is reproduced or claimed.

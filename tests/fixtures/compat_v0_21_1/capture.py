@@ -1,6 +1,7 @@
 """Compatibility goldens of v0.21.1 for a configuration without [data_rules] (demo/crosscheck.toml).
 
 The goldens next to this file were written by this script on v0.21.1, before any data-rules code existed.
+The Semantic Checker rename updated only the first heading in each report.md snapshot.
 The two report.md and two report.json snapshots were updated in v0.29.0 for the first-page metric table, and in v0.67.0
 the consoles, report.md and report.json of the scenario "fail" for the line about its warning rule. The files under
 build_pass/ and build_fail/ and checks.txt changed in v0.67.0, when build began to mark its tables and views (marks.py),

@@ -237,7 +237,7 @@ are not comparable with the recorded baseline.
 
 The suite's `LICENSE.md` licenses it under the
 [W3C Software and Document License](https://www.w3.org/Consortium/Legal/copyright-software).
-semantic-crosscheck reads it at test time and does not redistribute it. No suite
+Semantic Checker reads it at test time and does not redistribute it. No suite
 file is copied into this repository: unit tests use original synthetic manifests
 in the suite's Turtle format, and CI downloads the pinned tarball. Under the
 licence's 2023 text, copying suite files would require the full notice, the

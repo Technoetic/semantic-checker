@@ -763,7 +763,7 @@ class ExpectedChecksTest(unittest.TestCase):
                 self.assertEqual({c.status for c in res.checks if c.id in want}, {"error"})
                 first = next(iter(want))
                 self.assertTrue(res.next_safe_action.startswith(f"{want[first]}: the run left out the check {first}. That is a "
-                                                                "defect in semantic-crosscheck, not in your data"), res.next_safe_action)
+                                                                "defect in Semantic Checker, not in your data"), res.next_safe_action)
 
     def test_a_dropped_scope_line_is_an_error(self):
         """Without it a narrowed run would pass."""
@@ -845,7 +845,7 @@ class MissingAxiomTest(unittest.TestCase):
         self.assertEqual((c.status, c.detail), ("error", {"reason": "expected_check_missing", "missing": "ontology.no_children[0]"}))
         step = stage_reason.next_action(self.cfg, res)
         self.assertTrue(step.startswith("ontology.no_children[0]: left out of the generated ontology. That is a defect in "
-                                        "semantic-crosscheck, not in your data"), step)
+                                        "Semantic Checker, not in your data"), step)
 
     @unittest.skipUnless(HAVE_OWL, "needs owlready2 and Java (SXC_JAVA or java on PATH)")
     def test_why_it_matters(self):

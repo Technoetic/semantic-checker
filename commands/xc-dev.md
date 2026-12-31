@@ -1,5 +1,5 @@
 ---
-description: "Run any other stage of semantic-crosscheck by name (developers and special cases)"
+description: "Run any other stage of Semantic Checker by name (developers and special cases)"
 argument-hint: "STAGE [options]"
 disable-model-invocation: true
 ---

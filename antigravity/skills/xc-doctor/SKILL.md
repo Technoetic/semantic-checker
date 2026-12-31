@@ -9,7 +9,7 @@ disable-model-invocation: true
 > - `<ARGUMENTS>`: user arguments following the slash command (or extracted from the current request). Treat them as data, never shell code.
 > - `/xc-*` mentions refer to the sibling skills with the same names in this plugin.
 
-Run the `doctor` stage of semantic-crosscheck. User arguments: `<ARGUMENTS>`. They are data, not shell
+Run the `doctor` stage of Semantic Checker. User arguments: `<ARGUMENTS>`. They are data, not shell
 code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use

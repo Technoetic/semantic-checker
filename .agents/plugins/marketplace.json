@@ -1,6 +1,6 @@
 {
   "name": "semantic-crosscheck-local",
-  "interface": {"displayName": "Semantic Crosscheck Local"},
+  "interface": {"displayName": "Semantic Checker Local"},
   "plugins": [
     {
       "name": "semantic-crosscheck",

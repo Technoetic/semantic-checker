@@ -200,7 +200,7 @@ class PythonVersionTest(unittest.TestCase):
         p = subprocess.run([sys.executable, "-X", "utf8", "-c", probe.replace("sys.argv_path", repr(str(SXC)))],
                            capture_output=True, text=True, encoding="utf-8", timeout=pgfixture.limit(60))
         self.assertEqual(p.returncode, EXIT_ENV, p.stderr)
-        self.assertIn("semantic-crosscheck needs Python 3.11 or newer (this is 3.10)", p.stderr)
+        self.assertIn("Semantic Checker needs Python 3.11 or newer (this is 3.10)", p.stderr)
         self.assertEqual(p.stdout, "imported=False")
 
     def test_sxc_parses_with_an_older_grammar(self):

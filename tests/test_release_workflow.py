@@ -247,6 +247,44 @@ class EvidenceTest(unittest.TestCase):
     def test_v2_exact_success(self):
         self.check(self.doc)
 
+    def test_release_filename_follows_the_tag_and_keeps_published_zips_reproducible(self):
+        for version in ("0.31.1", "0.67.0", "0.68.0"):
+            self.assertEqual(flow.archive.zip_name(version), f"semantic-crosscheck-{version}.zip")
+        for version in ("0.68.1", "0.69.0", "0.100.0", "1.0.0"):
+            self.assertEqual(flow.archive.zip_name(version), f"semantic-checker-{version}.zip")
+
+    def test_rename_preserves_old_evidence_and_rejects_mixed_repository_urls(self):
+        old = "https://github.com/Technoetic/semantic-crosscheck"
+        current = "https://github.com/Technoetic/semantic-checker"
+        self.assertEqual(flow.REPO, current)
+        for tag, expected, other in (("v0.68.0", old, current), ("v0.69.0", current, old)):
+            def check(doc):
+                bundle.check_evidence(doc, tag, COMMIT, "0" * 64, tree=TREE, tag_object=TAG_OBJECT)
+
+            with self.subTest(tag=tag):
+                evidence = copy.deepcopy(self.doc)
+                evidence.update(repository=expected, release=tag)
+                evidence["runs"]["tag_dispatch"]["ref"] = tag
+                for run in evidence["runs"].values():
+                    run["url"] = f"{expected}/actions/runs/{run['id']}"
+                check(evidence)
+                with self.assertRaises(ValueError):
+                    check(dict(evidence, repository=other))
+                for key in evidence["runs"]:
+                    changed = copy.deepcopy(evidence)
+                    run = changed["runs"][key]
+                    run["url"] = f"{other}/actions/runs/{run['id']}"
+                    with self.assertRaises(ValueError):
+                        check(changed)
+
+    def test_release_workflows_target_only_the_renamed_repository(self):
+        self.assertEqual(flow.SLUG, "Technoetic/semantic-checker")
+        self.assertEqual(flow.REPO, "https://github.com/" + flow.SLUG)
+        self.assertFalse(flow.matches_repo({"full_name": "Technoetic/semantic-crosscheck"}))
+        for filename in ("prepare-release.yml", "publish-release.yml"):
+            workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / filename
+            self.assertIn(f"github.repository == '{flow.SLUG}'", workflow.read_text(encoding="utf-8"))
+
     def test_v2_bundle_requires_annotated_tag_and_rebuild(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -282,7 +320,7 @@ class EvidenceTest(unittest.TestCase):
                 self.assertNotIn(b"\r", raw)
             self.assertEqual(bundle.verify(folder, TAG, repo)["commit"], commit)
             # The recorded size is the one of the published ZIP, also where this Python compresses differently.
-            files = [folder / name for name in ("semantic-crosscheck-1.2.3.zip", "verification.json", "SHA256SUMS")]
+            files = [folder / name for name in ("semantic-checker-1.2.3.zip", "verification.json", "SHA256SUMS")]
             saved = [path.read_bytes() for path in files]
             rewrite(files[0], level=0)
             published, rebuilt = files[0].stat().st_size, len(saved[0])

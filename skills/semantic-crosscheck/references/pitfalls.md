@@ -226,7 +226,7 @@ gold SQL and `crosscheck.toml` avoid them too.
   with `ontology.class_column`. After a typing error or a renamed code the rule meets no item and nothing can fail.
   `reason` lists such a value, and the number of items without a configured class, as NOT PROVEN.
 - **Never call the bundled Pellet.** owlready2 also ships the Pellet reasoner (AGPL-3.0) with
-  different defaults and reasoning behaviour. semantic-crosscheck only calls HermiT; do not switch the
+  different defaults and reasoning behaviour. Semantic Checker only calls HermiT; do not switch the
   reasoner to make a check pass.
 - **An inconsistent ontology entails everything.** Once `owl:consistency` fails, every class membership
   follows, so the V5 comparisons cannot prove anything until the contradiction is fixed.

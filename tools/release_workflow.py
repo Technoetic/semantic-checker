@@ -28,7 +28,7 @@ else:
     import build_release_zip as archive
     import release_notes
 
-SLUG = "Technoetic/semantic-crosscheck"
+SLUG = f"Technoetic/{archive.SLUG}"
 BASE = f"repos/{SLUG}"
 WORKFLOW = ".github/workflows/tests.yml"
 SOURCE_RE = re.compile(r"^integration source: commit=([0-9a-f]{40}) tree=([0-9a-f]{40})$")
@@ -107,7 +107,7 @@ def temporary_download(endpoint):
         try:
             request = urllib.request.Request(f"https://api.github.com/{endpoint}", headers={
                 "Authorization": f"Bearer {token}", "Accept": accept,
-                "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "semantic-crosscheck-release",
+                "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "semantic-checker-release",
             })
             try:
                 with opener.open(request, timeout=60) as response:
@@ -124,7 +124,7 @@ def temporary_download(endpoint):
             stage = "temporary download"
             # An entirely new request intentionally carries no Authorization.
             with opener.open(urllib.request.Request(location, headers={
-                "User-Agent": "semantic-crosscheck-release",
+                "User-Agent": "semantic-checker-release",
             }), timeout=60) as response:
                 return bounded_download(response)
         except urllib.error.HTTPError as exc:
@@ -272,7 +272,7 @@ def prepare(args, tree):
     existing = api(f"{BASE}/git/ref/tags/{args.tag}", missing=True)
     if existing is None:
         tagged = api(f"{BASE}/git/tags", method="POST", body={
-            "tag": args.tag, "message": f"Semantic Crosscheck {args.tag}",
+            "tag": args.tag, "message": f"Semantic Checker {args.tag}",
             "object": args.commit, "type": "commit",
             "tagger": {"name": "github-actions[bot]",
                        "email": "41898282+github-actions[bot]@users.noreply.github.com",
@@ -286,7 +286,7 @@ def prepare(args, tree):
 
 
 def bundle_files(args, tree, tag_object, runs, repo, folder):
-    name = f"semantic-crosscheck-{args.tag[1:]}.zip"
+    name = archive.zip_name(args.tag[1:])
     build = archive.build_release_zip(repo, f"refs/tags/{args.tag}", folder / name,
                                       source_date_epoch=archive.commit_epoch(repo, args.commit))
     evidence = {
@@ -309,7 +309,7 @@ def release_state(release_id, args, body, *, draft):
     doc = api(f"{BASE}/releases/{number(release_id)}")
     require(doc["id"] == release_id and doc["tag_name"] == args.tag
             and doc["target_commitish"] in (args.commit, "main")
-            and doc["name"] == f"semantic-crosscheck {args.tag}"
+            and doc["name"] == f"Semantic Checker {args.tag}"
             and doc["body"] == body and doc["draft"] is draft and doc["prerelease"] is False,
             "release state or canonical metadata mismatch")
     return doc
@@ -400,7 +400,7 @@ def publish(args, repo, tree):
         existing = find_release(args.tag)
         if existing is None:
             existing = api(f"{BASE}/releases", method="POST", body={
-                "tag_name": args.tag, "target_commitish": args.commit, "name": f"semantic-crosscheck {args.tag}",
+                "tag_name": args.tag, "target_commitish": args.commit, "name": f"Semantic Checker {args.tag}",
                 "body": body, "draft": True, "prerelease": False,
             })
         release_id = number(existing["id"])

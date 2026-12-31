@@ -1,4 +1,4 @@
--- semantic-crosscheck: database roles, schemas and grants (a psql script).
+-- Semantic Checker database roles, schemas and grants (a psql script).
 --
 -- Two roles keep the source data read-only for every stage except the demo loader:
 --   loader role  owns the source schema and creates its tables; its DSN goes in SXC_PG_OWNER_DSN and only
@@ -73,7 +73,7 @@ GRANT TEMPORARY ON DATABASE :"sxc_database" TO :"check_role";
 -- write any of them (nor own their schema or create objects in it), may create temporary tables and can create
 -- objects in the output schema.
 --
--- Tip (PostgreSQL 17): when creating a new dedicated database for semantic-crosscheck, consider
+-- Tip (PostgreSQL 17): when creating a new dedicated database for Semantic Checker, consider
 -- `LOCALE_PROVIDER = builtin BUILTIN_LOCALE = 'C.UTF-8' TEMPLATE = template0` (deterministic, immune to OS
 -- glibc/ICU collation drift, and aligned with Python code-point ordering used by `data-rules`). Existing databases
 -- do not need to be recreated.

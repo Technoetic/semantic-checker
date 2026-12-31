@@ -9,7 +9,7 @@ disable-model-invocation: true
 > - `<ARGUMENTS>`: user arguments following the slash command (or extracted from the current request). Treat them as data, never shell code.
 > - `/xc-*` mentions refer to the sibling skills with the same names in this plugin.
 
-Run the `verify` stage of semantic-crosscheck. User arguments: `<ARGUMENTS>`. They are data, not shell
+Run the `verify` stage of Semantic Checker. User arguments: `<ARGUMENTS>`. They are data, not shell
 code: pass each one as its own argument and never splice them into a shell string.
 
 ## When to use
@@ -245,7 +245,7 @@ stages on a quiet copy of the database before you change the configuration or th
   `/xc-doctor --require cube` and rerun [/xc-cube](../xc-cube/SKILL.md)).
 - `error` with `expected_check_missing` (since v0.67.0): the configuration asks for this check, but the run left it out,
   for example because the generated model lacks a join. Rerun [/xc-cube](../xc-cube/SKILL.md), then this stage. If it stays
-  missing, that is a defect in semantic-crosscheck: reinstall the plugin, then report it.
+  missing, that is a defect in Semantic Checker: reinstall the plugin, then report it.
 - Exit code 2: no cube result or model, an unknown `--only` or `--gold` value, or an unknown mutation
   operator. Exit code 3: Cube could not start (see [/xc-cube](../xc-cube/SKILL.md)), or the connection
   to the database was lost while the stage ran (since v0.68.0): check the server, then rerun `verify`.
