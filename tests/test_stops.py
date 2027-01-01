@@ -57,6 +57,11 @@ def needed(stage, option=None):
         if group.required:
             names = [action.option_strings[0] for action in group._group_actions]
             argv += [option if option in names else names[0], "input.json"]
+    if stage == "sql-structure":
+        if option == "--schema":
+            argv += ["--audit"]
+        elif option != "--expect":
+            argv += ["--expect", "input.json"]
     return argv
 
 

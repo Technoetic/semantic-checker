@@ -23,7 +23,7 @@ that count with the same model. A clean demo passes all three comparisons with e
 
 1. In a disposable PostgreSQL database, load the clean demo as the loader. Give a separate login only `CONNECT`
    to the database, `USAGE` on `sxc_demo` and `SELECT` on its tables. Give it no write privileges or ownership.
-2. Once v0.69.0 is published, copy `ci/check-model.yml` into `.github/workflows/` on the default branch.
+2. Once v0.70.0 is published, copy `ci/check-model.yml` into `.github/workflows/` on the default branch.
    The job checks out that release. To test a pre-release, pin the exact reviewed commit instead.
 3. Set the Actions secret `SXC_READONLY_DSN` to the reader's connection URL on a database reachable by your runner.
    Use a trusted runner and model. Only the comparison step receives this secret.

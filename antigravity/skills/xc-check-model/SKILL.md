@@ -1,6 +1,6 @@
 ---
 name: xc-check-model
-description: "Check an existing Cube model: does it compile, do its keys and joins hold, do its measures agree with your SQL Arguments: [--model FOLDER] [--gold FOLDER] [--config FILE] [--init] [--structure-only] [--fail-on-uncovered] [--out DIR] [--quiet]"
+description: "Check an existing Cube model: does it compile, do its keys and joins hold, do its measures agree with your SQL Arguments: [--model FOLDER] [--gold FOLDER] [--config FILE] [--init] [--structure-only] [--fail-on-uncovered] [--sql-audit] [--sarif FILE] [--out DIR] [--quiet]"
 disable-model-invocation: true
 ---
 
@@ -29,6 +29,9 @@ changes the model or the SQL files.
    run ends as NOT_RUN (exit 1), not as PASS.
 3. Without these options the stage reads `./cube-check.toml` (or `--config FILE`) and compares every mapped gold SQL
    file with Cube. `--model FOLDER` and `--gold FOLDER` override the two folders of the file.
+4. `--sql-audit` screens the gold SQL files offline with IntentGuard and the SQL 3VL rewrite soundness scorecard using
+   the compiled Cube key metadata (`model:sql_audit:<file>`). Pass `--sarif FILE` with `--sql-audit` to write
+   deterministic SARIF 2.1.0 findings (never aliasing any input or stage output).
 
 Use `--fail-on-uncovered` for a comparison to exit 1 on a gold file without a mapping or a reason to skip,
 or a public measure without a comparison. Combining it with `--init` or `--structure-only` exits 2.

@@ -787,7 +787,7 @@ def _group_counts(ids: list[str]) -> tuple[dict, list[str]]:
     return counts, sorted(ids)[:MAX_IDS]
 
 
-def audit(cfg, out: Path) -> Result:
+def audit(cfg, out: Path, *, grounding: bool = False) -> Result:
     out = Path(out)
     res = Result("report_audit")
     report_path = out / "report.json"
@@ -807,6 +807,8 @@ def audit(cfg, out: Path) -> Result:
     if not isinstance(view, dict):
         for cid, _enums in CHECKS:
             res.add(cid, "not_run", "", reason="view_missing")
+        if grounding:
+            res.add("meta_audit:T5_numeric_grounding", "not_run", "", reason="view_missing")
         res.not_proven.append("report-audit: report.json is missing, unreadable or not strict JSON; "
                               "nothing was audited")
         return res
@@ -816,6 +818,8 @@ def audit(cfg, out: Path) -> Result:
     if made is not None and astra_spec.other_universe(made, astra_spec.with_selection({}, cfg)):
         for cid, _enums in CHECKS:
             res.add(cid, "not_run", "", reason="other_universe")
+        if grounding:
+            res.add("meta_audit:T5_numeric_grounding", "not_run", "", reason="other_universe")
         res.next_safe_action = f"report ran {astra_spec.ran(made)}: rerun report-audit {astra_spec.ran(made)} too"
         return res
     derived = _derive(cfg, out, view)
@@ -827,6 +831,8 @@ def audit(cfg, out: Path) -> Result:
         if ours != theirs or view["origin"].get("disclosed") != derived["disclosed"]:
             for cid, _enums in CHECKS:
                 res.add(cid, "not_run", "", reason="database_not_contacted")
+            if grounding:
+                res.add("meta_audit:T5_numeric_grounding", "not_run", "", reason="database_not_contacted")
             res.next_safe_action = f"set {cfg.source.dsn_env} as for report, then rerun report-audit"
             return res
         res.not_proven.append(f"report-audit: {cfg.source.dsn_env} is not set, so what report.json says about its comparison with "
@@ -1054,10 +1060,37 @@ def audit(cfg, out: Path) -> Result:
         detail["finding_total"] = len(items)
         detail["finding_ids"] = sorted(items)[:MAX_IDS]
         res.add(check_id, "fail" if items else "pass", "", **detail)
+    grounding_failed = False
+    if grounding:
+        res.not_proven.append(
+            "report-audit (--grounding): numeric grounding checks literal numbers in report.md against "
+            "numbers in stored stage results; it does not check prose wording or recompute database queries."
+        )
+        if md_raw is None:
+            res.add("meta_audit:T5_numeric_grounding", "not_run", "", reason="report_md_missing")
+        else:
+            from . import pipeline_integrity
+            trusted_docs: list = [dsum, *results.values()]
+            gr = pipeline_integrity.audit_report_numeric_grounding(
+                md_raw.decode("utf-8", errors="replace"), trusted_docs,
+            )
+            grounding_failed = not gr["passed"]
+            res.add(
+                "meta_audit:T5_numeric_grounding",
+                "pass" if gr["passed"] else "fail",
+                "",
+                numbers_checked=gr["numbers_checked"],
+                grounded_count=gr["grounded_count"],
+                ungrounded_count=gr["ungrounded_count"],
+                findings=gr["findings"],
+            )
     if any(findings[cid] for cid, _ in CHECKS):
         res.next_safe_action = ("rerun report from the current stage results, with no other option than --require-doctor and "
                                "--permitted-assumptions, then rerun report-audit, or inspect the reported view files; report-audit "
                                "found report view data that is stale, was changed or was added by another option")
+    elif grounding_failed:
+        res.next_safe_action = ("inspect ungrounded literal numbers in report.md against the stored stage results "
+                                "and regenerate report.md via report")
     return res
 
 
@@ -1094,7 +1127,7 @@ def _precheck_view(out: Path) -> None:
 
 def run(cfg, args, out) -> Result:
     _precheck_view(Path(out))
-    return audit(cfg, out)
+    return audit(cfg, out, grounding=bool(getattr(args, "grounding", False)))
 
 
 # ---- deterministic synthetic baseline (used by tools/report_mutation_check.py and tests) ------------

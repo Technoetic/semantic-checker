@@ -117,6 +117,29 @@ class Coverage(unittest.TestCase):
                 self.assertIn(mode, text)
                 self.assertIn("--fail-on-uncovered", text)
 
+    def test_strict_coverage_combines_with_sql_audit(self):
+        seen = {}
+
+        def compare_and_audit(run):
+            seen["sql_audit"] = run.sql_audit
+            seen["fail_on_uncovered_input"] = run.res.inputs["check_model"].get("fail_on_uncovered")
+            run.members = mock.Mock()
+            run.members.public.return_value = ["parts.total"]
+            run.members.origin.side_effect = lambda name: name
+            entry = model_config.GoldFile("counted", map={"n": model_config.Target("parts.total")})
+            run.cfg.files["counted"] = entry
+            run.compared["counted"] = SimpleNamespace(entry=entry, with_value={"n": 1}, without_values=lambda: [])
+            run._check_coverage()
+
+        out = io.StringIO()
+        with mock.patch.object(stage_check_model.Run, "check", compare_and_audit), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            code = sxc.main(["check-model", "--model", str(self.root / "model"), "--gold", str(self.root / "gold"),
+                             "--out", str(self.root / "out"), "--fail-on-uncovered", "--sql-audit"])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertTrue(seen["sql_audit"])
+        self.assertTrue(seen["fail_on_uncovered_input"])
+
 
 class VerifyNames(unittest.TestCase):
     def result(self, state, message):

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from . import canon, db, periods
+from . import canon, db, numeric_oracle, periods
 from .compare import GoldRowLimitError, MissingMember, _index, error_detail
 from .cube_client import CubeError
 from .model_config import PARAMETER, WHOLE_PARAMETER, GoldFile, Members, near, refuse
@@ -332,6 +332,9 @@ class Tally:
         self.empty_cases: list[int] = []                          # numbers of the cases that agree on nothing
         self.within = {column: 0 for column in entry.decimals}    # values that agree only because of `decimals`
         self.finer = {column: 0 for column in entry.decimals}     # those of them whose gold value has more decimals
+        self.float_bounded = {column: 0 for column in entry.float_precision}
+        self.float_indeterminate = {column: 0 for column in entry.float_precision}
+        self.allocation_swaps: dict[str, bool] = {}               # measure -> equal total but keyed allocation differs
         self.rows = self.gold_rows = self.cube_rows = 0
         self.only_gold = self.only_cube = self.repeated_gold = self.repeated_cube = self.zero_only = 0
         self.left_out = 0                                         # gold rows that do not fulfil `where`
@@ -370,6 +373,11 @@ class Tally:
             if key not in gold_index:
                 self.only_cube += self._alone(c)
         self._add_totals(gold, cube)
+        if entry.key and self._differences() != before:
+            for column in entry.measures:
+                alloc = numeric_oracle.compare_allocation(gold, cube, entry.key, column)
+                if alloc["verdict"] == "allocation_swap":
+                    self.allocation_swaps[column] = True
         answered = self.answers(gold)
         if self._differences() != before:
             self.failed += 1
@@ -415,6 +423,22 @@ class Tally:
         self.rows += 1
         for column, pairs in self.differing.items():
             decimals = self.entry.decimals.get(column)
+            fp_prec = self.entry.float_precision.get(column)
+            if fp_prec is not None and decimals is None:
+                if gold[column] == cube[column]:
+                    continue
+                verdict = numeric_oracle.classify_aggregate_discrepancy(
+                    gold[column], cube[column], precision=fp_prec,
+                )
+                if verdict["verdict"] == "exact":
+                    continue
+                if verdict["verdict"] == "bounded":
+                    self.float_bounded[column] += 1
+                    continue
+                if verdict["verdict"] == "indeterminate":
+                    self.float_indeterminate[column] += 1
+                pairs.append((gold[column], cube[column]))
+                continue
             if not canon.within(gold[column], cube[column], decimals):
                 pairs.append((gold[column], cube[column]))
             elif decimals is not None and gold[column] != cube[column]:
@@ -449,6 +473,9 @@ class Tally:
                  "repeated_keys_in_gold": self.repeated_gold, "repeated_keys_in_cube": self.repeated_cube,
                  "cases_without_values": len(self.empty_cases), "values_that_the_model_lost": self.lost,
                  "values_equal_only_within_decimals": sum(self.within.values()),
+                 "values_bounded_by_float_condition": sum(self.float_bounded.values()),
+                 "values_float_indeterminate": sum(self.float_indeterminate.values()),
+                 "allocation_swaps": sum(bool(v) for v in self.allocation_swaps.values()),
                  "gold_rows_left_out_by_where": self.left_out,
                  "zero_rows_ignored": self.zero_only if self.entry.ignore_zero_rows else 0}
         counts.update({name: count for name, count in extra.items() if count})
@@ -494,6 +521,10 @@ def looks_like(tally: Tally, column: str, agg: str | None, two_cubes: bool) -> s
         return "NULL on one side and 0 on the other (set null_is_zero = true when both mean the same)"
     if column not in entry.measures or len(pairs) < 3:
         return ""
+    if numeric_oracle.looks_like_float_reassociation(pairs, precision=entry.float_precision.get(column, "float8")):
+        prec = entry.float_precision.get(column, "float8")
+        return (f"floating-point reassociation noise (if the column is {prec}, declare "
+                f"float_precision = {{ {column} = \"{prec}\" }} or compare in exact numeric/Decimal)")
     numbers = [(g, c) for g, c in ((canon.number(g), canon.number(c)) for g, c in pairs) if g is not None and c is not None]
     pairs = numbers
     shown = max((_shown_decimals(g) for g, _ in pairs), default=0)
@@ -504,6 +535,9 @@ def looks_like(tally: Tally, column: str, agg: str | None, two_cubes: bool) -> s
     if agg in ADDITIVE and both_ways and _by_period(entry) and _moved(*tally.totals[column], bool(entry.dates)):
         tally.moved = True
         return _other_period(entry)
+    if agg in ADDITIVE and both_ways and column in tally.allocation_swaps:
+        return ("totals match across keys, yet values swapped between groups "
+                "(allocation swap; check join keys, CASE branches and dimension mappings)")
     tolerance = canon.half_unit(entry.decimals[column]) if column in entry.decimals else Decimal(0)
     for factor, name in FACTORS.items():
         if fits(lambda g, c: _is_factor(g, c, factor, tolerance)):
@@ -609,6 +643,25 @@ def also_used(entry: GoldFile) -> list[tuple[str, str]]:
     """(role, member) of what a query uses besides the mapped columns."""
     return [(role, name) for role, names in (("segment", entry.segments), ("filter", entry.filter), ("dates", entry.dates))
             for name in names]
+
+
+def attribution(tally: Tally, members: Members) -> dict[str, str]:
+    """3-way column disagreement attribution (granularity_ambiguity | schema_ambiguity | definition_mismatch)."""
+    entry = tally.entry
+    public_members = [m for kind in ("dimension", "measure") for m in members.public(kind)]
+    ambiguous = numeric_oracle.detect_schema_ambiguity(public_members)
+    out: dict[str, str] = {}
+    for column, pairs in tally.differing.items():
+        if not pairs:
+            continue
+        target = entry.map[column]
+        out[column] = numeric_oracle.attribute_column_disagreement(
+            column,
+            moved_period=tally.moved,
+            duplicate_candidates=ambiguous.get(target.member, ()),
+            has_granularity=bool(target.granularity),
+        )
+    return out
 
 
 def describe(tally: Tally, members: Members, place, joins: list[str], views: list[str] = ()) -> list[str]:

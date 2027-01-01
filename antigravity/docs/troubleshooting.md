@@ -35,7 +35,7 @@
 - `require`는 인증서를 검증하지 않고 암호화만 합니다.
 - `allow`와 `prefer`는 Python 단계에서만 씁니다. 서버가 TLS를 제공할 때만 암호화합니다. Cube는 평문으로 내려가는 대신 종료 코드 3으로 거부합니다.
 - 다음도 거부합니다. DSN에 두 번 적은 `sslmode`나 `sslrootcert`, 그리고 `sslcert`·`sslkey`·`channel_binding`·`sslnegotiation`·`target_session_attrs` 같은 미지원 libpq 매개변수와 그에 대응하는 `PG*` 환경 변수입니다. 매개변수 이름은 대소문자를 구분하지 않습니다.
-- 전체 규칙은 [TLS 계약](https://github.com/Technoetic/semantic-checker/blob/v0.69.0/SECURITY.md#tls)에 있습니다.
+- 전체 규칙은 [TLS 계약](https://github.com/Technoetic/semantic-checker/blob/v0.70.0/SECURITY.md#tls)에 있습니다.
 
 **권한과 데모 테이블**
 

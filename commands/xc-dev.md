@@ -79,7 +79,7 @@ These reject `--config`; only `self-audit` takes it for some of its options.
 | [`shacl-corpus`](../docs/shacl-corpus.md) | Compare pySHACL and Apache Jena on synthetic or W3C cases |
 | [`shacl-repair`](../docs/shacl-repair.md) | Check before and after graphs of a written SHACL repair |
 | [`shacl12-profile`](../docs/stages/shacl12-profile.md) | Audit a declaration of SHACL 1.2 profiles and inference rules |
-| [`sql-structure`](../docs/sql-structure.md) | Compare the structure of one SQL file with a written expectation |
+| [`sql-structure`](../docs/sql-structure.md) | Compare one SQL file with an expectation or audit intent/3VL |
 | [`sssom`](../docs/stages/sssom.md) | Audit the evidence behind SSSOM mappings |
 | [`tlp`](../docs/tlp.md) | Test one SQL aggregate over true, false and NULL partitions |
 

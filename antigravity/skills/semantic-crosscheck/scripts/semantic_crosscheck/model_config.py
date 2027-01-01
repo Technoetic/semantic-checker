@@ -54,6 +54,7 @@ class GoldFile:
     key: list = field(default_factory=list)
     where: str = ""
     decimals: dict = field(default_factory=dict)          # gold column -> decimals of the gold value
+    float_precision: dict = field(default_factory=dict)   # gold column -> "float4" or "float8"
     null_is_zero: bool = False
     ignore_zero_rows: bool = False
     allow_empty: bool = False
@@ -171,8 +172,16 @@ def _table(where: str, value) -> dict:
     return value
 
 
-FILE_KEYS = ("map", "filter", "dates", "segments", "cases", "key", "where", "decimals", "null_is_zero",
-             "ignore_zero_rows", "allow_empty", "skip")
+FILE_KEYS = ("map", "filter", "dates", "segments", "cases", "key", "where", "decimals", "float_precision",
+             "null_is_zero", "ignore_zero_rows", "allow_empty", "skip")
+FLOAT_PRECISION_KINDS = ("float4", "float8")
+
+
+def _precision(where: str, value) -> str:
+    text = _text(where, value)
+    if text not in FLOAT_PRECISION_KINDS:
+        refuse(where, f"{text!r} is no float precision; use one of {', '.join(FLOAT_PRECISION_KINDS)}")
+    return text
 
 
 def _gold_file(label: str, name: str, table, defaults: ModelConfig) -> GoldFile:
@@ -206,13 +215,19 @@ def _gold_file(label: str, name: str, table, defaults: ModelConfig) -> GoldFile:
     if "decimals" in table:
         entry.decimals = {column: _number(f"{where} decimals.{column}", value, 0, 20)
                           for column, value in _table(f"{where} decimals", table["decimals"]).items()}
+    if "float_precision" in table:
+        entry.float_precision = {column: _precision(f"{where} float_precision.{column}", value)
+                                 for column, value in _table(f"{where} float_precision", table["float_precision"]).items()}
     for flag in ("null_is_zero", "ignore_zero_rows", "allow_empty"):
         if flag in table:
             setattr(entry, flag, _flag(f"{where} {flag}", table[flag]))
-    for option in ("key", "decimals"):
+    for option in ("key", "decimals", "float_precision"):
         for column in getattr(entry, option):
             if column not in entry.map:
                 refuse(f"{where} {option}", f"{column!r} is not in map{near(column, entry.map)}")
+    overlap = sorted(set(entry.decimals) & set(entry.float_precision))
+    if overlap:
+        refuse(f"{where} float_precision.{overlap[0]}", "cannot be combined with decimals for the same column")
     return entry
 
 

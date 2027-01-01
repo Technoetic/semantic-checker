@@ -14,6 +14,7 @@ from . import (
     constraints,
     ddl_equivalence,
     disagreement,
+    pipeline_integrity,
     seam_assembly,
     self_audit,
     shacl_preflight,
@@ -33,6 +34,8 @@ NOT_SHOWN = (
                            "PostgreSQL syntax."),
     (("control_balance", "representation_provenance", "query_provenance", "sql_refutation", "epistemic_contracts"),
      "self-audit: the numbers and statements of the file were taken as they are. No query ran and nothing was measured again."),
+    (("v069_integrity",), "self-audit: the offline integrity suite exercises fixed planted faults and clean controls in memory; "
+                          "it does not inspect a user database or model."),
 )
 
 
@@ -126,6 +129,7 @@ def run(cfg, args, out) -> Result:
 
     run_falsify = bool(getattr(args, "falsify", False))
     run_stratified = bool(getattr(args, "stratified_falsify", False))
+    run_integrity = bool(getattr(args, "integrity_audit", False))
     run_anti_cheat = bool(getattr(args, "sql_anti_cheat", False))
     run_seam = bool(getattr(args, "seam_check", False))
     run_shacl_preflight = bool(getattr(args, "shacl_preflight", False))
@@ -141,6 +145,7 @@ def run(cfg, args, out) -> Result:
     if not (
         run_falsify
         or run_stratified
+        or run_integrity
         or run_anti_cheat
         or run_seam
         or run_shacl_preflight
@@ -202,6 +207,24 @@ def run(cfg, args, out) -> Result:
         res.not_proven.append(
             "self-audit: stratified falsification covers a fixed 4x3 synthetic error-class/severity matrix and "
             "bounded clean positive controls; it does not measure real-world defect prevalence"
+        )
+
+    if run_integrity:
+        integ = pipeline_integrity.run_v069_integrity_suite()
+        failed_controls = (
+            [name for name, ok in integ["planted_cases"].items() if not ok]
+            + [name for name, ok in integ["clean_cases"].items() if not ok]
+        )
+        res.add(
+            "self_audit:v069_integrity",
+            "pass" if integ["passed"] else "fail",
+            "",
+            planted_detected=integ["planted_detected"],
+            planted_total=integ["planted_total"],
+            clean_fp=integ["clean_fp"],
+            clean_total=integ["clean_total"],
+            clean_fpr=integ["clean_fpr"],
+            failed_controls=failed_controls,
         )
 
     if run_anti_cheat:

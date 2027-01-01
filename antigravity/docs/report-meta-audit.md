@@ -9,12 +9,15 @@ duplicate-key or non-finite inputs are refused with exit 2 and no path is echoed
 
 ```text
 python skills/semantic-crosscheck/scripts/sxc.py report-audit --config crosscheck.toml --out .sxc
+python skills/semantic-crosscheck/scripts/sxc.py report-audit --config crosscheck.toml --out .sxc --grounding
 ```
 
-Run it after `report`, with the same `--config`, `--out` and `--universe`. It has no options of its own; `--quiet` prints
-only the summary line. Exit code 1 means that there is a finding.
+Run it after `report`, with the same `--config`, `--out` and `--universe`. Pass `--grounding` (since v0.69.0) to
+additionally check that standalone numbers in `report.md` trace to stored stage results; `--quiet` prints only the
+summary line. Exit code 1 means that there is a finding.
 
-Four checks report closed finding enums with counts and at most 50 logical ids:
+Four default checks report closed finding enums with counts and at most 50 logical ids (plus optional T5 under
+`--grounding`):
 
 - `meta_audit:T1_names`: stage status/counted/required flags, displayed check ids, evidence kinds.
 - `meta_audit:T2_dependencies`: missing/extra check edges, `trusted_sql` classification
@@ -22,6 +25,9 @@ Four checks report closed finding enums with counts and at most 50 logical ids:
 - `meta_audit:T3_source`: byte identity of `report.md` with an independent renderer, `config_ref`
   targets and ranges, gold/config input hashes, completeness of stage rows.
 - `meta_audit:T4_numbers`: root required/status/next-safe-action, used marks, counts, staleness.
+- `meta_audit:T5_numeric_grounding` (`--grounding` only, since v0.69.0): checks standalone numbers in `report.md`
+  prose and tables against numeric values recorded in the derived view and stored stage `result.json` files;
+  emits counts and closed findings without echoing arbitrary prose.
 
 Since v0.68.0 all four checks are `not_run` (`other_universe`) when `report` ran with another `--universe` than this
 stage, or only one of the two had the option. The next step names the option to use.

@@ -349,8 +349,11 @@ def _without_casts(predicates):
 def _options():
     parser = guarded._Parser(prog='sxc.py sql-structure', allow_abbrev=False,
                      description='Compare PostgreSQL 17 syntax with explicit structural expectations offline.')
-    for name in ('sql', 'expect'):
-        parser.add_argument('--' + name, action='append', required=True, metavar='FILE')
+    parser.add_argument('--sql', action='append', required=True, metavar='FILE')
+    parser.add_argument('--expect', action='append', metavar='FILE')
+    parser.add_argument('--audit', action='store_true')
+    parser.add_argument('--schema', action='append', metavar='FILE')
+    parser.add_argument('--sarif', action='append', metavar='FILE')
     parser.add_argument('--out', action='append', metavar='DIR')
     parser.add_argument('--quiet', action='count', default=0)
     return parser
@@ -359,8 +362,15 @@ def _options():
 def _arguments(argv):
     if not argv or argv[0] != 'sql-structure':
         raise guarded._Invalid()
-    args = _options().parse_args(argv[1:])
-    for name in ('sql', 'expect', 'out'):
+    try:
+        args = _options().parse_args(argv[1:])
+    except guarded._Invalid as err:
+        msg = str(err)
+        typed = {tok.partition('=')[0] for tok in argv[1:] if isinstance(tok, str)}
+        if msg == 'the following arguments are required: --sql' and '--expect' not in typed and '--audit' not in typed:
+            raise guarded._Invalid('the following arguments are required: --sql, --expect') from err
+        raise
+    for name in ('sql', 'expect', 'schema', 'sarif', 'out'):
         values = getattr(args, name)
         if values is not None:
             if len(values) != 1 or not values[0] or '\x00' in values[0]:
@@ -368,11 +378,16 @@ def _arguments(argv):
             setattr(args, name, values[0])
     if args.quiet > 1:
         raise guarded._Invalid()
+    if (args.schema or args.sarif) and not args.audit:
+        raise guarded._Invalid('the following arguments are required: --audit')
+    if not args.audit and not args.expect:
+        raise guarded._Invalid('one of the arguments --expect --audit is required')
     return args
 
 
-def _protect(inputs, out):
+def _protect(inputs, out, sarif=None):
     """Use the same guarded capture and output policy without changing its stage."""
+    from . import sql_intent_guard
     directory = out / STAGE
     guarded._inspect(out, directory=True, missing=True)
     guarded._inspect(directory, directory=True, missing=True)
@@ -385,25 +400,42 @@ def _protect(inputs, out):
             raise guarded._Invalid()
         if source.path.resolve() in out.resolve().parents:
             raise guarded._Invalid()
+    if sarif is not None:
+        sql_intent_guard.validate_sarif_target(
+            sarif,
+            forbidden=[source.path for source in inputs] + targets,
+            forbidden_dirs=[out, directory],
+        )
 
 
-def _publish(result, inputs, out):
-    _protect(inputs, out)
+def _publish(result, inputs, out, sarif=None, sarif_findings=None, tool_version=""):
+    from . import sql_intent_guard
+    _protect(inputs, out, sarif=sarif)
     created = not out.exists()
     out.mkdir(parents=True, exist_ok=True)
-    _protect(inputs, out)
+    _protect(inputs, out, sarif=sarif)
     if created:
         fd = os.open(out / '.gitignore', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as stream:
             stream.write('*\n')
-    _protect(inputs, out)
+    _protect(inputs, out, sarif=sarif)
     published = guarded._Captured.read(result.write(out))
     own_bytes = json.dumps(result.to_dict(), ensure_ascii=False, indent=1).encode('utf-8')
     if published.raw != own_bytes:
         # A different writer's bytes are never ours to clean up.
         raise guarded._Invalid()
     try:
-        _protect(inputs, out)
+        _protect(inputs, out, sarif=sarif)
+        if sarif is not None and result.status != 'error':
+            forbidden = [cap.path for cap in inputs] + [out / STAGE / 'result.json', out / STAGE / 'result.json.part', out / '.gitignore']
+            sql_intent_guard.write_sarif(
+                sarif,
+                sarif_findings or [],
+                tool_version=tool_version,
+                forbidden=forbidden,
+                forbidden_dirs=[out, out / STAGE],
+            )
+            _protect(inputs, out, sarif=sarif)
         published.unchanged()
     except Exception:
         try:
@@ -423,7 +455,46 @@ def _candidate_out(argv):
     return Path(sql_arg).parent / '.sxc' if sql_arg else None
 
 
+def _run_audit_checks(result: Result, sql_text: str, schema_text: str | None) -> list[dict]:
+    """Attach IntentGuard and SQL 3VL Rewrite Soundness checks to ``result`` and return SARIF findings."""
+    from . import sql_intent_guard
+    schema, uninterpreted = sql_intent_guard.parse_schema_ddl(schema_text) if schema_text else ({}, [])
+    audited = sql_intent_guard.audit_sql(
+        sql_text, schema, label="sql", uninterpreted_tables=uninterpreted, redact_names=True,
+    )
+    if audited["undecided"]:
+        result.add("sql_structure:intent_guard", "not_run", reason=audited["fragment_status"], undecided=True)
+        result.add("sql_structure:rewrite_3vl", "not_run", reason=audited["fragment_status"], undecided=True)
+        result.not_proven.extend(audited["not_proven"])
+        return []
+    intent_findings = [f for f in audited["findings"] if f["category"] == "intent_guard"]
+    vl3_findings = [f for f in audited["findings"] if f["category"] == "rewrite_3vl"]
+    intent_status = "fail" if intent_findings else "pass"
+    vl3_errors = [f for f in vl3_findings if f["severity"] == "error"]
+    vl3_status = "fail" if vl3_errors else "pass"
+    result.add(
+        "sql_structure:intent_guard",
+        intent_status,
+        fragment=audited["fragment_status"],
+        ctes=audited["cte_count"],
+        joins=audited["join_count"],
+        findings_total=len(intent_findings),
+        rule_ids=sorted({f["rule_id"] for f in intent_findings}),
+    )
+    result.add(
+        "sql_structure:rewrite_3vl",
+        vl3_status,
+        findings_total=len(vl3_findings),
+        error_count=len(vl3_errors),
+        warning_count=sum(f["severity"] == "warning" for f in vl3_findings),
+        rule_ids=sorted({f["rule_id"] for f in vl3_findings}),
+    )
+    result.not_proven.extend(audited["not_proven"])
+    return [{**f, "label": "sql"} for f in audited["findings"]]
+
+
 def cli(argv, _parser_factory, summary):
+    from . import VERSION
     from .result import discard_own_verdict
     cleared_prior = False
     try:
@@ -438,23 +509,50 @@ def cli(argv, _parser_factory, summary):
         sys.stderr.write(stops.console(STAGE, 'invalid_arguments', stop, quiet='--quiet' in argv))
         return EXIT_CONFIG
     try:
-        inputs = [guarded._Captured.read(getattr(args, name)) for name in ('sql', 'expect')]
-        out = Path(args.out).absolute() if args.out else inputs[0].path.parent / '.sxc'
-        _protect(inputs, out)
+        sql_cap = guarded._Captured.read(args.sql)
+        expect_cap = guarded._Captured.read(args.expect) if args.expect else None
+        schema_cap = guarded._Captured.read(args.schema) if args.schema else None
+        inputs = [cap for cap in (sql_cap, expect_cap, schema_cap) if cap is not None]
+        out = Path(args.out).absolute() if args.out else sql_cap.path.parent / '.sxc'
+        sarif_path = Path(args.sarif) if args.sarif else None
+        _protect(inputs, out, sarif=sarif_path)
         (out / STAGE / 'result.json').unlink(missing_ok=True)
         cleared_prior = True
+        sql_text: str | None = None
         try:
-            result = evaluate(inputs[0].raw.decode('utf-8-sig'), guarded._decode(inputs[1].raw))
+            sql_text = sql_cap.raw.decode('utf-8-sig')
+            if expect_cap is not None:
+                result = evaluate(sql_text, guarded._decode(expect_cap.raw))
+            else:
+                if '\x00' in sql_text or not sql_text.strip() or len(sql_text.encode('utf-8')) > SQL_LIMIT:
+                    raise guarded._Invalid()
+                result = Result(STAGE)
         except Exception:
+            sql_text = None
             result = _result('error', 'invalid_expectation_or_sql')
-        result.inputs = {name + '_sha256': hashlib.sha256(source.raw).hexdigest()
-                         for name, source in zip(('sql', 'expectation'), inputs)}
+        sarif_findings: list[dict] = []
+        if args.audit and sql_text is not None:
+            try:
+                schema_text = schema_cap.raw.decode('utf-8-sig') if schema_cap is not None else None
+                if schema_text is not None and ('\x00' in schema_text or len(schema_text.encode('utf-8')) > SQL_LIMIT * 4):
+                    raise guarded._Invalid()
+            except Exception:
+                result = _result('error', 'invalid_expectation_or_sql')
+            else:
+                sarif_findings = _run_audit_checks(result, sql_text, schema_text)
+                if not result.next_safe_action and result.status != 'pass':
+                    result.next_safe_action = 'Review flagged IntentGuard or SQL 3VL rules in the SQL file and schema.'
+        result.inputs = {'sql_sha256': hashlib.sha256(sql_cap.raw).hexdigest()}
+        if expect_cap is not None:
+            result.inputs['expectation_sha256'] = hashlib.sha256(expect_cap.raw).hexdigest()
+        if schema_cap is not None:
+            result.inputs['schema_sha256'] = hashlib.sha256(schema_cap.raw).hexdigest()
         result.inputs['generator_sha256'] = hashlib.sha256(
             Path(__file__).read_bytes() + Path(guarded.__file__).read_bytes()).hexdigest()
         result.provenance = {'schema_version': 1, 'binding': 'not_applicable'}
         result.runtime_evidence = {'schema_version': 1, 'binding': 'not_applicable'}
         result._suppress_paths = True
-        _publish(result, inputs, out)
+        _publish(result, inputs, out, sarif=sarif_path, sarif_findings=sarif_findings, tool_version=VERSION)
     except Exception as cause:
         if not cleared_prior:
             cand = Path(args.out) if getattr(args, 'out', None) else _candidate_out(argv)
