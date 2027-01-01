@@ -6,7 +6,7 @@ All notable changes to this project are recorded here. The format follows
 with 0, a minor version can add checks, refuse input that it accepted before and change printed texts, so a run that
 passed can fail after an update; the entry says so.
 
-## [0.70.0] - 2027-01-07
+## [0.70.0] - 2027-01-01
 
 **Added.** `check-model --fail-on-uncovered` exits with 1 and names gold SQL files without entries and public measures
 that were never compared. A file with a skip reason counts as an entry. Without this option the gaps remain under
