@@ -15,8 +15,8 @@ import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import (cube_run, db, model_compare, model_config, model_draft, model_facts, model_report, model_values, provenance,
-               stops)
+from . import (VERSION, cube_run, db, model_compare, model_config, model_draft, model_facts, model_report, model_values,
+               provenance, sql_intent_guard, stops)
 from .compare import expected_errors
 from .model_config import DEFAULT_CONFIG, GoldFile, Members, ModelConfig, refuse
 from .result import EXIT_CONFIG, EXIT_ENV, EXIT_FAIL, Result, StageError, _is_linked, discard, discard_own_verdict
@@ -113,10 +113,13 @@ def check_session(env_name: str, style: str, digits: str) -> None:
 class Run:
     """One run of the stage. check() fills `res`; the attributes below it are what the report of the coverage needs."""
 
-    def __init__(self, cfg: ModelConfig, folder: Path, res: Result, structure_only: bool, draft: Path | None = None):
+    def __init__(self, cfg: ModelConfig, folder: Path, res: Result, structure_only: bool, draft: Path | None = None,
+                 sql_audit: bool = False):
         """folder: the empty folder for the copy of the model, inside the stage's own output folder."""
         self.cfg, self.folder, self.res, self.structure_only, self.draft = cfg, folder, res, structure_only, draft
-        self.gold = {} if structure_only else gold_files(cfg)         # the structure needs no gold SQL and no mapping
+        self.sql_audit = sql_audit
+        self.sarif_findings: list[dict] = []
+        self.gold = {} if (structure_only and not sql_audit) else gold_files(cfg)
         self.output = _output_in_model(folder.parent.parent)
         self.files = model_facts.model_files(cfg.model, self.output)
         self.extra_env = model_environment(cfg)
@@ -178,6 +181,8 @@ class Run:
         model_facts.check_members(res, self.conn, facts, self.usable, self._place)
         self.without_key = model_facts.check_keys(res, self.conn, timeout, facts)
         self.empty_joins = model_facts.check_joins(res, self.conn, timeout, facts, self.usable)
+        if self.sql_audit:
+            self._audit_gold_sql()
         if statements:
             self._compare(statements)
         if self.draft:
@@ -187,6 +192,36 @@ class Run:
         elif not self.structure_only:
             self._check_coverage()
         res.not_proven += model_report.not_proven(self)
+
+    def _audit_gold_sql(self) -> None:
+        """Screen gold SQL files with IntentGuard + SQL 3VL Rewrite Soundness using Cube schema facts."""
+        schema = sql_intent_guard.schema_from_cube_facts(self.facts)
+        if not self.gold:
+            self.res.add("model:sql_audit", "not_run", "", reason="no_gold_files")
+            return
+        for name, path in self.gold.items():
+            sql_text = self.gold_bytes[path.name].decode("utf-8-sig", errors="replace")
+            audited = sql_intent_guard.audit_sql(sql_text, schema, label=path.name)
+            check_id = f"model:sql_audit:{name}"
+            if audited["undecided"]:
+                self.res.add(check_id, "not_run", path.name, reason=audited["fragment_status"], undecided=True)
+                continue
+            errors = [f for f in audited["findings"] if f["severity"] == "error"]
+            self.sarif_findings.extend({**f, "label": path.name} for f in audited["findings"])
+            self.res.add(
+                check_id,
+                "fail" if errors else "pass",
+                path.name if errors else "",
+                fragment=audited["fragment_status"],
+                findings_total=audited["counts"]["total"],
+                error_count=len(errors),
+                warning_count=audited["counts"]["warning"],
+                rule_ids=sorted({f["rule_id"] for f in audited["findings"]}),
+            )
+        self.res.not_proven.append(
+            "check-model --sql-audit screens a static SQL fragment offline from compiled Cube metadata; "
+            "clean output does not establish semantic equivalence"
+        )
 
     # ---- gold SQL -------------------------------------------------------------------------------------------------
     def _statements(self) -> dict[str, model_compare.GoldSql]:
@@ -232,6 +267,9 @@ class Run:
             detail["differences"] = model_compare.describe(tally, self.members, self._place, detail["joins"], views)
             detail["key_members"] = model_compare.key_suspects(tally)
             detail["also_used"] = [name for _, name in model_compare.also_used(entry)]
+            attr = model_compare.attribution(tally, self.members)
+            if attr:
+                detail["attribution"] = attr
             if tally.lost:
                 self._add_lost(entry, tally.lost, detail)
             given = model_compare.mapped_parameters(entry)
@@ -421,13 +459,21 @@ def discard_previous(out: Path | None, **protected) -> None:
 
 def cli(args, ensure_out, crash_note) -> int:
     """Run the stage for parsed arguments; writes result.json and summary.md and returns the exit code."""
-    out, res, code, copy = output_folder(args), Result(STAGE), None, None
+    out, res, code, copy, run = output_folder(args), Result(STAGE), None, None, None
     config_file = Path(args.config or DEFAULT_CONFIG)
+    sql_audit = bool(getattr(args, "sql_audit", False))
+    sarif_arg = getattr(args, "sarif", None)
+    cfg = None
     try:
+        if sarif_arg and not sql_audit:
+            raise StageError("--sarif requires --sql-audit", EXIT_CONFIG)
         cfg = configuration(args)
         _check_output(out, cfg, config_file)
+        if sarif_arg:
+            pre_dirs = [p for p in (cfg.model, cfg.gold, out, out / STAGE) if p is not None]
+            sql_intent_guard.validate_sarif_target(Path(sarif_arg), forbidden=[config_file], forbidden_dirs=pre_dirs)
         copy = _prepare_output(out, ensure_out)
-        run = Run(cfg, copy, res, args.structure_only, config_file if args.init else None)
+        run = Run(cfg, copy, res, args.structure_only, config_file if args.init else None, sql_audit=sql_audit)
         if config_file.is_file():
             res.inputs["check_model"]["config_sha256"] = hashlib.sha256(config_file.read_bytes()).hexdigest()
         stops.run(STAGE, args, run.check)
@@ -450,6 +496,34 @@ def cli(args, ensure_out, crash_note) -> int:
         res.next_safe_action = model_report.first_step(res)
         path = res.write(out)
         (out / STAGE / "summary.md").write_text(model_report.summary(res), encoding="utf-8", newline="\n")
+        if sarif_arg and run is not None and cfg is not None and code is None:
+            forbidden = [
+                out / STAGE / "result.json",
+                out / STAGE / "summary.md",
+                out / STAGE / MARKER,
+                out / STAGE / "server.log",
+                out / ".gitignore",
+                *run.gold.values(),
+                *(cfg.model / rel for rel in run.files),
+            ]
+            if config_file.exists():
+                forbidden.append(config_file)
+            forbidden_dirs = [p for p in (cfg.model, cfg.gold, out, out / STAGE) if p is not None]
+            try:
+                sql_intent_guard.write_sarif(
+                    Path(sarif_arg),
+                    run.sarif_findings,
+                    tool_version=VERSION,
+                    forbidden=forbidden,
+                    forbidden_dirs=forbidden_dirs,
+                )
+            except (StageError, OSError) as e:
+                err = e if isinstance(e, StageError) else StageError("--sarif: could not write SARIF output file", EXIT_CONFIG)
+                res.add("stage", "error", "", message=str(err))
+                res.next_safe_action = model_report.first_step(res)
+                path = res.write(out)
+                (out / STAGE / "summary.md").write_text(model_report.summary(res), encoding="utf-8", newline="\n")
+                code = err.exit_code
     else:
         discard_previous(out)
     model_report.show(res, path, args.quiet, failed_early=code is not None)

@@ -9,6 +9,7 @@ its checks do not count for `report`. See [trust gates](../trust-gates.md).
 ```text
 python skills/semantic-crosscheck/scripts/sxc.py self-audit --falsify
 python skills/semantic-crosscheck/scripts/sxc.py self-audit --stratified-falsify
+python skills/semantic-crosscheck/scripts/sxc.py self-audit --integrity-audit
 python skills/semantic-crosscheck/scripts/sxc.py self-audit --config crosscheck.toml --sql-anti-cheat
 python skills/semantic-crosscheck/scripts/sxc.py self-audit --config crosscheck.toml --seam-check --out .sxc
 python skills/semantic-crosscheck/scripts/sxc.py self-audit --config crosscheck.toml --shacl-preflight
@@ -25,6 +26,7 @@ option.
 
 - `--falsify` (default when no mode flag is given) runs an offline negative-control suite in an ephemeral temporary directory without mutating repository or user files (`self_audit:falsify`), confirming that duplicate JSON keys, non-finite literals, forged stage statuses, stale timestamps, missing required stages, specification drift, forbidden SQL tokens, dropped seams, truncated gate receipts and invalid 2-valued rewrites are rejected. It also runs an AST scan of the runtime Python package verifying zero bare `assert` statements (`self_audit:ast_no_assert`).
 - `--stratified-falsify` (since 0.63.0) runs a 4x3 stratified error-class (`general`, `logic`, `numeric`, `provenance`) x severity (`critical`, `major`, `minor`) negative-control matrix paired with clean positive controls measuring clean-input false-positive rate (`self_audit:stratified_falsify`).
+- `--integrity-audit` (since 0.69.0) runs an offline planted-fault and clean-control suite (`self_audit:v069_integrity`) covering SQL intent/3VL audit rules, condition-aware floating-point discrepancy classification, equal-total allocation swaps, mapping identity drift/collisions, Markdown numeric grounding, two-phase snapshot digest confirmation, and reference verification status (`doi_entered_only` vs verified, `human` vs `agent`, `data_trust_notice`).
 - `--forbid-optimize` (or environment variable `SXC_FORBID_OPTIMIZE=1`) refuses execution under `python -O` (`__debug__` false) with an explicit failing `self_audit:optimize_guard` check.
 
 ## The configuration and the results

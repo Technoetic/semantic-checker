@@ -81,6 +81,13 @@ comparison is not a pass of independent-source agreement.
 - `mapping_evidence:skos_direction`: explicit same-directed scoped endpoint
   conflicts between exactMatch and broadMatch/narrowMatch/relatedMatch;
   no derived inverse or automatic repair.
+- `mapping_evidence:identity_integrity` (since v0.69.0): checks for silent
+  under-reporting caused by `normalization_drift` (distinct raw spellings
+  normalizing to one scoped identity) and `local_id_collision` (one local ID
+  reused across distinct namespaces or versions), reports `vacuous_expected_slots`
+  as `not_run` when no drift or collision occurs, and separates
+  `distinct_provenance_corroborated` counts from `shared_source_cooccurrence`
+  with an explicit non-independence notice.
 
 A maximum of 512 cases, 4096 expected slots, 32 slots per case, 64 candidates
 per observation and a 4 MiB input file are supported. Group and case IDs in

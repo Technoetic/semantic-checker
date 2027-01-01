@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import stat
 
+from . import pipeline_integrity
 from .result import (EXIT_CONFIG, Result, StageError, _is_darwin_system_root_alias,
                      _is_reparse_or_symlink)
 
@@ -260,9 +261,11 @@ def summarize(document):
     disjoint = {SKOS + suffix for suffix in ("broadMatch", "narrowMatch", "relatedMatch")}
     conflicts = sum(SKOS + "exactMatch" in predicates and bool(predicates & disjoint)
                     for predicates in directed.values())
+    identity_integrity = pipeline_integrity.audit_mapping_identity_integrity(cases)
     return {"schema": SCHEMA, "cases": len(cases), "groups": groups,
             "case_relations": relations, "totals": _coverage(all_rows),
-            "skos_directional_conflicts": conflicts}
+            "skos_directional_conflicts": conflicts,
+            "identity_integrity": identity_integrity}
 
 
 def _no_duplicate_keys(pairs):
@@ -372,6 +375,13 @@ def run(cfg, args, out):
     conflicts = report["skos_directional_conflicts"]
     res.add("mapping_evidence:skos_direction", "fail" if conflicts else "pass",
             same_directed_scoped_endpoint_conflicts=conflicts)
+    integrity = report["identity_integrity"]
+    integrity_status = (
+        "fail" if integrity["normalization_drift_groups"] or integrity["local_id_collision_groups"] else
+        "not_run" if integrity["vacuous_expected_slots"] else "pass"
+    )
+    res.add("mapping_evidence:identity_integrity", integrity_status,
+            **{k: v for k, v in integrity.items() if k != "passed"})
     res.not_proven.extend([
         "observed agreement compares declared scoped target sets, not identity or mapping correctness",
         "a distinct declared source is not proof of independent provenance; a no-hit is not proof of absence",

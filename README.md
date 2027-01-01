@@ -4,7 +4,7 @@
 
 같은 지표를 정의한 SQL 보고서와 Cube 모델이 실제 데이터에서 같은 답을 내는지 검사합니다.
 
-[![Release](https://img.shields.io/badge/Release-v0.68.0-0D9488?style=flat)](docs/releases/v0.68.0.md)
+[![Release](https://img.shields.io/badge/Release-v0.69.0-0D9488?style=flat)](docs/releases/v0.69.0.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-checker/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-checker/actions/workflows/tests.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-8B5CF6?style=flat)](LICENSE)
 
@@ -303,11 +303,11 @@ MIT · [LICENSE](LICENSE). 실행에 필요한 패키지는 저장소에 들어 
 <a id="recent-changes"></a>
 ## 최근 변경
 
-[v0.68.0](docs/releases/v0.68.0.md)은 이미 쓰는 Cube 모델을 검사하는 `check-model`을 더했습니다.
+[v0.69.0](docs/releases/v0.69.0.md)은 오프라인 정적 SQL 의도·3VL 감사, 조건수 인식 부동소수점 오라클, 배분 스왑·스키마 모호성 진단, 다중 도구 식별 무결성·수치 근거 검사를 더했습니다.
 
-- `check-model`은 모델 폴더와 SQL 폴더만 있으면 됩니다. 값이 다르면 그 지표가 적힌 파일과 줄을 알려 줍니다.
-- 평균, 비율, 서로 다른 값의 개수를 만들고 날짜별·월별로 비교합니다. 검사할 수 있는 계층도 커졌습니다.
-- 명령이 36개에서 14개로 줄었습니다. 없어진 명령은 `/xc-dev` 뒤에 단계 이름을 붙여 실행합니다.
-- 이전 버전의 결과는 낡은 것으로 나옵니다. `doctor`부터 모든 단계를 한 번 다시 실행합니다.
+- `sql-structure --audit`와 `check-model --sql-audit`이 조인 팬아웃·외부 조인 붕괴·시간대 경계·3VL 재작성 위험을 오프라인으로 점검하고 `--sarif`로 SARIF 2.1.0 결과를 저장합니다.
+- `check-model`은 `[gold.<name>] float_precision` 조건수 인식 부동소수점 오라클, 총합이 같아도 키 간 값이 뒤바뀐 배분 스왑 탐지, `--init` 스키마 모호성 주석과 3분류 열 불일치 귀인을 지원합니다.
+- `mapping-evidence`에 식별 무결성(`mapping_evidence:identity_integrity`)과 비독립 수렴 공시를, `report-audit --grounding`에 `report.md` 수치 근거 검사(`meta_audit:T5_numeric_grounding`)를, `self-audit --integrity-audit`에 오프라인 결함·대조군 묶음을 추가했습니다.
+- 새 런타임 의존성이나 기본 파이프라인 동작 변경은 없으며, 기존 v0.68.0 파이프라인 결과는 그대로 유지됩니다.
 
 이전 변경은 [CHANGELOG.md](CHANGELOG.md)에 있습니다.

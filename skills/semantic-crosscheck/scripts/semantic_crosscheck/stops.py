@@ -27,7 +27,7 @@ FROM_CONFIG = ("--config", "--universe")   # the options that only a stage with 
 SHARED = (*FROM_CONFIG, "--out", "--quiet")
 PATHS = {"FILE", "DIR", "PATH", "OLD_TOML", "SNAPSHOT.json"}   # the metavars of options that take a path
 NOT_READ = {"--out", "--export", "--snapshot", "--write-lock", "--receipt", "--decisions-md", "--home",   # written to,
-            "--to-sql"}                                                       # or looked for beside crosscheck.toml
+            "--to-sql", "--sarif"}                                             # or looked for beside crosscheck.toml
 PAGES = {"cube-install": "commands/xc-install.md", "challenge": "docs/challenge-contract.md",   # the pages that are not
          "signature": "docs/challenge-contract.md", "report-audit": "docs/report-meta-audit.md",   # named like the stage
          "pairs": "docs/pair-source-binding.md"}

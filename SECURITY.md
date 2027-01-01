@@ -6,7 +6,7 @@ and how to report a vulnerability.
 
 ## Supported versions
 
-Security fixes are made for the latest release (currently 0.68.x). Older releases are not patched. Pre-release security audits follow the [structured adversarial security audit protocol](docs/security-audit-protocol.md) (`docs/security-audit-protocol.md`, validated by `tools/check_doc_parity.py`).
+Security fixes are made for the latest release (currently 0.69.x). Older releases are not patched. Pre-release security audits follow the [structured adversarial security audit protocol](docs/security-audit-protocol.md) (`docs/security-audit-protocol.md`, validated by `tools/check_doc_parity.py`).
 
 ## Reporting a vulnerability
 
@@ -134,7 +134,7 @@ DSN query parameter keys are matched case-insensitively, and duplicate `sslmode`
   `log_min_duration_statement`, error logging), PostgreSQL may log statements together with their bound
   parameter values; the server's logs are outside the harness's control.
 - **Upstream vulnerabilities** in Cube, owlready2, HermiT, pySHACL, rdflib or pg8000 are fixed by
-  updating the pinned versions in a new release. Seven advisories stay open in v0.68.0, because the packages above
+  updating the pinned versions in a new release. Seven advisories stay open in v0.69.0, because the packages above
   them need older versions than the repaired ones: six for `domutils` (below shacl-engine 1.1.6) and one for
   `cron-parser` (below Cube 1.8.47). GitHub shows each of them twice, for the lock file and for its copy in
   `antigravity/`. In all seven, a text that somebody else wrote uses up time or memory. `domutils` belongs to
@@ -189,19 +189,19 @@ request, `main` and tag) with the result of every job.
   leads to no file of the tag, and the last step of **Publish Release** requests
   every link of the page once and fails on a dead one. The release is public by
   then, so correct the text of the page. Without the workflows,
-  `python tools/release_notes.py --tag v0.68.0` prints the text for the page.
+  `python tools/release_notes.py --tag v0.69.0` prints the text for the page.
 - Independently download all three files and verify with
-  `python tools/verify_release_bundle.py --tag v0.68.0 <directory>` and
+  `python tools/verify_release_bundle.py --tag v0.69.0 <directory>` and
   compare the source commit and workflow links. The script builds the ZIP again
   from the tag of your clone. Its result says `byte-identical`, or `same contents,
   different compression` when your Python uses another zlib (Python 3.14 for
   Windows does); any other difference fails and names the file. Checksums alone
   do not establish authorship. The Codex command in
-  `docs/install.md` pins `--ref v0.68.0`.
+  `docs/install.md` pins `--ref v0.69.0`.
 - GitHub signs a record of every published release.
-  `gh release verify v0.68.0 --repo Technoetic/semantic-checker` checks that
+  `gh release verify v0.69.0 --repo Technoetic/semantic-checker` checks that
   signature and lists the three files with their SHA-256;
-  `gh release verify-asset v0.68.0 <file> --repo Technoetic/semantic-checker`
+  `gh release verify-asset v0.69.0 <file> --repo Technoetic/semantic-checker`
   checks one downloaded file against the record and ends with exit code 1 when it
   is not the published file. The record shows what GitHub published under this
   tag, not who built the ZIP or how, and the tag itself is not signed. Use GitHub

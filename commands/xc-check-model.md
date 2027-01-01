@@ -1,6 +1,6 @@
 ---
 description: "Check an existing Cube model: does it compile, do its keys and joins hold, do its measures agree with your SQL"
-argument-hint: "[--model FOLDER] [--gold FOLDER] [--config FILE] [--init] [--structure-only] [--out DIR] [--quiet]"
+argument-hint: "[--model FOLDER] [--gold FOLDER] [--config FILE] [--init] [--structure-only] [--sql-audit] [--sarif FILE] [--out DIR] [--quiet]"
 ---
 
 Run only for a model that the user trusts: its JavaScript runs on this computer. Pass each user argument separately
@@ -23,6 +23,9 @@ changes the model or the SQL files.
    run ends as NOT_RUN (exit 1), not as PASS.
 3. Without these options the stage reads `./cube-check.toml` (or `--config FILE`) and compares every mapped gold SQL
    file with Cube. `--model FOLDER` and `--gold FOLDER` override the two folders of the file.
+4. `--sql-audit` screens the gold SQL files offline with IntentGuard and the SQL 3VL rewrite soundness scorecard using
+   the compiled Cube key metadata (`model:sql_audit:<file>`). Pass `--sarif FILE` with `--sql-audit` to write
+   deterministic SARIF 2.1.0 findings (never aliasing any input or stage output).
 
 `--out DIR` selects the output directory (default: `.sxc` next to the configuration); a folder `check-model` in it that
 this stage did not make is refused and stays as it is. `--quiet` prints only the summary line. Read

@@ -10,6 +10,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from . import numeric_oracle
 from .compare import expected_errors
 from .model_compare import GoldSql
 from .model_config import Members
@@ -46,10 +47,13 @@ class _Matcher:
     def __init__(self, members: Members, usable):
         self.members = members
         self.by_name: dict[str, list[str]] = {}
+        usable_names: list[str] = []
         for kind in ("dimension", "measure"):
             for member in members.public(kind):
                 if usable(member):
                     self.by_name.setdefault(member.split(".")[1].lower(), []).append(member)
+                    usable_names.append(member)
+        self.ambiguous = numeric_oracle.detect_schema_ambiguity(usable_names)
 
     def candidates(self, name: str) -> list[str]:
         return self.by_name.get(name.lower(), [])
@@ -83,6 +87,14 @@ def _entry(name: str, path: Path, conn, matcher: _Matcher) -> tuple[list[str], b
     certain: Counter = Counter()
     mapped = matcher.match(columns, certain)
     comments = [f"# column {_quoted(column)}: {matcher.why_not(column)}" for column in columns if column not in mapped]
+    for column, member in mapped.items():
+        peers = matcher.ambiguous.get(member)
+        if peers:
+            cube = member.split(".", 1)[0]
+            if certain.get(cube):
+                peers = [peer for peer in peers if peer.split(".", 1)[0] == cube]
+            if peers:
+                comments.append(f"# schema_ambiguity {_quoted(column)} -> {member}: also check {', '.join(peers)}")
     if not mapped:
         several = any(matcher.candidates(column) for column in columns)
         reason = "several members have the same name; choose one for each column" if several else "no member found, please map by hand"

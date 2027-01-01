@@ -157,6 +157,37 @@ rejected before cleanup, and inputs are checked again before writing. As with
 preflight, an unsafe capture cannot authorize deleting a pre-existing output;
 do not treat an old file as the result of a command that exited on unsafe input.
 
+## Static SQL Intent and 3VL Rewrite Soundness Audit (`--audit`, since v0.69.0)
+
+Pass `--audit` to run the offline pure-Python static SQL intent audit (`sql_structure:intent_guard`) and 3-valued logic
+rewrite soundness scorecard (`sql_structure:rewrite_3vl`) without needing `--expect` or `pglast`:
+
+```sh
+python skills/semantic-crosscheck/scripts/sxc.py sql-structure \
+  --sql query.sql --audit --schema schema.sql --sarif findings.sarif --out .sxc
+```
+
+- `--schema FILE` (optional, with `--audit`): PostgreSQL DDL supplying `PRIMARY KEY`, `UNIQUE` and `NOT NULL` metadata.
+  Uninterpreted `ALTER TABLE` statements fail closed (`uninterpreted_alter`) so superkey and `NOT NULL` assumptions are
+  never overstated; malformed DDL returns `not_run` (`unparseable_schema`).
+- `--sarif FILE` (optional, with `--audit`): writes deterministic SARIF 2.1.0 findings atomically (closed rule IDs,
+  line numbers, severity, and fixed rule messages; never raw SQL literals, identifiers, input filenames or row values,
+  and never traversing symlinks/junctions or aliasing inputs or stage outputs).
+- `sql_structure:intent_guard` checks CTE bodies and bottom-up CTE superkey propagation, join fan-out against non-unique
+  or unkeyed right relations, outer-join collapse from `WHERE` filters on the nullable side, recursive CTE boundaries
+  (`partial_recursive_cte`), and temporal hazards (`BETWEEN` date bounds on timestamp columns, timezone-naive
+  `date_trunc`/`::date` on `timestamptz`, and inclusive `<=` date bounds on timestamps). Any IntentGuard finding fails
+  `sql_structure:intent_guard`; multi-statement SQL, non-`SELECT` queries, and unparseable SQL/DDL return `not_run`
+  (`undecided = true`).
+- `sql_structure:rewrite_3vl` screens seven SQL 3VL rewrite soundness rules (01–07): `rule01_not_in_nullable`
+  (`NOT IN` over nullable/unguarded subquery, `error`), `rule02_count_nullable` (`COUNT(col)` on nullable column,
+  `warning`), `rule03_outer_join_nullable_flip` (`NOT NULL` base column becoming nullable after outer join, `warning`),
+  `rule04_neq_drops_null` (`<>`/`!=` dropping NULL rows, `warning`), `rule05_rollup_having_null`
+  (`ROLLUP`/`CUBE`/`GROUPING SETS` with `HAVING` or `IS NULL` without `GROUPING()`, `error`),
+  `rule06_avg_nullable_semantics` (`AVG(col)` excluding NULLs, `note`), and `rule07_nullable_join_key` (equi-join on a
+  nullable column, `warning`). `sql_structure:rewrite_3vl` (and `check-model`'s `model:sql_audit:<file>`) fails on
+  `error`-level findings and records warnings/notes in check details and SARIF.
+
 ## Tests
 
 ```sh

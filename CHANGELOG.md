@@ -6,6 +6,44 @@ All notable changes to this project are recorded here. The format follows
 with 0, a minor version can add checks, refuse input that it accepted before and change printed texts, so a run that
 passed can fail after an update; the entry says so.
 
+## [0.69.0] - 2027-01-01
+
+Offline static SQL intent and 3VL soundness auditing with SARIF 2.1.0 export, condition-aware floating-point aggregate
+classification, allocation-swap and schema-ambiguity diagnostics in `check-model`, multi-tool identity integrity checks
+in `mapping-evidence`, optional Markdown numeric grounding in `report-audit`, and an offline planted-fault integrity
+suite in `self-audit`. Pure Python 3.11+ standard library only: no new runtime dependency, no network call at runtime,
+and existing v0.68.0 core pipeline results remain valid. See the [release notes](docs/releases/v0.69.0.md).
+
+- **Static SQL intent audit, 3VL rewrite soundness scorecard and SARIF 2.1.0 export.** New pure-Python module
+  `sql_intent_guard.py` adds DDL key/nullability parsing (with fail-closed `uninterpreted_alter` handling), CTE superkey
+  propagation, join fan-out and outer-join collapse detection, recursive CTE boundary flagging (`partial_recursive_cte`),
+  temporal hazards (`BETWEEN`, timezone-naive timestamps, mixed precision), seven SQL 3VL rewrite soundness rules
+  (01–07), and deterministic SARIF 2.1.0 serialization with input-alias and link guards. Wired into
+  `sql-structure --audit [--schema FILE] [--sarif FILE]` (`sql_structure:intent_guard`, `sql_structure:rewrite_3vl`, with
+  `--expect` now optional when `--audit` is set) and `check-model --sql-audit [--sarif FILE]` (`model:sql_audit`,
+  `model:sql_audit:<file>`).
+- **Condition-aware floating-point SQL aggregate oracle.** New module `numeric_oracle.py` uses exact rational arithmetic
+  (`fractions.Fraction`) and Higham error bounds (`C_A(n, u) * kappa^p` with testability boundary `kappa*`) to classify
+  discrepancies into `exact`, `bounded`, `indeterminate` (`undecided`, failing closed) or `bug`. `check-model` now
+  accepts `[gold.<name>] float_precision = { col = "float4" | "float8" }`, discloses bounded float passes in
+  `NOT PROVEN`, and adds a floating-point reassociation hint in `looks_like()`.
+- **Equal-total allocation-swap detection and 3-way column-disagreement attribution.** `numeric_oracle.py` adds
+  source-dependent allocation fingerprints (three seeded modular linear forms, weighted 1st–3rd moments and an
+  order-independent multiset row hash, never emitting row values) and same-name/same-stem schema-ambiguity detection.
+  `check-model --init` annotates overlapping members across cubes with `# schema_ambiguity` comments, and failing
+  `gold:<file>` checks record `allocation_swaps` and 3-way `attribution` (`granularity_ambiguity`, `schema_ambiguity`,
+  or `definition_mismatch`).
+- **Multi-tool mapping identity integrity and convergence non-independence.** New module `pipeline_integrity.py` adds
+  `audit_mapping_identity_integrity()` wired into `mapping-evidence` as `mapping_evidence:identity_integrity`: detects
+  `normalization_drift` and `local_id_collision` (`fail`), flags `vacuous_expected_slot` (`not_run` when no drift or
+  collision occurs), and separates `distinct_provenance_corroborated` from `shared_source_cooccurrence`.
+- **Report Markdown numeric grounding and offline integrity self-audit.** `report-audit --grounding` adds opt-in
+  `meta_audit:T5_numeric_grounding` verifying standalone literal numbers in `report.md` against stored stage `result.json`
+  payloads (default `report-audit` retains T1–T4 unchanged). `self-audit --integrity-audit` adds
+  `self_audit:v069_integrity` exercising planted faults and clean controls across all v0.69.0 guards, including
+  two-phase `dry_run` + `digest` snapshot confirmation and reference verification discipline (`doi_entered_only` vs
+  verified, `human` vs `agent`, `data_trust_notice`).
+
 ## [0.68.0] - 2026-12-30
 
 A team that already has a Cube model can have it checked now, more kinds of measures and larger hierarchies fit into
@@ -1827,6 +1865,7 @@ First release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md)
 [0.65.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.65.0
 [0.64.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.64.0
 
+[0.69.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.69.0
 [0.68.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.68.0
 [0.67.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.67.0
 [0.66.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.66.0

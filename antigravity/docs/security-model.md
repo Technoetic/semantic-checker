@@ -1,6 +1,6 @@
 # 보안 모델
 
-무엇을 읽고, 어디에 쓰고, 무엇을 남기지 않는지 설명합니다. 위협별 대응, 보호의 한계, TLS, 취약점을 알리는 방법은 [보안 정책](https://github.com/Technoetic/semantic-checker/blob/v0.68.0/SECURITY.md)에 있습니다.
+무엇을 읽고, 어디에 쓰고, 무엇을 남기지 않는지 설명합니다. 위협별 대응, 보호의 한계, TLS, 취약점을 알리는 방법은 [보안 정책](https://github.com/Technoetic/semantic-checker/blob/v0.69.0/SECURITY.md)에 있습니다.
 
 - **두 DB 역할을 나눕니다.** 적재 역할(`sxc_loader`)은 `demo`가 가상 데이터를 넣을 때만 씁니다. 검사 역할(`sxc_check`)은 원본을 읽기만 하고, 생성한 객체를 두는 출력 스키마(`sxc_out`)를 소유합니다.
 - **Cube는 이 컴퓨터에서만 돕니다.** 로컬 Cube 어댑터는 `127.0.0.1`에서만 접속을 받고, DB는 읽기 전용 트랜잭션으로 조회합니다.

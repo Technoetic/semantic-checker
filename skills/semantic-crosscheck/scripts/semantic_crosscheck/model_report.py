@@ -24,6 +24,7 @@ NEXT = {
                    "not be read (a missing right, row security, an error, statement_timeout_ms)",
     "model:coverage": f"map a gold file in {DEFAULT_CONFIG} (check-model --init writes a draft)",
     "model:unchanged": "rerun while nobody edits the model or the gold files",
+    "model:sql_audit": "add gold SQL files or run without --sql-audit, then rerun",
 }
 NEXT_GOLD = {
     "data_changed": "the data changed while the check ran; repeat it on a quiet copy of the database",
@@ -168,6 +169,8 @@ def next_step(check) -> str:
                 "rows wrongly")
     if check.id.startswith("model:join:"):
         return "correct the relationship or the sql of this join; until then a query across it multiplies measures"
+    if check.id.startswith("model:sql_audit:"):
+        return "review the flagged IntentGuard or SQL 3VL rules in the gold SQL file and Cube definitions"
     if check.id == "model:members":
         return _members_step(check.detail.get("problems", []))
     if "draft" in check.detail:
@@ -193,7 +196,7 @@ def _never_compared(run) -> list[str]:
 
 def _agreed_on_little(run):
     """Agreement that proves less than the word pass says: cases without a value, and values equal only in `decimals`."""
-    within, finer = [], []
+    within, finer, float_bounded = [], [], []
     for name, tally in run.compared.items():
         if tally.empty_cases:
             written = "" if name in run.values else (f" (case {names(map(str, tally.empty_cases))}: check the spelling of "
@@ -204,11 +207,19 @@ def _agreed_on_little(run):
             if count:
                 shown = f"{name}.{column} ({count} of {tally.rows} with decimals = {tally.entry.decimals[column]})"
                 (finer if tally.finer[column] else within).append(shown)
+        for column, count in tally.float_bounded.items():
+            if count:
+                float_bounded.append(
+                    f"{name}.{column} ({count} of {tally.rows} with float_precision = {tally.entry.float_precision[column]})"
+                )
     if within:
         yield f"these values are the same only within the decimals of the mapping: {names(within)}"
     if finer:
         yield ("these values are the same only within the decimals of the mapping, although the gold values have more "
                f"decimals than it says, so a difference can hide there: {names(finer)}")
+    if float_bounded:
+        yield ("these values are classified as bounded under the floating-point condition oracle rather than exact: "
+               f"{names(float_bounded)}")
 
 
 def values_not_known(values: dict) -> str:
