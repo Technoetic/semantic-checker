@@ -1,0 +1,43 @@
+name: Check the example Cube model
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Technoetic/semantic-checker
+          ref: v0.70.0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+      - name: Install the pinned dependencies
+        run: |
+          python -m pip install --require-hashes -r requirements/core.lock.txt
+          python skills/semantic-crosscheck/scripts/sxc.py cube-install
+      - name: Compare all three reports as the reader
+        env:
+          SXC_PG_DSN: ${{ secrets.SXC_READONLY_DSN }}
+        run: |
+          reports=$(mktemp -d)
+          cp examples/check-model/reports/*.sql examples/check-model/ci/03_part_count.sql "$reports/"
+          python skills/semantic-crosscheck/scripts/sxc.py check-model --config examples/check-model/ci/cube-check.toml --gold "$reports" --out "$RUNNER_TEMP/ci-model" --fail-on-uncovered
+          test -s "$RUNNER_TEMP/ci-model/check-model/summary.md"
+      - name: Keep only the comparison summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: model-summary
+          path: ${{ runner.temp }}/ci-model/check-model/summary.md
+          if-no-files-found: error
+          retention-days: 7

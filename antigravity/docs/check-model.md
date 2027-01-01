@@ -7,7 +7,7 @@ or the SQL files.
 You need:
 
 - a folder with the model (`.yml`, `.yaml`, `.js`; Jinja inside YAML works, Python files do not),
-- PostgreSQL 13 or later and a role that may read the tables, named by `SXC_PG_DSN` (tested with 17),
+- PostgreSQL 17 or later and a role that may read the tables, named by `SXC_PG_DSN` (tested with 17),
 - Node.js 22 or later and the Cube adapter (`sxc.py cube-install`, once),
 - for the comparison: a folder with gold SQL, one `SELECT` per file with `:name` parameters, and a session that writes dates
   in the ISO style (`DateStyle`) and floating-point numbers with all their digits (`extra_float_digits` 1 or more).
@@ -126,8 +126,6 @@ written into `cases`, when the gold SQL
   partitioned table, or behind a `LEFT JOIN` with a value that the joined view or subquery computes;
 - contains a `VALUES` list, reads a foreign table, or reads a table to which it gives other column names
   (`FROM part AS p (id, class)`) or to which a view or an SQL function anywhere in the database gives other ones;
-- on PostgreSQL 13 to 16: has a subquery in an expression, such as `item_no IN (SELECT ...) AS listed`, because the plan of
-  these versions does not show what is looked up there;
 
 and when the role cannot read all rows of the table, or not within `statement_timeout_ms`. A dimension with `max_rows`
 values or more ends as `ERROR`: raise `max_rows` or write the values into `cases`. So does a file that fails for one of the
@@ -175,6 +173,7 @@ writes deterministic SARIF 2.1.0 findings.
 | `model:values` | every mapped measure had at least one gold value other than NULL, 0 and an empty text that its `decimals` can tell from 0 |
 | `model:cases` | the gold SQL showed all values that it has an answer for, for every parameter without `cases` (printed only when it did not) |
 | `model:coverage` | at least one gold file was compared |
+| `model:uncovered` | with `--fail-on-uncovered`, all gold files have entries and every public measure was compared |
 | `model:unchanged` | the model files and the gold files were the same before and after |
 
 A relationship that is wider than the data (`one_to_many` although every row has one partner) passes, and so do rows
@@ -210,7 +209,17 @@ The output (`.sxc/check-model/summary.md` for people, `result.json` for programs
 values. The stage writes to the folder `check-model` in `--out` and nowhere else. It refuses such a folder when it did
 not make it itself, or when the model, the gold SQL or the mapping lies in it.
 
-Exit codes: 0 every check passed, 1 something failed or was not compared, 2 configuration, 3 environment.
+Exit codes are 0 for a pass, 1 for a failed check or an incomplete run, 2 for invalid configuration and 3 for environment errors.
+
+### Require coverage in CI
+
+By default a missing mapping for a gold SQL file or a public measure left untested appears under `NOT PROVEN`.
+Add `--fail-on-uncovered` to require both. The `model:uncovered` check names the files and measures and exits
+with 1 if either list has entries. A file with `skip = "reason"` has an entry. Skipping it cannot supply a
+comparison for a measure. The other `NOT PROVEN` lines and the checks on mapped values keep their usual meaning.
+
+The option requires a comparison. Combining it with `--init` or `--structure-only` exits with 2. See the
+[read-only workflow and its third gold report](../examples/check-model/README.md#require-coverage-in-github-actions).
 
 ## What a PASS does not prove
 

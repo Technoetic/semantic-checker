@@ -226,10 +226,11 @@ class PageFactsTest(unittest.TestCase):
                      f"| 지표 쌍의 키 | {cap}개. `verify.pair_key_budget`으로 바꿉니다. | 표본 {cap}개만 비교 |",
                      f"| {verify['shacl_max_rows']:,}행. `verify.shacl_max_rows`로 바꿉니다. |",
                      f"| {verify['owl_max_individuals']:,}개. `verify.owl_max_individuals`로 바꿉니다. |",
-                     f"PostgreSQL {db.MIN_SERVER_VERSION // 10000} 이전 버전을 지원하지 않습니다. `check-model`은 {server}부터"):
+                     f"`check-model`을 포함한 모든 데이터베이스 검사에는 PostgreSQL {server} 이상이 필요합니다."):
             with self.subTest(fact=fact):
                 self.assertIn(fact, text)
-        self.assertIn(f"`check-model`만 쓰면 {server}부터", read(INSTALL))
+        self.assertEqual(server, db.MIN_SERVER_VERSION // 10000)
+        self.assertIn(f"**PostgreSQL {server} 이상** (`check-model` 포함)", read(INSTALL))
 
     def test_numbers_that_stand_in_one_sentence_only(self):
         """A changed minimum, version or exit code has to reach these sentences, too."""

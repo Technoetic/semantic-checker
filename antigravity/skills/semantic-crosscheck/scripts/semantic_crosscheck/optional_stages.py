@@ -560,6 +560,8 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     s.add_argument("--gold", default=None, metavar="FOLDER", help="folder of the gold SQL files, one SELECT per file")
     s.add_argument("--init", action="store_true",
                    help="also write a draft of cube-check.toml from the names of columns and members (never over a file)")
+    s.add_argument("--fail-on-uncovered", action="store_true",
+                   help="exit 1 for a gold file without an entry or a public measure with no value compared")
     s.add_argument("--structure-only", action="store_true",
                    help="check only that the model compiles and that its members, primary keys and joins fit the database")
     s.add_argument("--sql-audit", action="store_true",

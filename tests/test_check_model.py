@@ -509,6 +509,17 @@ dates = { "stock.counted_on" = ["2026-01-01", "2026-03-31"] }
             with self.subTest(agg=agg):
                 self.assertEqual(len(hints((10, 20, 30), (39, 42, 42.5), agg)[1]), 1)
 
+    def test_days_missing_from_a_list_without_measures(self):
+        body = "[gold.a]\nmap = { d = 'stock.counted_on.day' }\n"
+        gold = [(f"2026-01-0{day}",) for day in range(1, 5)]
+        for cube, count in (([("2026-01-01T00:00:00.000",)], 3), ([], 4)):
+            with self.subTest(count=count):
+                total, lines = self.tally(body, (gold, cube))
+                self.assertIn(f"{count} days missing from the model", " ".join(lines))
+                self.assertNotIn("time zone", " ".join(lines))
+                self.assertNotIn("timezone", " ".join(lines))
+                self.assertFalse(total.moved)
+
     def test_a_missing_period_does_not_show_that_rows_moved(self):
         def hints(measure, gold, cube):
             body = (f"[gold.a]\nmap = {{ d = 'stock.counted_on.day', n = 'stock.{measure}' }}\n"

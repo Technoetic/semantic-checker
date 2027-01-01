@@ -83,7 +83,9 @@ class EnglishPageTest(unittest.TestCase):
                               ("Java", str(doctor.MIN_JAVA)), ("Node.js", str(cube_run.MIN_NODE))):
             with self.subTest(component=name):
                 self.assertIn(f"- **{name} {version} or later**", needs)
-        self.assertIn(f"For `check-model` alone, {stage_check_model.OLDEST_SERVER // 10000} or later", needs)
+        self.assertEqual(stage_check_model.OLDEST_SERVER, db.MIN_SERVER_VERSION)
+        self.assertIn(f"**PostgreSQL {stage_check_model.OLDEST_SERVER // 10000} or later**: all database checks, including `check-model`",
+                      needs)
         closure = closure_oracle.Limits()
         self.assertIn(f"up to {closure.max_raw_rows:,} relations, {closure.max_nodes:,} items and {closure.max_pairs:,} pairs", text)
         self.assertIn(f"at most {cube_client.DEFAULT_LIMIT:,} rows per query", text)

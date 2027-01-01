@@ -11,6 +11,7 @@
 | 단계 | 검사 ID | 통과 조건 |
 |---|---|---|
 | doctor | `python`, `pg8000`, `dsn`, `connect`, `pg_version`, `privileges:temporary` | 필수 환경·PostgreSQL 버전·임시 테이블 권한 충족. 0.68.0부터 규칙·계층·데이터 규칙 뷰가 없는 설정에서는 `privileges:temporary`와 `output_schema`가 권한이 없어도 통과하고(`needed=False`) NOT PROVEN 줄이 남음 |
+| doctor | `source:columns:<index>` | 원본 표에서 설정에 적은 열을 찾지 못하면 항목과 없는 열의 이름을 표시하고 실패합니다. |
 | doctor | `privileges:select:<entity>`, `privileges:no_write:<entity>`, `output_schema` | 원본 조회 가능, 원본 쓰기·소유·스키마 생성 불가, 출력 스키마 사용 가능. `no_write`는 0.67.0부터 `SET ROLE`이나 `ADMIN OPTION`으로 쓸 수 있는 역할, 파티션·상속 표, 뷰 아래의 표, 구체화된 뷰의 `MAINTAIN`(`REFRESH`), `SECURITY DEFINER` 함수, 슈퍼유저·`CREATEROLE`·데이터베이스 소유자까지 확인 |
 | doctor | `privileges:no_write_gold:<gold>` | 0.67.0부터, 엔터티에 없는 표를 읽는 gold 질의에만 나옴: 그 표에도 같은 조건 |
 | doctor | `privileges:no_write_shape:<shape>` | 0.67.0부터, `sql_violation`이 엔터티에 없는 표를 읽는 규칙에만 나옴: 그 표에도 같은 조건 |
@@ -92,6 +93,7 @@
 | mapping-evidence | `mapping_evidence:schema`, `mapping_evidence:coverage:NNNN`, `mapping_evidence:agreement:NNNN`, `mapping_evidence:skos_direction`, `mapping_evidence:identity_integrity` | 0.66.0부터(실험), 0.69.0 확장: 선언된 평가 대상과 출처별 일치를 분리하고 공유 근거·모호·미실행을 공시. 명시된 기준 불일치·관측 불일치·SKOS 동일 방향 충돌·정규화 드리프트·로컬 ID 충돌은 fail; 미완료·공허 슬롯·독립 출처 대조 부족은 not_run |
 | check-model | `model:compile`, `model:members`, `model:key:<cube>`, `model:join:<from>.<to>`, `model:sql_audit`, `model:sql_audit:<file>` | 0.68.0부터(0.69.0 확장): 모델 사본이 컴파일되고, 공개 멤버의 SQL을 PostgreSQL이 받아들이며, 기본 키가 유일하고 NULL이 없고, 선언한 조인 관계가 데이터에서 성립. `--sql-audit`은 gold SQL의 정적 의도·3VL 규칙을 오프라인 감사 |
 | check-model | `gold:<file>`, `model:values`, `model:cases`, `model:coverage`, `model:unchanged` | 0.68.0부터: 모든 사례에서 정답 SQL과 Cube의 행이 일치하고, 비교한 지표마다 NULL·0이 아니고 `decimals` 허용 오차로도 0과 구분되는 정답 값이 있으며, 정답 파일을 하나 이상 비교했고, 실행 중 모델과 정답 파일이 바뀌지 않음. 비교하지 않은 것이 있으면 not_run. `model:cases`는 `cases`가 없는 매개변수를 정답 SQL이 어떤 값과 비교하는지 알 수 없을 때만 not_run으로 나옴 |
+| check-model | `model:uncovered` | 0.70.0부터: `--fail-on-uncovered`를 쓸 때만 검사합니다. 정답 SQL마다 매핑 또는 건너뛴 사유가 있고 모든 공개 지표를 비교해야 통과합니다. |
 | guardrail | `guardrail:commit`, `guardrail:receipt` | 0.61.0부터: FlashProve Proof of Safeguards. 실행 전에 설정·gold SQL·검증 엔진·규칙의 해시와 실행 범위를 적어 두고(`commit`), 실행 뒤에 결과가 그 실행의 것인지 확인(`receipt`). 0.67.0부터 실행된 검사가 없음(`no_check_executed`), 필수 단계 빠짐(`stage_not_executed`), 단계가 읽은 파일(설정·데이터 버전 질의, `verify`는 gold SQL, `build`는 뷰로 만든 데이터 규칙)이나 검증 엔진이 `commit`과 다른 결과(`stage_inputs_differ`), 다른 실행 범위(`scope_differs`)는 모두 fail. 통과한 기록은 검사가 실행되었다는 것만 보이고, 검사가 통과했다는 것, 규칙의 효과, `commit`을 언제 적었는지는 증명하지 않음 |
 | constant-sensitivity | `constant_sensitivity:plan`, `constant_sensitivity:output` | 0.61.0부터: PFE altered-constant 변조 사례 계획(닫힌 5종)과 상수 다이제스트만 기록. 0.68.0부터 설정의 상수를 직접 적은 gold 쿼리가 하나도 없으면 살펴본 것이 없으므로 `not_run`(`no_constant_in_gold`) |
 | constant-sensitivity | `alter:<kind>:<target>` | 0.68.0부터 `<kind>`는 항상 `in_gold`: gold 쿼리가 이름이 같은 열을 설정과 같은 값과 비교함(또는 같은 날짜를 적거나, 그 지표를 읽는 쿼리가 `terms`의 계수나 `scale`과 같은 수를 적음). 독립적으로 쓴 쿼리라면 당연한 일이므로 실패가 아니라 설정 항목과 gold ID를 `NOT PROVEN` 줄에 적음. 이 단계에서 fail이 되는 검사는 없음. 0.67.0까지는 이런 쿼리가 `hardcoded_constant`로 실패했음 |

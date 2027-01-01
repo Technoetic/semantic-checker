@@ -333,7 +333,8 @@ class FrontPageTest(unittest.TestCase):
                               ("Java", str(doctor.MIN_JAVA)), ("Node.js", str(cube_run.MIN_NODE))):
             with self.subTest(component=name):
                 self.assertIn(f"- **{name} {version} 이상**", needs)
-        self.assertIn(f"`check-model`만 쓰면 {stage_check_model.OLDEST_SERVER // 10000} 이상", needs)
+        self.assertEqual(stage_check_model.OLDEST_SERVER, db.MIN_SERVER_VERSION)
+        self.assertIn(f"**PostgreSQL {stage_check_model.OLDEST_SERVER // 10000} 이상**: `check-model`을 포함한 데이터베이스 검사", needs)
         limits = section_behind(text, "limitations-and-not-proven")[1]
         closure = closure_oracle.Limits()
         self.assertIn(f"관계 {closure.max_raw_rows:,}줄, 항목 {closure.max_nodes:,}개, 펼친 쌍 {closure.max_pairs:,}개까지", limits)
@@ -537,7 +538,7 @@ class ReleaseArchiveTest(unittest.TestCase):
             commands,
             [
                 f"python tools/build_release_zip.py --ref v{VERSION} "
-                f"-o semantic-crosscheck-{VERSION}.zip"
+                f"-o semantic-checker-{VERSION}.zip"
             ],
         )
 
@@ -545,7 +546,7 @@ class ReleaseArchiveTest(unittest.TestCase):
         """Everything that a user copies: download links, tags of clone and marketplace, cache folders, the badge."""
         # A link to one section of a release note is about that release and keeps its version.
         places = re.compile(r"(?:/releases/(?:download|tag)/v|/tree/v|releases/v|--ref v|--branch v|Release-v|verify(?:-asset)? v|"
-                            r"/semantic-crosscheck/|semantic-crosscheck-)(\d+\.\d+\.\d+)(?!\d|\.md#)")
+                            r"/semantic-crosscheck/|semantic-(?:checker|crosscheck)-)(\d+\.\d+\.\d+)(?!\d|\.md#)")
         found = {}
         for path in (README, *PAGES):
             text = read(path)
@@ -556,7 +557,7 @@ class ReleaseArchiveTest(unittest.TestCase):
         self.assertEqual(sorted(found), ["README.md", "evidence.md", "install.md"])
         self.assertEqual({version for versions in found.values() for version in versions}, {VERSION})
         self.assertGreaterEqual(len(found["evidence.md"]), 10)
-        for asset in ("verification.json", "SHA256SUMS", f"semantic-crosscheck-{VERSION}.zip"):
+        for asset in ("verification.json", "SHA256SUMS", f"semantic-checker-{VERSION}.zip"):
             with self.subTest(asset=asset):
                 self.assertIn(f"/releases/download/v{VERSION}/{asset})", read(EVIDENCE))
 

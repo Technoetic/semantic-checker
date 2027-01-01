@@ -70,6 +70,13 @@ class ValuesOfTheGoldSql(unittest.TestCase):
     def sources(self, sql):
         return [(source.table, source.expression) for source in self.choose(sql).sources]
 
+    def test_extract_year_keeps_the_expression_and_the_observed_year(self):
+        sql = "SELECT id FROM ITEMS WHERE extract(year FROM day) = CAST(:x AS integer)"
+        values = self.choose(sql)
+        self.assertEqual([(s.table, s.expression) for s in values.sources], [(ITEMS, "EXTRACT(year FROM sxc_row.day)")])
+        self.assertEqual((values.missing, values.lost, values.more), (["2026"], 1, False))
+        self.assertEqual(self.choose(sql, ["2026"]).missing, [])
+
     def test_the_columns_that_a_statement_compares(self):
         for sql, found in (
                 ("SELECT id FROM ITEMS WHERE class = :x", [CLASS]), ("SELECT id FROM ITEMS WHERE class = CAST(:x AS varchar)", [CLASS]),

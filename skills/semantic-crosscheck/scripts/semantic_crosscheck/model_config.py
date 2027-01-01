@@ -75,6 +75,7 @@ class ModelConfig:
     max_rows: int = 50000
     env: list = field(default_factory=list)
     files: dict = field(default_factory=dict)             # gold file name -> GoldFile
+    fail_on_uncovered: bool = False                      # command line only
 
 
 def refuse(where: str, problem: str):

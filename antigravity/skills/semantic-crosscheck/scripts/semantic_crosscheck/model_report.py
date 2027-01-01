@@ -23,6 +23,7 @@ NEXT = {
                    "columns has, like a price list with a price for everybody else or NOT EXISTS; or the values of these columns could "
                    "not be read (a missing right, row security, an error, statement_timeout_ms)",
     "model:coverage": f"map a gold file in {DEFAULT_CONFIG} (check-model --init writes a draft)",
+    "model:uncovered": "map each missing file or give its skip reason, and compare a value for every public measure",
     "model:unchanged": "rerun while nobody edits the model or the gold files",
     "model:sql_audit": "add gold SQL files or run without --sql-audit, then rerun",
 }
@@ -244,6 +245,11 @@ def _not_asked(run):
             yield f"{name} (:{v.parameter}: {', '.join(left)})"
 
 
+def uncovered(run) -> tuple[list[str], list[str]]:
+    """The two gaps that --fail-on-uncovered promotes. A reasoned skip is an explicit file entry."""
+    return [name for name in run.gold if name not in run.cfg.files], _never_compared(run)
+
+
 def _gold_coverage(run):
     if run.structure_only:
         yield "no number was compared: --structure-only leaves every measure and every gold file out"
@@ -252,7 +258,7 @@ def _gold_coverage(run):
         yield f"no number was compared: {run.draft.name} is a draft made from names only, and nobody has read it yet"
         return
     entries = run.cfg.files
-    missing = [name for name in run.gold if name not in entries]
+    missing, never = uncovered(run)
     if missing:
         yield f"{len(missing)} gold files have no entry in {DEFAULT_CONFIG}: {names(missing)}"
     skipped = [f"{name} ({entry.skip})" for name, entry in entries.items() if entry.skip]
@@ -265,7 +271,6 @@ def _gold_coverage(run):
     if left_out:
         yield f"where left these rows and the Cube rows with the same keys out of the comparison: {names(left_out)}"
     yield from _agreed_on_little(run)
-    never = _never_compared(run)
     if never:
         yield f"{len(never)} measures were never compared: {names(never)}"
     not_asked = list(_not_asked(run))
@@ -321,6 +326,9 @@ def block(check) -> list[str]:
         where = f" ({problem['place']})" if "place" in problem else ""
         only = " (only when it is asked by month; its SQL alone is accepted)" if problem.get("only_by_month") else ""
         lines.append(f"  {problem['member']}{where}{code}: {problem.get('message') or problem.get('cube') or problem['error']}{only}")
+    if check.id == "model:uncovered":
+        lines += [f"  missing gold entry: {name}.sql" for name in detail["files"]]
+        lines += [f"  measure never compared: {name}" for name in detail["measures"]]
     if detail.get("columns"):
         lines.append("  no gold value that can be told from NULL and 0 (with the decimals of the mapping): "
                      f"{', '.join(detail['columns'])}")

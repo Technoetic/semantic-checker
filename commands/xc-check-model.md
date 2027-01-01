@@ -1,6 +1,6 @@
 ---
 description: "Check an existing Cube model: does it compile, do its keys and joins hold, do its measures agree with your SQL"
-argument-hint: "[--model FOLDER] [--gold FOLDER] [--config FILE] [--init] [--structure-only] [--sql-audit] [--sarif FILE] [--out DIR] [--quiet]"
+argument-hint: "[--model FOLDER] [--gold FOLDER] [--config FILE] [--init] [--structure-only] [--fail-on-uncovered] [--sql-audit] [--sarif FILE] [--out DIR] [--quiet]"
 ---
 
 Run only for a model that the user trusts: its JavaScript runs on this computer. Pass each user argument separately
@@ -26,6 +26,9 @@ changes the model or the SQL files.
 4. `--sql-audit` screens the gold SQL files offline with IntentGuard and the SQL 3VL rewrite soundness scorecard using
    the compiled Cube key metadata (`model:sql_audit:<file>`). Pass `--sarif FILE` with `--sql-audit` to write
    deterministic SARIF 2.1.0 findings (never aliasing any input or stage output).
+
+Use `--fail-on-uncovered` for a comparison to exit 1 on a gold file without a mapping or a reason to skip,
+or a public measure without a comparison. Combining it with `--init` or `--structure-only` exits 2.
 
 `--out DIR` selects the output directory (default: `.sxc` next to the configuration); a folder `check-model` in it that
 this stage did not make is refused and stays as it is. `--quiet` prints only the summary line. Read

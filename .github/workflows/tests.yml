@@ -299,6 +299,10 @@ jobs:
           psql -d sxc_demo_db -v ON_ERROR_STOP=1 -v pw="$SXC_TEST_ROLE_PASSWORD" <<'SQL'
           ALTER ROLE sxc_loader PASSWORD :'pw';
           ALTER ROLE sxc_check PASSWORD :'pw';
+          CREATE ROLE sxc_reader LOGIN PASSWORD :'pw';
+          ALTER ROLE sxc_reader SET default_transaction_read_only = on;
+          GRANT USAGE ON SCHEMA sxc_demo TO sxc_reader;
+          ALTER DEFAULT PRIVILEGES FOR ROLE sxc_loader IN SCHEMA sxc_demo GRANT SELECT ON TABLES TO sxc_reader;
           SQL
       - name: Unit and integration tests (no skips)
         run: |
@@ -317,6 +321,22 @@ jobs:
                   print(f"::error::skipped {test.id()}: {reason}")
           sys.exit(0 if result.wasSuccessful() and result.testsRun > 0 and not result.skipped else 1)
           EOF
+      - name: Populate a fresh demo for the check-model example
+        env:
+          SXC_PG_OWNER_DSN: postgresql://sxc_loader@127.0.0.1:5432/sxc_demo_db
+          PGPASSWORD: ci-${{ github.run_id }}-roles
+        run: python skills/semantic-crosscheck/scripts/sxc.py demo --config demo/crosscheck.toml --variant clean
+      - name: Compare all three reports as the reader
+        env:
+          SXC_PG_DSN: postgresql://sxc_reader@127.0.0.1:5432/sxc_demo_db
+          PGPASSWORD: ci-${{ github.run_id }}-roles
+          SXC_TEST_ADMIN_DSN: ''
+          SXC_TEST_ROLE_PASSWORD: ''
+        run: |
+          reports=$(mktemp -d)
+          cp examples/check-model/reports/*.sql examples/check-model/ci/03_part_count.sql "$reports/"
+          python skills/semantic-crosscheck/scripts/sxc.py check-model --config examples/check-model/ci/cube-check.toml --gold "$reports" --out "$RUNNER_TEMP/ci-model" --fail-on-uncovered
+          test -s "$RUNNER_TEMP/ci-model/check-model/summary.md"
       # docs/quick-start.md through the command line with the roles above: the clean demo passes every stage,
       # the dirty variant fails build and report on purpose.
       - name: Demo end to end

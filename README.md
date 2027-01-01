@@ -4,7 +4,7 @@
 
 같은 지표를 정의한 SQL 보고서와 Cube 모델이 실제 데이터에서 같은 답을 내는지 검사합니다.
 
-[![Release](https://img.shields.io/badge/Release-v0.69.0-0D9488?style=flat)](docs/releases/v0.69.0.md)
+[![Release](https://img.shields.io/badge/Release-v0.70.0-0D9488?style=flat)](docs/releases/v0.70.0.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-checker/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-checker/actions/workflows/tests.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-8B5CF6?style=flat)](LICENSE)
 
@@ -245,7 +245,7 @@ AI 어시스턴트가 이 플러그인으로 어긋난 곳을 더 많이 찾는�
 아래는 이 문서에 나온 명령에 필요한 것입니다.
 
 - **Python 3.11 이상**: 모든 명령
-- **PostgreSQL 17 이상**: 검사할 데이터베이스. `check-model`만 쓰면 13 이상
+- **PostgreSQL 17 이상**: `check-model`을 포함한 데이터베이스 검사
 - **Java 11 이상**: OWL을 추론하는 `reason`만
 - **Node.js 22 이상**: Cube를 설치하고 실행하는 명령만(`cube-install`·`check-model`·`cube`·`verify`)
 
@@ -303,11 +303,11 @@ MIT · [LICENSE](LICENSE). 실행에 필요한 패키지는 저장소에 들어 
 <a id="recent-changes"></a>
 ## 최근 변경
 
-[v0.69.0](docs/releases/v0.69.0.md)은 오프라인 정적 SQL 의도·3VL 감사, 조건수 인식 부동소수점 오라클, 배분 스왑·스키마 모호성 진단, 다중 도구 식별 무결성·수치 근거 검사를 더했습니다.
+[v0.70.0](docs/releases/v0.70.0.md)에서는 `check-model --fail-on-uncovered`로 빠뜨린 정답 SQL과 공개 지표를 찾고, `check-model`의 최소 PostgreSQL 버전을 17로 통일했습니다.
 
-- `sql-structure --audit`와 `check-model --sql-audit`이 조인 팬아웃·외부 조인 붕괴·시간대 경계·3VL 재작성 위험을 오프라인으로 점검하고 `--sarif`로 SARIF 2.1.0 결과를 저장합니다.
-- `check-model`은 `[gold.<name>] float_precision` 조건수 인식 부동소수점 오라클, 총합이 같아도 키 간 값이 뒤바뀐 배분 스왑 탐지, `--init` 스키마 모호성 주석과 3분류 열 불일치 귀인을 지원합니다.
-- `mapping-evidence`에 식별 무결성(`mapping_evidence:identity_integrity`)과 비독립 수렴 공시를, `report-audit --grounding`에 `report.md` 수치 근거 검사(`meta_audit:T5_numeric_grounding`)를, `self-audit --integrity-audit`에 오프라인 결함·대조군 묶음을 추가했습니다.
-- 새 런타임 의존성이나 기본 파이프라인 동작 변경은 없으며, 기존 v0.68.0 파이프라인 결과는 그대로 유지됩니다.
+- [check-model example](examples/check-model/README.md)의 GitHub Actions 예제는 읽기 전용 계정으로 보고서 세 개를 대조하고 요약을 보관합니다.
+- `doctor`는 실제 테이블에 없는 열을 알려 줍니다. `verify`도 정답 SQL에서 찾지 못한 열의 이름을 표시합니다.
+
+v0.69.0은 오프라인 정적 SQL 의도·3VL 감사(`--audit`/`--sql-audit`/`--sarif`), 조건수 인식 부동소수점 오라클, 배분 스왑·스키마 모호성 진단, 다중 도구 식별 무결성·수치 근거 검사를 더했습니다.
 
 이전 변경은 [CHANGELOG.md](CHANGELOG.md)에 있습니다.

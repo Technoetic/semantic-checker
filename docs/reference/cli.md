@@ -29,7 +29,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 
 | 단계 | 역할 | 단계별 옵션 | 주요 산출물 |
 |---|---|---|---|
-| `check-model` | 이미 있는 Cube 모델 검사(0.68.0부터): 컴파일, 멤버 SQL, 기본 키, 조인 관계를 확인하고 정답 SQL과 지표 값을 비교. `crosscheck.toml`·`doctor`·`build` 불필요. [사용법과 한계](../check-model.md) | `--model FOLDER`, `--gold FOLDER`, `--init`(매핑 초안 작성), `--structure-only`, `--sql-audit`(gold SQL 정적 의도·3VL 감사), `--sarif FILE`(SARIF 2.1.0 출력); `--config FILE` 생략 시 `./cube-check.toml`이 있으면 사용 | `check-model/result.json`, `check-model/summary.md` |
+| `check-model` | 이미 있는 Cube 모델 검사(0.68.0부터): 컴파일, 멤버 SQL, 기본 키, 조인 관계를 확인하고 정답 SQL과 지표 값을 비교. `crosscheck.toml`·`doctor`·`build` 불필요. [사용법과 한계](../check-model.md) | `--model FOLDER`, `--gold FOLDER`, `--init`(매핑 초안 작성), `--structure-only`, `--fail-on-uncovered`, `--sql-audit`(gold SQL 정적 의도·3VL 감사), `--sarif FILE`(SARIF 2.1.0 출력); `--config FILE` 생략 시 `./cube-check.toml`이 있으면 사용 | `check-model/result.json`, `check-model/summary.md` |
 | `expect` | 전용 fixture DB에서 gold SQL·Cube를 실행해 `[[gold.expect]]`의 문자 그대로 기대 행과 비교. [사용법](../../commands/xc-expect.md) | `--allow-fixture-database`, `--dsn-env NAME` | `expect/result.json`, `expect/build/`, `expect/cube/`, `expect/server.log` |
 | `measure-oracle` | 원시 행에서 SUM/COUNT를 계산하여 Cube와 비교. 전체 합계, 단일 키 그룹, 기간, 또는 [연결 행 존재 여부에 따른 전체 합계](../measure-oracle-joins.md) 지원. [명세와 한계](../measure-oracle.md). | `--spec FILE`; `--config PATH` 생략 시 `./crosscheck.toml` 필수 | `measure_oracle/result.json` |
 | `data-rules` | 데이터 규칙을 PostgreSQL과 독립 Python으로 각각 평가해 같은지 확인하고, 규칙별 뷰와 문제 품번 뷰를 검증. [사용법](../../commands/xc-data-rules.md) | `--rule ID` | `data_rules/result.json`, `data_rules/rules.sql` |
@@ -103,11 +103,11 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 
 선택 단계는 41개이고, `report`는 그 결과를 요구하지 않습니다(설정에 `[semantic_preflight]`가 있으면 `semantic-preflight`만 요구합니다). 표의 위쪽 17개는 사용자의 데이터·모델·온톨로지·SQL·매핑에서 잘못을 찾을 수 있습니다. '없음'으로 시작하는 24개는 그런 잘못을 찾지 못하며, 대신 무엇을 확인하는지 적었습니다. 통과해도 확인되지 않은 것은 `NOT PROVEN` 줄에 나옵니다.
 
-PostgreSQL은 17부터 지원하고, `check-model`만 13부터 지원합니다. Cube 어댑터는 `cube-install`로 설치합니다. 성숙도는 `doctor --maturity`가 `doctor/result.json`의 `maturity:*` 검사에 적는 값입니다. 콘솔에는 나오지 않습니다. `beta`는 시험을 거쳐 쓸 수 있지만 사용법이 바뀔 수 있고, `experimental`은 예고 없이 바뀔 수 있습니다.
+`check-model`을 포함한 모든 데이터베이스 검사는 PostgreSQL 17부터 지원합니다. Cube 어댑터는 `cube-install`로 설치합니다. 성숙도는 `doctor --maturity`가 `doctor/result.json`의 `maturity:*` 검사에 적는 값입니다. 콘솔에는 나오지 않습니다. `beta`는 시험을 거쳐 쓸 수 있지만 사용법이 바뀔 수 있고, `experimental`은 예고 없이 바뀔 수 있습니다.
 
 | 단계 | 읽는 것 | 찾을 수 있는 잘못 | 필요한 것 | 성숙도 |
 |---|---|---|---|---|
-| `check-model` | 이미 있는 Cube 모델과 정답 SQL | 컴파일되지 않는 모델, 실행되지 않는 멤버 SQL, 중복되는 기본 키, 잘못 선언한 조인 관계, 정답 SQL과 다른 지표 값 | PostgreSQL(13부터), Node.js, Cube 어댑터 | `beta` |
+| `check-model` | 이미 있는 Cube 모델과 정답 SQL | 컴파일되지 않는 모델, 실행되지 않는 멤버 SQL, 중복되는 기본 키, 잘못 선언한 조인 관계, 정답 SQL과 다른 지표 값 | PostgreSQL(17부터), Node.js, Cube 어댑터 | `beta` |
 | `expect` | 손으로 적은 기대 행(`[[gold.expect]]`), gold SQL, 설정 | gold SQL과 설정에 똑같이 들어간 잘못(예: 둘 다 부모와 자식을 바꿔 적음) | 검사 전용 PostgreSQL 데이터베이스, Node.js, Cube 어댑터 | `beta` |
 | `measure-oracle` | 지표의 뜻을 따로 적은 파일(JSON)과 원본 행 | 합계·건수 지표의 틀린 필터, 조인으로 부풀어 오른 합계 | PostgreSQL, Node.js, Cube 어댑터, 먼저 실행한 `cube` | `beta` |
 | `counterexample` | 답이 같아야 하는 SELECT 두 개 | 작은 합성 데이터에서 두 답이 달라지는 경우 | 버려도 되는 PostgreSQL 데이터베이스(`--witness-schema`에는 Z3도) | `beta` |

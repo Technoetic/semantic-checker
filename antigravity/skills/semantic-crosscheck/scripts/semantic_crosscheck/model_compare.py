@@ -342,6 +342,7 @@ class Tally:
         self.with_value = dict.fromkeys(entry.measures, 0)
         self.totals = {column: [Decimal(0), Decimal(0)] for column in entry.measures}
         self.first_failed: tuple[dict, list] | None = None        # the case and its canonical gold rows
+        self.missing_days: set[str] = set()                        # dates alone do not say that a total moved
         self.moved = False                                        # describe(): rows went into another period
 
     def add(self, case: dict, gold: list[dict], cube: list[dict], left_out: int = 0, missing: bool = False) -> bool:
@@ -356,6 +357,11 @@ class Tally:
         self.cube_rows += len(cube)
         self.repeated_gold += len(repeated_gold)
         self.repeated_cube += len(repeated_cube)
+        if not entry.measures:
+            for column in entry.key:
+                if entry.map[column].granularity == "day":
+                    days = {row[column] for row in gold if row[column] is not None}
+                    self.missing_days.update(days.difference(row[column] for row in cube))
         for column in self.with_value:
             self.with_value[column] += sum(self._tells(column, row) for row in gold)
         for key, g in gold_index.items():
@@ -693,8 +699,11 @@ def describe(tally: Tally, members: Members, place, joins: list[str], views: lis
     if tally.only_gold or tally.only_cube:
         # A period that one side lacks shows that rows moved only by totals that add up, and one or two show nothing.
         totals = [both for column, both in tally.totals.items() if members.by_name[entry.map[column].member]["agg"] in ADDITIVE]
-        told = (totals or not entry.measures) and (tally.only_gold and tally.only_cube or tally.only_gold + tally.only_cube >= 3)
-        if not tally.rows and tally.gold_rows and tally.cube_rows and not (tally.repeated_gold or tally.repeated_cube):
+        told = totals and (tally.only_gold and tally.only_cube or tally.only_gold + tally.only_cube >= 3)
+        if tally.missing_days:
+            count = len(tally.missing_days)
+            lines.append(f"{count} {'day' if count == 1 else 'days'} missing from the model")
+        elif not tally.rows and tally.gold_rows and tally.cube_rows and not (tally.repeated_gold or tally.repeated_cube):
             lines.append(f"looks like: the key holds another form of the value ({keys}: spaces, upper and lower case, "
                          "leading zeros, a date without its granularity such as .day, a moment in another time zone); no "
                          "key is in both results")
