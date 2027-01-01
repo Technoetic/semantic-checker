@@ -9,7 +9,7 @@
     {
       "name": "semantic-crosscheck",
       "description": "Checks that your SQL reports and your Cube model give the same answer for the same metric, on your real data. A pass means that the comparison found no difference.",
-      "version": "0.68.0",
+      "version": "0.69.0",
       "source": "./",
       "author": {
         "name": "전문준"

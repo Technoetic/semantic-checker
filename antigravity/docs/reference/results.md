@@ -106,7 +106,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 <a id="reading-a-failure"></a>
 ## 실패한 실행 읽기
 
-아래는 `build`의 검사 두 개가 실패했을 때의 콘솔 출력입니다. 테스트의 기준 출력 파일 [`build_fail/console.txt`](https://github.com/Technoetic/semantic-checker/blob/v0.68.0/tests/fixtures/compat_v0_21_1/build_fail/console.txt)에서 그대로 옮겼습니다. 파일 첫 줄의 `exit 1`은 종료 코드 기록이라 뺐고, `<out>`은 출력 디렉터리 자리입니다. 이 출력은 데모 설정으로 `build`를 실행하되, 실제 DB 대신 고정된 합성 건수를 돌려주는 테스트용 연결을 써서 얻은 것입니다. 단위 테스트(`tests/test_data_rules_compat.py`)가 현재 코드의 출력과 바이트 단위로 같은지 확인합니다. 실제 DB에서 dirty 데모를 실행하면 심어 둔 결함이 더 많아 실패하는 검사가 더 많습니다.
+아래는 `build`의 검사 두 개가 실패했을 때의 콘솔 출력입니다. 테스트의 기준 출력 파일 [`build_fail/console.txt`](https://github.com/Technoetic/semantic-checker/blob/v0.69.0/tests/fixtures/compat_v0_21_1/build_fail/console.txt)에서 그대로 옮겼습니다. 파일 첫 줄의 `exit 1`은 종료 코드 기록이라 뺐고, `<out>`은 출력 디렉터리 자리입니다. 이 출력은 데모 설정으로 `build`를 실행하되, 실제 DB 대신 고정된 합성 건수를 돌려주는 테스트용 연결을 써서 얻은 것입니다. 단위 테스트(`tests/test_data_rules_compat.py`)가 현재 코드의 출력과 바이트 단위로 같은지 확인합니다. 실제 DB에서 dirty 데모를 실행하면 심어 둔 결함이 더 많아 실패하는 검사가 더 많습니다.
 
 ```text
 [sxc build] FAIL  checks: 6 pass, 2 fail, 0 error, 0 not_run  -> <out>/build/result.json
@@ -131,7 +131,7 @@ facet은 지표·계층·`ontology.class_column`에서 gold 질의가 비교할 
 | `NOTE` | 0.67.0부터 나오는 알림이며 판정과 관계없습니다. build가 만든 뷰 4개가 원본 표 4개를 읽고 있어, 그 열의 형식 변경·삭제와 표 삭제를 PostgreSQL이 거절합니다. 그런 변경 전에는 `build --clean=views`로 뷰를 지웁니다. |
 | `next:` | 다음에 할 일입니다. 두 뷰에서 어긴 행의 키를 확인하고, 데이터나 `[[shapes]]` 항목을 고친 뒤 `build`를 다시 실행하라고 합니다. |
 
-이 상태에서 `report`를 실행하면 최종 판정은 다음과 같습니다([`report_fail/console.txt`](https://github.com/Technoetic/semantic-checker/blob/v0.68.0/tests/fixtures/compat_v0_21_1/report_fail/console.txt), 같은 실행의 [`report.md`](https://github.com/Technoetic/semantic-checker/blob/v0.68.0/tests/fixtures/compat_v0_21_1/report_fail/report.md)).
+이 상태에서 `report`를 실행하면 최종 판정은 다음과 같습니다([`report_fail/console.txt`](https://github.com/Technoetic/semantic-checker/blob/v0.69.0/tests/fixtures/compat_v0_21_1/report_fail/console.txt), 같은 실행의 [`report.md`](https://github.com/Technoetic/semantic-checker/blob/v0.69.0/tests/fixtures/compat_v0_21_1/report_fail/report.md)).
 
 ```text
 [sxc report] FAIL  checks: 0 pass, 1 fail, 0 error, 3 not_run  -> <out>/report/result.json

@@ -83,6 +83,7 @@ cases    = [{ year = 2026 }]
 | `key` | gold columns that identify a row; without it, the columns mapped to dimensions; a file with measures only has one row |
 | `where` | an SQL condition on the columns of the gold result; a row that does not fulfil it is left out, and so is the Cube row with the same key (`max_rows` counts the rows before `where`) |
 | `decimals` | column = number of decimals of the gold value: values are the same when they differ by at most half a unit of the last decimal and a millionth of that unit (the digits that a division loses); the output counts the values that are the same only in this way |
+| `float_precision` | column = `"float4"` or `"float8"` (since v0.69.0; cannot be combined with `decimals` on the same column): IEEE-754 aggregate discrepancy oracle (`exact` / `bounded` / `bug`, plus `indeterminate` when `numeric_oracle.classify_aggregate_discrepancy` is called with raw group values or a condition number beyond `kappa*`); `check-model` compares aggregated cells against the default condition-1 IEEE-754 rounding envelope, keeps `NULL == NULL` equal, and discloses bounded passes in `NOT PROVEN` |
 | `null_is_zero`, `ignore_zero_rows` | override for this file |
 | `allow_empty` | accept a file whose gold values are all NULL or 0 |
 | `skip` | a reason; the file is deliberately not compared |
@@ -151,8 +152,15 @@ SQL (`AT TIME ZONE`), because the server cuts the months in its own.
 Text is compared exactly: `"A "` is not `"A"`. Numbers are compared as decimals without tolerance. A code such as `00` that
 the gold SQL returns in a measure is a text and not the number 0, also when Cube calls the measure a number, unless the
 column has `decimals`. When only the model returns it, in a measure that Cube calls a number, it still counts as 0. When the
-gold SQL computes with floating-point numbers, set `decimals`. Cube hides a primary key; a dimension that is one needs
-`public: true` in the model before it can be mapped.
+gold SQL computes with floating-point numbers, set `decimals` or `float_precision`. Cube hides a primary key; a dimension
+that is one needs `public: true` in the model before it can be mapped.
+
+Since v0.69.0, `--init` annotates overlapping same-name or same-stem members across cubes with `# schema_ambiguity` comments
+in the drafted `cube-check.toml`. During comparison, failing `gold:<file>` details also record `allocation_swaps` (equal
+totals with values swapped across keys) and a closed 3-way column `attribution` (`granularity_ambiguity`,
+`schema_ambiguity`, or `definition_mismatch`), without emitting row values. Optional `--sql-audit` screens the gold SQL
+files offline with IntentGuard and the SQL 3VL rewrite soundness scorecard (`model:sql_audit:<file>`), and `--sarif FILE`
+writes deterministic SARIF 2.1.0 findings.
 
 ## What is checked
 
@@ -162,6 +170,7 @@ gold SQL computes with floating-point numbers, set `decimals`. Cube hides a prim
 | `model:members` | PostgreSQL accepts the SQL of every public dimension, measure and segment, and of every time dimension by month (nothing is executed) |
 | `model:key:<cube>` | the primary key is unique and never NULL |
 | `model:join:<from>.<to>` | no row has more partners than `one_to_one`, `one_to_many` or `many_to_one` allows |
+| `model:sql_audit:<file>` | with `--sql-audit` (v0.69.0): the gold SQL file has no error-level IntentGuard or SQL 3VL rewrite soundness findings (`model:sql_audit` is `not_run` when no gold files exist) |
 | `gold:<file>` | the gold SQL and Cube return the same rows for every case |
 | `model:values` | every mapped measure had at least one gold value other than NULL, 0 and an empty text that its `decimals` can tell from 0 |
 | `model:cases` | the gold SQL showed all values that it has an answer for, for every parameter without `cases` (printed only when it did not) |
@@ -224,8 +233,8 @@ Exit codes: 0 every check passed, 1 something failed or was not compared, 2 conf
   JavaScript that reads it at the top of a file. Two forms of Jinja are not recognised: a name set from it and read in
   another line ends as `FAIL`, and `{{ COMPILE_CONTEXT.site }}` or an `if` on `COMPILE_CONTEXT.securityContext` alone
   is taken as empty without a message.
-- **`null_is_zero`, `ignore_zero_rows`, `decimals` and `where` hide differences on purpose.** Use them where the
-  business meaning says that both forms are the same, and not to make a check pass.
+- **`null_is_zero`, `ignore_zero_rows`, `decimals`, `float_precision` and `where` hide differences on purpose.** Use them
+  where the business meaning says that both forms are the same, and not to make a check pass.
 - Cubes of another data source, joins that do not carry the name of a cube, and hidden members are not checked by
   themselves.
 

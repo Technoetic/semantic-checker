@@ -4,7 +4,7 @@
 
 Checks that your SQL reports and your Cube model give the same answer for the same metric, on your real data.
 
-[![Release](https://img.shields.io/badge/Release-v0.68.0-0D9488?style=flat)](docs/releases/v0.68.0.md)
+[![Release](https://img.shields.io/badge/Release-v0.69.0-0D9488?style=flat)](docs/releases/v0.69.0.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-checker/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-checker/actions/workflows/tests.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-8B5CF6?style=flat)](LICENSE)
 
@@ -52,14 +52,14 @@ Then type `/semantic-crosscheck:xc-doctor`. It checks what is still missing and 
 **Codex**
 
 ```text
-codex plugin marketplace add Technoetic/semantic-checker --ref v0.68.0
+codex plugin marketplace add Technoetic/semantic-checker --ref v0.69.0
 codex plugin add semantic-crosscheck@semantic-crosscheck-local
 ```
 
 **Antigravity CLI**
 
 ```text
-agy plugin install https://github.com/Technoetic/semantic-checker/tree/v0.68.0/antigravity
+agy plugin install https://github.com/Technoetic/semantic-checker/tree/v0.69.0/antigravity
 ```
 
 The two lines for Claude Code follow the main branch. To stay on one release, clone its tag and add the local folder as the marketplace. How to update and remove the plugin is described on the [installation page](docs/install.md) (in Korean; the commands stand in code blocks).
@@ -288,7 +288,7 @@ The [security policy](SECURITY.md) has the rest, including how to report a vulne
 | Check data rules in two engines | [data-rules](docs/data-rules.md) |
 | Run one of the other stages | [xc-dev](commands/xc-dev.md) |
 | Read the design | [Design](docs/design.md) |
-| See what changed | [Changelog](CHANGELOG.md) · [release notes](docs/releases/v0.68.0.md) |
+| See what changed | [Changelog](CHANGELOG.md) · [release notes](docs/releases/v0.69.0.md) |
 | Take part | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 These pages are in Korean: [installation](docs/install.md), [quick start with the expected output](docs/quick-start.md), [concepts](docs/concepts.md), [reading results](docs/reference/results.md), [list of checks](docs/reference/check-ids.md), [all stages and options](docs/reference/cli.md), [limits](docs/limits.md), [troubleshooting](docs/troubleshooting.md), [security model](docs/security-model.md).

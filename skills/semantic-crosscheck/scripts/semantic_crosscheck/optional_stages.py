@@ -200,6 +200,8 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                    help="compare a DDL evolution statement sequence against fresh CREATE TABLE JSON (DDLCheck)")
     s.add_argument("--epistemic-contracts", default=None, metavar="FILE",
                    help="audit v1 BioQ/AstroQ offline epistemic contract bundle JSON (two-stage merge, rollup, split-half, 3VL, calibration, flip manifest, policy_locked)")
+    s.add_argument("--integrity-audit", action="store_true",
+                   help="run offline planted-fault integrity controls (SQL intent/3VL, float oracle, allocation swaps, identity integrity, numeric grounding, snapshot confirmation and reference discipline)")
 
     s = sub.add_parser("counterexample", parents=[fixed],
                        help="search generated data for a case where two SQL files disagree",
@@ -272,10 +274,16 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                    help="fail contracts declaring period_kind=as_of with sum or count aggregation")
 
     s = sub.add_parser("sql-structure", allow_abbrev=False,
-                       help="compare the structure of one SQL file with a written expectation",
-                       description="compare PostgreSQL 17 AST syntax with authored expectations offline")
+                       help="compare one SQL file with an expectation or audit intent/3VL",
+                       description="compare PostgreSQL 17 AST syntax with authored expectations or run offline SQL intent and 3VL audit")
     s.add_argument("--sql", required=True, metavar="FILE", help="explicit bounded SQL input")
-    s.add_argument("--expect", required=True, metavar="FILE", help="strict version 1 structural expectations")
+    s.add_argument("--expect", default=None, metavar="FILE", help="strict version 1 structural expectations (required without --audit)")
+    s.add_argument("--audit", action="store_true",
+                   help="run offline SQL intent audit (CTE/join fan-out, outer-join collapse, temporal hazards) and 3VL rewrite soundness scorecard")
+    s.add_argument("--schema", default=None, metavar="FILE",
+                   help="with --audit: optional DDL SQL file supplying primary/unique keys and NOT NULL metadata")
+    s.add_argument("--sarif", default=None, metavar="FILE",
+                   help="with --audit: write deterministic SARIF 2.1.0 findings to FILE (never aliases inputs)")
     s.add_argument("--out", metavar="DIR", help="output directory (default: .sxc next to SQL input)")
     s.add_argument("--quiet", action="store_true", help="print only the summary line")
 
@@ -483,10 +491,12 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     s.add_argument("--cases", type=int, default=4, metavar="N",
                    help="deterministic straddling cases per constant, 1..64 (default: 4)")
 
-    sub.add_parser("report-audit", parents=[common], allow_abbrev=False,
-                   help="derive the report again from the stage results and compare",
-                   description="openai-bsd Meta-Audit: re-derive report.json/report.md from trusted stage results "
-                               "(T1-T4)")
+    s = sub.add_parser("report-audit", parents=[common], allow_abbrev=False,
+                       help="derive the report again from the stage results and compare",
+                       description="openai-bsd Meta-Audit: re-derive report.json/report.md from trusted stage results "
+                                   "(T1-T4) and optionally check numeric grounding (--grounding, T5)")
+    s.add_argument("--grounding", action="store_true",
+                   help="also check that literal numbers in report.md are grounded in stored stage results (meta_audit:T5_numeric_grounding)")
 
     s = sub.add_parser("challenge", parents=[common], allow_abbrev=False,
                        help="list the checks a configuration requires and compare stored results with it",
@@ -552,6 +562,10 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                    help="also write a draft of cube-check.toml from the names of columns and members (never over a file)")
     s.add_argument("--structure-only", action="store_true",
                    help="check only that the model compiles and that its members, primary keys and joins fit the database")
+    s.add_argument("--sql-audit", action="store_true",
+                   help="run offline SQL intent and 3VL soundness audit on the configured gold SQL files using model keys")
+    s.add_argument("--sarif", default=None, metavar="FILE",
+                   help="with --sql-audit: write deterministic SARIF 2.1.0 findings to FILE (never aliases inputs)")
     return p
 
 
