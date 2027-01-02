@@ -131,7 +131,7 @@ class CommandsTest(unittest.TestCase):
         found = tables()
         self.assertEqual(len(found), 2)
         reads, own = found.values()
-        self.assertEqual({stage for stage, *_ in own}, refuse_config() | {"self-audit"})
+        self.assertEqual({stage for stage, *_ in own}, refuse_config() | {"self-audit", "change-audit"})
         self.assertCountEqual([stage for stage, *_ in (*reads, *own)], without_command())
         for rows in (reads, own):
             self.assertEqual(rows, sorted(rows))

@@ -47,7 +47,7 @@ PostgreSQL 17이 필요한 까닭은 `build`와 `demo`가 `MERGE ... WHEN NOT MA
 이 설치는 기본 브랜치를 따라갑니다. 릴리스 하나에 고정하려면 그 태그를 복제한 뒤 로컬 경로를 등록합니다.
 
 ```bash
-git clone --branch v0.70.0 --depth 1 https://github.com/Technoetic/semantic-checker.git
+git clone --branch v0.71.0 --depth 1 https://github.com/Technoetic/semantic-checker.git
 ```
 
 ```text
@@ -77,7 +77,7 @@ git clone --branch v0.70.0 --depth 1 https://github.com/Technoetic/semantic-chec
 릴리스 태그를 고정해 등록합니다.
 
 ```text
-codex plugin marketplace add Technoetic/semantic-checker --ref v0.70.0
+codex plugin marketplace add Technoetic/semantic-checker --ref v0.71.0
 codex plugin add semantic-crosscheck@semantic-crosscheck-local
 ```
 
@@ -89,7 +89,7 @@ Windows PowerShell이 실행 정책 때문에 `codex.ps1`을 거부하면 두 �
 릴리스 태그의 `antigravity` 하위 폴더를 지정해 설치합니다. 저장소 루트는 Claude Code 형식으로 변환되므로 반드시 `/antigravity` 경로를 씁니다.
 
 ```text
-agy plugin install https://github.com/Technoetic/semantic-checker/tree/v0.70.0/antigravity
+agy plugin install https://github.com/Technoetic/semantic-checker/tree/v0.71.0/antigravity
 ```
 
 공용 스킬 `semantic-crosscheck`와 14개 `/xc-*` 명령 스킬, Python 엔진, Cube 1.8.47 어댑터, 고정 `requirements/`, `demo/`, `examples/`가 함께 설치됩니다. 설치 확인, 한계, 갱신은 [Antigravity CLI 사용 안내](antigravity.md)에 있습니다.
@@ -105,7 +105,7 @@ agy plugin install https://github.com/Technoetic/semantic-checker/tree/v0.70.0/a
    python -m pip install -r "<plugin root>/requirements/reason.txt"
    ```
 
-   `<plugin root>` 예: `~/.claude/plugins/cache/semantic-crosscheck/semantic-crosscheck/0.70.0`, `~/.codex/plugins/cache/semantic-crosscheck-local/semantic-crosscheck/0.70.0`, `~/.gemini/config/plugins/semantic-crosscheck`. 패키지가 없으면 `/xc-doctor`가 실제 경로에 맞는 설치 명령을 알려 줍니다.
+   `<plugin root>` 예: `~/.claude/plugins/cache/semantic-crosscheck/semantic-crosscheck/0.71.0`, `~/.codex/plugins/cache/semantic-crosscheck-local/semantic-crosscheck/0.71.0`, `~/.gemini/config/plugins/semantic-crosscheck`. 패키지가 없으면 `/xc-doctor`가 실제 경로에 맞는 설치 명령을 알려 줍니다.
 2. **데이터베이스 역할.** superuser가 psql로 `docs/setup-roles.sql`을 실행해 loader 역할과 check 역할을 만듭니다. loader는 데모 데이터를 넣고, check는 검사를 합니다. `check-model`만 쓸 때는 테이블을 읽을 수 있는 역할 하나면 됩니다.
 3. **Java와 Cube.** Java를 `PATH`에 넣거나 `SXC_JAVA`로 지정합니다. Node.js와 npm을 준비하고 `/xc-install`(또는 `sxc.py cube-install`)로 Cube 어댑터를 한 번 설치합니다.
 4. **확인.** `/xc-doctor`를 실행합니다. 데모는 [빠른 시작](quick-start.md)의 순서를 따릅니다.
@@ -131,7 +131,7 @@ claude plugin update semantic-crosscheck@semantic-crosscheck
 
 ```text
 codex plugin marketplace remove semantic-crosscheck-local
-codex plugin marketplace add Technoetic/semantic-checker --ref v0.70.0
+codex plugin marketplace add Technoetic/semantic-checker --ref v0.71.0
 codex plugin add semantic-crosscheck@semantic-crosscheck-local
 codex plugin list
 ```

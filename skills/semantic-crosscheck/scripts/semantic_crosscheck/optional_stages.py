@@ -4,7 +4,7 @@ Stages: counterexample, cube-replay, tlp, shacl-corpus, expect, shacl-repair, gr
 semantic-preflight, sql-structure, knowledge-evolution, data-rules, measure-oracle, plan-compare, ontop, robot, rdfunit,
 contracts, self-audit, morph-kgc, odcs, ossie, pgvector-defaults, decisions, claims, universes, census, impact,
 error-report, guardrail, constant-sensitivity, report-audit, challenge, signature, pairs, oracle-ledger,
-shacl12-profile, sssom, mapping-evidence, check-model.
+shacl12-profile, sssom, mapping-evidence, change-audit, check-model.
 
 sxc.py runs the eight stages of the pipeline itself and loads this module for everything else. The fingerprint that
 those eight record does not cover this module (engine_files.py): an option, a text or a new stage here leaves their
@@ -69,6 +69,7 @@ OPTIONAL = {
     "shacl12-profile": "shacl12_profile",
     "sssom": "sssom",
     "mapping-evidence": "mapping_evidence",
+    "change-audit": "change_audit",
     "check-model": "stage_check_model",
 }
 STAGES = {**sxc.PIPELINE, **OPTIONAL}
@@ -80,12 +81,12 @@ DIAGNOSTIC_STAGES = {"shacl-repair", "grain", "okf", "knowledge-evolution", "bou
                      "measure-oracle", "plan-compare", "ontop", "robot", "rdfunit", "contracts", "self-audit",
                      "morph-kgc", "odcs", "ossie", "pgvector-defaults", "decisions", "claims", "universes", "census", "impact",
                      "error-report", "guardrail", "constant-sensitivity", "report-audit", "challenge", "signature",
-                     "pairs", "oracle-ledger", "shacl12-profile", "sssom", "mapping-evidence"}
+                     "pairs", "oracle-ledger", "shacl12-profile", "sssom", "mapping-evidence", "change-audit"}
 LITERAL = {"cube_replay", "tlp", "shacl_corpus", "shacl_repair", "grain", "okf", "morph_kgc", "odcs",   # result names whose
            "ossie", "pgvector_defaults", "knowledge_evolution", "boundary_schema", "contracts", "self_audit",   # text is
            "decisions", "claims", "universes", "census", "impact", "error_report", "guardrail",          # printed as it is
            "constant_sensitivity", "report_audit", "challenge", "signature", "pairs", "oracle_ledger",
-           "shacl12_profile", "sssom", "mapping_evidence"}
+           "shacl12_profile", "sssom", "mapping_evidence", "change_audit"}
 ON_ITS_OWN = ("check-model", "expect", "measure-oracle", "data-rules", "contracts")   # each has a command of its own
 GROUPS = {"pipeline": tuple(sxc.PIPELINE), "useful on its own": ON_ITS_OWN,
           "for developers and special cases": tuple(sorted(set(OPTIONAL) - set(ON_ITS_OWN)))}
@@ -551,6 +552,28 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
                                    "(experimental)")
     s.add_argument("--spec", required=True, metavar="FILE",
                    help="strict version 1 JSON with cases, expected slots and observations")
+    s = sub.add_parser("change-audit", parents=[fixed], allow_abbrev=False,
+                       help="audit SHACL terms, grade a version diff, report conversion losses",
+                       description="fail-closed SHACL 1.2/unknown term audit, consumer-perspective "
+                                   "breaking-change grading, and converter loss report (experimental)")
+    s.add_argument("--shapes", default=None, metavar="FILE",
+                   help="Turtle shapes graph whose SHACL-namespace terms are classified "
+                        "(SHACL 1.0 / 1.2 Working Draft / unknown)")
+    s.add_argument("--allow-shacl12", action="store_true",
+                   help="with --shapes: report SHACL 1.2 Working Draft terms without failing "
+                        "(declare only when the validating engine implements them)")
+    s.add_argument("--old", default=None, metavar="FILE", help="older version file for the diff")
+    s.add_argument("--new", default=None, metavar="FILE", help="newer version file for the diff")
+    s.add_argument("--kind", default=None, choices=["cube", "odcs", "shacl", "ddl"],
+                   help="with --old/--new: what the two files are")
+    s.add_argument("--allow-breaking", action="store_true",
+                   help="with --old/--new: report breaking changes without failing")
+    s.add_argument("--conversion-loss", action="store_true",
+                   help="report what the offline converters (shapes.ttl, ODCS, Ossie) cannot "
+                        "carry over from --config, with canonical artifact hashes")
+    s.add_argument("--require-no-loss", action="store_true",
+                   help="with --conversion-loss: fail when any declared constraint or measure "
+                        "is not carried over")
     s = sub.add_parser("check-model", help="check a Cube model that already exists against PostgreSQL and gold SQL")
     s.add_argument("--config", default=None, help="path to cube-check.toml; it must exist when given (default: "
                                                   "./cube-check.toml when it is there)")

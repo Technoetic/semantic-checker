@@ -192,6 +192,7 @@ v0.50.0에서 새로 참고한 다섯 건이다. 각 항목은 어떤 모듈·�
   1.2.12, MIT): `odcs.py`와 `odcs` 진단이 `crosscheck.toml`을 ODCS v3.2.0
   YAML로 내보내고(메타데이터만, 신뢰 SQL 미복사), 외부 datacontract-cli가
   있으면 lint 오라클로 검증한다(미설치 시 `not_run`).
+- **SHACL 1.2 Core WD / datacontract-cli breaking 등급 / LinkML 손실 보고** ([SHACL 1.2 Core](https://www.w3.org/TR/shacl12-core/) Working Draft 2026-12-17, W3C Document License 2023; [datacontract-cli](https://github.com/datacontract/datacontract-cli) MIT; [LinkML](https://github.com/linkml/linkml) Apache-2.0): `change-audit`(0.71.0부터, 실험)이 SHACL 네임스페이스 용어를 1.0/1.2 WD/미지로 분류해 fail-closed로 보고하고, Cube·ODCS·SHACL·DDL 버전 차이를 소비자 관점 breaking/non-breaking/rename/move로 등급 판정하며, 오프라인 변환기가 옮기지 못한 제약을 종류·이유로 보고한다. 전부 패턴 흡수이며 스펙 본문 vendoring·코드 복사·런타임 의존성은 없고 SHACL 1.2 적합성 주장도 없다.
 - **Cube 1.8.41 고정**: 서명·SBOM attestation 구간(1.8.36+)이면서 5개
   플랫폼 native fallback 자산이 모두 있는 마지막 버전이다(darwin-x64
   자산은 1.8.42부터 사라진다). 유지보수 중단된 `decompress`

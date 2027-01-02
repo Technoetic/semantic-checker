@@ -4,7 +4,7 @@
 
 같은 지표를 정의한 SQL 보고서와 Cube 모델이 실제 데이터에서 같은 답을 내는지 검사합니다.
 
-[![Release](https://img.shields.io/badge/Release-v0.70.0-0D9488?style=flat)](docs/releases/v0.70.0.md)
+[![Release](https://img.shields.io/badge/Release-v0.71.0-0D9488?style=flat)](docs/releases/v0.71.0.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/Technoetic/semantic-checker/tests.yml?branch=main&style=flat&label=CI&logo=github)](https://github.com/Technoetic/semantic-checker/actions/workflows/tests.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-8B5CF6?style=flat)](LICENSE)
 
@@ -303,7 +303,7 @@ MIT · [LICENSE](LICENSE). 실행에 필요한 패키지는 저장소에 들어 
 <a id="recent-changes"></a>
 ## 최근 변경
 
-[v0.70.0](docs/releases/v0.70.0.md)에서는 `check-model --fail-on-uncovered`로 빠뜨린 정답 SQL과 공개 지표를 찾고, `check-model`의 최소 PostgreSQL 버전을 17로 통일했습니다.
+[v0.71.0](docs/releases/v0.71.0.md)에서는 `change-audit`이 추가됐습니다. Turtle shapes graph의 SHACL 용어를 1.0/1.2 Working Draft/미지로 분류해 미지원 용어의 침묵 통과를 막고, Cube·ODCS·SHACL·DDL 두 버전의 차이를 breaking/non-breaking/rename/move로 등급 판정하며, 오프라인 변환기가 옮기지 못한 제약을 이름으로 보고합니다. 전부 opt-in이며 기본 출력은 바뀌지 않습니다.
 
 - [check-model example](examples/check-model/README.md)의 GitHub Actions 예제는 읽기 전용 계정으로 보고서 세 개를 대조하고 요약을 보관합니다.
 - `doctor`는 실제 테이블에 없는 열을 알려 줍니다. `verify`도 정답 SQL에서 찾지 못한 열의 이름을 표시합니다.

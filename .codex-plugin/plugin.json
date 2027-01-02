@@ -1,6 +1,6 @@
 {
   "name": "semantic-crosscheck",
-  "version": "0.70.0",
+  "version": "0.71.0",
   "description": "Checks that your SQL reports and your Cube model give the same answer for the same metric, on your real data. For Codex, Claude Code and Antigravity CLI.",
   "author": {
     "name": "전문준"
@@ -9,7 +9,7 @@
   "interface": {
     "displayName": "Semantic Checker",
     "shortDescription": "Check that SQL reports and a Cube model give the same answer.",
-    "longDescription": "Checks that your SQL reports and your Cube model give the same answer for the same metric, on your real data. check-model takes a Cube model that you already have and a folder with your own SQL, runs both against the same database and names the measure, file and line behind a difference. It never changes the model or the database. From scratch, one crosscheck.toml with tables, parent-child relations, metrics and data rules gives a PostgreSQL 17 closure, SQL and SHACL rules, an OWL ontology and a Cube model, which are compared with each other and with SQL that a person wrote. A pass means that the checks that ran found no difference on this data; it is not proof that the business rules are right, and not_proven lines name what could not be checked. Results hold names of checks and counts, never row values or credentials (v0.70.0).",
+    "longDescription": "Checks that your SQL reports and your Cube model give the same answer for the same metric, on your real data. check-model takes a Cube model that you already have and a folder with your own SQL, runs both against the same database and names the measure, file and line behind a difference. It never changes the model or the database. From scratch, one crosscheck.toml with tables, parent-child relations, metrics and data rules gives a PostgreSQL 17 closure, SQL and SHACL rules, an OWL ontology and a Cube model, which are compared with each other and with SQL that a person wrote. A pass means that the checks that ran found no difference on this data; it is not proof that the business rules are right, and not_proven lines name what could not be checked. Results hold names of checks and counts, never row values or credentials (v0.71.0).",
     "developerName": "Technoetic",
     "category": "Coding",
     "capabilities": [

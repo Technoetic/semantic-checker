@@ -158,6 +158,9 @@ def passing(case: OptionalCase):
         {"id": "p", "imports": [], "shapes_defined": ["s1"], "shapes_used": ["s1"]}], "inference_rules": [
         {"id": "r", "source_rule": "s1", "produced_triples": 3}], "node_expressions": [{"id": "e", "status": "accepted"}]})), 0
     yield "sssom", ("--mappings", case.file("good.sssom.tsv", SSSOM.format(how="ManualMappingCuration"))), 0
+    yield "change-audit", ("--shapes", case.file("shapes.ttl",
+        "@prefix sh: <http://www.w3.org/ns/shacl#> .\n"
+        "<http://example.com/S> a sh:NodeShape ; sh:targetClass <http://example.com/Person> .\n")), 0
     yield "pgvector-defaults", ("--show", case.json("show.json", PGVECTOR), "--sql", case.file(
         "vector.sql", "SELECT id FROM t ORDER BY embedding <-> '[1,2,3]' LIMIT 5;\n")), 0
     yield "odcs", (*cfg, "--export", case.tmp / "contract.yaml"), 1                       # its lint needs a program
@@ -249,6 +252,9 @@ def mistakes(case: OptionalCase):
     yield "pgvector-defaults", ("--show", case.json("show.json", PGVECTOR), "--sql", case.file("distance.sql", DISTANCE),
                                 "--fail-on-warning"), "pgvector:distance_filter"
     yield "sssom", ("--mappings", case.file("lexical.sssom.tsv", SSSOM.format(how="LexicalMatching"))), "sssom:justification"
+    yield "change-audit", ("--shapes", case.file("draft.ttl",
+        "@prefix sh: <http://www.w3.org/ns/shacl#> .\n"
+        "<http://example.com/S> a sh:NodeShape ; sh:uniqueValuesFor <http://example.com/email> .\n")), "change_audit:shacl_terms"
 
 
 def with_engine_value() -> set:

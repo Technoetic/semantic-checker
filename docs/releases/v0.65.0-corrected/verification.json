@@ -1,0 +1,265 @@
+{
+  "schema": "semantic-crosscheck/release-verification/v1",
+  "release": "v0.65.0",
+  "repository": "https://github.com/Technoetic/semantic-crosscheck",
+  "commit": "dc6b5005416f5fe7d8ee0c6e2fd63bf82fc65d17",
+  "pull_request": 70,
+  "recorded_at_utc": "2026-12-25T02:05:53Z",
+  "archive": {
+    "name": "semantic-crosscheck-0.65.0.zip",
+    "sha256": "60577c274168fccc977bfa1ae54477b47a2bebc759c28e4995a4edbef97a10b3"
+  },
+  "local_real_tool_checks": {
+    "antigravity": {
+      "package_parity": "pass",
+      "entrypoint": "semantic-crosscheck 0.65.0"
+    },
+    "v0650_tests": {
+      "result": "15 of 15 passed",
+      "command": "python -m unittest discover -s tests -p test_v0650*.py"
+    },
+    "cube_native_pins": {
+      "cube_version": "1.8.47",
+      "assets_measured_from_github_release": 4,
+      "darwin_x64": "no asset published by Cube since 1.8.42; macOS Intel native module not pinned"
+    },
+    "checks": [
+      "tools/build_antigravity_package.py check",
+      "tools/check_doc_parity.py",
+      "tools/check_bom.py",
+      "tools/check_unicode.py",
+      "tools/leak_scan.py --worktree"
+    ]
+  },
+  "not_reproduced": [
+    "Live PostgreSQL/Cube/Jena integration execution was verified by the CI integration job, not on the local machine.",
+    "Full Antigravity host installation: package parity was verified locally.",
+    "CI integration used Microsoft OpenJDK 21 because the Adoptium API was offline after its 2026-12-24 security incident (setup-java temurin received HTTP 403); the workflow comment records this.",
+    "One macos-15 unit job was cancelled by runner-queue timeout in the push run and passed on rerun of the failed job only."
+  ],
+  "runs": {
+    "pull_request": {
+      "database_id": 51697762845,
+      "head_sha": "ff3ba41fb7e74719565ba5356cd45f616faf8237",
+      "conclusion": "success",
+      "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845",
+      "event": "pull_request",
+      "ref": "release/v0.65.0",
+      "attempt": 1,
+      "integration": {
+        "run": 2907,
+        "passed": 2907,
+        "skipped": 0,
+        "failures": 0,
+        "errors": 0
+      },
+      "jobs": [
+        {
+          "conclusion": "success",
+          "name": "integration / PostgreSQL 17, HermiT, Cube, Jena, ELK, Ontop, shacl-engine, demo end to end",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811520820"
+        },
+        {
+          "conclusion": "success",
+          "name": "static quality checks",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811521108"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15-intel / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811521115"
+        },
+        {
+          "conclusion": "success",
+          "name": "whitespace and leak scan",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811521199"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / ubuntu-latest / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811521279"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15 / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811521292"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15-intel / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811521337"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / windows-latest / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811521391"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15 / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811521400"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / ubuntu-latest / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811521456"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / windows-latest / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51697762845/job/159811521504"
+        }
+      ]
+    },
+    "main_push": {
+      "database_id": 51703517506,
+      "head_sha": "dc6b5005416f5fe7d8ee0c6e2fd63bf82fc65d17",
+      "conclusion": "success",
+      "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506",
+      "event": "push",
+      "ref": "main",
+      "attempt": 1,
+      "integration": {
+        "run": 2907,
+        "passed": 2907,
+        "skipped": 0,
+        "failures": 0,
+        "errors": 0
+      },
+      "jobs": [
+        {
+          "conclusion": "success",
+          "name": "static quality checks",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830332921"
+        },
+        {
+          "conclusion": "success",
+          "name": "whitespace and leak scan",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830333198"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / windows-latest / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830333257"
+        },
+        {
+          "conclusion": "success",
+          "name": "integration / PostgreSQL 17, HermiT, Cube, Jena, ELK, Ontop, shacl-engine, demo end to end",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830333269"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / windows-latest / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830333290"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15 / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830333309"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15-intel / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830333323"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15 / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830333334"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15-intel / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830333353"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / ubuntu-latest / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830333368"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / ubuntu-latest / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703517506/job/159830333455"
+        }
+      ]
+    },
+    "tag_push": {
+      "database_id": 51703531607,
+      "head_sha": "dc6b5005416f5fe7d8ee0c6e2fd63bf82fc65d17",
+      "conclusion": "success",
+      "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607",
+      "event": "push",
+      "ref": "v0.65.0",
+      "attempt": 1,
+      "integration": {
+        "run": 2907,
+        "passed": 2907,
+        "skipped": 0,
+        "failures": 0,
+        "errors": 0
+      },
+      "jobs": [
+        {
+          "conclusion": "success",
+          "name": "integration / PostgreSQL 17, HermiT, Cube, Jena, ELK, Ontop, shacl-engine, demo end to end",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378233"
+        },
+        {
+          "conclusion": "success",
+          "name": "whitespace and leak scan",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378514"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15 / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378616"
+        },
+        {
+          "conclusion": "success",
+          "name": "static quality checks",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378631"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / ubuntu-latest / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378698"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / ubuntu-latest / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378701"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15-intel / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378728"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15 / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378745"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / windows-latest / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378749"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / macos-15-intel / Python 3.11",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378868"
+        },
+        {
+          "conclusion": "success",
+          "name": "unit / windows-latest / Python 3.13",
+          "url": "https://github.com/Technoetic/semantic-crosscheck/actions/runs/51703531607/job/159830378949"
+        }
+      ]
+    }
+  },
+  "correction": {
+    "recorded_at_utc": "2026-12-25T04:26:39Z",
+    "note": "Corrected verification record for the immutable v0.65.0 release: same runs and archive digest as the attached verification.json, restructured to the schema tools/verify_release_bundle.py checks (runs.pull_request/main_push/tag_push with head_sha, jobs, integration). Integration counts read from each run's integration job log (Ran 2907 tests, OK). To ship with the next release."
+  }
+}

@@ -6,6 +6,22 @@ All notable changes to this project are recorded here. The format follows
 with 0, a minor version can add checks, refuse input that it accepted before and change printed texts, so a run that
 passed can fail after an update; the entry says so.
 
+## [0.71.0] - 2027-01-02
+
+**Added.** `change-audit` (experimental, opt-in, offline) makes three kinds of silence explicit; no other
+stage's default output changes. `--shapes FILE.ttl` classifies every SHACL-namespace term a Turtle shapes graph
+uses as SHACL 1.0, SHACL 1.2 Core Working Draft (WD 2026-12-17), or unknown, and fails closed: unknown terms
+always fail, draft terms (including list-valued `sh:class`/`sh:datatype`/`sh:nodeKind`) fail unless
+`--allow-shacl12` declares the validating engine implements them. `--old FILE --new FILE --kind
+cube|odcs|shacl|ddl` grades the difference between two versions from the consumer's side
+(datacontract-cli pattern, MIT, pattern only): removed members, tightened bounds, narrowed types and changed
+definitions are breaking, added members and relaxed bounds are not, and a same-signature removal plus addition
+is one rename or move, never an unrelated deletion plus addition; breaking changes fail unless
+`--allow-breaking`. `--conversion-loss --config crosscheck.toml` reports what the offline converters
+(shapes.ttl, ODCS, Ossie) cannot carry over, with kind and reason (LinkML loss-reporting pattern, Apache-2.0,
+pattern only), plus a canonical-content SHA-256 per artifact generated twice for reproducibility;
+`--require-no-loss` makes any loss fail. See the [release notes](docs/releases/v0.71.0.md).
+
 ## [0.70.0] - 2027-01-01
 
 **Added.** `check-model --fail-on-uncovered` exits with 1 and names gold SQL files without entries and public measures
@@ -1881,6 +1897,7 @@ First release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md)
 [0.65.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.65.0
 [0.64.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.64.0
 
+[0.71.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.71.0
 [0.70.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.70.0
 [0.69.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.69.0
 [0.68.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.68.0
