@@ -668,7 +668,7 @@ def version_diff(kind: str, old_text: str, new_text: str) -> dict:
     if kind == "shacl":
         return _shacl_diff(old_text, new_text)
     if kind not in _INVENTORIES:
-        raise ChangeAuditError(f"kind: expected one of cube, odcs, shacl, ddl")
+        raise ChangeAuditError("kind: expected one of cube, odcs, shacl, ddl")
     inventory, grader = _INVENTORIES[kind]
     return _diff_inventories(inventory(old_text), inventory(new_text), grader)
 
