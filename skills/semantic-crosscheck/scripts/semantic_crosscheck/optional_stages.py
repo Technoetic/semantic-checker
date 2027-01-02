@@ -553,7 +553,7 @@ def parser(*, audit_errors=False) -> argparse.ArgumentParser:
     s.add_argument("--spec", required=True, metavar="FILE",
                    help="strict version 1 JSON with cases, expected slots and observations")
     s = sub.add_parser("change-audit", parents=[fixed], allow_abbrev=False,
-                       help="audit SHACL terms, grade a version diff, or report conversion losses",
+                       help="audit SHACL terms, grade a version diff, report conversion losses",
                        description="fail-closed SHACL 1.2/unknown term audit, consumer-perspective "
                                    "breaking-change grading, and converter loss report (experimental)")
     s.add_argument("--shapes", default=None, metavar="FILE",

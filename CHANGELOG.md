@@ -1897,6 +1897,7 @@ First release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md)
 [0.65.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.65.0
 [0.64.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.64.0
 
+[0.71.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.71.0
 [0.70.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.70.0
 [0.69.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.69.0
 [0.68.0]: https://github.com/Technoetic/semantic-checker/releases/tag/v0.68.0

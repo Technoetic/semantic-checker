@@ -66,7 +66,7 @@ Rules for all of them:
 
 ## Stages with an input of their own
 
-These reject `--config`; only `self-audit` takes it for some of its options.
+These reject `--config`; only `change-audit` and `self-audit` take it for some of their options.
 
 | Stage | What it is for |
 |---|---|

@@ -4,6 +4,17 @@
 default output, and its checks do not count for `report`. Choose exactly one mode per run; a modifier flag
 without its mode is an error (exit 2).
 
+## Running it
+
+```text
+python skills/semantic-crosscheck/scripts/sxc.py change-audit --shapes shapes.ttl
+python skills/semantic-crosscheck/scripts/sxc.py change-audit --old model-v1.json --new model-v2.json --kind cube
+python skills/semantic-crosscheck/scripts/sxc.py change-audit --conversion-loss --config crosscheck.toml
+```
+
+`--out DIR` chooses where `change_audit/result.json` is written (default `.sxc` next to the configuration, or
+`./.sxc` without one) and `--quiet` prints only failures. `--config` is read only by `--conversion-loss`.
+
 ## SHACL term audit
 
 ```text
