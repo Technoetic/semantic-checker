@@ -57,7 +57,7 @@ Common options:
   `tlp`) reject `--config` with exit 2 and never load a configuration from the working directory. `expect` needs
   the operational configuration like `build`, but connects only to its fixture database.
 - `--universe ID` runs a stage for one `[universes.<id>]` table of the configuration. Without a configuration, and in
-  every stage that does not apply it (the sixteen above, `check-model`, `measure-oracle`, `okf`, `semantic-preflight`), it
+  every stage that does not apply it (the sixteen above, `change-audit`, `check-model`, `measure-oracle`, `okf`, `semantic-preflight`), it
   is a usage error (exit 2); it was ignored there before.
 - `--out DIR` is the output directory. Default: `.sxc` next to the configuration, or `./.sxc` in the current
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone
@@ -2342,9 +2342,9 @@ changes a verdict, and a missing oracle leaves its checks `not_run`.
 
 ## Optional verification of independent evidence
 
-For declared view dependencies, per-fact contributions, as-of stock and executed parameter pairs, see the [v0.40.0 verification guides](https://github.com/Technoetic/semantic-checker/blob/v0.70.0/docs/releases/v0.40.0.md).
+For declared view dependencies, per-fact contributions, as-of stock and executed parameter pairs, see the [v0.40.0 verification guides](https://github.com/Technoetic/semantic-checker/blob/v0.71.0/docs/releases/v0.40.0.md).
 
-Gold lineage uses a fresh traversal budget for each reference query. The [date-window example](parameter-pair-coverage.md) combines V2 comparison coverage with independently authored expected rows to detect a shared filter omission. See the [v0.41.0 checks](https://github.com/Technoetic/semantic-checker/blob/v0.70.0/docs/releases/v0.41.0.md).
+Gold lineage uses a fresh traversal budget for each reference query. The [date-window example](parameter-pair-coverage.md) combines V2 comparison coverage with independently authored expected rows to detect a shared filter omission. See the [v0.41.0 checks](https://github.com/Technoetic/semantic-checker/blob/v0.71.0/docs/releases/v0.41.0.md).
 
 The [deployed view check](gold-lineage.md) compares direct relation dependencies before crediting the declared lineage. The [parameter audit](parameter-pair-coverage.md) can measure explicitly selected triples on the same V2 schedule. The [temporal BOM example](temporal-bom.md) independently checks how overlapping validity intervals affect scalar and grouped counts.
 

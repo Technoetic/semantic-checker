@@ -57,6 +57,7 @@ is for and holds the rules for all of them; the page of the stage holds its opti
 | `census` | [census.md](../../../docs/stages/census.md) | `sxc.py census --config crosscheck.toml --root .` |
 | `challenge` | [challenge-contract.md](../../../docs/challenge-contract.md) | `sxc.py challenge verify --config crosscheck.toml --out .sxc` |
 | `claims` | [claims.md](../../../docs/stages/claims.md) | `sxc.py claims --config crosscheck.toml --write-lock claims.lock` |
+| `change-audit` | [change-audit.md](../../../docs/stages/change-audit.md) | `sxc.py change-audit --shapes shapes.ttl`, `sxc.py change-audit --old old.json --new new.json --kind cube`, `sxc.py change-audit --conversion-loss --config crosscheck.toml` |
 | `constant-sensitivity` | [constant-sensitivity.md](../../../docs/stages/constant-sensitivity.md) | `sxc.py constant-sensitivity --config crosscheck.toml --cases 4` |
 | `counterexample` | [counterexample.md](../../../docs/stages/counterexample.md) | `sxc.py counterexample --reference-sql reference.sql --candidate-sql candidate.sql` |
 | `cube-replay` | [cube-replay.md](../../../docs/cube-replay.md) | `sxc.py cube-replay --mutation-operator measure_agg_to_max --allow-scratch-schema` |

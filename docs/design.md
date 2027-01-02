@@ -57,7 +57,7 @@ Common options:
   `tlp`) reject `--config` with exit 2 and never load a configuration from the working directory. `expect` needs
   the operational configuration like `build`, but connects only to its fixture database.
 - `--universe ID` runs a stage for one `[universes.<id>]` table of the configuration. Without a configuration, and in
-  every stage that does not apply it (the sixteen above, `check-model`, `measure-oracle`, `okf`, `semantic-preflight`), it
+  every stage that does not apply it (the sixteen above, `change-audit`, `check-model`, `measure-oracle`, `okf`, `semantic-preflight`), it
   is a usage error (exit 2); it was ignored there before.
 - `--out DIR` is the output directory. Default: `.sxc` next to the configuration, or `./.sxc` in the current
   directory when there is no configuration (`doctor` and `cube-install` without `--config`, or a standalone

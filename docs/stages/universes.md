@@ -1,7 +1,7 @@
 # Alternative selections of the decisions (`universes`)
 
 A universe is one complete selection of the options in `[decisions.<id>]`: `[universes.<id>]` takes over the selection of
-`derived_from` and changes some of it (the ASTRA form). Every stage that reads `crosscheck.toml`, except `check-model`,
+`derived_from` and changes some of it (the ASTRA form). Every stage that reads `crosscheck.toml`, except `change-audit`, `check-model`,
 `measure-oracle`, `okf` and `semantic-preflight`, accepts `--universe ID`, applies the `overrides` of the selected options
 and records the selection in `inputs.universe` of its result. `universes` checks the derivations and finds results that
 belong to an older selection. It is offline and does not count for `report`.

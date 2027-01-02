@@ -496,3 +496,20 @@ x86_64-apple-darwin native builds in 1.8.42 (cubestored Intel already went in
 on macOS Intel; `cube-install` there is an environment error. The four
 `native-sha256.json` hashes were measured from the downloaded v1.8.47
 fallback assets.
+
+## v0.71.0 change-audit patterns
+
+`change-audit` is an original stdlib-only implementation. Three patterns are
+absorbed, no code is copied and no dependency is added:
+
+- The SHACL term lists are compiled from the SHACL 1.0 Recommendation and the
+  SHACL 1.2 Core Working Draft (WD 2026-12-17) under the W3C Document License
+  2023 (https://www.w3.org/copyright/document-license-2023/). No
+  specification text is reproduced or vendored, and no SHACL 1.2 conformance
+  is claimed.
+- The consumer-perspective breaking-change grading follows
+  [datacontract-cli](https://github.com/datacontract/datacontract-cli)
+  (MIT). The tool itself remains only the optional `odcs` lint oracle.
+- The converter loss report follows the loss-reporting pattern of
+  [LinkML](https://github.com/linkml/linkml) (Apache-2.0): a generator names
+  what it could not express instead of dropping it silently.

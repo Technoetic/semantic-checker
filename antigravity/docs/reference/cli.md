@@ -45,6 +45,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `boundary-schema` | SQL 비교 하나의 경계값과 NULL로 `counterexample`이 쓰는 시험 데이터 명세를 만듦. DB 없이 실행. [사용법](../boundary-schema.md) | `--spec FILE` | `boundary_schema/result.json`, `boundary_schema/witness-schema.json` |
 | `census` | 저장소의 파일을 종류별로 세고, 설정이 쓰는 SQL과 이름이 같은 테스트·생성 파일이 있는지, gold SQL이 테스트 파일에만 정의된 테이블을 읽는지 확인. DB 없이 실행. [사용법](../stages/census.md) | `--root DIR`, `--include-fixtures` | `census/result.json`, `census/census.json` |
 | `challenge` | 설정에서 나와야 할 검사의 목록을 적고, 저장된 결과가 그 목록과 맞는지 확인. DB 없이 실행. [사용법](../challenge-contract.md) | `build`\|`verify`\|`manifest`(기본 verify), `--catalog SNAPSHOT.json` | `challenge/result.json`, `challenge/challenge.json`, `challenge/challenge.manifest.json` |
+| `change-audit` | 침묵 통과·침묵 파손·침묵 손실을 명시 보고로 바꿈(실험): Turtle shapes graph의 SHACL 네임스페이스 용어를 1.0/1.2 Working Draft/미지로 분류해 fail-closed, Cube·ODCS·SHACL·DDL 두 버전의 차이를 소비자 관점 breaking/non-breaking/rename/move로 등급 판정, 오프라인 변환기(shapes.ttl·ODCS·Ossie)가 옮기지 못한 제약을 종류·이유와 함께 보고하고 정규화 해시로 재현성 확인. DB 없이 실행. [사용법](../stages/change-audit.md) | `--shapes FILE`(선택 `--allow-shacl12`), `--old FILE --new FILE --kind cube\|odcs\|shacl\|ddl`(선택 `--allow-breaking`), `--conversion-loss`(선택 `--require-no-loss`, `--config` 필요) 중 하나 | `change_audit/result.json` |
 | `claims` | 설정에 적은 주장의 인용문이 원문 파일에 그대로 있는지, 근거 파일이 그대로인지 확인(`[[prior_insights]]`, `[[findings]]`). DB 없이 실행. [사용법](../stages/claims.md) | `--artifacts LABEL=PATH`, `--lock FILE`, `--write-lock FILE` | `claims/result.json` |
 | `constant-sensitivity` | 설정의 상수(규칙 한도·지표 필터의 수와 날짜·`combine`의 계수·`ratio`의 배율·기대값의 날짜)를 직접 적은 gold 쿼리를 알리고, 상수를 바꿔 볼 사례의 계획을 만듦. 계획은 실행하지 않음. DB 없이 실행. [사용법](../stages/constant-sensitivity.md) | `--cases N` | `constant_sensitivity/result.json`, `constant_sensitivity/plan.json` |
 | `counterexample` | 합성 데이터에서 SQL의 차이·BOM 변환 관계를 검사하고 축소·재현. SQL은 생성한 표만 스키마 없이 읽어야 하며, 다른 관계나 매개변수가 있으면 exit 2. [사용법](../stages/counterexample.md) | `--reference-sql FILE`, `--candidate-sql FILE`, `--metamorphic-sql FILE`, `--mutation-operator NAME`, `--gold-sql FILE`, `--scenario nulls`, `--seed N`, `--max-examples N`, `--max-shrink-steps N`, `--shrink-strategy structured`, `--witness-schema FILE`, `--solver-timeout-ms N`, `--dsn-env NAME`, `--statement-timeout-ms N`, `--constraints FILE`, `--constraint-audit FILE`, `--replay FILE` | `counterexample/result.json`, `counterexample/fixture.json` |
@@ -85,7 +86,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 
 - `--config PATH`: 명시하면 반드시 존재해야 합니다. 없으면 exit 2이며 단계를 실행하지 않습니다. 생략하면 `./crosscheck.toml`을 찾습니다. `doctor`·`cube-install`·`self-audit`은 설정 없이도 실행합니다. `expect`는 운영 설정을 읽지만 fixture DB에만 접속합니다.
 - 설정을 읽지 않는 16개 단계 `boundary-schema`·`counterexample`·`cube-replay`·`error-report`·`knowledge-evolution`·`mapping-evidence`·`morph-kgc`·`oracle-ledger`·`pgvector-defaults`·`plan-compare`·`shacl-corpus`·`shacl-repair`·`shacl12-profile`·`sql-structure`·`sssom`·`tlp`는 `--config`를 거부합니다. exit 2로 끝나고 `next:` 줄에 옵션 이름이 나옵니다.
-- `--universe ID`: 설정의 `[universes.<id>]` 선택 하나로 단계를 실행합니다. 설정이 필요합니다. 설정을 읽지 않는 16개 단계와 `check-model`·`measure-oracle`·`okf`·`semantic-preflight`는 이 옵션을 거부합니다(v0.66.0까지는 대부분 조용히 무시했습니다). 0.68.0부터 `report`는 같은 선택으로 만든 `build`·`reason`·`cube`·`verify` 결과만 세므로, `report`에도 그 단계들에 준 것과 같은 `--universe`를 줍니다.
+- `--universe ID`: 설정의 `[universes.<id>]` 선택 하나로 단계를 실행합니다. 설정이 필요합니다. 설정을 읽지 않는 16개 단계와 `change-audit`·`check-model`·`measure-oracle`·`okf`·`semantic-preflight`는 이 옵션을 거부합니다(v0.66.0까지는 대부분 조용히 무시했습니다). 0.68.0부터 `report`는 같은 선택으로 만든 `build`·`reason`·`cube`·`verify` 결과만 세므로, `report`에도 그 단계들에 준 것과 같은 `--universe`를 줍니다.
 - `--out DIR`: 기본 출력 위치는 설정 옆 `.sxc`입니다. 설정 없이 실행하면 `./.sxc`이며, 새 출력 디렉터리에는 내용 `*`의 `.gitignore`를 만듭니다. 상대 경로는 단계가 쓰기 전에 절대 경로로 바꾸므로 `--out ../x`는 모든 단계에서 같은 폴더입니다. `cube`·`verify`·`expect`·`report`는 심볼릭 링크나 정션을 지나는 경로를 거부합니다(exit 2). 직접 쓰는 폴더를 지정하면 단계는 위 표의 파일을 누가 썼든 새로 씁니다(예: `report.md`·`report.json`). 0.67.0부터 두 가지는 예외입니다. `cube/model/`에 도구가 쓰지 않았거나 그 뒤에 고친 `.yml`·`.yaml` 파일이 있으면 `cube`는 아무것도 바꾸지 않고 멈추고(exit 2), 사람이 쓰거나 고친 `build/fk_review.sql`은 `build`가 그대로 둡니다. 0.66.0 이하가 만든 파일에는 다이제스트가 없어 `build`가 일부 수정(예: 제안 하나를 지운 것)을 알아채지 못하므로, 그런 파일은 첫 `build` 전에 다른 폴더로 복사해 둡니다.
 - `--quiet`: 요약 한 줄만 출력합니다. `verify`가 변이마다 stderr에 쓰는 진행 줄(`V4 12/47 measure_agg_to_max:on_hand`)과 `cube-install`의 진행 줄도 나오지 않습니다. `sxc.py --version`은 버전을 표시합니다.
 
@@ -101,7 +102,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 <a id="optional-stages"></a>
 ## 선택 단계가 찾는 것과 필요한 것
 
-선택 단계는 41개이고, `report`는 그 결과를 요구하지 않습니다(설정에 `[semantic_preflight]`가 있으면 `semantic-preflight`만 요구합니다). 표의 위쪽 17개는 사용자의 데이터·모델·온톨로지·SQL·매핑에서 잘못을 찾을 수 있습니다. '없음'으로 시작하는 24개는 그런 잘못을 찾지 못하며, 대신 무엇을 확인하는지 적었습니다. 통과해도 확인되지 않은 것은 `NOT PROVEN` 줄에 나옵니다.
+선택 단계는 42개이고, `report`는 그 결과를 요구하지 않습니다(설정에 `[semantic_preflight]`가 있으면 `semantic-preflight`만 요구합니다). 표의 위쪽 18개는 사용자의 데이터·모델·온톨로지·SQL·매핑에서 잘못을 찾을 수 있습니다. '없음'으로 시작하는 24개는 그런 잘못을 찾지 못하며, 대신 무엇을 확인하는지 적었습니다. 통과해도 확인되지 않은 것은 `NOT PROVEN` 줄에 나옵니다.
 
 `check-model`을 포함한 모든 데이터베이스 검사는 PostgreSQL 17부터 지원합니다. Cube 어댑터는 `cube-install`로 설치합니다. 성숙도는 `doctor --maturity`가 `doctor/result.json`의 `maturity:*` 검사에 적는 값입니다. 콘솔에는 나오지 않습니다. `beta`는 시험을 거쳐 쓸 수 있지만 사용법이 바뀔 수 있고, `experimental`은 예고 없이 바뀔 수 있습니다.
 
@@ -124,6 +125,7 @@ python skills/semantic-crosscheck/scripts/sxc.py <stage> [--config PATH] [--univ
 | `census` | gold 파일·ID의 이름과 저장소의 테스트·예제 파일 이름 | 테스트·예제 파일과 이름이 같은 gold 파일·ID | 없음 | `experimental` |
 | `pgvector-defaults` | 저장해 둔 pgvector 설정값, SQL, 재현율 | 거리 조건을 `WHERE`에 쓴 쿼리, pgvector 1.0.0에서 바뀐 기본값을 쓰는 설정, 낮은 재현율(경고이며 `--fail-on-warning`을 붙여야 실패) | 없음(DB에 접속하지 않음) | `experimental` |
 | `sssom` | SSSOM 매핑 파일 | 이름이 같다는 근거뿐인 `exactMatch`, 알 수 없는 근거, 되풀이한 기록 | 없음 | `experimental` |
+| `change-audit` | Turtle shapes graph, 두 버전 파일(Cube·ODCS·SHACL·DDL), 또는 설정 | 검증기가 무시할 미지원·오타 SHACL 용어, 소비자를 깨는 버전 변경, 변환기가 옮기지 못한 제약 | 없음 | `experimental` |
 | `cube-replay` | 내장된 합성 데이터와 모델 | 없음: 일부러 망가뜨린 내장 모델을 gold SQL과의 비교가 잡아내는지 확인 | 버려도 되는 PostgreSQL 데이터베이스, Node.js, Cube 어댑터 | `beta` |
 | `tlp` | SELECT와 조건(JSON), 합성 데이터 | 없음: PostgreSQL이 조건의 참·거짓·NULL 행을 빠짐없이 나누는지 확인(뜻이 틀린 조건도 통과) | 버려도 되는 PostgreSQL 데이터베이스 | `beta` |
 | `plan-compare` | 합성 행과 조건(JSON) | 없음: 실행 계획이 달라도 PostgreSQL이 같은 행을 돌려주는지 확인 | 버려도 되는 PostgreSQL 데이터베이스 | `beta` |

@@ -18,7 +18,7 @@ python "${CLAUDE_PLUGIN_ROOT}/skills/semantic-crosscheck/scripts/sxc.py" grain -
    paths of files of this plugin from its folder: put `${CLAUDE_PLUGIN_ROOT}/` in front of them.
 2. Every stage takes `--quiet` and `--out DIR`. Without `--out` the results go to the folder `.sxc` next to the
    configuration, for `sql-structure` next to the SQL file, and for a stage without a configuration in the working
-   directory. A stage that reads `crosscheck.toml` also takes `--config FILE` and, except `okf` and `semantic-preflight`,
+   directory. A stage that reads `crosscheck.toml` also takes `--config FILE` and, except `change-audit`, `okf` and `semantic-preflight`,
    `--universe ID` for one `[universes.<id>]` selection.
 3. Exit codes: 0 pass; 1 a check failed, had an error or did not run; 2 a wrong option or input; 3 a program, a package or
    a database is missing. Six stages then end with 1 and `not_run` checks instead: `plan-compare` and `tlp` without a
@@ -66,6 +66,7 @@ These reject `--config`; only `self-audit` takes it for some of its options.
 | Stage | What it is for |
 |---|---|
 | [`boundary-schema`](../docs/boundary-schema.md) | Derive boundary values for test data from one SQL comparison |
+| [`change-audit`](../docs/stages/change-audit.md) | Audit SHACL terms, grade a version diff, report conversion losses |
 | [`counterexample`](../docs/stages/counterexample.md) | Search generated data for a case where two SQL files disagree |
 | [`cube-replay`](../docs/cube-replay.md) | Run a planted model error through real Cube on synthetic data |
 | [`error-report`](../docs/error-report.md) | Compare numeric errors with the drift between equal runs |
